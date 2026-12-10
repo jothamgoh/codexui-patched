@@ -33,7 +33,7 @@ Preconditions:
 
 ## Gotchas
 
-- `npm run test:e2e:project-boards` already covers deep board flows against mocked data. Use
-  this skill when the change needs the real bridge.
+- `npm run test:e2e:project-boards` already drives deep board flows against a real bridge with
+  fixture data. Use this skill when the change needs the full app with a real Codex.
 - In UI-only mode, `Browse computer folders` lists the real home directory. Browsing is
   read-only, but do not create folders outside `$VERIFY_DIR`.

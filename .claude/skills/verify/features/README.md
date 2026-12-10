@@ -10,7 +10,7 @@ This folder is the maintained source for verifying CodexUI's user-facing behavio
 - The scratch home starts empty: no chats, boards, tasks, or pins. Each `start` after a `stop`
   begins clean. Re-running a scenario against the same instance stacks its earlier data, so
   write assertions on counts that tolerate this, or restart between runs.
-- Never drive an instance this run did not start, and never drive port 5999.
+- Never drive an instance this run did not start.
 
 ## Driving conventions
 
@@ -39,7 +39,7 @@ Each feature file starts with an H1 title and one paragraph. It then has four H2
 
 ## Features
 
-- [New chat and composer](./new-chat.md): choose a workspace, pick the model and effort, send a message, get a reply. Needs `--live-auth`.
+- [New chat and composer](./new-chat.md): choose a workspace, pick the model and effort, send a message, get a reply. Sending needs `--live-auth`; the phone-keyboard check runs UI-only.
 - [Scheduled tasks](./scheduled-tasks.md): create, pause, edit, and delete tasks. UI-only.
 - [Project boards](./project-boards.md): the work overview and the plan dialog. UI-only, except that a real planning run needs `--live-auth`.
 - [Thread list](./thread-list.md): sidebar filters, pin, rename, archive, and search. Needs at least one chat, so use `--live-auth`.

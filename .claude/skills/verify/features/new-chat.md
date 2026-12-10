@@ -51,5 +51,4 @@ Preconditions:
   `Writing response` and a `RUNNING` badge. Wait for `Running 0` in `Filter chats` when the
   final state matters.
 - The workspace copy runs Codex with `danger-full-access`. Use only the scratch workspace.
-- Each run spends the user's Codex quota. Keep prompts to one word with `Low` effort.
-- The sidebar's `Use reset` and `Sign out` act on the user's real account. Never click them.
+- Each run spends the user's Codex quota. Keep prompts as short as the one above, with `Low` effort.

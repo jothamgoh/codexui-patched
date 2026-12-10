@@ -8,7 +8,7 @@ can pause, edit, or delete the task, and review previous runs.
 - `task-create` creates a task from the `New scheduled task` dialog.
 - `task-pause` saves a task as paused (`Active` unchecked) or toggles it from the list.
 - `task-edit` reopens a task and saves changes.
-- `task-delete` deletes a task from the editor.
+- `task-delete` deletes a task with the row's Delete button and its confirm dialog.
 - `task-filter` counts tasks in `All`, `Active`, `Paused`, and `Completed`.
 
 ## How to get to it (user POV)
@@ -34,9 +34,7 @@ Preconditions:
 
 ## Gotchas
 
-- Before 2026-10-08, `Create task` and `Delete` did nothing. The handlers were written as
-  `void saveTask` without a call. A dialog that stays open after `Create task` means this
-  bug has come back.
+- A dialog that stays open after `Create task` means the save handler did not run.
 - Leave new tasks paused. An active task can start a real Codex run in live-auth mode.
 - Re-running against the same instance stacks tasks. Assert on a count increase, not on
   `Paused 1`.

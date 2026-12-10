@@ -14,6 +14,7 @@ import { writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
 import { CHATS, DEFAULT_PROJECT, FRESH_PHRASES, HOLDOUT_PHRASES, HARD_PHRASES, PHRASES, QUERY_PHRASES, buildContext } from '../tests/fixtures/voicePhrases.mjs'
+import { missedTargets, percentile } from './voiceTargets.mjs'
 
 async function loadModule(path) {
   const { outputFiles } = await build({
@@ -122,12 +123,6 @@ function grade(result, phrase) {
   return problems
 }
 
-function percentile(values, p) {
-  if (values.length === 0) return 0
-  const sorted = [...values].sort((left, right) => left - right)
-  return sorted[Math.min(sorted.length - 1, Math.ceil((p / 100) * sorted.length) - 1)]
-}
-
 const set = option('--set', 'tuning')
 const source = { tuning: PHRASES, holdout: HOLDOUT_PHRASES, fresh: FRESH_PHRASES, hard: HARD_PHRASES, queries: QUERY_PHRASES, all: [...PHRASES, ...HOLDOUT_PHRASES, ...FRESH_PHRASES, ...HARD_PHRASES, ...QUERY_PHRASES] }[set] ?? PHRASES
 const phrases = source.filter((phrase) => !only || String(phrase.journey) === only)
@@ -219,3 +214,6 @@ if (misfires.length > 0) {
     console.log(`  [${miss.journey}] "${miss.say}"\n      ${miss.problems.join('; ')}\n      ${p1}${p2}${fb}${miss.trace.extraction ? ` extraction=${miss.trace.extraction}` : ''}`)
   }
 }
+const missed = missedTargets(rows, set)
+console.log(missed.length ? `\nTargets missed:\n${missed.map((miss) => `  ${miss}`).join('\n')}` : '\nAll targets met.')
+if (missed.length) process.exitCode = 1

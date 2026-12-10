@@ -44,8 +44,8 @@ of your computer to this repository.
   important threads, and search old conversations.
 - **Coordinate larger builds.** Use a persistent project board, reusable agent
   roles, task handoffs, flexible QA, and Needs You questions while keeping each
-  feature connected to a normal Codex chat. See the [Project Boards product
-  specification](documentation/project-boards/README.md).
+  feature connected to a normal Codex chat. See the [Project Boards
+  guide](documentation/project-boards/README.md).
 - **Show the work as it happens.** Follow plans, tool calls, terminal commands,
   file changes, approvals, and results in real time.
 - **Handle long conversations.** Older messages load as you scroll without
@@ -407,9 +407,8 @@ with:
 
 | File | What it explains |
 |---|---|
-| [`PROJECT_SPEC.md`](PROJECT_SPEC.md) | How the browser, server, state, and Codex bridge fit together |
 | [`AGENTS.md`](AGENTS.md) | Rules for coding agents working on this repository |
-| [`documentation/APP_SERVER_DOCUMENTATION.md`](documentation/APP_SERVER_DOCUMENTATION.md) | The Codex app-server protocol and schemas |
+| [`documentation/app-server-schemas/`](documentation/app-server-schemas/) | Generated Codex app-server protocol types that `src/api/` imports |
 | [`.env.example`](.env.example) | Every supported private setting |
 | [`SECURITY.md`](SECURITY.md) | The deployment trust boundary |
 

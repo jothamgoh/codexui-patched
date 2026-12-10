@@ -1,7 +1,7 @@
 # Voice commands: what success looks like
 
-Voice commands come from two places: the iPhone Shortcut on the Action button,
-and the mic in the app's notifications panel. Both use the same router
+Voice commands come from three places: the iPhone Shortcut on the Action button,
+the mic in the app's notifications panel, and the Apple Watch app. All use the same router
 (`src/server/voice/`). This page defines the expected result of each kind of
 command and the targets that the tests and evals hold the router to.
 
@@ -128,7 +128,7 @@ included.
 - A small mic in the panel header whenever the panel is open, on phone and
   desktop. On a phone, every control has a tap target of at least 44 px.
 - Tap to start and tap to stop. While recording, the mic turns into a red stop
-  button with a pulsing level ring, and the panel says "Listening… tap to stop".
+  button with a pulsing level ring, and the panel says "Listening… 0:03 · tap to stop", counting up.
 - After stopping, the panel shows "Working…" until the result arrives, then
   goes to the landing in the table above. No notification is sent.
 - Errors show inline under the header and leave the mic ready to retry:

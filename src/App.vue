@@ -1783,7 +1783,7 @@ function onWindowKeyDown(event: KeyboardEvent): void {
     return
   }
 
-  if (event.metaKey && event.key.toLowerCase() === 'j') {
+  if (event.key.toLowerCase() === 'j') {
     event.preventDefault()
     if (!event.repeat) {
       const isOpen = notificationSettingsRef.value?.toggleActivityCenter()
@@ -1792,7 +1792,7 @@ function onWindowKeyDown(event: KeyboardEvent): void {
     return
   }
 
-  if (event.metaKey && event.key.toLowerCase() === 'u') {
+  if (event.key.toLowerCase() === 'u') {
     event.preventDefault()
     if (!event.repeat) {
       threadComposerRef.value?.toggleDictation()

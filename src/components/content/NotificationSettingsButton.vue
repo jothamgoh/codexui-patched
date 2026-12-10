@@ -641,10 +641,12 @@ import type { ProjectBoardActivity } from '../../utils/projectBoardActivity'
 import type { ThreadSourceMap } from '../../utils/threadHelpers'
 import {
   activityThreadTitle,
+  boardQuestionShortcutKey,
   isThreadInBackground,
   isThreadRunning,
   MAX_RECENT_ACTIVITY_ITEMS,
   selectNotificationActivity,
+  shortcutTargets,
   type RecentActivityItem,
   type RunningActivityItem,
 } from '../../utils/notificationActivity'
@@ -838,20 +840,18 @@ const recentHistory = computed(() => allRecentHistory.value.slice(0, recentLimit
 const visibleRecentHistory = computed(() =>
   activityFilter.value === 'unread' ? unreadActivity.value : recentHistory.value,
 )
-const boardQuestionShortcutKey = (questionId: string) => `board-question:${questionId}`
-/** ⌘1–9 targets in display order; "Needs you" rows lead under either filter. */
-const shortcutThreadIds = computed(() => [...new Set([
-  ...props.boardAttention.map((item) => boardQuestionShortcutKey(item.questionId)),
-  ...requestAttention.value.map((item) => item.threadId),
-  ...(activityFilter.value === 'unread'
-    ? unreadActivity.value.map((item) => item.threadId)
+const shortcutThreadIds = computed(() => shortcutTargets({
+  boardQuestionIds: props.boardAttention.map((item) => item.questionId),
+  waitingThreadIds: requestAttention.value.map((item) => item.threadId),
+  sections: activityFilter.value === 'unread'
+    ? [unreadActivity.value.map((item) => item.threadId)]
     : [
-      ...pinnedRows.value.map((row) => row.threadId),
-      ...runningActivity.value.map((item) => item.id),
-      ...unreadThreads.value.map((thread) => thread.id),
-      ...recentHistory.value.map((item) => item.threadId),
-    ]),
-])].slice(0, 9))
+      pinnedRows.value.map((row) => row.threadId),
+      runningActivity.value.map((item) => item.id),
+      unreadThreads.value.map((thread) => thread.id),
+      recentHistory.value.map((item) => item.threadId),
+    ],
+}))
 const hiddenRecentCount = computed(() =>
   Math.max(0, allRecentHistory.value.length - DEFAULT_RECENT_LIMIT),
 )

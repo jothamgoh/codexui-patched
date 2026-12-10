@@ -16,7 +16,7 @@ async function loadModule(path) {
   return import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].contents).toString('base64')}`)
 }
 
-const { selectNotificationActivity, isThreadInBackground, isThreadRunning } = await loadModule('../src/utils/notificationActivity.ts')
+const { selectNotificationActivity, isThreadInBackground, isThreadRunning, shortcutTargets, boardQuestionShortcutKey } = await loadModule('../src/utils/notificationActivity.ts')
 const { legacyPanelSelection } = await loadModule('./fixtures/legacyNotificationPanel.ts')
 const panelSource = await readFile(new URL('../src/components/content/NotificationSettingsButton.vue', import.meta.url), 'utf8')
 
@@ -270,4 +270,17 @@ test('a notification counts as read once its chat was read at or after its reply
     'the chat was open when it finished: read, though its time is kept to the second')
   assert.deepEqual(select({ blender: '2026-10-11T11:37:43.000Z' }, [thread('blender', { unread: true })]), ['blender'],
     'a chat marked unread keeps its notification unread')
+})
+
+test('⌘1–9 shortcuts: Needs you rows lead, and a chat listed in two places keeps one number', () => {
+  assert.deepEqual(shortcutTargets({
+    boardQuestionIds: ['q1'],
+    waitingThreadIds: ['waiting'],
+    sections: [['pinned'], ['running'], ['waiting', 'unread'], ['recent', 'pinned']],
+  }), [boardQuestionShortcutKey('q1'), 'waiting', 'pinned', 'running', 'unread', 'recent'])
+})
+
+test('⌘1–9 shortcuts stop at nine', () => {
+  const sections = [Array.from({ length: 12 }, (_, index) => `chat-${index}`)]
+  assert.deepEqual(shortcutTargets({ boardQuestionIds: [], waitingThreadIds: [], sections }), sections[0].slice(0, 9))
 })

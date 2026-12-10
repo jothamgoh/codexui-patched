@@ -332,3 +332,18 @@ export function selectNotificationActivity(input: NotificationActivityInput): No
     hasWorkingHelpers,
   }
 }
+
+/** The ⌘1–9 key for a board question, which has no chat of its own yet. */
+export const boardQuestionShortcutKey = (questionId: string) => `board-question:${questionId}`
+
+/**
+ * ⌘1–9 targets in display order. "Needs you" rows (board questions, then chats waiting on a reply)
+ * lead, then the visible sections. A chat listed in several places keeps one number.
+ */
+export function shortcutTargets(input: { boardQuestionIds: string[]; waitingThreadIds: string[]; sections: string[][] }): string[] {
+  return [...new Set([
+    ...input.boardQuestionIds.map(boardQuestionShortcutKey),
+    ...input.waitingThreadIds,
+    ...input.sections.flat(),
+  ])].slice(0, 9)
+}

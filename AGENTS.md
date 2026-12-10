@@ -13,7 +13,7 @@ This repository is public. Unless the user asks for a local-only experiment, tak
 
 - Machine-specific paths, service labels, ports, domains, and restart commands stay out of the repo, in `~/.config/codexui/AGENTS.local.md`. Read it before any deployment work.
 - Production serves `dist/` and `dist-cli/`. A frontend change is live after `npm run build` and a browser refresh. A change to `src/server/`, `src/cli/`, dependencies, env loading, or process configuration also needs a service restart.
-- Prove a user-visible change in the running app with the verify skill (`.claude/skills/verify/SKILL.md`). It drives a scratch instance and never touches production.
+- Prove a user-visible change in the running app: `scripts/verify/instance.sh start` runs a scratch instance, and `scripts/verify/session.mjs` drives it with Playwright. Neither touches production.
 - "Merge into local main" means merging the worktree's branch into local `main` (`--ff-only`, else `--no-ff`). It never means push.
 
 ## Restarting the service

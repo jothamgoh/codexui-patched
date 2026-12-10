@@ -25,6 +25,6 @@ Restate the behavior, then list what the desktop app does for each of: the data 
 
 - Prefer the desktop app's behavior over new design. Keep deviations few, and give each a short reason.
 - This applies to behavior and UX, not only styling, and to bug fixes that change what the user sees.
-- Prove the result in the running app with the verify skill (`.claude/skills/verify/SKILL.md`), on desktop and touch layouts. Chromium emulation does not prove iPhone Safari behavior.
+- Prove the result in the running app (`scripts/verify/instance.sh start`, then drive it with `scripts/verify/session.mjs`), on desktop and touch layouts. Chromium emulation does not prove iPhone Safari behavior.
 - In the final reply, say what you inspected in the desktop app, which checklist items match, and each deviation. If the app could not be inspected or has no equivalent, say so and follow the repository's existing patterns.
 - Never read or write the desktop app's private state files, such as its global-state snapshot or automation files: the app can overwrite CodexUI's values, or run a task twice.

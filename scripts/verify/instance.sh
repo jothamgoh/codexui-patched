@@ -6,7 +6,7 @@
 # Scratch state lives in $VERIFY_DIR (default ${TMPDIR:-/tmp}/codexui-verify).
 set -euo pipefail
 
-REPO="$(cd "$(dirname "$0")/../../../.." && pwd)"
+REPO="$(cd "$(dirname "$0")/../.." && pwd)"
 PORT="${VERIFY_PORT:-5181}"
 DIR="${VERIFY_DIR:-${TMPDIR:-/tmp/}codexui-verify}"
 DIR="${DIR%/}"

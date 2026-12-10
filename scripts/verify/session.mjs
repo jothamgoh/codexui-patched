@@ -1,13 +1,13 @@
 // Playwright session against the verify instance. Import from a scenario file
 // saved under output/verify/<run>/ so `playwright` resolves from the repo.
-//   import { openSession } from '../../../.claude/skills/verify/scripts/session.mjs'
+//   import { openSession } from '../../../scripts/verify/session.mjs'
 //   const s = await openSession({ run: 'my-run', mobile: true })
 //   await s.go('/scheduled'); await s.shot('01-list'); ...; await s.close()
 import { mkdir, writeFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { chromium, webkit, devices } from 'playwright'
 
-const repo = fileURLToPath(new URL('../../../../', import.meta.url))
+const repo = fileURLToPath(new URL('../../', import.meta.url))
 const port = process.env.VERIFY_PORT || '5181'
 const base = `http://127.0.0.1:${port}`
 const PRODUCTION_PORT = '5999'

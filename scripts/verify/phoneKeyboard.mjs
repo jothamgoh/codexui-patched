@@ -5,7 +5,7 @@
 //   - lowerKeyboard() reports the keyboard gone, as WebKit does once it has slid away.
 // Scrolling the window back to the top undoes the pan, as on iOS.
 //
-//   import { installPhoneKeyboard, raiseKeyboard, lowerKeyboard } from '../../../.claude/skills/verify/scripts/phoneKeyboard.mjs'
+//   import { installPhoneKeyboard, raiseKeyboard, lowerKeyboard } from '../../../scripts/verify/phoneKeyboard.mjs'
 //   await installPhoneKeyboard(s.page)        // before the first s.go()
 //   await input.tap(); const keyboardTop = await raiseKeyboard(s.page)
 //   await s.page.getByRole('button', { name: 'Send message' }).tap()

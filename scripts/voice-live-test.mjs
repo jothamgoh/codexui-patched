@@ -16,7 +16,7 @@
 //
 // Phrases are generated at run time from the live chat list and project list, so no real chat
 // title is ever written to the repository. The full results, titles included, go to
-// output/voice-live/ (ignored by git). See docs/voice-commands-success.md for the targets.
+// output/voice-live/ (ignored by git). The targets live in scripts/voiceTargets.mjs.
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'

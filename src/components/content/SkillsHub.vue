@@ -42,7 +42,11 @@
 
     <div class="skills-hub-section">
       <div v-if="isLoading" class="skills-hub-loading">Loading skills...</div>
-      <div v-else-if="error" class="skills-hub-error">{{ error }}</div>
+      <div v-else-if="error" class="skills-hub-error" role="alert">
+        <p class="skills-hub-error-title">Couldn't load community skills</p>
+        <p class="skills-hub-error-detail">The skills feed didn't answer ({{ error }}). Your installed skills still work.</p>
+        <button type="button" class="skills-hub-retry" @click="fetchSkills(query)">Try again</button>
+      </div>
       <template v-else>
         <div v-if="browseSkills.length > 0" class="skills-hub-grid">
           <SkillCard
@@ -410,8 +414,30 @@ onMounted(() => {
 }
 
 .skills-hub-error {
-  @apply text-sm py-4 text-center rounded-2xl;
-  background: color-mix(in srgb, var(--status-danger) 10%, transparent);
-  color: var(--status-danger);
+  @apply text-sm py-5 px-4 text-center rounded-2xl flex flex-col items-center gap-1;
+  background: var(--surface-card);
+  color: var(--text-secondary);
+}
+
+.skills-hub-error-title {
+  @apply m-0 font-semibold;
+  color: var(--text-primary);
+}
+
+.skills-hub-error-detail {
+  @apply m-0;
+  color: var(--text-tertiary);
+}
+
+.skills-hub-retry {
+  @apply mt-2 px-4 font-medium;
+  min-height: 36px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-strong);
+  color: var(--text-primary);
+}
+
+.skills-hub-retry:hover {
+  background: var(--surface-hover);
 }
 </style>

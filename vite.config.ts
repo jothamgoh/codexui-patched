@@ -4,6 +4,7 @@ import { createCodexBridgeMiddleware } from "./src/server/codexAppServerBridge";
 import { createWebPushTurnNotifier } from "./src/server/webPushTurnNotifier";
 import { createTelegramTurnNotifier } from "./src/server/telegramTurnNotifier";
 import { createTurnNotificationRouter } from "./src/server/turnNotificationRouter";
+import { createServerNotificationScheduler } from "./src/server/notificationScheduler";
 import { createServerVoiceHandler } from "./src/server/voice/voiceRoutes";
 import { createServerWatchHandler } from "./src/server/watch/watchRoutes";
 import { loadCodexUiEnv } from "./src/server/envFile";
@@ -82,6 +83,7 @@ export default defineConfig({
         const bridge = createCodexBridgeMiddleware();
         const webPushTurnNotifier = createWebPushTurnNotifier();
         const telegramTurnNotifier = createTelegramTurnNotifier();
+        const notificationScheduler = createServerNotificationScheduler({ bridge, webPush: webPushTurnNotifier, telegram: telegramTurnNotifier });
         const turnNotificationRouter = createTurnNotificationRouter({
           bridge,
           telegramTurnNotifier,
@@ -121,6 +123,7 @@ export default defineConfig({
           stream.pipe(res);
         });
         server.middlewares.use(telegramTurnNotifier.handleRequest);
+        server.middlewares.use(notificationScheduler.handleRequest);
         server.middlewares.use(webPushTurnNotifier.handleRequest);
         // Before the voice routes, which claim the whole shortcut prefix.
         server.middlewares.use(createServerWatchHandler(bridge.watch, webPushTurnNotifier));
@@ -129,6 +132,7 @@ export default defineConfig({
         server.middlewares.use(bridge);
         server.httpServer?.once("close", () => {
           voiceHandler.dispose();
+          notificationScheduler.dispose();
           turnNotificationRouter.dispose();
           bridge.dispose();
         });

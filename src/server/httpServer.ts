@@ -4,6 +4,7 @@ import type { Server as HttpServer, IncomingMessage } from 'node:http'
 import express, { type Express } from 'express'
 import { createCodexBridgeMiddleware } from './codexAppServerBridge.js'
 import { createAuthSession } from './authMiddleware.js'
+import { createServerNotificationScheduler } from './notificationScheduler.js'
 import { createTelegramTurnNotifier } from './telegramTurnNotifier.js'
 import { createTurnNotificationRouter } from './turnNotificationRouter.js'
 import { createWebPushTurnNotifier } from './webPushTurnNotifier.js'
@@ -54,6 +55,7 @@ export function createServer(options: ServerOptions = {}): ServerInstance {
   const bridge = createCodexBridgeMiddleware()
   const telegramTurnNotifier = createTelegramTurnNotifier()
   const webPushTurnNotifier = createWebPushTurnNotifier()
+  const notificationScheduler = createServerNotificationScheduler({ bridge, webPush: webPushTurnNotifier, telegram: telegramTurnNotifier })
   const turnNotificationRouter = createTurnNotificationRouter({
     bridge,
     telegramTurnNotifier,
@@ -76,8 +78,9 @@ export function createServer(options: ServerOptions = {}): ServerInstance {
     app.use(authSession.middleware)
   }
 
-  // 2. Notification preferences
+  // 2. Notification preferences: Telegram, the morning brief and quiet hours
   app.use(telegramTurnNotifier.handleRequest)
+  app.use(notificationScheduler.handleRequest)
 
   // 3. Web Push subscription API
   app.use(webPushTurnNotifier.handleRequest)
@@ -127,6 +130,7 @@ export function createServer(options: ServerOptions = {}): ServerInstance {
     app,
     dispose: () => {
       voiceHandler.dispose()
+      notificationScheduler.dispose()
       turnNotificationRouter.dispose()
       bridge.dispose()
     },

@@ -118,6 +118,11 @@ export type WebPushTurnNotifier = {
   removeThreadHistory: (threadIds: Iterable<string>) => Promise<void>
   /** Shows a notification on every subscribed device, even one with the app open. */
   sendCustomNotification: (notification: CustomNotification) => Promise<{ sent: number; failed: number }>
+  /**
+   * Alerts every device the way it takes chat alerts ("Only when unfocused" stays quiet in front
+   * of an open app), without an inbox entry: such as the morning brief.
+   */
+  sendScheduledNotification: (notification: CustomNotification) => Promise<void>
   readHistory: () => Promise<{ items: StoredNotificationHistoryItem[]; dismissals: StoredNotificationDismissal[] }>
   markHistoryRead: (selection: HistoryReadSelection) => Promise<StoredNotificationHistoryItem[]>
 }
@@ -757,6 +762,9 @@ export function createWebPushTurnNotifier(): WebPushTurnNotifier {
     return { sent, failed }
   }
 
+  const sendScheduledNotification = (notification: CustomNotification): Promise<void> =>
+    sendToSubscriptions((mode) => ({ ...buildCustomPayload(notification), mode }))
+
   const readHistory = async () => {
     const state = await statePromise
     return { items: [...state.history], dismissals: [...state.dismissals] }
@@ -1030,6 +1038,7 @@ export function createWebPushTurnNotifier(): WebPushTurnNotifier {
     handleRequest,
     removeThreadHistory,
     sendCustomNotification,
+    sendScheduledNotification,
     readHistory,
     markHistoryRead,
   }

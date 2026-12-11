@@ -179,3 +179,19 @@ test('saved outcomes without a body or time are dropped', async (t) => {
 
   assert.deepEqual((await open().history()).latestByThreadId, { good: { body: 'Kept', completedAt: at(1) } })
 })
+
+// --- Scheduled pushes ---------------------------------------------------------------------------
+
+test('a scheduled push reaches each device in its own alert mode and stays out of the inbox', async (t) => {
+  const device = (name, mode) => ({ subscription: { endpoint: `https://push.example.test/${name}`, keys: { p256dh: 'test', auth: 'test' } }, mode })
+  const { open } = await setUp(t, { subscriptions: [device('phone', 'unfocused'), device('desk', 'always')] })
+  const { notifier, history } = open()
+
+  await notifier.sendScheduledNotification({ title: 'Good morning', body: '2 to-dos due today: A, B · 5 unread', url: '/#/?activity=todos', tag: 'codexui-morning-brief' })
+  assert.deepEqual(
+    globalThis.__recordedPushes.map(({ title, body, url, tag, mode }) => ({ title, body, url, tag, mode })).sort((left, right) => left.mode.localeCompare(right.mode)),
+    ['always', 'unfocused'].map((mode) => ({ title: 'Good morning', body: '2 to-dos due today: A, B · 5 unread', url: '/#/?activity=todos', tag: 'codexui-morning-brief', mode })),
+    'a device set to "Only when unfocused" keeps that for the brief too',
+  )
+  assert.deepEqual((await history()).items, [])
+})

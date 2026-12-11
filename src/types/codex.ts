@@ -307,6 +307,41 @@ export type UiMessage = {
   reviewChanges?: ReviewChangesData
   turnId?: string
   turnIndex?: number
+  /** When this message's turn started and ended (ms since epoch), as the chat history records it. */
+  turnStartedAtMs?: number
+  turnCompletedAtMs?: number
+  /** A Claude plan tool call (TodoWrite, TaskCreate, TaskUpdate). */
+  planUpdate?: UiPlanUpdate
+  /** A call of the to-do tool chats use for Jo's to-dos. */
+  todoTool?: UiTodoToolCall
+}
+
+export type UiPlanStepStatus = 'pending' | 'inProgress' | 'completed'
+
+export type UiPlanStep = {
+  text: string
+  /** How the step reads while it runs ("Running the tests"). */
+  activeText?: string
+  status: UiPlanStepStatus
+}
+
+/** TodoWrite replaces the whole list; TaskCreate adds a task; TaskUpdate changes or deletes one. */
+export type UiPlanUpdate =
+  | { kind: 'replace'; steps: UiPlanStep[] }
+  | { kind: 'create'; taskId: string; step: UiPlanStep }
+  | { kind: 'update'; taskId: string; status?: UiPlanStepStatus | 'deleted'; text?: string; activeText?: string }
+
+export type UiTodoToolCall = {
+  /** add, list, complete, reopen, update or delete. */
+  action: string
+  text: string
+  dueAtIso: string | null
+  todoId: string
+  status: 'inProgress' | 'completed' | 'failed'
+  /** Open to-dos a list call reported, when its result says. */
+  count: number | null
+  /** What the tool answered, or why it failed. */
+  resultText: string
 }
 
 export type UiServerRequest = {

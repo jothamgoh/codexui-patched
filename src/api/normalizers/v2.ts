@@ -18,6 +18,7 @@ import type {
   UiThreadSource,
 } from '../../types/codex'
 import { formatMcpToolCallPresentation, readMcpAppResult } from '../toolCallPresentation'
+import { readPlanUpdate, readTodoToolCall } from './taskTools'
 import { normalizeSubAgentActivity } from '../subAgentActivity'
 import { buildReviewChanges } from '../../utils/reviewDiff'
 import { parseThreadReferenceMention } from '../../utils/threadReferences'
@@ -429,6 +430,18 @@ function toUiMessages(item: ThreadItem): UiMessage[] {
     return []
   }
 
+  const todoTool = readTodoToolCall({ ...rawItem, type: itemType })
+  if (itemType === 'dynamicToolCall' && todoTool) {
+    return [{
+      id: item.id,
+      role: 'system',
+      text: todoTool.text,
+      messageType: itemType,
+      rawPayload: toRawPayload(item),
+      todoTool,
+    }]
+  }
+
   if (itemType === 'commandExecution') {
     const raw = item as Record<string, unknown>
     const status = normalizeCommandStatus(raw.status)
@@ -459,8 +472,25 @@ function toUiMessages(item: ThreadItem): UiMessage[] {
       isUnhandled: summary.isUnhandled,
       toolCall: summary.toolCall,
       mcpApp: summary.mcpApp,
+      ...(itemType === 'mcpToolCall' ? taskToolFields(rawItem, todoTool) : {}),
     },
   ]
+}
+
+function taskToolFields(rawItem: Record<string, unknown>, todoTool: UiMessage['todoTool']): Pick<UiMessage, 'planUpdate' | 'todoTool'> {
+  if (todoTool) return { todoTool }
+  const planUpdate = readPlanUpdate(rawItem)
+  return planUpdate ? { planUpdate } : {}
+}
+
+/** Turn times arrive as seconds since the epoch, or as ISO text from some live payloads. */
+function readTurnTimeMs(value: unknown): number | undefined {
+  if (typeof value === 'number' && Number.isFinite(value) && value > 0) return value < 1e12 ? value * 1000 : value
+  if (typeof value === 'string' && value.trim()) {
+    const parsed = Date.parse(value)
+    return Number.isFinite(parsed) ? parsed : undefined
+  }
+  return undefined
 }
 
 /** Claude commands carry a short description; Codex commands have none. */
@@ -576,6 +606,13 @@ export function normalizeThreadMessagesV2(payload: ThreadReadResponse, turnIndex
     const turn = turns[pageTurnIndex]
     const turnIndex = turnIndexOffset + pageTurnIndex
     const items = Array.isArray(turn.items) ? turn.items : []
+    const rawTurn = turn as Record<string, unknown>
+    const turnStartedAtMs = readTurnTimeMs(rawTurn.startedAt)
+    const turnCompletedAtMs = turn.status === 'inProgress' ? undefined : readTurnTimeMs(rawTurn.completedAt)
+    const turnTimes = {
+      ...(turnStartedAtMs ? { turnStartedAtMs } : {}),
+      ...(turnCompletedAtMs ? { turnCompletedAtMs } : {}),
+    }
     for (let itemIndex = 0; itemIndex < items.length; itemIndex += 1) {
       const item = items[itemIndex]
       const itemMessages = toUiMessages(item)
@@ -586,6 +623,7 @@ export function normalizeThreadMessagesV2(payload: ThreadReadResponse, turnIndex
           turnId: turn.id,
           turnIndex,
           orderKey: toMessageOrderKey(turnIndex, itemIndex, messageIndex),
+          ...turnTimes,
         })
       }
     }
@@ -606,6 +644,7 @@ export function normalizeThreadMessagesV2(payload: ThreadReadResponse, turnIndex
         turnId: turn.id,
         turnIndex,
         orderKey: toMessageOrderKey(turnIndex, items.length, 0),
+        ...turnTimes,
       })
     }
   }

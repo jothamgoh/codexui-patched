@@ -87,7 +87,10 @@ import {
 import { compactNotificationText } from '../utils/notificationText'
 import type { CodexThreadAudience } from '../utils/codexThreadSource'
 import { MAX_THREAD_REFERENCE_COUNT } from '../utils/threadReferences'
-import { THREAD_MESSAGES_KEY, insertTurnSummaryMessages, sortMessagesByOrder } from '../utils/conversationMessages'
+import {
+  OPEN_CHAT_CONTEXT_KEY, THREAD_MESSAGES_KEY, insertTurnSummaryMessages, readCodexPlanUpdate, sortMessagesByOrder,
+  type CodexPlanUpdate, type OpenChatContext,
+} from '../utils/conversationMessages'
 import { providerForModelId, providerForThreadId, type ChatProvider } from '../utils/chatProvider'
 import { readTurnContinuation } from '../utils/turnContinuation'
 
@@ -148,6 +151,29 @@ function hasThreadActivityAfterRead(readAtIso: string, updatedAtIso: string): bo
     return updatedAt > readAt
   }
   return readAtIso !== updatedAtIso
+}
+
+const CODEX_PLAN_STORAGE_KEY = 'codex-web-local.codex-plans.v1'
+const MAX_STORED_CODEX_PLANS = 30
+
+/** Codex plans only arrive as live notifications, so the latest one per chat is kept across reloads. */
+function loadCodexPlanMap(): Record<string, CodexPlanUpdate> {
+  if (typeof window === 'undefined') return {}
+  try {
+    const parsed = JSON.parse(window.localStorage.getItem(CODEX_PLAN_STORAGE_KEY) ?? '{}') as unknown
+    return parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed as Record<string, CodexPlanUpdate> : {}
+  } catch {
+    return {}
+  }
+}
+
+function saveCodexPlanMap(plans: Record<string, CodexPlanUpdate>): void {
+  if (typeof window === 'undefined') return
+  try {
+    window.localStorage.setItem(CODEX_PLAN_STORAGE_KEY, JSON.stringify(plans))
+  } catch {
+    // Storage full or blocked: the plan stays for this page only.
+  }
 }
 
 function loadActiveTurnIdMap(): Record<string, string> {
@@ -685,7 +711,9 @@ function areMessageFieldsEqual(first: UiMessage, second: UiMessage): boolean {
     areMcpAppResultsEqual(first.mcpApp, second.mcpApp) &&
     areReviewChangesEqual(first.reviewChanges, second.reviewChanges) &&
     first.turnId === second.turnId &&
-    first.turnIndex === second.turnIndex
+    first.turnIndex === second.turnIndex &&
+    first.turnStartedAtMs === second.turnStartedAtMs &&
+    first.turnCompletedAtMs === second.turnCompletedAtMs
   )
 }
 
@@ -1239,6 +1267,11 @@ export function useDesktopState() {
   const fastModeError = ref('')
   let pendingModelPreferences: Promise<void> | null = null
   const selectedModelId = ref(persistedNewThreadModelConfig.model)
+  const codexPlanByThreadId = ref<Record<string, CodexPlanUpdate>>(loadCodexPlanMap())
+  /** Whether the open chat had something new when this visit began, decided once per visit. */
+  const openedChatReadState = ref<{ threadId: string; decided: boolean; unreadSince: OpenChatContext['unreadSince'] }>({
+    threadId: selectedThreadId.value, decided: false, unreadSince: null,
+  })
   const selectedReasoningEffort = ref<ReasoningEffort | ''>(persistedNewThreadModelConfig.reasoningEffort)
   const threadModelConfigById = ref<Record<string, ThreadModelConfig>>(loadThreadModelConfigMap())
   const newThreadModelConfig = ref<ThreadModelConfig>(persistedNewThreadModelConfig)
@@ -1435,6 +1468,7 @@ export function useDesktopState() {
     if (selectedThreadId.value === nextThreadId) return
     const previousThreadId = selectedThreadId.value
     selectedThreadId.value = nextThreadId
+    openedChatReadState.value = { threadId: nextThreadId, decided: false, unreadSince: null }
     isLoadingMessages.value = false
     if (previousThreadId) {
       trimInactiveMessageCache(previousThreadId)
@@ -2042,6 +2076,12 @@ export function useDesktopState() {
     const thread = flattenThreads(sourceGroups.value).find((row) => row.id === threadId)
     if (!thread) return
     const wasUnreadByEvent = eventUnreadByThreadId.value[threadId] === true
+    const visit = openedChatReadState.value
+    if (visit.threadId === threadId && !visit.decided) {
+      const readAtIso = readStateByThreadId.value[threadId] ?? null
+      const hadNews = wasUnreadByEvent || (readAtIso !== null && hasThreadActivityAfterRead(readAtIso, thread.updatedAtIso))
+      openedChatReadState.value = { threadId, decided: true, unreadSince: hadNews ? { threadId, readAtIso } : null }
+    }
     if (readStateByThreadId.value[threadId] === thread.updatedAtIso && !wasUnreadByEvent) return
 
     readStateByThreadId.value = {
@@ -3640,7 +3680,20 @@ export function useDesktopState() {
     }
   }
 
+  function rememberCodexPlan(notification: RpcNotification): void {
+    if (notification.method !== 'turn/plan/updated') return
+    const update = readCodexPlanUpdate(notification.params)
+    if (!update) return
+    const { threadId, ...plan } = update
+    const kept = Object.entries({ ...codexPlanByThreadId.value, [threadId]: plan })
+      .sort(([, first], [, second]) => second.updatedAtIso.localeCompare(first.updatedAtIso))
+      .slice(0, MAX_STORED_CODEX_PLANS)
+    codexPlanByThreadId.value = Object.fromEntries(kept)
+    saveCodexPlanMap(codexPlanByThreadId.value)
+  }
+
   function applyRealtimeUpdates(notification: RpcNotification): void {
+    rememberCodexPlan(notification)
     if (notification.method === 'thread/started') {
       const thread = asRecord(asRecord(notification.params)?.thread)
       const threadId = readString(thread?.id)
@@ -5443,6 +5496,20 @@ export function useDesktopState() {
       msg.threads,
     )
   }
+
+  const openChatContext = computed<OpenChatContext>(() => {
+    const threadId = selectedThreadId.value
+    const visit = openedChatReadState.value
+    return {
+      thread: selectedThread.value,
+      unreadSince: visit.threadId === threadId ? visit.unreadSince : null,
+      codexPlan: threadId ? codexPlanByThreadId.value[threadId] ?? null : null,
+      model: selectedModelId.value,
+      reasoningEffort: selectedReasoningEffort.value,
+      backgroundTasks: selectedThreadBackgroundTasks.value,
+    }
+  })
+  if (getCurrentInstance()) provide(OPEN_CHAT_CONTEXT_KEY, openChatContext)
 
   return {
     setBoardManagedThreadIds,

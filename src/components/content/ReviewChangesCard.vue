@@ -455,6 +455,9 @@ function closeReview(): void {
   panelOpen.value = false
 }
 
+// The chat details sheet opens a file's review from its Changes list.
+defineExpose({ openReview })
+
 function onPanelOpenChange(open: boolean): void {
   panelOpen.value = open
 }

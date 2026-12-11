@@ -1,135 +1,79 @@
-import { computed, ref, type Ref } from 'vue'
+import { ref } from 'vue'
 import type { UiMessage } from '../../../types/codex'
 import { copyText } from './clipboard'
-import type { MessageMenuAction } from './MessageMenuSheet.vue'
 
-const LONG_PRESS_MS = 450
-const LONG_PRESS_SLOP_PX = 10
+export type MessageMenuAction = 'reply' | 'copy' | 'fork' | 'rollback'
+
+/** Longest quote Reply puts in the composer; the agent already has the whole message. */
+const REPLY_QUOTE_MAX_CHARS = 1200
+
+/** The words Reply quotes: the message, cut at a word boundary when it is long. */
+export function replyQuote(text: string): string {
+  const trimmed = text.trim()
+  if (trimmed.length <= REPLY_QUOTE_MAX_CHARS) return trimmed
+  const cut = trimmed.slice(0, REPLY_QUOTE_MAX_CHARS)
+  const lastSpace = cut.lastIndexOf(' ')
+  return `${(lastSpace > REPLY_QUOTE_MAX_CHARS * 0.6 ? cut.slice(0, lastSpace) : cut).trimEnd()}…`
+}
 
 /**
- * Phones keep Copy, Fork and Roll back in a menu opened by the ⋯ button under a
- * message, instead of icons under every message. A long press is left to the
- * browser so it selects text, which Jo uses to comment on replies.
+ * Reply, Copy, Fork from here and Roll back to here for a message, behind its
+ * "⋯" button: a bottom sheet on phones, a dropdown on wider screens. The button
+ * leaves the message text alone, so a long press still selects text natively.
  */
 export function useMessageMenu(options: {
-  enabled: Ref<boolean>
   canFork: (message: UiMessage) => boolean
   canRollback: (message: UiMessage) => boolean
   fork: (message: UiMessage) => void
   rollback: (message: UiMessage) => void
-  preview: (message: UiMessage) => string
+  reply: (message: UiMessage) => void
 }) {
+  /** The message whose phone menu sheet is open. */
   const menuMessage = ref<UiMessage | null>(null)
-  /** A message whose text can be selected, after "Select text" in its menu. */
-  const selectableMessageId = ref<string | null>(null)
   const copyNotice = ref('')
   let copyNoticeTimer = 0
-  let longPress: { timer: number; x: number; y: number } | null = null
-  let suppressClickUntil = 0
 
-  const actions = computed<MessageMenuAction[]>(() => {
-    const message = menuMessage.value
-    if (!message) return []
+  function actionsFor(message: UiMessage): MessageMenuAction[] {
     const hasText = message.text.trim().length > 0
     const list: MessageMenuAction[] = []
-    if (hasText) list.push('copy')
+    if (hasText) list.push('reply', 'copy')
     if (options.canFork(message)) list.push('fork')
     if (options.canRollback(message)) list.push('rollback')
     return list
-  })
-  const preview = computed(() => menuMessage.value ? options.preview(menuMessage.value) : '')
-
-  function canOpen(message: UiMessage): boolean {
-    return options.enabled.value && (message.role === 'user' || message.role === 'assistant')
-      && selectableMessageId.value !== message.id
   }
 
-  function cancelLongPress(): void {
-    if (longPress) window.clearTimeout(longPress.timer)
-    longPress = null
-  }
-
-  function open(message: UiMessage): void {
-    // The press that opened the menu must not also follow a link or press a button.
-    suppressClickUntil = Date.now() + 700
-    window.getSelection()?.removeAllRanges()
-    navigator.vibrate?.(8)
-    menuMessage.value = message
-  }
-
-  function onPointerDown(event: PointerEvent, message: UiMessage): void {
-    if (!canOpen(message) || (event.pointerType === 'mouse' && event.button !== 0)) return
-    cancelLongPress()
-    longPress = {
-      x: event.clientX,
-      y: event.clientY,
-      timer: window.setTimeout(() => {
-        longPress = null
-        open(message)
-      }, LONG_PRESS_MS),
-    }
-  }
-
-  function onPointerMove(event: PointerEvent): void {
-    if (longPress && Math.hypot(event.clientX - longPress.x, event.clientY - longPress.y) > LONG_PRESS_SLOP_PX) cancelLongPress()
-  }
-
-  function onContextMenu(event: MouseEvent, message: UiMessage): void {
-    if (!canOpen(message)) return
-    event.preventDefault()
-    cancelLongPress()
-    open(message)
-  }
-
-  function onClickCapture(event: MouseEvent): void {
-    if (Date.now() >= suppressClickUntil) return
-    event.preventDefault()
-    event.stopPropagation()
-  }
-
-  function onAction(action: MessageMenuAction): void {
-    const message = menuMessage.value
-    menuMessage.value = null
-    if (!message) return
+  function run(message: UiMessage, action: MessageMenuAction): void {
     if (action === 'copy') {
       void copyText(message.text).then(() => {
         copyNotice.value = 'Copied'
         window.clearTimeout(copyNoticeTimer)
         copyNoticeTimer = window.setTimeout(() => { copyNotice.value = '' }, 1400)
       })
-    } else if (action === 'select') {
-      selectableMessageId.value = message.id
+    } else if (action === 'reply') {
+      options.reply(message)
+    } else if (action === 'fork') {
+      options.fork(message)
     } else {
-      // Let the menu sheet close before the next dialog opens.
-      window.setTimeout(() => {
-        if (action === 'fork') options.fork(message)
-        else options.rollback(message)
-      }, 200)
+      options.rollback(message)
     }
   }
 
-  /** Leaves text selection when the user presses anywhere but the message or the selection's own controls. */
-  function onDocumentPointerDown(target: Element, keepSelection: boolean): void {
-    const id = selectableMessageId.value
-    if (!id || keepSelection) return
-    if (!target.closest(`[data-message-id="${CSS.escape(id)}"], [data-response-selection-actions], [data-response-annotation-editor], .response-annotation-marker`)) {
-      selectableMessageId.value = null
-    }
+  /** An action picked in the phone sheet: the sheet closes before the next dialog opens. */
+  function onSheetAction(action: MessageMenuAction): void {
+    const message = menuMessage.value
+    menuMessage.value = null
+    if (!message) return
+    if (action === 'fork' || action === 'rollback') window.setTimeout(() => run(message, action), 200)
+    else run(message, action)
   }
 
   function reset(): void {
-    cancelLongPress()
     menuMessage.value = null
-    selectableMessageId.value = null
   }
 
   function dispose(): void {
-    cancelLongPress()
     window.clearTimeout(copyNoticeTimer)
   }
 
-  return {
-    menuMessage, selectableMessageId, copyNotice, actions, preview, canOpen, open,
-    onPointerDown, onPointerMove, cancelLongPress, onContextMenu, onClickCapture, onAction, onDocumentPointerDown, reset, dispose,
-  }
+  return { menuMessage, copyNotice, actionsFor, run, onSheetAction, reset, dispose }
 }

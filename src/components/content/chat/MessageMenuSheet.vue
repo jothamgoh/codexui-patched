@@ -1,8 +1,7 @@
 <script setup lang="ts">
-import { Copy, GitFork, TextSelect, Undo2 } from '@lucide/vue'
 import BottomSheet from '@/components/ui/sheet/BottomSheet.vue'
-
-export type MessageMenuAction = 'copy' | 'select' | 'fork' | 'rollback'
+import { MESSAGE_ACTION_ICONS, MESSAGE_ACTION_LABELS } from './messageActions'
+import type { MessageMenuAction } from './useMessageMenu'
 
 defineProps<{
   open: boolean
@@ -12,14 +11,6 @@ defineProps<{
 }>()
 
 const emit = defineEmits<{ 'update:open': [value: boolean]; action: [action: MessageMenuAction] }>()
-
-const LABELS: Record<MessageMenuAction, string> = {
-  copy: 'Copy',
-  select: 'Select text',
-  fork: 'Fork from here',
-  rollback: 'Roll back to here',
-}
-const ICONS = { copy: Copy, select: TextSelect, fork: GitFork, rollback: Undo2 }
 </script>
 
 <template>
@@ -36,8 +27,8 @@ const ICONS = { copy: Copy, select: TextSelect, fork: GitFork, rollback: Undo2 }
           :class="{ 'is-danger': action === 'rollback' }"
           @click="emit('action', action)"
         >
-          <span>{{ LABELS[action] }}</span>
-          <component :is="ICONS[action]" class="message-menu-icon" aria-hidden="true" />
+          <span>{{ MESSAGE_ACTION_LABELS[action] }}</span>
+          <component :is="MESSAGE_ACTION_ICONS[action]" class="message-menu-icon" aria-hidden="true" />
         </button>
       </div>
     </div>

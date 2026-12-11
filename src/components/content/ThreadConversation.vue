@@ -24,6 +24,14 @@
         </div>
       </li>
 
+      <li v-if="chatTodo" class="conversation-item todo-origin-item">
+        <button type="button" class="todo-origin" data-todo-origin @click="openTodoList">
+          <CircleCheck v-if="chatTodo.completedAtIso" class="todo-origin-icon" aria-hidden="true" />
+          <Circle v-else class="todo-origin-icon" aria-hidden="true" />
+          <span class="todo-origin-text">From your to-do: {{ chatTodo.text }}</span>
+        </button>
+      </li>
+
       <li
         v-for="proposal in unanchoredResolvedAutomationProposals"
         :key="`automation-proposal-fallback:${proposal.id}`"
@@ -41,13 +49,17 @@
       </li>
 
       <template v-for="(message, messageIndex) in streamMessages" :key="message.id">
+        <StreamMark
+          v-if="timeLabels.has(message.id) || newDividerRowId === message.id"
+          :time="timeLabels.get(message.id) ?? ''"
+          :is-new="newDividerRowId === message.id"
+        />
         <ConversationItem
           :eager="messageIndex >= streamMessages.length - 20"
           :pinned="isMessagePinned(message)"
           :estimated-height="estimateMessageHeight(message)"
           @resized="onMessageContentResize"
           class="conversation-item"
-          :class="{ 'conversation-item-actionable': canForkMessage(message) || canRollbackMessage(message) }"
           :data-role="message.role"
           :data-message-type="message.messageType || ''"
         >
@@ -69,13 +81,19 @@
               @open-question="openQuestionSheet"
             />
           </div>
+          <div v-else-if="message.todoTool" class="message-stack" data-role="system">
+            <TodoToolRow
+              :call="message.todoTool"
+              :known-text="todoById.get(message.todoTool.todoId)?.text ?? ''"
+              @open="openTodoList"
+            />
+          </div>
           <div v-else class="message-stack" :data-role="message.role">
-            <TaskNotificationNote v-if="isMobile && isTaskNotification(message)" :text="message.text" />
+            <TaskNotificationNote v-if="isTaskNotification(message)" :text="message.text" />
             <article
               v-else
               class="message-body"
               :data-role="message.role"
-              :data-selectable="selectableMessageId === message.id || undefined"
             >
               <ul
                 v-if="message.images && message.images.length > 0"
@@ -145,6 +163,7 @@
                 <AskedQuestionsCard v-else-if="message.askedQuestions" :data="message.askedQuestions" />
                 <ReviewChangesCard
                   v-else-if="message.messageType === 'turnDiff' && message.reviewChanges && message.turnId"
+                  :ref="(card) => registerReviewCard(message.id, card)"
                   :changes="message.reviewChanges"
                   :thread-id="activeThreadId"
                   :turn-id="message.turnId"
@@ -245,47 +264,14 @@
               </p>
             </article>
 
-            <p v-if="selectableMessageId === message.id" class="message-select-hint" role="status">
-              <span>Press and hold the text to select it.</span>
-              <button type="button" class="message-select-done" @click="messageMenu.selectableMessageId.value = null">Done</button>
-            </p>
-
-            <button
-              v-if="isMobile && messageMenu.canOpen(message)"
-              type="button"
-              class="message-more-button"
-              :data-role="message.role"
-              aria-label="Message actions"
-              @click="messageMenu.open(message)"
-            >
-              <IconTablerDots class="message-more-icon" />
-            </button>
-
-            <div v-if="!isMobile && (canForkMessage(message) || canRollbackMessage(message))" class="message-actions">
-              <Button
-                v-if="canForkMessage(message)"
-                class="message-action-button"
-                variant="ghost"
-                size="icon-xs"
-                type="button"
-                title="Continue in new chat"
-                aria-label="Continue in new chat from here"
-                @click="openForkDialog(message)"
-              >
-                <IconTablerGitFork class="message-action-icon" />
-              </Button>
-              <Button
-                v-if="canRollbackMessage(message)"
-                class="message-action-button"
-                variant="ghost"
-                size="icon-xs"
-                type="button"
-                title="Rollback to this message (remove this turn and all after it)"
-                aria-label="Rollback to this message"
-                @click="onRollback(message)"
-              >
-                <IconTablerArrowBackUp class="message-action-icon" />
-              </Button>
+            <div v-if="hasMessageActions(message)" class="message-actions" :data-role="message.role">
+              <MessageActionsButton
+                :actions="messageMenu.actionsFor(message)"
+                :sheet="isMobile"
+                :align="message.role === 'user' ? 'end' : 'start'"
+                @open-sheet="messageMenu.menuMessage.value = message"
+                @action="messageMenu.run(message, $event)"
+              />
             </div>
           </div>
         </div>
@@ -325,16 +311,14 @@
         <div class="message-row" data-role="assistant">
           <div class="message-stack" data-role="assistant">
             <article class="live-overlay-inline" aria-live="polite">
-              <ActivityPill v-if="isMobile" :label="activityPillLabel" :background="liveOverlay.background" />
-              <p v-else class="live-overlay-label" :class="{ 'is-background': liveOverlay.background }">
-                <BackgroundWorkMark v-if="liveOverlay.background" />
-                <span v-else class="live-overlay-dots" aria-hidden="true">
-                  <span class="live-overlay-dot" />
-                  <span class="live-overlay-dot" />
-                  <span class="live-overlay-dot" />
-                </span>
-                <span class="live-overlay-label-text">{{ liveOverlay.activityLabel }}</span>
-              </p>
+              <ActivityPill :label="activityPillLabel" :background="liveOverlay.background" />
+              <PlanPill
+                v-if="planPill"
+                :label="planPill.label"
+                :done="planPill.done"
+                :total="planPill.total"
+                @open="openChatDetails(activeThreadId)"
+              />
               <details
                 v-if="liveOverlay.reasoningText"
                 class="live-overlay-reasoning-details"
@@ -371,7 +355,7 @@
         <div class="message-row">
           <div class="message-stack">
             <ApprovalCard
-              v-if="isMobile && isApprovalRequest(request)"
+              v-if="isApprovalRequest(request)"
               :request="request"
               :agent-name="isClaudeThreadId(request.threadId) ? 'Claude' : 'Codex'"
               :command="requestCommand(request)"
@@ -420,7 +404,7 @@
         :class="{ 'conversation-item-request-first': otherPendingRequests.length === 0 && request.id === userInputRequests[0]?.id }">
         <div class="message-row"><div class="message-stack">
           <QuickReplies
-            v-if="isMobile && requestQuickReplies(request)"
+            v-if="requestQuickReplies(request)"
             :question="requestQuickReplies(request)!.text"
             :options="requestQuickReplies(request)!.options"
             :allow-other="requestQuickReplies(request)!.allowOther"
@@ -455,7 +439,17 @@
     </ul>
     <Transition name="scroll-bottom-button">
       <button
-        v-if="showScrollToBottom && (messages.length > 0 || pendingRequests.length > 0 || automationProposals.length > 0 || !!liveOverlay)"
+        v-if="unseenReplyId"
+        class="replied-pill"
+        type="button"
+        data-replied-pill
+        @click="jumpToUnseenReply"
+      >
+        <span class="replied-pill-dot" aria-hidden="true" />
+        <span>{{ agentName }} replied</span>
+      </button>
+      <button
+        v-else-if="showScrollToBottom && (messages.length > 0 || pendingRequests.length > 0 || automationProposals.length > 0 || !!liveOverlay)"
         class="scroll-bottom-button"
         type="button"
         aria-label="Scroll to bottom"
@@ -468,14 +462,31 @@
 
     <WorkLogSheet :view="workSheetView" @close="workSheetView = null" />
 
+    <ChatDetailsSheet
+      v-if="detailsOpen"
+      :open="detailsOpen"
+      :thread-id="activeThreadId"
+      :messages="sourceMessages"
+      :turn-times="turnTimes"
+      :plan="chatPlan"
+      :live-turn-id="liveTurnId"
+      :running="isTurnInProgress === true"
+      :context="openChat"
+      :agent-name="agentName"
+      :todo-text="chatTodo?.text ?? ''"
+      :sheet="isMobile"
+      @close="closeChatDetails()"
+      @open-file="openReviewForFile"
+    />
+
     <CodeBlockSheet :block="expandedCode" @close="expandedCode = null" />
 
     <MessageMenuSheet
       :open="messageMenu.menuMessage.value !== null"
-      :preview="messageMenu.preview.value"
-      :actions="messageMenu.actions.value"
+      :preview="messageMenuPreview"
+      :actions="messageMenu.menuMessage.value ? messageMenu.actionsFor(messageMenu.menuMessage.value) : []"
       @update:open="(open) => { if (!open) messageMenu.menuMessage.value = null }"
-      @action="messageMenu.onAction"
+      @action="messageMenu.onSheetAction"
     />
 
     <Transition name="copy-notice">
@@ -804,12 +815,11 @@
 
 <script setup lang="ts">
 import '@fontsource-variable/inter'
-import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, toRef, watch } from 'vue'
 import markdownit from 'markdown-it'
 import ConversationItem from './ConversationItem.vue'
 import SubAgentActivityCard from './SubAgentActivityCard.vue'
 import RequestUserInputCard from './RequestUserInputCard.vue'
-import BackgroundWorkMark from './BackgroundWorkMark.vue'
 import AskedQuestionsCard from './AskedQuestionsCard.vue'
 import AsyncQuestionCard from './AsyncQuestionCard.vue'
 import {
@@ -817,8 +827,8 @@ import {
   type AsyncQuestion, type AsyncQuestionDraft,
 } from '../../api/requestUserInput'
 import type { RequestQuestionDraft } from '../../api/requestUserInput'
-import { MessageSquare, MessageSquarePlus, MessageSquareQuote } from '@lucide/vue'
-import { RouterLink } from 'vue-router'
+import { Circle, CircleCheck, MessageSquare, MessageSquarePlus, MessageSquareQuote } from '@lucide/vue'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
 import {
   DialogContent,
   DialogDescription,
@@ -858,10 +868,8 @@ import {
 import type { ResponseSelectionPointerType } from '../../utils/responseSelection'
 import IconTablerX from '../icons/IconTablerX.vue'
 import IconTablerChevronDown from '../icons/IconTablerChevronDown.vue'
-import IconTablerArrowBackUp from '../icons/IconTablerArrowBackUp.vue'
 import IconTablerMicrophone from '../icons/IconTablerMicrophone.vue'
 import IconTablerGitFork from '../icons/IconTablerGitFork.vue'
-import IconTablerDots from '../icons/IconTablerDots.vue'
 import AutomationProposalCard from './AutomationProposalCard.vue'
 import McpAppResult from './McpAppResult.vue'
 import ReviewChangesCard from './ReviewChangesCard.vue'
@@ -871,19 +879,29 @@ import ActivityPill from './chat/ActivityPill.vue'
 import ApprovalCard from './chat/ApprovalCard.vue'
 import QuickReplies from './chat/QuickReplies.vue'
 import CodeBlockSheet from './chat/CodeBlockSheet.vue'
-import { handleCodeBlockClick, installCodeBlockHeaders, type CodeBlockContent } from './chat/codeBlocks'
+import { handleCodeBlockClick, installCodeBlockHeaders, installTableCards, type CodeBlockContent } from './chat/markdownBlocks'
 import { quickRepliesForAsync, quickRepliesForRequest } from './chat/quickReplies'
 import { isClaudeThreadId } from '../../utils/chatProvider'
 import MessageMenuSheet from './chat/MessageMenuSheet.vue'
-import { useMessageMenu } from './chat/useMessageMenu'
+import { replyQuote, useMessageMenu } from './chat/useMessageMenu'
+import MessageActionsButton from './chat/MessageActionsButton.vue'
 import TaskNotificationNote from './chat/TaskNotificationNote.vue'
+import StreamMark from './chat/StreamMark.vue'
+import PlanPill from './chat/PlanPill.vue'
+import ChatDetailsSheet from './chat/ChatDetailsSheet.vue'
+import TodoToolRow from './chat/TodoToolRow.vue'
+import { useChatTodos } from './chat/useChatTodos'
+import type { ChangedFile } from './chat/chatDetails'
+import { firstNewRowId, timeLabelsByRowId, turnTimesFrom } from './chat/streamMarks'
+import { claudePlanFromMessages, codexPlan, isPlanCurrent, planPillLabel, planProgress } from './chat/plan'
+import { useChatDetailsSheet } from '../../composables/useChatDetailsSheet'
 import WorkLogSheet, { type WorkLogSheetView } from './chat/WorkLogSheet.vue'
 import {
-  WORK_LOG_MESSAGE_TYPE, buildPhoneConversation, liveActivityLabel,
+  WORK_LOG_MESSAGE_TYPE, buildFoldedConversation, liveActivityLabel,
   type AnsweredApproval, type ApprovalDecision, type WorkRun,
 } from './chat/workLog'
 import { useMobile } from '../../composables/useMobile'
-import { THREAD_MESSAGES_KEY } from '../../utils/conversationMessages'
+import { OPEN_CHAT_CONTEXT_KEY, THREAD_MESSAGES_KEY } from '../../utils/conversationMessages'
 
 const md = markdownit({
   html: false,
@@ -931,6 +949,7 @@ md.renderer.rules.link_open = (tokens, idx, options, env, self) => {
 }
 
 installCodeBlockHeaders(md)
+installTableCards(md)
 
 const markdownCache = new Map<string, string>()
 let markdownCacheSize = 0
@@ -1289,9 +1308,9 @@ const visibleMessages = computed(() => {
 })
 
 const { isMobile } = useMobile()
-/** The open chat's messages including the finished steps the page leaves out; phones fold them into work logs. */
+/** The open chat's messages including the finished steps the page leaves out, which fold into work logs. */
 const threadMessages = inject(THREAD_MESSAGES_KEY, null)
-const phoneSourceMessages = computed(() => {
+const sourceMessages = computed(() => {
   const all = threadMessages?.value
   if (!all || all.length < props.messages.length) return props.messages
   const ids = new Set(all.map((message) => message.id))
@@ -1307,8 +1326,7 @@ function asyncQuestionSentAnswer(question: AsyncQuestion): string | undefined {
  * conversation. A question goes out of date once the user writes another message.
  */
 const pendingAsyncQuestionMessages = computed(() => {
-  if (!isMobile.value) return []
-  const messages = phoneSourceMessages.value
+  const messages = sourceMessages.value
   let lastUserIndex = messages.length - 1
   while (lastUserIndex >= 0 && messages[lastUserIndex]!.role !== 'user') lastUserIndex -= 1
   return messages.filter((message, index) => Boolean(message.asyncQuestions?.length)
@@ -1385,11 +1403,10 @@ const answeredApprovals = computed(() => {
   return answeredApprovalRecords.value.filter((record) =>
     record.threadId === props.activeThreadId && !pendingKeys.has(record.key))
 })
-const phoneConversation = computed(() => {
-  if (!isMobile.value) return null
-  const superseded = supersededAppMessageIds(phoneSourceMessages.value)
-  return buildPhoneConversation({
-    messages: phoneSourceMessages.value.filter((message) => !superseded.has(message.id)).map(withReadableQuestionReplies),
+const foldedConversation = computed(() => {
+  const superseded = supersededAppMessageIds(sourceMessages.value)
+  return buildFoldedConversation({
+    messages: sourceMessages.value.filter((message) => !superseded.has(message.id)).map(withReadableQuestionReplies),
     shownIds: new Set(visibleMessages.value.map((message) => message.id)),
     isTurnInProgress: props.isTurnInProgress === true,
     pendingQuestionMessageIds: new Set(pendingAsyncQuestionMessages.value.map((message) => message.id)),
@@ -1397,7 +1414,7 @@ const phoneConversation = computed(() => {
   })
 })
 const unplacedApprovalRun = computed<WorkRun | null>(() => {
-  const approvals = phoneConversation.value?.unplacedApprovals ?? []
+  const approvals = foldedConversation.value.unplacedApprovals ?? []
   if (approvals.length === 0) return null
   return {
     key: 'work:answered-approvals',
@@ -1407,8 +1424,110 @@ const unplacedApprovalRun = computed<WorkRun | null>(() => {
     parts: approvals.map((approval) => ({ kind: 'pill' as const, pill: { kind: 'approval' as const, key: `approval:${approval.key}`, approval } })),
   }
 })
-/** What the list renders: every visible message on wider screens, Duet's folded conversation on phones. */
-const streamMessages = computed(() => phoneConversation.value?.rows ?? visibleMessages.value)
+/** What the list renders: Duet's conversation, with each turn's work folded into work logs. */
+const streamMessages = computed(() => foldedConversation.value.rows)
+
+/** The open chat's thread, read state at the start of this visit, plan and session, from the app state. */
+const openChatContext = inject(OPEN_CHAT_CONTEXT_KEY, null)
+const openChat = computed(() => openChatContext?.value.thread?.id === props.activeThreadId ? openChatContext.value : null)
+const { detailsThreadId, openChatDetails, closeChatDetails } = useChatDetailsSheet()
+
+/** The to-do this chat was started from, and to-dos by id for the to-do tool's rows. */
+const { chatTodo, todoById } = useChatTodos(toRef(props, 'activeThreadId'))
+const router = useRouter()
+const route = useRoute()
+/** Opens the inbox on its To do group, through the same ?activity= link voice results use. */
+function openTodoList(): void {
+  void router.replace({ query: { ...route.query, activity: 'todos' } })
+}
+const detailsOpen = computed(() => Boolean(props.activeThreadId) && detailsThreadId.value === props.activeThreadId)
+
+/** Review cards by message id, so the details sheet's Changes list can open a file's review. */
+const reviewCards = new Map<string, { openReview: (path?: string) => void }>()
+/** The changes card being opened from the details sheet, kept rendered while its review is open. */
+const reviewTargetId = ref<string | null>(null)
+function registerReviewCard(messageId: string, card: unknown): void {
+  const instance = card as { openReview?: (path?: string) => void } | null
+  if (instance?.openReview) reviewCards.set(messageId, instance as { openReview: (path?: string) => void })
+  else reviewCards.delete(messageId)
+}
+
+async function openReviewForFile(file: ChangedFile): Promise<void> {
+  closeChatDetails()
+  reviewTargetId.value = file.messageId
+  await nextTick()
+  await nextTick()
+  // Let the details sheet close before the review dialog opens.
+  window.setTimeout(() => reviewCards.get(file.messageId)?.openReview(file.path), 200)
+}
+const agentName = computed(() => isClaudeThreadId(props.activeThreadId) ? 'Claude' : 'Codex')
+
+const turnTimes = computed(() => turnTimesFrom(sourceMessages.value))
+const timeLabels = computed(() => timeLabelsByRowId(streamMessages.value, turnTimes.value))
+/** The row the orange "New" line goes above, fixed for this visit by what Jo had read when it began. */
+const newDividerRowId = computed(() => {
+  const unread = openChat.value?.unreadSince
+  if (!unread || unread.threadId !== props.activeThreadId) return null
+  return firstNewRowId(streamMessages.value, turnTimes.value, unread.readAtIso)
+})
+
+const liveTurnId = computed(() => props.isTurnInProgress
+  ? [...sourceMessages.value].reverse().find((message) => message.turnId)?.turnId ?? null
+  : null)
+/** Claude's latest TodoWrite list, or Codex's latest plan update. */
+const chatPlan = computed(() => claudePlanFromMessages(sourceMessages.value) ?? codexPlan(openChat.value?.codexPlan ?? null))
+const planPill = computed(() => {
+  const plan = chatPlan.value
+  if (!props.isTurnInProgress || !isPlanCurrent(plan, liveTurnId.value)) return null
+  const progress = planProgress(plan)
+  return { label: planPillLabel(plan), done: progress.done, total: progress.total }
+})
+
+/** The newest reply; when one lands while Jo reads further up, a pill offers to jump to it. */
+const latestReplyId = computed(() => [...streamMessages.value].reverse()
+  .find((row) => row.role === 'assistant' && row.messageType !== WORK_LOG_MESSAGE_TYPE)?.id ?? null)
+const unseenReplyId = ref<string | null>(null)
+watch(() => [props.activeThreadId, latestReplyId.value] as const, ([threadId, replyId], previous) => {
+  const [previousThreadId, previousReplyId] = previous ?? []
+  if (threadId !== previousThreadId) {
+    unseenReplyId.value = null
+    return
+  }
+  if (replyId && previousReplyId && replyId !== previousReplyId && userHasScrolledAwayFromBottom.value) unseenReplyId.value = replyId
+})
+
+function jumpToUnseenReply(): void {
+  const list = conversationListRef.value
+  const row = unseenReplyId.value ? list?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(unseenReplyId.value)}"]`) : null
+  unseenReplyId.value = null
+  if (!list || !row) {
+    onScrollToBottomClick()
+    return
+  }
+  list.scrollTop += row.getBoundingClientRect().top - list.getBoundingClientRect().top - 16
+  emitScrollState(list)
+}
+
+/** Opening a chat with something new lands on the "New" line instead of the bottom. */
+let newDividerScrollUntil = 0
+function scrollToNewDivider(): boolean {
+  if (Date.now() > newDividerScrollUntil || !newDividerRowId.value) return false
+  const list = conversationListRef.value
+  const divider = list?.querySelector<HTMLElement>('[data-new-divider]')
+  if (!list || !divider) return false
+  newDividerScrollUntil = 0
+  const target = list.scrollTop + divider.getBoundingClientRect().top - list.getBoundingClientRect().top - 24
+  // Everything new already fits above the composer: stay at the bottom.
+  if (target >= list.scrollHeight - list.clientHeight - 4) return false
+  list.scrollTop = Math.max(0, target)
+  userHasScrolledAwayFromBottom.value = true
+  cancelBottomLock()
+  emitScrollState(list)
+  return true
+}
+watch(newDividerRowId, (rowId) => {
+  if (rowId) void nextTick(() => requestAnimationFrame(() => { scrollToNewDivider() }))
+}, { flush: 'post' })
 const expandedWorkKeys = ref<Set<string>>(new Set())
 const workSheetView = ref<WorkLogSheetView | null>(null)
 
@@ -1417,7 +1536,7 @@ const activityPillLabel = computed(() => {
   const overlay = props.liveOverlay
   if (!overlay) return ''
   if (overlay.background) return overlay.activityLabel
-  const messages = phoneSourceMessages.value
+  const messages = sourceMessages.value
   let start = messages.length
   while (start > 0 && messages[start - 1]!.role !== 'user') start -= 1
   return liveActivityLabel(messages.slice(start), overlay.activityLabel)
@@ -1425,7 +1544,7 @@ const activityPillLabel = computed(() => {
 
 function workRunFor(message: UiMessage): WorkRun | null {
   if (message.messageType !== WORK_LOG_MESSAGE_TYPE) return null
-  return phoneConversation.value?.runs.get(message.id) ?? null
+  return foldedConversation.value.runs.get(message.id) ?? null
 }
 
 /** Opens or closes a work log segment, keeping its line where the user tapped it. */
@@ -1452,16 +1571,28 @@ function isTaskNotification(message: UiMessage): boolean {
 }
 
 const messageMenu = useMessageMenu({
-  enabled: isMobile,
   canFork: canForkMessage,
   canRollback: canRollbackMessage,
   fork: openForkDialog,
   rollback: onRollback,
-  preview: (message) => isTaskNotification(message)
-    ? 'Background task update'
-    : message.text.replace(/\s+/gu, ' ').trim().slice(0, 200),
+  reply: replyToMessage,
 })
-const { selectableMessageId } = messageMenu
+/** The start of the message the phone menu acts on. */
+const messageMenuPreview = computed(() => messageMenu.menuMessage.value?.text.replace(/\s+/gu, ' ').trim().slice(0, 200) ?? '')
+
+/** Jo's messages and the agent's replies get the "⋯" menu; background task notes do not. */
+function hasMessageActions(message: UiMessage): boolean {
+  if (message.role !== 'user' && message.role !== 'assistant') return false
+  if (isTaskNotification(message) || message.asyncQuestions?.length) return false
+  return messageMenu.actionsFor(message).length > 0
+}
+
+/** Reply quotes the message into the composer, the way Add to chat quotes a selection. */
+function replyToMessage(message: UiMessage): void {
+  const text = replyQuote(message.text)
+  if (!text) return
+  emit('addResponseAnnotation', { id: createResponseAnnotationId(), text, sourceMessageId: message.id })
+}
 
 const expandedCode = ref<CodeBlockContent | null>(null)
 
@@ -1472,6 +1603,7 @@ function onConversationClick(event: MouseEvent): void {
 
 function isMessagePinned(message: UiMessage): boolean {
   return Boolean(message.mcpApp)
+    || reviewTargetId.value === message.id
     || workRunFor(message)?.live === true
     || Boolean(message.asyncQuestions?.some((question) => {
       const draft = asyncQuestionDrafts.value.get(`${props.activeThreadId}:${question.id}`)
@@ -1486,6 +1618,7 @@ function isMessagePinned(message: UiMessage): boolean {
 
 function estimateMessageHeight(message: UiMessage): number {
   if (message.messageType === 'worked') return 24
+  if (message.todoTool) return 44
   const run = workRunFor(message)
   if (run) return Math.max(44, run.parts.length * 46)
   if (message.subAgentActivity) return message.subAgentActivity.task ? 96 : 64
@@ -1945,7 +2078,6 @@ function toggleResponseAnnotationDictation(): void {
 function onDocumentPointerDown(event: PointerEvent): void {
   const target = event.target
   if (!(target instanceof Element)) return
-  messageMenu.onDocumentPointerDown(target, responseAnnotationEditor.value !== null)
   const action = responseSelectionPointerDownAction({
     isInteractiveTarget: Boolean(target.closest(
       '[data-response-selection-actions], [data-response-annotation-editor], .response-annotation-marker',
@@ -2103,7 +2235,7 @@ function isApprovalRequest(request: UiServerRequest): boolean {
 }
 
 function requestCommandDescription(request: UiServerRequest): string {
-  return phoneSourceMessages.value.find((message) => message.id === request.itemId)?.commandExecution?.description ?? ''
+  return sourceMessages.value.find((message) => message.id === request.itemId)?.commandExecution?.description ?? ''
 }
 
 function approvalSubject(request: UiServerRequest): string {
@@ -2337,6 +2469,7 @@ async function scheduleThreadOpenScroll(): Promise<void> {
   }
   scrollRestoreFrame = requestAnimationFrame(() => {
     scrollRestoreFrame = 0
+    if (scrollToNewDivider()) return
     enforceBottomState()
     userHasScrolledAwayFromBottom.value = false
     bindPendingImageHandlers()
@@ -2535,6 +2668,8 @@ watch(
     } else if (responseAnnotationDictationState.value === 'recording') stopResponseAnnotationRecording()
     modalImageUrl.value = ''
     rollbackCandidate.value = null
+    reviewTargetId.value = null
+    if (detailsThreadId.value && detailsThreadId.value !== props.activeThreadId) closeChatDetails()
     expandedWorkKeys.value = new Set()
     workSheetView.value = null
     messageMenu.reset()
@@ -2552,6 +2687,8 @@ watch(
     responseAnnotationAnchors.clear()
     responseAnnotationMarkers.value = []
     showScrollToBottom.value = false
+    unseenReplyId.value = null
+    newDividerScrollUntil = Date.now() + 8000
     cancelBottomLock()
     lastScrollMetrics = null
     userHasScrolledAwayFromBottom.value = false
@@ -2577,6 +2714,7 @@ function onConversationScroll(): void {
   }
   if (distanceFromBottom(container) <= BOTTOM_RESET_THRESHOLD_PX) {
     userHasScrolledAwayFromBottom.value = false
+    unseenReplyId.value = null
   }
   emitScrollState(container)
   scheduleResponseAnnotationMarkerUpdate()
@@ -2652,7 +2790,8 @@ onBeforeUnmount(() => {
 
 .conversation-root {
   @apply relative h-full min-h-0 p-0 flex flex-col overflow-y-hidden overflow-x-hidden bg-transparent border-none rounded-none;
-  --conversation-readable-width: calc(44rem - 2.5rem);
+  /* Duet's column: about 760 px of conversation, centred. */
+  --conversation-readable-width: 760px;
   font-family: "Inter Variable", ui-sans-serif, system-ui, sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji";
   font-weight: 430;
   -webkit-font-smoothing: antialiased;
@@ -2820,24 +2959,6 @@ onBeforeUnmount(() => {
   max-width: var(--conversation-readable-width);
 }
 
-.live-overlay-label {
-  @apply m-0 text-sm leading-5 font-medium text-zinc-600 flex items-center gap-2;
-}
-
-/* --- Bouncing dots indicator --- */
-.live-overlay-dots {
-  @apply inline-flex items-center gap-1 shrink-0;
-}
-
-.live-overlay-dot {
-  @apply inline-block w-1.5 h-1.5 rounded-full bg-emerald-500;
-  animation: live-dot-bounce 1.4s ease-in-out infinite;
-}
-
-.live-overlay-dot:nth-child(1) { animation-delay: 0s; }
-.live-overlay-dot:nth-child(2) { animation-delay: 0.16s; }
-.live-overlay-dot:nth-child(3) { animation-delay: 0.32s; }
-
 @keyframes live-dot-bounce {
   0%, 60%, 100% {
     transform: translateY(0);
@@ -2847,39 +2968,6 @@ onBeforeUnmount(() => {
     transform: translateY(-4px);
     opacity: 1;
   }
-}
-
-/* --- Shimmer sweep on label text --- */
-.live-overlay-label-text {
-  background: linear-gradient(
-    90deg,
-    theme('colors.zinc.600') 0%,
-    theme('colors.zinc.600') 40%,
-    theme('colors.zinc.400') 50%,
-    theme('colors.zinc.600') 60%,
-    theme('colors.zinc.600') 100%
-  );
-  background-size: 200% 100%;
-  -webkit-background-clip: text;
-  background-clip: text;
-  -webkit-text-fill-color: transparent;
-  animation: live-shimmer 2.4s ease-in-out infinite;
-}
-
-@keyframes live-shimmer {
-  0% { background-position: 100% 0; }
-  100% { background-position: -100% 0; }
-}
-
-/* Background work after the reply: still, not the live reply's dots and shimmer. */
-.live-overlay-label.is-background {
-  @apply font-normal text-zinc-500;
-}
-
-.live-overlay-label.is-background .live-overlay-label-text {
-  animation: none;
-  background: none;
-  -webkit-text-fill-color: currentColor;
 }
 
 .live-overlay-reasoning-details {
@@ -3578,37 +3666,6 @@ onBeforeUnmount(() => {
   white-space: pre;
 }
 
-.message-markdown-content :deep(table) {
-  @apply my-5 block max-w-full overflow-x-auto border-separate border-spacing-0 text-left text-sm sm:my-4;
-  color: var(--text-secondary);
-  scrollbar-width: thin;
-  -webkit-overflow-scrolling: touch;
-}
-
-.message-markdown-content :deep(th),
-.message-markdown-content :deep(td) {
-  @apply border-b px-0 py-2 pr-5 align-top;
-  border-color: var(--border-soft);
-  min-width: 8rem;
-  max-width: 20rem;
-  overflow-wrap: anywhere;
-}
-
-.message-markdown-content :deep(th) {
-  @apply font-semibold;
-  border-color: var(--border-strong);
-  color: var(--text-primary);
-}
-
-.message-markdown-content :deep(td) {
-  color: var(--text-secondary);
-}
-
-.message-markdown-content :deep(th:last-child),
-.message-markdown-content :deep(td:last-child) {
-  padding-right: 0;
-}
-
 .message-markdown-content :deep(img) {
   @apply w-auto h-auto max-w-full sm:max-w-[min(560px,85vw)] max-h-[min(460px,62vh)] object-contain bg-white rounded-xl border border-slate-300;
 }
@@ -3635,10 +3692,14 @@ onBeforeUnmount(() => {
 }
 
 .message-card[data-role='user'] {
-  @apply w-fit rounded-2xl bg-slate-200 px-3 sm:px-4 py-2 sm:py-3 max-w-[92%] sm:max-w-[min(35rem,100%)];
   width: max-content;
+  max-width: min(85%, 600px);
   margin-left: auto;
   align-self: flex-end;
+  padding: 10px 16px;
+  border-radius: var(--radius-bubble);
+  background: var(--bubble-user-bg);
+  color: var(--bubble-user-fg);
 }
 
 .message-delivery-status {
@@ -3724,25 +3785,30 @@ onBeforeUnmount(() => {
 }
 
 .message-actions {
-  @apply mt-1 flex items-center gap-0.5 self-start opacity-0 transition-opacity;
+  display: flex;
+  margin-top: 2px;
 }
 
-.conversation-item-actionable:hover .message-actions,
-.conversation-item-actionable:focus-within .message-actions {
-  @apply opacity-100;
+.message-actions[data-role='user'] {
+  justify-content: flex-end;
 }
 
-.message-action-button {
-  color: var(--text-tertiary) !important;
+.message-actions[data-role='assistant'] {
+  margin-left: -6px;
 }
 
-.message-action-button:hover {
-  background: var(--surface-hover) !important;
-  color: var(--text-primary) !important;
-}
+/* Wider screens show the "⋯" on hover; it stays reachable by keyboard and while its menu is open. */
+@media (hover: hover) and (min-width: 768px) {
+  .message-actions {
+    opacity: 0;
+    transition: opacity 120ms ease;
+  }
 
-.message-action-icon {
-  @apply h-3.5 w-3.5;
+  .message-row:hover .message-actions,
+  .message-actions:focus-within,
+  .message-actions:has([data-state='open']) {
+    opacity: 1;
+  }
 }
 
 .continue-chat-dialog-overlay {
@@ -3804,26 +3870,6 @@ onBeforeUnmount(() => {
   color: var(--text-tertiary);
 }
 
-@media (hover: none) {
-  .message-actions {
-    @apply opacity-100;
-  }
-}
-
-.message-select-hint {
-  @apply mt-2 mb-0 flex items-center gap-3 text-sm;
-  color: var(--text-tertiary);
-}
-
-.message-select-done {
-  min-height: 36px;
-  padding: 0 14px;
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-pill);
-  color: var(--text-primary);
-  font-weight: 500;
-}
-
 .copy-notice {
   position: absolute;
   z-index: 40;
@@ -3850,195 +3896,193 @@ onBeforeUnmount(() => {
   opacity: 0;
 }
 
-/* Phones: Claude Duet's conversation. Desktop keeps the styles above. */
+/* Claude Duet's conversation, at every width. */
+.message-card[data-role='user'] .message-markdown-content {
+  color: var(--bubble-user-fg);
+  font-size: 1rem;
+  line-height: 1.45;
+}
+
+.message-card[data-role='user'] .message-markdown-content :deep(*) {
+  color: inherit;
+}
+
+.message-card[data-role='assistant'] .message-markdown-content,
+.message-card[data-role='system'] .message-markdown-content {
+  color: var(--text-primary);
+  font-size: 1rem;
+  line-height: 1.55;
+}
+
+.message-card .message-markdown-content :deep(p) {
+  margin: 0 0 0.75em;
+}
+
+.message-card .message-markdown-content :deep(:is(ul, ol)) {
+  margin: 0 0 0.75em;
+  padding-left: 1.35em;
+}
+
+.message-card .message-markdown-content :deep(li) {
+  margin: 0.3em 0;
+  padding-left: 0.15em;
+}
+
+.message-card .message-markdown-content :deep(li::marker) {
+  color: var(--text-secondary);
+}
+
+.message-card .message-markdown-content :deep(:is(h1, h2, h3, h4)) {
+  margin: 1.1em 0 0.5em;
+  color: var(--text-primary);
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.message-card .message-markdown-content :deep(h1) { font-size: 1.25em; }
+.message-card .message-markdown-content :deep(h2) { font-size: 1.15em; }
+.message-card .message-markdown-content :deep(:is(h3, h4)) { font-size: 1.05em; }
+
+.message-card .message-markdown-content :deep(strong) {
+  color: inherit;
+  font-weight: 600;
+}
+
+.message-card .message-markdown-content :deep(a) {
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, currentColor 45%, transparent);
+  text-underline-offset: 3px;
+}
+
+.message-card .message-markdown-content :deep(:not(pre) > code) {
+  padding: 0.12em 0.38em;
+  border: 0;
+  border-radius: 6px;
+  background: var(--code-inline-bg);
+  color: var(--text-primary);
+  font-size: 0.875em;
+  font-weight: 450;
+}
+
+.message-card[data-role='user'] .message-markdown-content :deep(:not(pre) > code) {
+  background: color-mix(in srgb, currentColor 14%, transparent);
+  color: inherit;
+}
+
+.message-card .message-markdown-content :deep(blockquote) {
+  margin: 0 0 0.75em;
+  padding-left: 0.9em;
+  border-left: 3px solid var(--border-strong);
+  color: var(--text-secondary);
+  font-style: normal;
+}
+
+.message-delivery-status {
+  font-size: 0.75rem;
+}
+
+.conversation-root .scroll-bottom-button {
+  width: 40px;
+  height: 40px;
+  border: 0;
+  background: var(--float-bg);
+  box-shadow: var(--shadow-float);
+  color: var(--text-primary);
+  backdrop-filter: blur(16px);
+}
+
+.conversation-root .scroll-bottom-button:hover {
+  background: var(--float-bg);
+  color: var(--text-primary);
+}
+
+.scroll-bottom-button-icon {
+  width: 20px;
+  height: 20px;
+}
+
+.todo-origin-item {
+  justify-content: center;
+}
+
+.todo-origin {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: min(100%, var(--conversation-readable-width));
+  min-height: 34px;
+  margin: 8px auto 0;
+  padding: 0 14px 0 11px;
+  border: 1px solid var(--border-subtle, var(--border-strong));
+  border-radius: var(--radius-pill);
+  color: var(--text-secondary);
+  font-size: 0.875rem;
+  line-height: 1.3;
+}
+
+.todo-origin:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.todo-origin:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.todo-origin-icon {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+
+.todo-origin-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.replied-pill {
+  position: absolute;
+  z-index: 30;
+  left: 50%;
+  bottom: 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 16px 0 13px;
+  border-radius: var(--radius-pill);
+  background: var(--float-bg);
+  box-shadow: var(--shadow-float);
+  color: var(--text-primary);
+  font-size: 0.875rem;
+  font-weight: 500;
+  backdrop-filter: blur(16px);
+  transform: translateX(-50%);
+}
+
+.replied-pill-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--status-unread, var(--brand));
+}
+
+/* Phones only: touch gestures and screen-edge placement. */
 @media (max-width: 767px) {
   .conversation-list {
     padding-left: 16px;
     padding-right: 16px;
   }
 
-  /* Text stays selectable: a long press selects text so Jo can comment on it. The menu is the ⋯ button. */
-  .message-more-button {
-    align-self: flex-start;
-    width: 32px;
-    height: 28px;
-    margin-top: 2px;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    border-radius: var(--radius-pill);
-    color: var(--text-faint);
-  }
-
-  .message-more-button[data-role='user'] {
-    align-self: flex-end;
-  }
-
-  .message-more-button:active {
-    background: var(--surface-hover);
-  }
-
-  .message-more-icon {
-    width: 18px;
-    height: 18px;
-  }
-
-  .message-card[data-role='user'] {
-    max-width: 85%;
-    padding: 10px 16px;
-    border-radius: var(--radius-bubble);
-    background: var(--bubble-user-bg);
-    color: var(--bubble-user-fg);
-  }
-
-  .message-card[data-role='user'] .message-markdown-content {
-    color: var(--bubble-user-fg);
-    font-size: 1rem;
-    line-height: 1.45;
-  }
-
-  .message-card[data-role='user'] .message-markdown-content :deep(*) {
-    color: inherit;
-  }
-
-  .message-card[data-role='assistant'] .message-markdown-content,
-  .message-card[data-role='system'] .message-markdown-content {
-    color: var(--text-primary);
-    font-size: 1rem;
-    line-height: 1.55;
-  }
-
-  .message-card .message-markdown-content :deep(p) {
-    margin: 0 0 0.75em;
-  }
-
-  .message-card .message-markdown-content :deep(:is(ul, ol)) {
-    margin: 0 0 0.75em;
-    padding-left: 1.35em;
-  }
-
-  .message-card .message-markdown-content :deep(li) {
-    margin: 0.3em 0;
-    padding-left: 0.15em;
-  }
-
-  .message-card .message-markdown-content :deep(li::marker) {
-    color: var(--text-secondary);
-  }
-
-  .message-card .message-markdown-content :deep(:is(h1, h2, h3, h4)) {
-    margin: 1.1em 0 0.5em;
-    color: var(--text-primary);
-    font-weight: 600;
-    line-height: 1.3;
-  }
-
-  .message-card .message-markdown-content :deep(h1) { font-size: 1.25em; }
-  .message-card .message-markdown-content :deep(h2) { font-size: 1.15em; }
-  .message-card .message-markdown-content :deep(:is(h3, h4)) { font-size: 1.05em; }
-
-  .message-card .message-markdown-content :deep(strong) {
-    color: inherit;
-    font-weight: 600;
-  }
-
-  .message-card .message-markdown-content :deep(a) {
-    color: inherit;
-    text-decoration: underline;
-    text-decoration-color: color-mix(in srgb, currentColor 45%, transparent);
-    text-underline-offset: 3px;
-  }
-
-  .message-card .message-markdown-content :deep(:not(pre) > code) {
-    padding: 0.12em 0.38em;
-    border: 0;
-    border-radius: 6px;
-    background: var(--code-inline-bg);
-    color: var(--text-primary);
-    font-size: 0.875em;
-    font-weight: 450;
-  }
-
-  .message-card[data-role='user'] .message-markdown-content :deep(:not(pre) > code) {
-    background: color-mix(in srgb, currentColor 14%, transparent);
-    color: inherit;
-  }
-
-  .message-card .message-markdown-content :deep(blockquote) {
-    margin: 0 0 0.75em;
-    padding-left: 0.9em;
-    border-left: 3px solid var(--border-strong);
-    color: var(--text-secondary);
-    font-style: normal;
-  }
-
-  .message-delivery-status {
-    font-size: 0.75rem;
-  }
-
-  .conversation-root .message-markdown-content :deep(table) {
-    display: table;
-    width: 100%;
-    margin: 0.85em 0;
-    overflow: hidden;
-    border: 1px solid var(--border-strong);
-    border-radius: 14px;
-    border-collapse: separate;
-    border-spacing: 0;
-    font-size: 0.9375rem;
-    table-layout: auto;
-  }
-
-  .conversation-root .message-markdown-content :deep(:is(th, td)) {
-    min-width: 0;
-    max-width: none;
-    padding: 10px 12px;
-    border-bottom: 1px solid var(--border-soft);
-    color: var(--text-primary);
-    line-height: 1.45;
-    vertical-align: top;
-  }
-
-  /* Words keep whole so short columns stay readable; long paths in code still wrap. */
-  .conversation-root .message-markdown-content :deep(:is(th, td)),
-  .conversation-root .message-markdown-content :deep(:is(th, td) :not(code)) {
-    overflow-wrap: break-word;
-    word-break: normal;
-  }
-
-  .conversation-root .message-markdown-content :deep(:is(th, td) code) {
-    overflow-wrap: anywhere;
-  }
-
-  .conversation-root .message-markdown-content :deep(th) {
-    font-weight: 600;
-  }
-
-  .conversation-root .message-markdown-content :deep(:is(th, td):last-child) {
-    padding-right: 12px;
-  }
-
-  .conversation-root .message-markdown-content :deep(tbody tr:last-child td) {
-    border-bottom: 0;
-  }
-
+  /* Small and centred just above the composer, so it never sits on the text's line ends. */
   .conversation-root .scroll-bottom-button {
-    left: auto;
-    right: 16px;
-    bottom: 12px;
-    width: 44px;
-    height: 44px;
-    border: 0;
-    background: var(--float-bg);
-    box-shadow: var(--shadow-float);
-    color: var(--text-primary);
-    backdrop-filter: blur(16px);
-    transform: none;
-  }
-
-  .scroll-bottom-button-icon {
-    width: 20px;
-    height: 20px;
+    bottom: 8px;
+    width: 36px;
+    height: 36px;
   }
 
   .copy-notice {

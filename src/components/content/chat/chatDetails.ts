@@ -1,0 +1,150 @@
+import type { UiMessage } from '../../../types/codex'
+import type { TurnTimes } from './streamMarks'
+import { workStepFor } from './workLog'
+
+/**
+ * What the chat details sheet says about a chat, read from its messages: the
+ * goal or outcome, one line per decision, the files it changed and a summary of
+ * the tools its latest turn used.
+ */
+
+/** Markdown reduced to the words a reader sees. */
+export function plainText(markdown: string): string {
+  return markdown
+    .replace(/```[\s\S]*?```/gu, ' ')
+    .replace(/<[^>]+>/gu, ' ')
+    .replace(/!\[([^\]]*)\]\([^)]*\)/gu, '$1')
+    .replace(/\[([^\]]+)\]\([^)]*\)/gu, '$1')
+    .replace(/`([^`]*)`/gu, '$1')
+    .replace(/^\s{0,3}(#{1,6}|>|[-*+]|\d+[.)])\s+/gmu, '')
+    .replace(/(\*\*|__|\*|_)(\S[\s\S]*?\S|\S)\1/gu, '$2')
+    .replace(/\s+/gu, ' ')
+    .trim()
+}
+
+/** The first sentences of a text, kept short enough for one or two lines each. */
+export function firstSentences(text: string, count = 1, maxChars = 220): string {
+  const plain = plainText(text)
+  const sentences = plain.match(/[^.!?]+(?:[.!?]+(?=\s|$)|$)/gu) ?? [plain]
+  const picked = sentences.slice(0, count).join(' ').replace(/\s+/gu, ' ').trim()
+  if (picked.length <= maxChars) return picked
+  const cut = picked.slice(0, maxChars)
+  const lastSpace = cut.lastIndexOf(' ')
+  return `${(lastSpace > maxChars * 0.6 ? cut.slice(0, lastSpace) : cut).replace(/[,;:\s]+$/u, '')}…`
+}
+
+/** Jo's request as the goal: his first message without attached-file lists or quoted selections. */
+export function goalFrom(prompt: string): string {
+  const withoutAttachments = prompt.split(/^#\s*files mentioned by the user/imu)[0] ?? prompt
+  return firstSentences(withoutAttachments, 3, 320)
+}
+
+/** Each turn's answer: its final answer, or the last thing the agent said once the turn ended. */
+function answersByTurn(messages: readonly UiMessage[], liveTurnId: string | null): Map<string, UiMessage> {
+  const answers = new Map<string, UiMessage>()
+  const finals = new Set<string>()
+  for (const message of messages) {
+    if (message.role !== 'assistant' || !message.turnId || !message.text.trim() || message.asyncQuestions?.length) continue
+    if (message.phase === 'final_answer') {
+      answers.set(message.turnId, message)
+      finals.add(message.turnId)
+    } else if (!finals.has(message.turnId) && message.turnId !== liveTurnId && message.phase !== 'commentary') {
+      answers.set(message.turnId, message)
+    }
+  }
+  return answers
+}
+
+export type Decision = { turnId: string; text: string; atMs: number | null }
+
+/** "Decisions and updates": the first sentence of each turn's answer, newest first. */
+export function decisionsFrom(messages: readonly UiMessage[], times: ReadonlyMap<string, TurnTimes>, liveTurnId: string | null): Decision[] {
+  return [...answersByTurn(messages, liveTurnId).entries()]
+    .map(([turnId, answer]) => ({ turnId, text: firstSentences(answer.text), atMs: times.get(turnId)?.completedAtMs ?? times.get(turnId)?.startedAtMs ?? null }))
+    .filter((decision) => decision.text)
+    .reverse()
+}
+
+/** The latest answer's opening, the outcome a finished chat leads with. */
+export function outcomeFrom(messages: readonly UiMessage[], liveTurnId: string | null): string {
+  const answers = [...answersByTurn(messages, liveTurnId).values()]
+  const latest = answers.at(-1)
+  return latest ? firstSentences(latest.text, 2, 320) : ''
+}
+
+export type ChangedFile = { path: string; additions: number; deletions: number; messageId: string }
+
+/** Files the chat edited, with their added and removed lines summed over every turn's changes. */
+export function changesFrom(messages: readonly UiMessage[]): { files: ChangedFile[]; additions: number; deletions: number } {
+  const byPath = new Map<string, ChangedFile>()
+  for (const message of messages) {
+    if (message.messageType !== 'turnDiff' || !message.reviewChanges) continue
+    for (const file of message.reviewChanges.files) {
+      const known = byPath.get(file.path)
+      byPath.set(file.path, {
+        path: file.path,
+        additions: (known?.additions ?? 0) + file.additions,
+        deletions: (known?.deletions ?? 0) + file.deletions,
+        messageId: message.id,
+      })
+    }
+  }
+  const files = [...byPath.values()]
+  return {
+    files,
+    additions: files.reduce((sum, file) => sum + file.additions, 0),
+    deletions: files.reduce((sum, file) => sum + file.deletions, 0),
+  }
+}
+
+function plural(count: number, one: string, many = `${one}s`): string {
+  return `${String(count)} ${count === 1 ? one : many}`
+}
+
+/** "2 min", "1 h 5 min", or "under a minute". */
+export function formatSpan(ms: number): string {
+  const minutes = Math.round(ms / 60_000)
+  if (minutes < 1) return 'under a minute'
+  if (minutes < 60) return `${String(minutes)} min`
+  const hours = Math.floor(minutes / 60)
+  const rest = minutes % 60
+  return rest ? `${String(hours)} h ${String(rest)} min` : `${String(hours)} h`
+}
+
+export type WorkSummary = { kind: 'command' | 'web' | 'tool'; text: string }
+
+/** One line for the tools a turn used, as Duet's "Used the cloud browser · 1 min": "Ran 11 commands · 2 min". */
+export function workSummaryFor(turnMessages: readonly UiMessage[], times: TurnTimes | undefined, nowMs = Date.now()): WorkSummary | null {
+  const counts = { command: 0, web: 0, read: 0, search: 0, tool: 0 }
+  let helpers = 0
+  for (const message of turnMessages) {
+    if (message.subAgentActivity) {
+      helpers += 1
+      continue
+    }
+    if (message.planUpdate || message.todoTool) continue
+    const step = workStepFor(message)
+    if (!step || step.category === 'plan' || step.category === 'other') continue
+    counts[step.category] += 1
+  }
+  const parts = [
+    counts.command ? `Ran ${plural(counts.command, 'command')}` : '',
+    counts.web ? (counts.web === 1 ? 'Searched the web' : `Searched the web ${String(counts.web)} times`) : '',
+    counts.read ? `Read ${plural(counts.read, 'file')}` : '',
+    counts.search ? `Searched ${plural(counts.search, 'time')}` : '',
+    counts.tool ? `Used ${plural(counts.tool, 'tool')}` : '',
+    helpers ? plural(helpers, 'helper') : '',
+  ].filter(Boolean).slice(0, 2)
+  if (parts.length === 0) return null
+  if (times) parts.push(formatSpan((times.completedAtMs ?? nowMs) - times.startedAtMs))
+  const kind = counts.command ? 'command' : counts.web ? 'web' : 'tool'
+  return { kind, text: parts.join(' · ') }
+}
+
+/** "Opus 5.5" for Claude model ids; other ids as they are. */
+export function modelLabel(model: string): string {
+  const claude = model.match(/^claude-([a-z]+)-(\d+)(?:-(\d+))?/u)
+  if (!claude) return model || 'Default'
+  const family = claude[1]!.charAt(0).toUpperCase() + claude[1]!.slice(1)
+  return claude[3] ? `${family} ${claude[2]}.${claude[3]}` : `${family} ${claude[2]}`
+}

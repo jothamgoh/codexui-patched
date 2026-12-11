@@ -1,0 +1,223 @@
+import assert from 'node:assert/strict'
+import { fileURLToPath } from 'node:url'
+import test from 'node:test'
+import { build } from 'esbuild'
+
+async function loadModule(path) {
+  const { outputFiles } = await build({
+    entryPoints: [fileURLToPath(new URL(path, import.meta.url))],
+    bundle: true,
+    write: false,
+    format: 'esm',
+    platform: 'node',
+  })
+  return import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].contents).toString('base64')}`)
+}
+
+const { normalizeThreadMessagesV2 } = await loadModule('../src/api/normalizers/v2.ts')
+const { claudePlanFromMessages, codexPlan, isPlanCurrent, planPillLabel, planProgress } = await loadModule('../src/components/content/chat/plan.ts')
+const { firstNewRowId, formatStreamTime, timeLabelsByRowId, turnTimesFrom } = await loadModule('../src/components/content/chat/streamMarks.ts')
+const { readCodexPlanUpdate } = await loadModule('../src/utils/conversationMessages.ts')
+
+const at = (iso) => Date.parse(iso)
+const seconds = (iso) => Math.floor(Date.parse(iso) / 1000)
+
+function threadWith(turns) {
+  return { thread: { id: 't', cwd: '/w', turns } }
+}
+
+const planCall = (id, args, status = 'completed', text = '') => ({
+  type: 'mcpToolCall', id, server: '3 of 5 done', tool: 'Update plan', arguments: args, status,
+  result: status === 'completed' ? { content: [{ type: 'text', text }] } : null, error: null,
+})
+
+test('messages carry their turn start and end times from the history', () => {
+  const messages = normalizeThreadMessagesV2(threadWith([
+    { id: 'a', status: 'completed', startedAt: seconds('2026-12-11T10:00:00Z'), completedAt: seconds('2026-12-11T10:05:00Z'), items: [
+      { type: 'userMessage', id: 'u', content: [{ type: 'text', text: 'Hi' }] },
+      { type: 'agentMessage', id: 'r', text: 'Hello.' },
+    ] },
+    { id: 'b', status: 'inProgress', startedAt: seconds('2026-12-11T12:00:00Z'), completedAt: null, items: [
+      { type: 'userMessage', id: 'u2', content: [{ type: 'text', text: 'More' }] },
+    ] },
+  ]))
+  assert.deepEqual(messages.map((m) => [m.id, m.turnStartedAtMs, m.turnCompletedAtMs]), [
+    ['u', at('2026-12-11T10:00:00Z'), at('2026-12-11T10:05:00Z')],
+    ['r', at('2026-12-11T10:00:00Z'), at('2026-12-11T10:05:00Z')],
+    ['u2', at('2026-12-11T12:00:00Z'), undefined],
+  ])
+})
+
+test('TodoWrite becomes a plan with the current step and its progress', () => {
+  const messages = normalizeThreadMessagesV2(threadWith([{ id: 'a', status: 'completed', items: [
+    planCall('p1', { todos: [{ content: 'Read the reports', status: 'pending', activeForm: 'Reading the reports' }] }),
+    planCall('p2', { todos: [
+      { content: 'Read the reports', status: 'completed', activeForm: 'Reading the reports' },
+      { content: 'Find the cause', status: 'in_progress', activeForm: 'Finding the cause' },
+      { content: 'Fix it', status: 'pending', activeForm: 'Fixing it' },
+    ] }),
+  ] }]))
+  const plan = claudePlanFromMessages(messages)
+  assert.deepEqual(plan.steps.map((step) => [step.text, step.status]), [
+    ['Read the reports', 'completed'], ['Find the cause', 'inProgress'], ['Fix it', 'pending'],
+  ])
+  assert.equal(plan.turnId, 'a')
+  assert.deepEqual(planProgress(plan), { current: plan.steps[1], number: 2, total: 3, done: 1 })
+  assert.equal(planPillLabel(plan), 'Step 2 of 3 · Finding the cause')
+})
+
+test('TaskCreate and TaskUpdate build the plan task by task', () => {
+  const messages = normalizeThreadMessagesV2(threadWith([{ id: 'a', status: 'completed', items: [
+    planCall('c1', { subject: 'Write the launcher', activeForm: 'Writing the launcher' }, 'completed', 'Task #1 created successfully: Write the launcher'),
+    planCall('c2', { subject: 'Test it' }, 'completed', 'Task #2 created successfully: Test it'),
+    planCall('c3', { subject: 'Drop this' }, 'completed', 'Task #3 created successfully: Drop this'),
+    planCall('u1', { taskId: '1', status: 'completed' }),
+    planCall('u2', { taskId: '2', status: 'in_progress' }),
+    planCall('u3', { taskId: '3', status: 'deleted' }),
+  ] }]))
+  const plan = claudePlanFromMessages(messages)
+  assert.deepEqual(plan.steps.map((step) => [step.text, step.status]), [['Write the launcher', 'completed'], ['Test it', 'inProgress']])
+  assert.equal(planPillLabel(plan), 'Step 2 of 2 · Test it')
+})
+
+test('a chat without plan tool calls has no plan, and a finished old plan is not current', () => {
+  assert.equal(claudePlanFromMessages([{ id: 'x', role: 'assistant', text: 'Hi' }]), null)
+  const done = { steps: [{ text: 'A', activeText: '', status: 'completed' }], explanation: '', turnId: 'old' }
+  assert.equal(isPlanCurrent(done, 'live'), false)
+  assert.equal(isPlanCurrent(done, 'old'), true)
+  assert.equal(planPillLabel(done), 'Done · A')
+  assert.equal(planPillLabel({ ...done, steps: [...done.steps, { text: 'B', activeText: '', status: 'completed' }] }), 'All 2 steps done')
+})
+
+test('Codex plan updates are read from turn/plan/updated', () => {
+  const update = readCodexPlanUpdate({ threadId: 't1', turnId: 'turn-9', explanation: 'Tests first', plan: [
+    { step: 'Write the test', status: 'completed' }, { step: 'Fix the bug', status: 'inProgress' }, { step: '  ', status: 'pending' },
+  ] }, '2026-12-12T01:00:00.000Z')
+  assert.equal(update.threadId, 't1')
+  const plan = codexPlan(update)
+  assert.deepEqual(plan.steps.map((step) => step.status), ['completed', 'inProgress'])
+  assert.equal(plan.explanation, 'Tests first')
+  assert.equal(readCodexPlanUpdate({ threadId: 't1' }), null)
+})
+
+test('to-do tool calls from Codex and Claude carry what they did', () => {
+  const messages = normalizeThreadMessagesV2(threadWith([{ id: 'a', status: 'completed', items: [
+    { type: 'dynamicToolCall', id: 'd1', tool: 'todo_update', arguments: { action: 'add', text: 'Review the ideas doc', dueAtIso: '2026-12-13T01:00:00.000Z' }, status: 'completed', contentItems: [{ type: 'inputText', text: 'Added.' }], success: true },
+    { type: 'mcpToolCall', id: 'm1', server: 'codexui', tool: 'todo_update', arguments: { action: 'list' }, status: 'completed', result: { content: [{ type: 'text', text: 'You have 3 open to-dos.' }] }, error: null },
+    { type: 'mcpToolCall', id: 'm2', server: 'codexui', tool: 'todo_update', arguments: { action: 'complete', todoId: 'td-1' }, status: 'failed', result: null, error: { message: 'No such to-do' } },
+    { type: 'mcpToolCall', id: 'm3', server: 'other', tool: 'todo_update', arguments: {}, status: 'completed', result: null, error: null },
+  ] }]))
+  const byId = Object.fromEntries(messages.map((m) => [m.id, m]))
+  assert.deepEqual(
+    [byId.d1.todoTool.action, byId.d1.todoTool.text, byId.d1.todoTool.dueAtIso, byId.d1.todoTool.status],
+    ['add', 'Review the ideas doc', '2026-12-13T01:00:00.000Z', 'completed'],
+  )
+  assert.equal(byId.m1.todoTool.count, 3)
+  assert.deepEqual([byId.m2.todoTool.status, byId.m2.todoTool.todoId, byId.m2.todoTool.resultText], ['failed', 'td-1', 'No such to-do'])
+  assert.equal(byId.m3.todoTool, undefined)
+})
+
+const row = (id, turnId, role = 'assistant') => ({ id, role, text: id, turnId })
+
+test('time labels mark the first turn, a new day and a pause of over an hour', () => {
+  const times = new Map([
+    ['a', { startedAtMs: at('2026-12-10T09:00:00+08:00'), completedAtMs: at('2026-12-10T09:10:00+08:00') }],
+    ['b', { startedAtMs: at('2026-12-11T10:14:00+08:00'), completedAtMs: at('2026-12-11T10:20:00+08:00') }],
+    ['c', { startedAtMs: at('2026-12-11T10:50:00+08:00'), completedAtMs: at('2026-12-11T11:00:00+08:00') }],
+    ['d', { startedAtMs: at('2026-12-11T18:48:00+08:00'), completedAtMs: null }],
+  ])
+  const rows = [row('u-a', 'a', 'user'), row('r-a', 'a'), row('u-b', 'b', 'user'), row('r-b', 'b'), row('u-c', 'c', 'user'), row('u-d', 'd', 'user'), row('r-d', 'd')]
+  const now = at('2026-12-11T20:00:00+08:00')
+  const labels = timeLabelsByRowId(rows, times, now)
+  assert.deepEqual([...labels.keys()], ['u-a', 'u-b', 'u-d'])
+  assert.equal(labels.get('u-b'), formatStreamTime(at('2026-12-11T10:14:00+08:00'), now))
+})
+
+test('stream times read like Duet', () => {
+  const now = new Date(2026, 11, 11, 20, 0).getTime()
+  assert.equal(formatStreamTime(new Date(2026, 11, 11, 18, 48).getTime(), now), 'Today 6:48 pm')
+  assert.equal(formatStreamTime(new Date(2026, 11, 10, 10, 14).getTime(), now), 'Yesterday 10:14 am')
+  assert.equal(formatStreamTime(new Date(2026, 11, 8, 0, 5).getTime(), now), 'Tue 8 Dec 12:05 am')
+  assert.equal(formatStreamTime(new Date(2025, 11, 8, 9, 5).getTime(), now), '8 Dec 2025 9:05 am')
+})
+
+test('the New line goes above the first reply that came after the last read', () => {
+  const times = new Map([
+    ['a', { startedAtMs: at('2026-12-11T10:00:00Z'), completedAtMs: at('2026-12-11T10:05:00Z') }],
+    ['b', { startedAtMs: at('2026-12-11T11:00:00Z'), completedAtMs: at('2026-12-11T11:30:00Z') }],
+    ['c', { startedAtMs: at('2026-12-11T12:00:00Z'), completedAtMs: null }],
+  ])
+  const rows = [row('u-a', 'a', 'user'), row('r-a', 'a'), row('u-b', 'b', 'user'), row('w-b', 'b'), row('r-b', 'b'), row('u-c', 'c', 'user'), row('r-c', 'c')]
+  assert.equal(firstNewRowId(rows, times, '2026-12-11T10:05:00.000Z'), 'w-b')
+  // Read while turn b was running: what it did after is new, Jo's own message is not.
+  assert.equal(firstNewRowId(rows, times, '2026-12-11T11:10:00.000Z'), 'w-b')
+  assert.equal(firstNewRowId(rows, times, '2026-12-11T11:30:00.000Z'), 'r-c')
+  // Unread without a read time: the newest reply.
+  assert.equal(firstNewRowId(rows, times, null), 'r-c')
+  assert.equal(firstNewRowId(rows.slice(0, 2), times, '2026-12-11T10:05:00.000Z'), null)
+})
+
+test('turn times come from the first message of each turn that has them', () => {
+  const times = turnTimesFrom([
+    { id: 'live', role: 'assistant', text: '', turnId: 'a' },
+    { id: 'm', role: 'assistant', text: '', turnId: 'a', turnStartedAtMs: 5, turnCompletedAtMs: 9 },
+  ])
+  assert.deepEqual(times.get('a'), { startedAtMs: 5, completedAtMs: 9 })
+})
+
+test('a long press on message text is left to the browser, so phones can select text natively', async () => {
+  const { readFile } = await import('node:fs/promises')
+  const conversation = await readFile(new URL('../src/components/content/ThreadConversation.vue', import.meta.url), 'utf8')
+  const menu = await readFile(new URL('../src/components/content/chat/useMessageMenu.ts', import.meta.url), 'utf8')
+  // Round 1's long-press menu disabled selection on phones; these are the ways it did so.
+  assert.doesNotMatch(conversation, /user-select:\s*none|touch-callout:\s*none/u)
+  assert.doesNotMatch(conversation, /@contextmenu|@click\.capture|messageMenu\.onPointer/u)
+  assert.doesNotMatch(menu, /setTimeout\([^)]*LONG_PRESS|onContextMenu|pointerdown/iu)
+})
+
+test('Reply quotes a long message only up to a word boundary', async () => {
+  const { replyQuote } = await loadModule('../src/components/content/chat/useMessageMenu.ts')
+  assert.equal(replyQuote('  Short answer.  '), 'Short answer.')
+  const long = replyQuote(`${'word '.repeat(400)}end`)
+  assert.ok(long.length <= 1201)
+  assert.match(long, /word…$/u)
+})
+
+test('the details sheet reads decisions, the outcome, changes and a tool summary from the messages', async () => {
+  const { changesFrom, decisionsFrom, firstSentences, goalFrom, modelLabel, outcomeFrom, workSummaryFor } = await loadModule('../src/components/content/chat/chatDetails.ts')
+  const messages = [
+    { id: 'u1', role: 'user', text: 'Fix the **finance** job.\n\n# Files mentioned by the user:\n## a.sh: /w/a.sh', turnId: 'a' },
+    { id: 'n1', role: 'assistant', text: 'Looking at the logs.', phase: 'commentary', turnId: 'a' },
+    { id: 'c1', role: 'system', text: 'ls', turnId: 'a', commandExecution: { command: 'ls', cwd: '/w', status: 'completed', aggregatedOutput: '', exitCode: 0 } },
+    { id: 'c2', role: 'system', text: 'ls', turnId: 'a', commandExecution: { command: 'ls -la', cwd: '/w', status: 'completed', aggregatedOutput: '', exitCode: 0 } },
+    { id: 'r1', role: 'assistant', text: 'Found three outages. Fixes are ready once I see your launcher script.', phase: 'final_answer', turnId: 'a' },
+    { id: 'a:turn-diff', role: 'system', text: '', messageType: 'turnDiff', turnId: 'a', reviewChanges: { files: [{ path: 'x/run.sh', additions: 5, deletions: 1 }], additions: 5, deletions: 1 } },
+    { id: 'u2', role: 'user', text: 'Go ahead.', turnId: 'b' },
+    { id: 'r2', role: 'assistant', text: 'The new launcher is written and tested. Installing it is yours.', phase: 'final_answer', turnId: 'b' },
+    { id: 'b:turn-diff', role: 'system', text: '', messageType: 'turnDiff', turnId: 'b', reviewChanges: { files: [{ path: 'x/run.sh', additions: 2, deletions: 3 }, { path: 'y.md', additions: 1, deletions: 0 }], additions: 3, deletions: 3 } },
+  ]
+  const times = new Map([['a', { startedAtMs: 0, completedAtMs: 120_000 }], ['b', { startedAtMs: 200_000, completedAtMs: 260_000 }]])
+  assert.equal(goalFrom(messages[0].text), 'Fix the finance job.')
+  assert.deepEqual(decisionsFrom(messages, times, null).map((decision) => [decision.text, decision.atMs]), [
+    ['The new launcher is written and tested.', 260_000],
+    ['Found three outages.', 120_000],
+  ])
+  assert.equal(outcomeFrom(messages, null), 'The new launcher is written and tested. Installing it is yours.')
+  const changes = changesFrom(messages)
+  assert.deepEqual(changes.files.map((file) => [file.path, file.additions, file.deletions, file.messageId]), [['x/run.sh', 7, 4, 'b:turn-diff'], ['y.md', 1, 0, 'b:turn-diff']])
+  assert.deepEqual([changes.additions, changes.deletions], [8, 4])
+  assert.deepEqual(workSummaryFor(messages.filter((m) => m.turnId === 'a'), times.get('a')), { kind: 'command', text: 'Ran 2 commands · 2 min' })
+  assert.equal(firstSentences('One. Two. Three.', 2), 'One. Two.')
+  assert.equal(modelLabel('claude-opus-5-5'), 'Opus 5.5')
+  assert.equal(modelLabel('gpt-5.2-codex'), 'gpt-5.2-codex')
+})
+
+test('to-do due dates read like Duet', async () => {
+  const { formatDue } = await loadModule('../src/components/content/chat/useChatTodos.ts')
+  const now = new Date(2026, 11, 12, 2, 0).getTime()
+  assert.equal(formatDue(new Date(2026, 11, 12, 9, 0).toISOString(), now), 'Today')
+  assert.equal(formatDue(new Date(2026, 11, 13, 9, 0).toISOString(), now), 'Tomorrow')
+  assert.equal(formatDue(new Date(2026, 11, 14, 9, 0).toISOString(), now), 'Mon 14 Dec')
+  assert.equal(formatDue(new Date(2027, 0, 4, 9, 0).toISOString(), now), '4 Jan 2027')
+  assert.equal(formatDue(null, now), '')
+})

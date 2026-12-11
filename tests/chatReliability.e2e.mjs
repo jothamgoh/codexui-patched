@@ -123,27 +123,28 @@ try {
    fixture.pending=[{id:812,method:'item/commandExecution/requestApproval',threadId:'chat-1',turnId:'approval-turn',itemId:'approval-command',receivedAtIso:new Date().toISOString(),params:{availableDecisions:['accept',{acceptWithExecpolicyAmendment:{execpolicy_amendment:['npm','test']}},'cancel'],command:'npm test -- --runInBand --testPathPattern=tests/meaningful-combined-feature-regression.test.ts',cwd:'/fixture/project/long-directory-for-the-combined-feature-check',reason:'Run the combined feature checks before marking this work ready.'}}];
    fixture.overlay={activityLabel:'Thinking',activityDetails:[],reasoningText:'',errorText:''};
  });
- const approval=page.locator('.request-card');
+ // Phones show Duet's approval card: the reason, the command, Allow once and a way to say no.
+ const approval=page.locator('[data-approval-card]');
  const assertApprovalAtTail=async()=>{
    await page.waitForFunction(()=>{
-     const list=document.querySelector('.conversation-list'),card=list?.querySelector('.request-card');
+     const list=document.querySelector('.conversation-list'),card=list?.querySelector('[data-approval-card]');
      if(!card) return false;
      const a=card.getBoundingClientRect(),b=list.getBoundingClientRect();
      return a.top>=b.top && a.bottom<=b.bottom && list.scrollHeight-list.scrollTop-list.clientHeight<24;
    });
    assert.equal(await page.locator('.live-overlay-inline').count(),0);
-   assert.equal(await approval.getByRole('button',{name:'Accept',exact:true}).isVisible(),true);
+   assert.equal(await approval.getByRole('button',{name:'Allow once',exact:true}).isVisible(),true);
  };
  await assertApprovalAtTail();
  await page.evaluate(()=>{fixture.loading=true;fixture.messages=[]});
  await assertApprovalAtTail();
  assert.equal(await page.locator('.conversation-loading').count(),0,'History loading must not replace the pending approval');
- assert.equal(await approval.getByRole('button',{name:'Accept for Session',exact:true}).count(),0);
+ assert.equal(await approval.getByRole('button',{name:'More choices',exact:true}).count(),0,'no session approval or extra choice is offered');
  assert.equal(await approval.getByRole('button',{name:'Decline',exact:true}).count(),0);
- assert.equal(await approval.getByRole('button',{name:'Cancel',exact:true}).count(),1);
+ assert.equal(await approval.getByRole('button',{name:'Cancel',exact:true}).count(),1,'Cancel says no when the request offers no decline');
  assert.match(await approval.locator('pre').innerText(),/meaningful-combined-feature-regression/);
- assert.match(await approval.innerText(),/Folder:.*long-directory/);
- assert.ok(await approval.getByRole('button',{name:'Accept',exact:true}).evaluate(button=>button.getBoundingClientRect().height>=44));
+ assert.match(await approval.innerText(),/in long-directory/);
+ assert.ok(await approval.getByRole('button',{name:'Allow once',exact:true}).evaluate(button=>button.getBoundingClientRect().height>=44));
  await page.screenshot({path:`${output}/approval-loading-mobile.png`});
  await page.evaluate(()=>{fixture.messages=[...window.approvalHistory];fixture.loading=false});
  await assertApprovalAtTail();
@@ -153,12 +154,12 @@ try {
  await page.locator('[data-response-message-id="message-1999"]').waitFor();
  assert.ok(await approval.evaluate(card=>card.scrollWidth<=card.clientWidth),'Long command and folder stay within the phone card');
  await page.screenshot({path:`${output}/approval-tail-mobile.png`});
- await approval.getByRole('button',{name:'Accept',exact:true}).click();
+ await approval.getByRole('button',{name:'Allow once',exact:true}).click();
  assert.deepEqual(await page.evaluate(()=>fixture.replies),[{id:812,result:{decision:'accept'}}]);
- assert.equal(await approval.getByRole('button',{name:'Accept',exact:true}).isDisabled(),true);
+ assert.equal(await approval.getByRole('button',{name:'Sending…',exact:true}).isDisabled(),true);
  await page.evaluate(()=>{fixture.pending[0].replyState='failed';fixture.pending[0].replyError='Could not send your decision. Try again.'});
  await approval.getByRole('alert').waitFor();
- assert.equal(await approval.getByRole('button',{name:'Accept',exact:true}).isEnabled(),true);
+ assert.equal(await approval.getByRole('button',{name:'Allow once',exact:true}).isEnabled(),true);
  assert.equal(await page.evaluate(()=>fixture.replies.length),1,'Rendering or retry readiness must not send another decision');
  await page.evaluate(()=>{fixture.pending=[];fixture.overlay=null});
  await page.setViewportSize({width:1100,height:850});
@@ -321,20 +322,26 @@ try {
    activity('release','interrupted','/root/release_check'),
    {id:'fallback',type:'sub_agent_activity',kind:'future-event',unexpected:{large:'x'.repeat(2000)}},
  ];
+ await page.setViewportSize({width:1100,height:850});
  await page.evaluate(items=>loadActivityHistory(items),activities);
  await page.locator('.subagent-activity-card').last().waitFor();
  assert.equal(await page.locator('.subagent-activity-card').count(),5);
  assert.equal(await page.getByText('Unsupported item: subAgentActivity',{exact:true}).count(),0);
  assert.equal(await page.locator('.message-raw-details').count(),0);
  assert.equal(await page.locator('.subagent-activity-card[data-agent-status="unknown"] a').count(),0);
- await page.setViewportSize({width:1100,height:850});
  await page.screenshot({path:`${output}/subagent-activity-desktop.png`});
  await page.getByRole('link',{name:'Open Design review subagent',exact:true}).focus();
  await page.keyboard.press('Enter');
  assert.equal(await page.evaluate(()=>fixtureRouter.currentRoute.value.params.threadId),'child-design');
+ // Phones fold helpers into the turn's work log as compact rows that keep their links.
  await page.setViewportSize({width:390,height:844});
+ await page.locator('[data-work-line]').filter({hasText:'5 helpers'}).click();
+ assert.equal(await page.locator('.work-helper').count(),5);
+ assert.equal(await page.locator('.work-helper[data-agent-status="unknown"][href]').count(),0);
+ assert.equal(await page.getByRole('link',{name:'Open Design review subagent',exact:true}).count(),1);
  await page.screenshot({path:`${output}/subagent-activity-mobile.png`});
  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+ await page.setViewportSize({width:1100,height:850});
  // Exercise the actual app-server notification consumer, including an item/completed
  // envelope whose agent remains active, an update to the same item, and turn isolation.
  await page.route('**/codex-api/**',route=>route.fulfill({json:{requests:[],data:[],result:{data:[]}}}));

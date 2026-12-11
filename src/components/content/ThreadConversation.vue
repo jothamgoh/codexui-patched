@@ -1364,6 +1364,16 @@ function openQuestionSheet(message: UiMessage): void {
 
 /** Approvals answered in this page; the server forgets a request once it has its answer. */
 const answeredApprovalRecords = ref<AnsweredApproval[]>([])
+// A reply that failed brings its card back, so its answer no longer stands.
+const failedReplyKeys = computed(() => props.pendingRequests
+  .filter((request) => request.replyState === 'failed')
+  .map((request) => `${request.threadId}:${request.id}`)
+  .join('\n'))
+watch(failedReplyKeys, (keys) => {
+  const failed = new Set(keys.split('\n'))
+  const kept = answeredApprovalRecords.value.filter((record) => !failed.has(record.key))
+  if (kept.length !== answeredApprovalRecords.value.length) answeredApprovalRecords.value = kept
+})
 const answeredApprovals = computed(() => {
   const pendingKeys = new Set(props.pendingRequests.map((request) => `${request.threadId}:${request.id}`))
   return answeredApprovalRecords.value.filter((record) =>

@@ -142,7 +142,10 @@ try {
   ])
   const firstAsync = asyncCards.nth(0)
   await firstAsync.getByRole('radio', { name: 'Focused improvement', exact: true }).check()
+  // Phones show waiting questions after the conversation; wider screens keep them in their message.
+  assert.equal(await page.locator('.conversation-item-request .async-question-card').count(), 2)
   await page.setViewportSize({ width: 1100, height: 850 })
+  await page.locator('.message-card .async-question-card').nth(1).waitFor()
   await firstAsync.scrollIntoViewIfNeeded()
   await page.screenshot({ path: `${output}/async-question-desktop.png` })
   await firstAsync.getByRole('button', { name: 'Send answer', exact: true }).click()
@@ -158,6 +161,7 @@ try {
 
   const secondAsync = asyncCards.nth(1)
   await page.setViewportSize({ width: 390, height: 844 })
+  await page.locator('.conversation-item-request .async-question-card').nth(1).waitFor()
   await secondAsync.getByRole('radio', { name: 'Write an answer', exact: true }).check()
   await secondAsync.getByRole('button', { name: /^Dictate / }).click()
   await secondAsync.getByRole('button', { name: /^Stop dictating / }).click()
@@ -169,9 +173,12 @@ try {
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true)
   assert.ok((await secondAsync.getByRole('button', { name: 'Send answer', exact: true }).boundingBox()).height >= 44)
   await secondAsync.getByRole('textbox').press('Control+Enter')
-  await secondAsync.getByText('Answer sent', { exact: true }).waitFor()
+  // Answered questions fold into the work log on phones, as "Asked · <question>".
+  await page.locator('[data-work-pill][data-kind="question"]').filter({ hasText: 'Asked · How much should we change?' }).waitFor()
+  assert.equal(await asyncCards.count(), 0)
   const expectedSecond = `<send_user_message_question_reply>\n${JSON.stringify([{ questionItemId: JSON.stringify(['request_user_input_async', asyncItem.id, 1]), question: asyncItem.questions[1].title, answer: 'Keep the existing approval checks and test the mobile layout.' }])}\n</send_user_message_question_reply>`
   assert.deepEqual(await page.evaluate(() => asyncReplies[2]), { threadId: 'parent', text: expectedSecond })
+  await page.setViewportSize({ width: 1100, height: 850 })
   await page.evaluate(({ asyncItem, finalItem, responses }) => {
     fixture.messages = normalizeHistory({ thread: { id: 'parent', cwd: '/fixture', turns: [{ id: 'turn-async', status: 'completed', items: [asyncItem, finalItem, ...responses.map((text, index) => ({ id: 'persisted-reply-' + index, type: 'userMessage', content: [{ type: 'text', text }] }))] }] } })
     fixture.useDesktopMessages = false
@@ -180,18 +187,24 @@ try {
   await asyncCards.nth(1).getByText('Answer sent', { exact: true }).waitFor()
   assert.equal(await asyncCards.getByText('Answer sent', { exact: true }).count(), 2, 'Answers survive transcript normalization and component remount')
   assert.equal(await page.getByText('<send_user_message_question_reply>', { exact: false }).count(), 0)
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.locator('[data-work-pill][data-kind="question"]').waitFor()
+  assert.equal(await asyncCards.count(), 0, 'Answered questions stay folded on phones after a reload')
 
   // Approval cards vanish on tap, before a slow phone reply returns, and come back if it fails.
   const approval = (id) => ({ id, method: 'item/permissions/requestApproval', params: { threadId: 'parent', turnId: 'turn-cu', itemId: `cu-${id}`, title: 'Allow Claude to control this Mac?', reason: 'Claude requested a Computer Use action.', permissionKind: 'computerUse', availableDecisions: ['accept', 'acceptForSession', 'decline'] } })
+  // Phones show Duet's card: Decline and Allow once, with Allow for this chat under "More choices".
+  const approvalCard = page.getByRole('heading', { name: 'Allow Claude to control this Mac?', exact: true })
   await notify('server/request', approval(801))
-  await page.getByRole('button', { name: 'Allow for this chat', exact: true }).click()
-  await page.getByText('Permission to control this Mac', { exact: true }).waitFor({ state: 'hidden' })
+  await page.getByRole('button', { name: 'More choices', exact: true }).click()
+  await page.getByRole('menuitem', { name: /^Allow for this chat/ }).click()
+  await approvalCard.waitFor({ state: 'hidden' })
   assert.equal(approvalReplies.length, 1, 'the reply is still in flight while the card is already gone')
   approvalReplies[0].release()
   await notify('server/request', approval(802))
   pendingRows = [approval(802)]
-  await page.getByRole('button', { name: 'Accept', exact: true }).click()
-  await page.getByText('Permission to control this Mac', { exact: true }).waitFor({ state: 'hidden' })
+  await page.getByRole('button', { name: 'Allow once', exact: true }).click()
+  await approvalCard.waitFor({ state: 'hidden' })
   approvalReplies[1].release()
   await page.getByRole('alert').filter({ hasText: 'Temporarily disconnected.' }).waitFor()
   assert.deepEqual(approvalReplies.map(({ reply }) => reply), [{ id: 801, result: { decision: 'acceptForSession' } }, { id: 802, result: { decision: 'accept' } }])
@@ -199,10 +212,10 @@ try {
 
   // After a server restart, a reconnect drops cards the server no longer knows.
   await notify('server/request', approval(803))
-  await page.getByText('Permission to control this Mac', { exact: true }).waitFor()
+  await approvalCard.waitFor()
   pendingRows = []
   await page.evaluate(() => { fixtureEvents.onopen(); fixtureEvents.onopen() })
-  await page.getByText('Permission to control this Mac', { exact: true }).waitFor({ state: 'hidden' })
+  await approvalCard.waitFor({ state: 'hidden' })
   assert.equal(approvalReplies.length, 2, 'a stale card is dropped without sending a reply')
 
   assert.deepEqual(errors, [])

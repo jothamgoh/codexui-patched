@@ -47,9 +47,11 @@ function allows(decision: ApprovalDecision): boolean {
   return !Array.isArray(available) || available.includes(decision)
 }
 
+/** The outline button says no: Decline, or Cancel when the request offers no plain decline. */
+const refusal = computed<ApprovalDecision | null>(() => allows('decline') ? 'decline' : allows('cancel') ? 'cancel' : null)
 const moreChoices = computed(() => [
   ...(allows('acceptForSession') ? [{ decision: 'acceptForSession' as const, label: 'Allow for this chat', detail: 'Don’t ask again for this in this chat.' }] : []),
-  ...(allows('cancel') ? [{ decision: 'cancel' as const, label: 'Cancel', detail: `Decline and stop ${props.agentName}’s turn.` }] : []),
+  ...(allows('cancel') && refusal.value !== 'cancel' ? [{ decision: 'cancel' as const, label: 'Cancel', detail: `Decline and stop ${props.agentName}’s turn.` }] : []),
 ])
 
 function respond(decision: ApprovalDecision): void {
@@ -85,7 +87,9 @@ function respond(decision: ApprovalDecision): void {
       >
         <Ellipsis aria-hidden="true" />
       </button>
-      <button v-if="allows('decline')" type="button" class="approval-button" :disabled="sending" @click="respond('decline')">Decline</button>
+      <button v-if="refusal" type="button" class="approval-button" :disabled="sending" @click="respond(refusal)">
+        {{ refusal === 'decline' ? 'Decline' : 'Cancel' }}
+      </button>
       <button v-if="allows('accept')" type="button" class="approval-button approval-button--primary" :disabled="sending" @click="respond('accept')">
         {{ sending ? 'Sending…' : 'Allow once' }}
       </button>

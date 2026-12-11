@@ -23,6 +23,11 @@ export type WebPushHistory = {
   items: WebPushHistoryItem[]
   unreadCount: number
   dismissals: WebPushHistoryDismissal[]
+  /**
+   * Each chat's newest outcome line, kept after its item leaves the 30-item history. Every history
+   * route returns it; a server older than this field leaves it out.
+   */
+  latestByThreadId?: Record<string, { body: string; completedAt: string }>
 }
 
 export type WebPushHistoryDismissal = {

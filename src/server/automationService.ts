@@ -11,6 +11,8 @@ type AutomationServiceOptions = {
   appServer: RpcClient
   createWorktree: (cwd: string) => Promise<string>
   dynamicToolSpec: Record<string, unknown>
+  /** Other CodexUI tools every chat it starts gets, each with its developer instructions. */
+  extraDynamicTools?: Array<{ spec: { name: string } & Record<string, unknown>; instructions: string }>
   now?: () => Date
 }
 
@@ -101,6 +103,7 @@ export class AutomationService {
   private readonly appServer: RpcClient
   private readonly createWorktree: (cwd: string) => Promise<string>
   private readonly dynamicToolSpec: Record<string, unknown>
+  private readonly extraDynamicTools: NonNullable<AutomationServiceOptions['extraDynamicTools']>
   private readonly now: () => Date
   private readonly runContextByThreadId = new Map<string, { runId: string; task: AutomationTask }>()
   private readonly activeAutomationIds = new Set<string>()
@@ -112,6 +115,7 @@ export class AutomationService {
     this.appServer = options.appServer
     this.createWorktree = options.createWorktree
     this.dynamicToolSpec = options.dynamicToolSpec
+    this.extraDynamicTools = options.extraDynamicTools ?? []
     this.now = options.now ?? (() => new Date())
   }
 
@@ -164,13 +168,15 @@ export class AutomationService {
   augmentThreadStartParams(params: unknown): Record<string, unknown> {
     const record = asRecord(params) ?? {}
     const currentTools = Array.isArray(record.dynamicTools) ? record.dynamicTools : []
-    const tools = currentTools.filter((entry) => asRecord(entry)?.name !== 'automation_update')
+    const replaced = new Set(['automation_update', ...this.extraDynamicTools.map(({ spec }) => spec.name)])
+    const tools = currentTools.filter((entry) => !replaced.has(readString(asRecord(entry)?.name)))
     return {
       ...record,
-      dynamicTools: [...tools, this.dynamicToolSpec],
+      dynamicTools: [...tools, this.dynamicToolSpec, ...this.extraDynamicTools.map(({ spec }) => spec)],
       developerInstructions: [
         readString(record.developerInstructions),
         'You can manage scheduled tasks with automation_update. For an unconfirmed or ambiguous schedule, propose it first. Existing-chat tasks use kind heartbeat and the current thread ID. New-chat project tasks use kind cron and a cwd. Use scheduleType recurring plus an RRULE for repeating work. Use scheduleType once plus runAtIso for a one-time task. Interpret RRULE wall-clock time and one-time requests in Singapore time (Asia/Singapore, GMT+8).',
+        ...this.extraDynamicTools.map(({ instructions }) => instructions),
       ].filter(Boolean).join('\n\n'),
     }
   }

@@ -523,3 +523,23 @@ test('an expired Claude sign-in sends one phone alert naming the accounts, not a
   assert.equal(harness.webPush.length, 0)
   harness.router.dispose()
 })
+
+test("web push gets each chat's last streamed reply with its completion; Telegram gets the completion as sent", async () => {
+  const harness = createHarness({
+    readThread: async (threadId) => ({ thread: { id: threadId, source: 'cli' } }),
+  })
+  const item = (threadId, item) => ({ method: 'item/completed', params: { threadId, turnId: 'turn-1', item }, atIso: '2026-08-08T08:59:00.000Z' })
+  harness.emit(item('chat', { type: 'agentMessage', id: 'a1', text: 'First draft' }))
+  harness.emit(item('chat', { type: 'agentMessage', id: 'a2', text: '  Final answer  ' }))
+  harness.emit(item('chat', { type: 'commandExecution', id: 'c1', command: 'npm test', aggregatedOutput: 'ok' }))
+  harness.emit(item('chat', { type: 'agentMessage', id: 'a3', text: '   ' }))
+  harness.emit(completedNotification('chat'))
+  harness.emit(completedNotification('quiet-chat'))
+  await delay(15)
+
+  const sent = Object.fromEntries(harness.webPush.map((notification) => [notification.params.threadId, notification]))
+  assert.equal(sent.chat.params.codexuiLastReply, 'Final answer')
+  assert.deepEqual(sent['quiet-chat'], completedNotification('quiet-chat'), 'a chat with no streamed reply passes through unchanged')
+  assert.deepEqual(harness.telegram.map((notification) => notification.params.codexuiLastReply), [undefined, undefined])
+  harness.router.dispose()
+})

@@ -10,6 +10,9 @@ import { basename, isAbsolute, join, resolve } from 'node:path'
 import { writeFile } from 'node:fs/promises'
 import { parseEventStreamOptions } from './eventStreamOptions'
 import { PinnedThreadsStore, type PinnedThreadsOrderResult } from './pinnedThreadsStore'
+import { ThreadDoneStore } from './threadDoneStore'
+import { TodoStore } from './todoStore'
+import { createChatTaskRoutes } from './chatTaskRoutes'
 import {
   ThreadMetadataStore,
   type SharedThreadReadState,
@@ -48,6 +51,9 @@ import { ReviewMutationConflictError, ReviewMutationGate } from './reviewMutatio
 import { BackendRouter } from './backendRouter'
 import { ClaudeBackend, isClaudeModelId, isClaudeThreadId } from './claudeBackend'
 import { createClaudeAutomationTool } from './claudeAutomationTool'
+import { createClaudeTodoTool } from './claudeTodoTool'
+import { createTodoTool, TODO_DYNAMIC_TOOL_SPEC, TODO_TOOL_INSTRUCTIONS } from './todoTool'
+import { TODO_TOOL_NAME, TODOS_UPDATED_METHOD } from '../api/chatTasks'
 import { readReviewClientScope, reviewScopeMatches } from './reviewScope'
 import { ActiveTurnTracker, continueInterruptedTurns, recordInterruptedTurns, takeInterruptedTurns } from './restartResume'
 import {
@@ -565,6 +571,8 @@ const PINNED_THREADS_STATE_FILENAME = 'codexui-pinned-threads.json'
 const THREAD_READ_STATE_KEY = 'codexui-thread-read-state'
 const VOICE_SETTINGS_STATE_KEY = 'codexui-voice-settings'
 const THREAD_METADATA_STATE_FILENAME = 'codexui-thread-metadata.json'
+const THREAD_DONE_STATE_FILENAME = 'codexui-thread-done.json'
+const TODOS_STATE_FILENAME = 'codexui-todos.json'
 let globalStateMutationQueue: Promise<void> = Promise.resolve()
 
 async function readCodexGlobalStateFile(): Promise<Record<string, unknown>> {
@@ -631,6 +639,14 @@ const threadMetadataStore = new ThreadMetadataStore({
     const payload = await readCodexGlobalState()
     return payload[THREAD_READ_STATE_KEY]
   },
+})
+
+const threadDoneStore = new ThreadDoneStore({
+  stateFilePath: join(getCodexHomeDir(), THREAD_DONE_STATE_FILENAME),
+})
+
+const todoStore = new TodoStore({
+  stateFilePath: join(getCodexHomeDir(), TODOS_STATE_FILENAME),
 })
 
 async function readPinnedThreadIds(): Promise<string[]> {
@@ -1667,6 +1683,14 @@ function getSharedBridgeState(): SharedBridgeState {
 
   const appServer = new AppServerProcess()
   let automationService: AutomationService | null = null
+  const todoTool = createTodoTool({
+    store: todoStore,
+    publish: (todos) => appServer.publishLocalNotification(TODOS_UPDATED_METHOD, { todos }),
+    readThreadCwd: async (threadId) => {
+      const thread = asRecord(asRecord(await chatBackends.rpc('thread/read', { threadId, includeTurns: false }))?.thread)
+      return typeof thread?.cwd === 'string' && thread.cwd.trim() ? thread.cwd : null
+    },
+  })
   const claude = new ClaudeBackend(join(getCodexHomeDir(), 'codexui-claude-threads.json'), {
     // A LaunchDaemon cannot read the login keychain where Claude keeps its
     // sign-in; a host in the login session starts Claude Code instead.
@@ -1674,8 +1698,9 @@ function getSharedBridgeState(): SharedBridgeState {
     tools: [createClaudeAutomationTool(() => (params) => {
       if (!automationService) throw new Error('Scheduled tasks are still starting.')
       return automationService.handleDynamicToolCall(params)
-    })],
+    }), createClaudeTodoTool(todoTool)],
   })
+  const chatBackends = new BackendRouter(appServer, claude)
   const automationStore = new AutomationStore({
     stateFilePath: join(getCodexHomeDir(), 'codexui-automations.json'),
     sessionsDirectoryPath: join(getCodexHomeDir(), 'sessions'),
@@ -1686,6 +1711,7 @@ function getSharedBridgeState(): SharedBridgeState {
     appServer: new BackendRouter(appServer, claude),
     createWorktree: createManagedWorktree,
     dynamicToolSpec: AUTOMATION_DYNAMIC_TOOL_SPEC,
+    extraDynamicTools: [{ spec: TODO_DYNAMIC_TOOL_SPEC, instructions: TODO_TOOL_INSTRUCTIONS }],
   })
   const projectBoardStore = new ProjectBoardStore({
     stateFilePath: join(getCodexHomeDir(), 'codexui-project-boards.json'),
@@ -1723,6 +1749,7 @@ function getSharedBridgeState(): SharedBridgeState {
     'project_board_update',
     (params) => projectBoardService.handleDynamicToolCall(params),
   )
+  appServer.registerDynamicToolHandler(TODO_TOOL_NAME, (params) => todoTool.handleDynamicToolCall(params))
   const scheduledTasks = automationService
   // Registered before any browser listener so run metadata is attached first.
   claude.onNotification((notification) => {
@@ -1793,6 +1820,8 @@ export function createCodexBridgeMiddleware(): CodexBridgeMiddleware {
       listener(notification)
     }
   }
+
+  const handleChatTaskRoute = createChatTaskRoutes({ threadDone: threadDoneStore, todos: todoStore, emitLocalNotification })
 
   /** Project boards drive their own Lead chats, so the composer may not start turns in them. */
   const isBoardManagedChat = async (threadId: unknown): Promise<boolean> =>
@@ -2747,6 +2776,8 @@ export function createCodexBridgeMiddleware(): CodexBridgeMiddleware {
         setJson(res, 200, { data: await saveThreadReadState(threadId, unread, readAtIso) })
         return
       }
+
+      if (await handleChatTaskRoute(req, res, url)) return
 
       if (req.method === 'GET' && url.pathname === '/codex-api/skills-hub') {
         try {

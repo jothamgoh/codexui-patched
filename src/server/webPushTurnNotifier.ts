@@ -62,6 +62,12 @@ type StoredNotificationDismissal = {
   dismissedAt: string
 }
 
+/** A chat's newest outcome line, kept after its history item ages out. */
+type LatestOutcome = {
+  body: string
+  completedAt: string
+}
+
 type PushState = {
   version: 1
   vapid: {
@@ -71,6 +77,7 @@ type PushState = {
   subscriptions: StoredSubscription[]
   history: StoredNotificationHistoryItem[]
   dismissals: StoredNotificationDismissal[]
+  latestByThreadId: Record<string, LatestOutcome>
 }
 
 type PushPayload = {
@@ -138,6 +145,7 @@ const MAX_NOTIFICATION_BODY_LENGTH = 180
 const MAX_SEEN_TURNS = 500
 const MAX_HISTORY_ITEMS = 30
 const MAX_DISMISSALS = 100
+const MAX_LATEST_OUTCOMES = 500
 
 function asRecord(value: unknown): Record<string, unknown> | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null
@@ -247,6 +255,40 @@ function normalizeDismissal(value: unknown): StoredNotificationDismissal | null 
   }
 }
 
+/** Newest first, capped. */
+function capLatestOutcomes(entries: Array<[string, LatestOutcome]>): Record<string, LatestOutcome> {
+  const newestFirst = [...entries].sort(([, a], [, b]) => (Date.parse(b.completedAt) || 0) - (Date.parse(a.completedAt) || 0))
+  return Object.fromEntries(newestFirst.slice(0, MAX_LATEST_OUTCOMES))
+}
+
+/** State saved before outcomes were kept starts from the chats still in its history. */
+function normalizeLatestOutcomes(value: unknown, history: StoredNotificationHistoryItem[]): Record<string, LatestOutcome> {
+  const record = asRecord(value)
+  if (!record) {
+    const seeded = new Map<string, LatestOutcome>()
+    for (const item of history) {
+      if (!item.projectBoard && !seeded.has(item.threadId)) seeded.set(item.threadId, { body: item.body, completedAt: item.completedAt })
+    }
+    return capLatestOutcomes([...seeded])
+  }
+  return capLatestOutcomes(Object.entries(record).flatMap(([threadId, entry]): Array<[string, LatestOutcome]> => {
+    const outcome = asRecord(entry)
+    const body = readString(outcome?.body)
+    const completedAt = readString(outcome?.completedAt)
+    return threadId && body && completedAt ? [[threadId, { body, completedAt }]] : []
+  }))
+}
+
+/** What every history route answers with. */
+function historyPayload(state: PushState) {
+  return {
+    items: state.history,
+    unreadCount: state.history.filter((item) => item.readAt === null).length,
+    dismissals: state.dismissals,
+    latestByThreadId: state.latestByThreadId,
+  }
+}
+
 function resolveStateFile(): string {
   const configured = readString(process.env[STATE_FILE_ENV])
   if (configured) return resolve(configured)
@@ -269,6 +311,12 @@ async function readStoredState(stateFile: string): Promise<PushState | null> {
     const privateKey = readString(vapidRecord?.privateKey)
     if (!publicKey || !privateKey) return null
 
+    const history = Array.isArray(record?.history)
+      ? record.history
+        .map(normalizeHistoryItem)
+        .filter((value): value is StoredNotificationHistoryItem => value !== null)
+        .slice(0, MAX_HISTORY_ITEMS)
+      : []
     return {
       version: STATE_VERSION,
       vapid: { publicKey, privateKey },
@@ -277,12 +325,8 @@ async function readStoredState(stateFile: string): Promise<PushState | null> {
           .map(normalizeStoredSubscription)
           .filter((value): value is StoredSubscription => value !== null)
         : [],
-      history: Array.isArray(record?.history)
-        ? record.history
-          .map(normalizeHistoryItem)
-          .filter((value): value is StoredNotificationHistoryItem => value !== null)
-          .slice(0, MAX_HISTORY_ITEMS)
-        : [],
+      history,
+      latestByThreadId: normalizeLatestOutcomes(record?.latestByThreadId, history),
       dismissals: Array.isArray(record?.dismissals)
         ? record.dismissals
           .map(normalizeDismissal)
@@ -311,6 +355,7 @@ async function initializeState(stateFile: string): Promise<PushState> {
     subscriptions: stored?.subscriptions ?? [],
     history: stored?.history ?? [],
     dismissals: stored?.dismissals ?? [],
+    latestByThreadId: stored?.latestByThreadId ?? {},
   }
   await persistState(stateFile, state)
   return state
@@ -383,7 +428,8 @@ function readCompletedTurn(notification: BridgeNotification): CompletedTurn | nu
     readString(turn.threadName)
   const error = asRecord(turn.error)
   const errorText = readString(error?.message)
-  const assistantText = readAssistantText(turn)
+  // codexuiLastReply is the chat's last streamed reply, added by turnNotificationRouter.ts.
+  const assistantText = readAssistantText(turn) || readString(params.codexuiLastReply)
 
   return {
     threadId,
@@ -595,6 +641,16 @@ export function createWebPushTurnNotifier(): WebPushTurnNotifier {
       state.dismissals = state.dismissals.filter(
         (dismissal) => dismissal.threadId !== turn.threadId,
       )
+      if (!turn.projectBoard) {
+        const outcomes = Object.entries(state.latestByThreadId)
+        const previousOutcome = outcomes.find(([threadId]) => threadId === turn.threadId)?.[1]
+        if (!previousOutcome || (Date.parse(previousOutcome.completedAt) || 0) <= (Date.parse(turn.completedAt) || 0)) {
+          state.latestByThreadId = capLatestOutcomes([
+            [turn.threadId, { body: turn.body, completedAt: turn.completedAt }],
+            ...outcomes.filter(([threadId]) => threadId !== turn.threadId),
+          ])
+        }
+      }
       return true
     })
   }
@@ -679,6 +735,9 @@ export function createWebPushTurnNotifier(): WebPushTurnNotifier {
     await mutateState((state) => {
       state.history = state.history.filter((item) => !excludedThreadIds.has(item.threadId))
       state.dismissals = state.dismissals.filter((item) => !excludedThreadIds.has(item.threadId))
+      state.latestByThreadId = Object.fromEntries(
+        Object.entries(state.latestByThreadId).filter(([threadId]) => !excludedThreadIds.has(threadId)),
+      )
     })
   }
 
@@ -746,13 +805,7 @@ export function createWebPushTurnNotifier(): WebPushTurnNotifier {
       }
 
       if (req.method === 'GET' && url.pathname === '/codex-api/push/history') {
-        setJson(res, 200, {
-          data: {
-            items: state.history,
-            unreadCount: state.history.filter((item) => item.readAt === null).length,
-            dismissals: state.dismissals,
-          },
-        })
+        setJson(res, 200, { data: historyPayload(state) })
         return
       }
 
@@ -804,14 +857,8 @@ export function createWebPushTurnNotifier(): WebPushTurnNotifier {
           return
         }
 
-        const history = await markHistoryRead({ ids, threadId, all: markAll })
-        setJson(res, 200, {
-          data: {
-            items: history,
-            unreadCount: history.filter((item) => item.readAt === null).length,
-            dismissals: (await statePromise).dismissals,
-          },
-        })
+        await markHistoryRead({ ids, threadId, all: markAll })
+        setJson(res, 200, { data: historyPayload(await statePromise) })
         return
       }
 
@@ -836,11 +883,7 @@ export function createWebPushTurnNotifier(): WebPushTurnNotifier {
           currentState.dismissals = currentState.dismissals.filter(
             (dismissal) => dismissal.threadId !== threadId,
           )
-          return {
-            items: currentState.history,
-            unreadCount: currentState.history.filter((candidate) => candidate.readAt === null).length,
-            dismissals: currentState.dismissals,
-          }
+          return historyPayload(currentState)
         })
         setJson(res, 200, { data: result })
         return
@@ -865,11 +908,7 @@ export function createWebPushTurnNotifier(): WebPushTurnNotifier {
               item.readAt = item.readAt ?? dismissedAt
             }
           }
-          return {
-            items: currentState.history,
-            unreadCount: currentState.history.filter((item) => item.readAt === null).length,
-            dismissals: currentState.dismissals,
-          }
+          return historyPayload(currentState)
         })
         setJson(res, 200, { data: result })
         return

@@ -182,3 +182,32 @@ test('Reply quotes a long message only up to a word boundary', async () => {
   assert.ok(long.length <= 1201)
   assert.match(long, /word…$/u)
 })
+
+test('the details sheet reads decisions, the outcome, changes and a tool summary from the messages', async () => {
+  const { changesFrom, decisionsFrom, firstSentences, goalFrom, modelLabel, outcomeFrom, workSummaryFor } = await loadModule('../src/components/content/chat/chatDetails.ts')
+  const messages = [
+    { id: 'u1', role: 'user', text: 'Fix the **finance** job.\n\n# Files mentioned by the user:\n## a.sh: /w/a.sh', turnId: 'a' },
+    { id: 'n1', role: 'assistant', text: 'Looking at the logs.', phase: 'commentary', turnId: 'a' },
+    { id: 'c1', role: 'system', text: 'ls', turnId: 'a', commandExecution: { command: 'ls', cwd: '/w', status: 'completed', aggregatedOutput: '', exitCode: 0 } },
+    { id: 'c2', role: 'system', text: 'ls', turnId: 'a', commandExecution: { command: 'ls -la', cwd: '/w', status: 'completed', aggregatedOutput: '', exitCode: 0 } },
+    { id: 'r1', role: 'assistant', text: 'Found three outages. Fixes are ready once I see your launcher script.', phase: 'final_answer', turnId: 'a' },
+    { id: 'a:turn-diff', role: 'system', text: '', messageType: 'turnDiff', turnId: 'a', reviewChanges: { files: [{ path: 'x/run.sh', additions: 5, deletions: 1 }], additions: 5, deletions: 1 } },
+    { id: 'u2', role: 'user', text: 'Go ahead.', turnId: 'b' },
+    { id: 'r2', role: 'assistant', text: 'The new launcher is written and tested. Installing it is yours.', phase: 'final_answer', turnId: 'b' },
+    { id: 'b:turn-diff', role: 'system', text: '', messageType: 'turnDiff', turnId: 'b', reviewChanges: { files: [{ path: 'x/run.sh', additions: 2, deletions: 3 }, { path: 'y.md', additions: 1, deletions: 0 }], additions: 3, deletions: 3 } },
+  ]
+  const times = new Map([['a', { startedAtMs: 0, completedAtMs: 120_000 }], ['b', { startedAtMs: 200_000, completedAtMs: 260_000 }]])
+  assert.equal(goalFrom(messages[0].text), 'Fix the finance job.')
+  assert.deepEqual(decisionsFrom(messages, times, null).map((decision) => [decision.text, decision.atMs]), [
+    ['The new launcher is written and tested.', 260_000],
+    ['Found three outages.', 120_000],
+  ])
+  assert.equal(outcomeFrom(messages, null), 'The new launcher is written and tested. Installing it is yours.')
+  const changes = changesFrom(messages)
+  assert.deepEqual(changes.files.map((file) => [file.path, file.additions, file.deletions, file.messageId]), [['x/run.sh', 7, 4, 'b:turn-diff'], ['y.md', 1, 0, 'b:turn-diff']])
+  assert.deepEqual([changes.additions, changes.deletions], [8, 4])
+  assert.deepEqual(workSummaryFor(messages.filter((m) => m.turnId === 'a'), times.get('a')), { kind: 'command', text: 'Ran 2 commands · 2 min' })
+  assert.equal(firstSentences('One. Two. Three.', 2), 'One. Two.')
+  assert.equal(modelLabel('claude-opus-5-5'), 'Opus 5.5')
+  assert.equal(modelLabel('gpt-5.2-codex'), 'gpt-5.2-codex')
+})

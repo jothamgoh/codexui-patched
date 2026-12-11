@@ -148,6 +148,7 @@
                 <AskedQuestionsCard v-else-if="message.askedQuestions" :data="message.askedQuestions" />
                 <ReviewChangesCard
                   v-else-if="message.messageType === 'turnDiff' && message.reviewChanges && message.turnId"
+                  :ref="(card) => registerReviewCard(message.id, card)"
                   :changes="message.reviewChanges"
                   :thread-id="activeThreadId"
                   :turn-id="message.turnId"
@@ -445,6 +446,23 @@
     </Transition>
 
     <WorkLogSheet :view="workSheetView" @close="workSheetView = null" />
+
+    <ChatDetailsSheet
+      v-if="detailsOpen"
+      :open="detailsOpen"
+      :thread-id="activeThreadId"
+      :messages="sourceMessages"
+      :turn-times="turnTimes"
+      :plan="chatPlan"
+      :live-turn-id="liveTurnId"
+      :running="isTurnInProgress === true"
+      :context="openChat"
+      :agent-name="agentName"
+      todo-text=""
+      :sheet="isMobile"
+      @close="closeChatDetails()"
+      @open-file="openReviewForFile"
+    />
 
     <CodeBlockSheet :block="expandedCode" @close="expandedCode = null" />
 
@@ -855,6 +873,8 @@ import MessageActionsButton from './chat/MessageActionsButton.vue'
 import TaskNotificationNote from './chat/TaskNotificationNote.vue'
 import StreamMark from './chat/StreamMark.vue'
 import PlanPill from './chat/PlanPill.vue'
+import ChatDetailsSheet from './chat/ChatDetailsSheet.vue'
+import type { ChangedFile } from './chat/chatDetails'
 import { firstNewRowId, timeLabelsByRowId, turnTimesFrom } from './chat/streamMarks'
 import { claudePlanFromMessages, codexPlan, isPlanCurrent, planPillLabel, planProgress } from './chat/plan'
 import { useChatDetailsSheet } from '../../composables/useChatDetailsSheet'
@@ -1393,7 +1413,27 @@ const streamMessages = computed(() => foldedConversation.value.rows)
 /** The open chat's thread, read state at the start of this visit, plan and session, from the app state. */
 const openChatContext = inject(OPEN_CHAT_CONTEXT_KEY, null)
 const openChat = computed(() => openChatContext?.value.thread?.id === props.activeThreadId ? openChatContext.value : null)
-const { openChatDetails } = useChatDetailsSheet()
+const { detailsThreadId, openChatDetails, closeChatDetails } = useChatDetailsSheet()
+const detailsOpen = computed(() => Boolean(props.activeThreadId) && detailsThreadId.value === props.activeThreadId)
+
+/** Review cards by message id, so the details sheet's Changes list can open a file's review. */
+const reviewCards = new Map<string, { openReview: (path?: string) => void }>()
+/** The changes card being opened from the details sheet, kept rendered while its review is open. */
+const reviewTargetId = ref<string | null>(null)
+function registerReviewCard(messageId: string, card: unknown): void {
+  const instance = card as { openReview?: (path?: string) => void } | null
+  if (instance?.openReview) reviewCards.set(messageId, instance as { openReview: (path?: string) => void })
+  else reviewCards.delete(messageId)
+}
+
+async function openReviewForFile(file: ChangedFile): Promise<void> {
+  closeChatDetails()
+  reviewTargetId.value = file.messageId
+  await nextTick()
+  await nextTick()
+  // Let the details sheet close before the review dialog opens.
+  window.setTimeout(() => reviewCards.get(file.messageId)?.openReview(file.path), 200)
+}
 const agentName = computed(() => isClaudeThreadId(props.activeThreadId) ? 'Claude' : 'Codex')
 
 const turnTimes = computed(() => turnTimesFrom(sourceMessages.value))
@@ -1537,6 +1577,7 @@ function onConversationClick(event: MouseEvent): void {
 
 function isMessagePinned(message: UiMessage): boolean {
   return Boolean(message.mcpApp)
+    || reviewTargetId.value === message.id
     || workRunFor(message)?.live === true
     || Boolean(message.asyncQuestions?.some((question) => {
       const draft = asyncQuestionDrafts.value.get(`${props.activeThreadId}:${question.id}`)
@@ -2600,6 +2641,8 @@ watch(
     } else if (responseAnnotationDictationState.value === 'recording') stopResponseAnnotationRecording()
     modalImageUrl.value = ''
     rollbackCandidate.value = null
+    reviewTargetId.value = null
+    if (detailsThreadId.value && detailsThreadId.value !== props.activeThreadId) closeChatDetails()
     expandedWorkKeys.value = new Set()
     workSheetView.value = null
     messageMenu.reset()

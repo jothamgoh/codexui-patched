@@ -45,18 +45,19 @@ function onChange(event: Event): void {
 @reference "tailwindcss";
 
 .ui-font-size-control {
-  @apply flex min-h-12 w-full items-center gap-3 rounded-lg px-2.5 py-1.5 transition;
-  color: var(--text-secondary);
+  @apply flex min-h-11 w-full items-center gap-2.5 px-2.5 py-1.5 transition;
+  border-radius: 12px;
+  color: var(--text-primary);
 }
 
 .ui-font-size-control:hover,
 .ui-font-size-control:focus-within {
-  background: var(--surface-hover);
-  color: var(--text-primary);
+  background: var(--sidebar-row-hover);
 }
 
 .ui-font-size-mark {
-  @apply inline-flex h-5 w-5 shrink-0 items-center justify-center text-xs font-semibold tracking-tight;
+  @apply inline-flex h-[18px] w-[18px] shrink-0 items-center justify-center text-xs font-semibold tracking-tight;
+  color: var(--text-secondary);
 }
 
 .ui-font-size-copy {
@@ -64,19 +65,19 @@ function onChange(event: Event): void {
 }
 
 .ui-font-size-label {
-  @apply text-[15px] leading-5;
+  @apply text-sm leading-5;
 }
 
 .ui-font-size-description {
   @apply text-[11px] leading-4;
-  color: var(--text-muted);
+  color: var(--text-tertiary);
 }
 
 .ui-font-size-select {
-  @apply h-8 shrink-0 rounded-lg border px-2 text-sm outline-none transition focus:ring-2;
-  border-color: var(--border-soft);
-  background: var(--surface-elevated);
+  @apply h-8 shrink-0 rounded-[10px] border-0 px-2 text-[13px] outline-none transition focus:ring-2;
+  background: var(--surface-card);
+  box-shadow: 0 0 0 1px var(--border-subtle);
   color: var(--text-primary);
-  --tw-ring-color: var(--ring);
+  --tw-ring-color: var(--focus-ring);
 }
 </style>

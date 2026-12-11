@@ -57,12 +57,14 @@ const hasRight = computed(() => hasRightDefault.value || hasRightHover.value)
 @reference "tailwindcss";
 
 .sidebar-menu-row {
-  @apply w-full min-w-0 rounded-lg px-2.5 py-1 text-left transition flex items-center gap-2.5;
+  @apply w-full min-w-0 px-2.5 py-1 text-left transition flex items-center gap-2.5;
   min-height: 2rem;
+  border-radius: 12px;
 }
 
 .sidebar-menu-row-left {
-  @apply w-4 h-4 shrink-0 flex items-center justify-center text-zinc-500;
+  @apply w-4 h-4 shrink-0 flex items-center justify-center;
+  color: var(--text-tertiary);
 }
 
 .sidebar-menu-row-main {

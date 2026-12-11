@@ -44,7 +44,10 @@ const { createScreenWakeLockController } = wakeLockModule
 const { createVisibilityAwareInterval } = visibilityIntervalModule
 const {
   chatHeaderStatus,
-  composerPhoneActions,
+  claudeLimitWindowMinutes,
+  composerActions,
+  isChatDone,
+  usageWarning,
   composerPlaceholder,
   displayFolderPath,
   shortModelLabel,
@@ -66,18 +69,55 @@ test('the phone placeholder names the agent of the chosen model', () => {
 
 test('the phone composer shows Send only with something to send, and Stop while a turn runs', () => {
   const state = (overrides = {}) => ({ hasContent: false, isDictating: false, isTurnInProgress: false, ...overrides })
-  assert.deepEqual(composerPhoneActions(state()), { send: false, stop: false }, 'an empty idle composer is the field and the mic')
-  assert.deepEqual(composerPhoneActions(state({ hasContent: true })), { send: true, stop: false })
-  assert.deepEqual(composerPhoneActions(state({ isTurnInProgress: true })), { send: false, stop: true }, 'Send turns into Stop')
-  assert.deepEqual(composerPhoneActions(state({ isTurnInProgress: true, hasContent: true })), { send: true, stop: true }, 'a steering message keeps Stop in reach')
-  assert.deepEqual(composerPhoneActions(state({ isDictating: true })), { send: true, stop: false }, 'Send transcribes a recording')
+  assert.deepEqual(composerActions(state()), { send: false, stop: false, quietStop: false }, 'an empty idle composer is the field and the mic')
+  assert.deepEqual(composerActions(state({ hasContent: true })), { send: true, stop: false, quietStop: false })
+  assert.deepEqual(composerActions(state({ isTurnInProgress: true })), { send: false, stop: true, quietStop: false }, 'Send turns into Stop')
+  assert.deepEqual(composerActions(state({ isTurnInProgress: true, hasContent: true })), { send: true, stop: true, quietStop: true }, 'a steering message makes Send the filled button and keeps Stop in reach')
+  assert.deepEqual(composerActions(state({ isDictating: true })), { send: true, stop: false, quietStop: false }, 'Send transcribes a recording')
 })
 
-test('the phone chat header puts a chat waiting on the person before its running turn', () => {
+test('a wide composer keeps Send in place until a turn runs with nothing to steer', () => {
+  const state = (overrides = {}) => ({ hasContent: false, isDictating: false, isTurnInProgress: false, ...overrides })
+  const wide = { keepSend: true }
+  assert.deepEqual(composerActions(state(), wide), { send: true, stop: false, quietStop: false }, 'an empty idle composer shows a dimmed Send')
+  assert.deepEqual(composerActions(state({ isTurnInProgress: true }), wide), { send: false, stop: true, quietStop: false }, 'Send turns into Stop')
+  assert.deepEqual(composerActions(state({ isTurnInProgress: true, hasContent: true }), wide), { send: true, stop: true, quietStop: true })
+})
+
+test('the chat header puts a chat waiting on the person before its running turn', () => {
   assert.deepEqual(chatHeaderStatus({ needsInput: true, inProgress: true }), { label: 'Needs you', tone: 'attention' })
   assert.deepEqual(chatHeaderStatus({ needsInput: false, inProgress: true }), { label: 'Working', tone: 'working' })
   assert.deepEqual(chatHeaderStatus({ needsInput: false, inProgress: false, hasBackgroundTasks: true }), { label: 'Working', tone: 'working' })
-  assert.deepEqual(chatHeaderStatus({ needsInput: false, inProgress: false }), { label: 'Done', tone: 'done' })
+  assert.deepEqual(chatHeaderStatus({ needsInput: false, inProgress: false }), { label: 'Done', tone: 'done' }, 'without done state the header keeps saying Done')
+})
+
+test('a finished chat is ready for review until it is marked done', () => {
+  assert.deepEqual(chatHeaderStatus({ needsInput: false, inProgress: false, done: false }), { label: 'Ready for review', tone: 'ready' })
+  assert.deepEqual(chatHeaderStatus({ needsInput: false, inProgress: false, done: true }), { label: 'Done', tone: 'done' })
+  assert.deepEqual(chatHeaderStatus({ needsInput: false, inProgress: true, done: true }), { label: 'Working', tone: 'working' }, 'a running chat is working whatever its mark says')
+})
+
+test('new activity after a chat was marked done makes it live again', () => {
+  assert.equal(isChatDone(undefined, '2026-12-12T02:00:00.000Z'), false)
+  assert.equal(isChatDone('2026-12-12T02:00:00.000Z', '2026-12-12T01:59:00.000Z'), true)
+  assert.equal(isChatDone('2026-12-12T02:00:00.000Z', '2026-12-12T02:00:00.000Z'), true)
+  assert.equal(isChatDone('2026-12-12T02:00:00.000Z', '2026-12-12T02:05:00.000Z'), false)
+  assert.equal(isChatDone('2026-12-12T02:00:00.000Z', ''), true, 'a chat without a time keeps its mark')
+})
+
+test('the usage line names the most used limit once it passes 80%', () => {
+  assert.equal(usageWarning([]), null, 'no data, no line')
+  assert.equal(usageWarning([{ windowMinutes: 300, usedPercent: 79.4 }]), null)
+  assert.deepEqual(usageWarning([{ windowMinutes: 300, usedPercent: 90.2 }, { windowMinutes: 10080, usedPercent: 40 }]), { percent: 90, window: '5-hour' })
+  assert.deepEqual(usageWarning([{ windowMinutes: 300, usedPercent: 85 }, { windowMinutes: 10080, usedPercent: 97 }]), { percent: 97, window: 'weekly' })
+  assert.deepEqual(usageWarning([{ windowMinutes: null, usedPercent: 120 }]), { percent: 100, window: '' })
+  assert.deepEqual(usageWarning([{ windowMinutes: 1440, usedPercent: 80 }]), { percent: 80, window: 'daily' })
+})
+
+test('Claude usage windows read as minutes', () => {
+  assert.equal(claudeLimitWindowMinutes('5 hours'), 300)
+  assert.equal(claudeLimitWindowMinutes('7 days'), 10080)
+  assert.equal(claudeLimitWindowMinutes('Opus'), null)
 })
 
 test('the phone skill list names a plugin skill without its plugin prefix', () => {

@@ -79,7 +79,7 @@ label { @apply flex min-w-0 flex-col gap-1; }
 label span { @apply text-xs; color: var(--text-secondary); }
 select { @apply h-10 w-full min-w-0 rounded-md border px-2 text-sm; color: var(--text-primary); background: var(--surface-elevated); border-color: var(--border-strong); }
 p { @apply mt-2 mb-0 text-xs leading-5; color: var(--text-tertiary); }
-.execution-error { color: var(--color-red-500, #ef4444); }
+.execution-error { color: var(--status-danger); }
 button { @apply underline; }
 @media (pointer: coarse), (max-width: 700px) { select { min-height: 44px; font-size: 16px; } }
 </style>

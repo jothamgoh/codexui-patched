@@ -265,20 +265,24 @@ onMounted(() => {
 <style scoped>
 @reference "tailwindcss";
 
+/* MCP servers in the Duet palette: soft cards, pill buttons and status colours from the tokens. */
 .mcp-hub {
-  @apply flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-3 pb-4 sm:px-6;
+  @apply flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-3 pb-6 sm:px-6;
 }
 
 .mcp-hub-header {
-  @apply flex flex-col gap-3 border-b border-zinc-200 pb-4 lg:flex-row lg:items-end lg:justify-between;
+  @apply flex flex-col gap-3 pb-2 lg:flex-row lg:items-end lg:justify-between;
 }
 
 .mcp-hub-title {
-  @apply m-0 text-xl font-semibold tracking-tight text-zinc-950 sm:text-2xl;
+  @apply m-0 text-[1.75rem] font-medium leading-tight tracking-tight;
+  font-family: var(--font-serif);
+  color: var(--text-primary);
 }
 
 .mcp-hub-subtitle {
-  @apply mt-1 text-sm text-zinc-500;
+  @apply mt-1 text-sm;
+  color: var(--text-tertiary);
 }
 
 .mcp-hub-actions {
@@ -286,11 +290,25 @@ onMounted(() => {
 }
 
 .mcp-hub-button {
-  @apply inline-flex min-h-10 items-center justify-center gap-2 rounded-xl border border-zinc-300 bg-white px-3 py-2 text-sm font-medium text-zinc-700 transition hover:border-zinc-400 hover:text-zinc-950 disabled:cursor-not-allowed disabled:opacity-50;
+  @apply inline-flex min-h-9 items-center justify-center gap-2 rounded-full border-0 px-4 py-2 text-sm font-medium transition disabled:cursor-not-allowed disabled:opacity-50;
+  background: var(--surface-card);
+  box-shadow: 0 0 0 1px var(--border-soft);
+  color: var(--text-primary);
+}
+
+.mcp-hub-button:hover:not(:disabled) {
+  background: var(--surface-hover);
 }
 
 .mcp-hub-button-primary {
-  @apply border-emerald-700 bg-emerald-700 text-white hover:border-emerald-800 hover:bg-emerald-800 hover:text-white;
+  background: var(--text-primary);
+  box-shadow: none;
+  color: var(--content-bg);
+}
+
+.mcp-hub-button-primary:hover:not(:disabled) {
+  background: var(--text-primary);
+  opacity: 0.88;
 }
 
 .mcp-hub-button-icon {
@@ -302,35 +320,48 @@ onMounted(() => {
 }
 
 .mcp-hub-stat {
-  @apply rounded-2xl border border-zinc-200 bg-zinc-50 px-3 py-3 sm:px-4;
+  @apply rounded-[20px] px-4 py-3;
+  background: var(--surface-card);
+  box-shadow: 0 0 0 1px var(--border-subtle);
 }
 
 .mcp-hub-stat-value {
-  @apply block text-2xl font-semibold text-zinc-950;
+  @apply block text-2xl font-semibold tabular-nums;
+  color: var(--text-primary);
 }
 
 .mcp-hub-stat-label {
-  @apply mt-1 block text-sm text-zinc-500;
+  @apply mt-1 block text-sm;
+  color: var(--text-tertiary);
 }
 
 .mcp-hub-note {
-  @apply m-0 text-sm text-zinc-500;
+  @apply m-0 text-sm;
+  color: var(--text-tertiary);
 }
 
 .mcp-hub-toast {
-  @apply rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800;
+  @apply rounded-2xl px-4 py-3 text-sm;
+  background: color-mix(in srgb, var(--status-ready) 12%, transparent);
+  color: var(--status-ready);
 }
 
 .mcp-hub-toast.is-error {
-  @apply border-rose-200 bg-rose-50 text-rose-700;
+  background: color-mix(in srgb, var(--status-danger) 12%, transparent);
+  color: var(--status-danger);
 }
 
 .mcp-hub-empty {
-  @apply rounded-2xl border border-dashed border-zinc-300 bg-zinc-50 px-4 py-8 text-center text-sm text-zinc-500;
+  @apply rounded-[20px] px-4 py-8 text-center text-sm;
+  background: var(--surface-card);
+  box-shadow: 0 0 0 1px var(--border-subtle);
+  color: var(--text-tertiary);
 }
 
 .mcp-hub-empty-error {
-  @apply border-rose-200 bg-rose-50 text-rose-700;
+  background: color-mix(in srgb, var(--status-danger) 10%, transparent);
+  box-shadow: none;
+  color: var(--status-danger);
 }
 
 .mcp-hub-grid {
@@ -338,7 +369,9 @@ onMounted(() => {
 }
 
 .mcp-card {
-  @apply min-w-0 rounded-3xl border border-zinc-200 bg-white p-3 shadow-sm sm:p-4;
+  @apply min-w-0 rounded-3xl p-4;
+  background: var(--surface-card);
+  box-shadow: 0 0 0 1px var(--border-subtle);
 }
 
 .mcp-card-top {
@@ -350,36 +383,44 @@ onMounted(() => {
 }
 
 .mcp-card-title {
-  @apply m-0 truncate text-lg font-semibold text-zinc-950;
+  @apply m-0 truncate text-base font-semibold;
+  color: var(--text-primary);
 }
 
 .mcp-card-badges {
-  @apply mt-2 flex flex-wrap gap-2;
+  @apply mt-2 flex flex-wrap gap-1.5;
 }
 
 .mcp-card-badge {
-  @apply inline-flex items-center rounded-full border border-zinc-200 bg-zinc-50 px-2.5 py-1 text-xs font-medium text-zinc-600;
+  @apply inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium;
+  background: var(--surface-active);
+  color: var(--text-secondary);
 }
 
 .mcp-card-badge.is-enabled {
-  @apply border-emerald-200 bg-emerald-50 text-emerald-700;
+  background: color-mix(in srgb, var(--status-ready) 14%, transparent);
+  color: var(--status-ready);
 }
 
 .mcp-card-badge.is-disabled {
-  @apply border-zinc-200 bg-zinc-100 text-zinc-500;
+  background: var(--surface-muted);
+  color: var(--text-tertiary);
 }
 
 .mcp-card-badge.is-auth-ready {
-  @apply border-sky-200 bg-sky-50 text-sky-700;
+  background: color-mix(in srgb, var(--status-working) 14%, transparent);
+  color: var(--status-working);
 }
 
 .mcp-card-badge.is-auth-pending {
-  @apply border-amber-200 bg-amber-50 text-amber-700;
+  background: color-mix(in srgb, var(--status-attention) 14%, transparent);
+  color: var(--status-attention);
 }
 
 .mcp-card-badge.is-auth-neutral,
 .mcp-card-badge.is-auth-unknown {
-  @apply border-zinc-200 bg-zinc-50 text-zinc-600;
+  background: var(--surface-active);
+  color: var(--text-secondary);
 }
 
 .mcp-switch {
@@ -391,20 +432,27 @@ onMounted(() => {
 }
 
 .mcp-switch-ui {
-  @apply relative block h-7 w-12 rounded-full bg-zinc-300 transition;
+  @apply relative block h-7 w-12 rounded-full transition;
+  background: var(--surface-active);
 }
 
 .mcp-switch-ui::after {
   content: '';
-  @apply absolute left-1 top-1 h-5 w-5 rounded-full bg-white shadow-sm transition;
+  @apply absolute left-1 top-1 h-5 w-5 rounded-full shadow-sm transition;
+  background: var(--content-bg);
 }
 
 .mcp-switch input:checked + .mcp-switch-ui {
-  @apply bg-emerald-600;
+  background: var(--text-primary);
 }
 
 .mcp-switch input:checked + .mcp-switch-ui::after {
   transform: translateX(20px);
+}
+
+.mcp-switch input:focus-visible + .mcp-switch-ui {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
 }
 
 .mcp-switch input:disabled + .mcp-switch-ui {
@@ -412,7 +460,8 @@ onMounted(() => {
 }
 
 .mcp-card-meta {
-  @apply mt-4 grid grid-cols-2 gap-2 rounded-2xl bg-zinc-50 p-3 sm:grid-cols-3;
+  @apply mt-4 grid grid-cols-2 gap-2 rounded-2xl p-3 sm:grid-cols-3;
+  background: var(--surface-muted);
 }
 
 .mcp-card-meta-row {
@@ -420,27 +469,35 @@ onMounted(() => {
 }
 
 .mcp-card-meta-row dt {
-  @apply text-xs uppercase tracking-wide text-zinc-400;
+  @apply text-xs;
+  color: var(--text-tertiary);
 }
 
 .mcp-card-meta-row dd {
-  @apply mt-1 text-sm font-medium text-zinc-800;
+  @apply mt-1 text-sm font-medium;
+  color: var(--text-primary);
 }
 
 .mcp-card-path {
-  @apply mt-4 max-w-full overflow-x-auto rounded-2xl bg-zinc-950 px-3 py-2 font-mono text-xs text-zinc-100 whitespace-nowrap;
+  @apply mt-4 max-w-full overflow-x-auto rounded-2xl px-3 py-2 font-mono text-xs whitespace-nowrap;
+  background: var(--surface-code);
+  color: var(--text-secondary);
 }
 
 .mcp-card-path-muted {
-  @apply bg-zinc-100 text-zinc-500;
+  background: var(--surface-muted);
+  color: var(--text-tertiary);
 }
 
 .mcp-card-detail {
-  @apply mt-2 break-words text-sm text-zinc-600;
+  @apply mt-2 break-words text-sm;
+  color: var(--text-secondary);
 }
 
 .mcp-card-detail code {
-  @apply break-all rounded bg-zinc-100 px-1.5 py-0.5 font-mono text-[12px] text-zinc-800;
+  @apply break-all rounded-md px-1.5 py-0.5 font-mono text-[12px];
+  background: var(--code-inline-bg);
+  color: var(--text-primary);
 }
 
 .mcp-card-actions {

@@ -137,16 +137,16 @@ function requestedSettings(run: ProjectBoardRun): string {
 .daily-section h4 { @apply mb-2 flex items-center gap-2 text-xs font-semibold; color: var(--text-secondary); }
 .daily-section h4 span { @apply rounded-full px-1.5 py-0.5 text-[10px]; background: var(--surface-muted); }
 .daily-row { @apply mb-2 flex min-w-0 items-start justify-between gap-4 rounded-xl border p-4; background: var(--surface-elevated); border-color: var(--border-soft); }
-.question-row { border-left: 3px solid color-mix(in srgb, var(--text-muted) 35%, #d97706); }
+.question-row { border-left: 3px solid var(--status-attention); }
 .daily-row-content { @apply min-w-0 flex-1; }
 .daily-row h5 { @apply mt-2 mb-0 line-clamp-3 text-sm font-semibold leading-5; overflow-wrap: anywhere; }
 .daily-kicker { @apply flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px]; color: var(--text-muted); }
 .daily-kicker svg { @apply h-3.5 w-3.5; }
 .daily-status { @apply rounded-full px-2 py-0.5 font-medium; background: var(--surface-muted); color: var(--text-secondary); }
-.daily-status[data-status='running'], .daily-status[data-status='queued'] { color: var(--accent-blue); }
-.daily-status[data-status='succeeded'] { color: color-mix(in srgb, var(--text-primary) 30%, #16a34a); }
-.daily-status[data-status='failed'], .daily-status[data-status='interrupted'], .daily-status[data-status='blocked'] { color: color-mix(in srgb, var(--text-primary) 30%, #dc2626); }
-.daily-status[data-status='review'] { color: color-mix(in srgb, var(--text-primary) 30%, #8b5cf6); }
+.daily-status[data-status='running'], .daily-status[data-status='queued'] { color: var(--status-working); }
+.daily-status[data-status='succeeded'] { color: var(--status-ready); }
+.daily-status[data-status='failed'], .daily-status[data-status='interrupted'], .daily-status[data-status='blocked'] { color: var(--status-danger); }
+.daily-status[data-status='review'] { color: var(--status-ready); }
 .daily-owner, .daily-settings { @apply mt-1.5 mb-0 text-xs leading-5; color: var(--text-secondary); overflow-wrap: anywhere; }
 .daily-settings { color: var(--text-muted); }
 .daily-context, .daily-reason { @apply mt-2 mb-0 line-clamp-3 whitespace-pre-wrap text-xs leading-5; color: var(--text-secondary); overflow-wrap: anywhere; }

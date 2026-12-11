@@ -1,5 +1,22 @@
 <template>
-  <Popover v-model:open="summaryOpen">
+  <!-- Phones open the summary from the chat's "⋯" sheet, so it has no button of its own there. -->
+  <BottomSheet v-if="asSheet" v-model:open="summaryOpen" title="Summary">
+    <WorkspaceSummaryPanel
+      sheet
+      :repository-name="repositoryName"
+      :status="status"
+      :is-loading-status="isLoadingStatus"
+      :status-error="statusError"
+      :current-branch-label="currentBranchLabel"
+      :branch-subtext="branchSubtext"
+      :changes-subtext="changesSubtext"
+      :branch-disabled="isSwitchingBranch || threadInProgress"
+      @refresh="refreshStatus"
+      @branch="openBranchDialog"
+      @review="openReview('uncommitted')"
+    />
+  </BottomSheet>
+  <Popover v-else v-model:open="summaryOpen">
     <PopoverTrigger as-child>
       <Button
         v-if="threadId && cwd"
@@ -13,68 +30,20 @@
         <ListTree aria-hidden="true" />
       </Button>
     </PopoverTrigger>
-    <PopoverContent class="workspace-summary-popover" align="end" :side-offset="6">
-      <header class="workspace-summary-header">
-        <div>
-          <strong>Summary</strong>
-          <span v-if="repositoryName">{{ repositoryName }}</span>
-        </div>
-        <Button
-          variant="ghost"
-          size="icon-sm"
-          :disabled="isLoadingStatus"
-          aria-label="Refresh environment"
-          title="Refresh environment"
-          @click="refreshStatus"
-        >
-          <RefreshCw :class="{ 'is-spinning': isLoadingStatus }" aria-hidden="true" />
-        </Button>
-      </header>
-
-      <section class="workspace-summary-section" aria-labelledby="workspace-environment-heading">
-        <h2 id="workspace-environment-heading">Environment</h2>
-
-        <div v-if="isLoadingStatus && !status" class="workspace-summary-state" role="status">
-          <LoaderCircle class="is-spinning" aria-hidden="true" />
-          Loading repository…
-        </div>
-        <div v-else-if="statusError" class="workspace-summary-state is-error" role="alert">
-          <CircleAlert aria-hidden="true" />
-          <span>{{ statusError }}</span>
-          <Button variant="outline" size="sm" @click="refreshStatus">Retry</Button>
-        </div>
-        <template v-else-if="status">
-          <button
-            type="button"
-            class="workspace-summary-row"
-            :disabled="isSwitchingBranch || threadInProgress"
-            @click="openBranchDialog"
-          >
-            <span class="workspace-summary-row-icon"><GitBranch aria-hidden="true" /></span>
-            <span class="workspace-summary-row-copy">
-              <strong>{{ currentBranchLabel }}</strong>
-              <span>{{ branchSubtext }}</span>
-            </span>
-            <ChevronRight aria-hidden="true" />
-          </button>
-
-          <button type="button" class="workspace-summary-row" @click="openReview('uncommitted')">
-            <span class="workspace-summary-row-icon"><FileDiff aria-hidden="true" /></span>
-            <span class="workspace-summary-row-copy">
-              <strong>Changes</strong>
-              <span>{{ changesSubtext }}</span>
-            </span>
-            <span v-if="status.isDirty" class="workspace-summary-dot" aria-label="Uncommitted changes" />
-            <ChevronRight aria-hidden="true" />
-          </button>
-
-          <p v-if="status.counts.conflicted > 0" class="workspace-summary-conflict">
-            <TriangleAlert aria-hidden="true" />
-            {{ status.counts.conflicted }} conflicted
-            {{ status.counts.conflicted === 1 ? 'file needs' : 'files need' }} attention.
-          </p>
-        </template>
-      </section>
+    <PopoverContent class="workspace-summary-popover" align="end" :side-offset="8">
+      <WorkspaceSummaryPanel
+        :repository-name="repositoryName"
+        :status="status"
+        :is-loading-status="isLoadingStatus"
+        :status-error="statusError"
+        :current-branch-label="currentBranchLabel"
+        :branch-subtext="branchSubtext"
+        :changes-subtext="changesSubtext"
+        :branch-disabled="isSwitchingBranch || threadInProgress"
+        @refresh="refreshStatus"
+        @branch="openBranchDialog"
+        @review="openReview('uncommitted')"
+      />
     </PopoverContent>
   </Popover>
 
@@ -169,15 +138,10 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import {
   Check,
-  ChevronRight,
-  CircleAlert,
-  FileDiff,
   GitBranch,
   ListTree,
   LoaderCircle,
-  RefreshCw,
   Search,
-  TriangleAlert,
   X,
 } from '@lucide/vue'
 import {
@@ -201,7 +165,9 @@ import type {
   GitWorkspaceStatus,
   ReviewChangesData,
 } from '../../types/codex'
+import BottomSheet from '@/components/ui/sheet/BottomSheet.vue'
 import WorkspaceReviewPanel from './WorkspaceReviewPanel.vue'
+import WorkspaceSummaryPanel from './WorkspaceSummaryPanel.vue'
 
 type ReviewPanelSource = 'last-turn' | GitWorkspaceReviewSource
 
@@ -210,9 +176,12 @@ const props = withDefaults(defineProps<{
   cwd: string
   threadInProgress?: boolean
   lastTurnChanges?: ReviewChangesData | null
+  /** Phones: no button of its own; the summary opens as a sheet through `openSummary()`. */
+  asSheet?: boolean
 }>(), {
   threadInProgress: false,
   lastTurnChanges: null,
+  asSheet: false,
 })
 
 const emit = defineEmits<{
@@ -457,133 +426,26 @@ function openReview(source: ReviewPanelSource): void {
   reviewInitialSource.value = source
   reviewOpen.value = true
 }
+
+function openSummary(): void {
+  if (props.threadId && props.cwd) summaryOpen.value = true
+}
+
+defineExpose({ openSummary })
 </script>
 
 <style scoped>
 @reference "tailwindcss";
-
-.workspace-summary-trigger {
-  color: var(--text-tertiary);
-}
-
-.workspace-summary-trigger:hover {
-  color: var(--text-primary);
-}
-
-.workspace-summary-trigger svg {
-  @apply h-[18px] w-[18px];
-}
 
 :global(.workspace-summary-popover) {
   width: min(20rem, calc(100vw - 1rem)) !important;
   gap: 0 !important;
   padding: 0.375rem !important;
   z-index: 120 !important;
-}
-
-.workspace-summary-header {
-  @apply flex min-h-11 items-center justify-between gap-2 px-2;
-}
-
-.workspace-summary-header > div {
-  @apply flex min-w-0 flex-col;
-}
-
-.workspace-summary-header strong {
-  @apply text-sm font-semibold;
-  color: var(--text-primary);
-}
-
-.workspace-summary-header span {
-  @apply truncate text-[11px];
-  color: var(--text-muted);
-}
-
-.workspace-summary-header button {
-  color: var(--text-tertiary);
-}
-
-.workspace-summary-section {
-  @apply mt-1 rounded-lg border p-1;
-  border-color: var(--border-soft);
-  background: var(--surface-muted);
-}
-
-.workspace-summary-section h2 {
-  @apply m-0 px-2 pb-1 pt-1.5 text-[10px] font-semibold uppercase tracking-[0.08em];
-  color: var(--text-muted);
-}
-
-.workspace-summary-row {
-  @apply flex min-h-12 w-full min-w-0 items-center gap-2 rounded-lg border-0 bg-transparent px-2 text-left outline-none;
-  color: var(--text-secondary);
-}
-
-.workspace-summary-row:hover,
-.workspace-summary-row:focus-visible {
-  background: var(--surface-hover);
-  color: var(--text-primary);
-}
-
-.workspace-summary-row:disabled {
-  @apply cursor-not-allowed opacity-60;
-}
-
-.workspace-summary-row-icon {
-  @apply flex h-8 w-8 shrink-0 items-center justify-center rounded-lg;
-  background: var(--surface-elevated);
-  color: var(--text-tertiary);
-}
-
-.workspace-summary-row-icon svg {
-  @apply h-4 w-4;
-}
-
-.workspace-summary-row-copy {
-  @apply flex min-w-0 flex-1 flex-col;
-}
-
-.workspace-summary-row-copy strong {
-  @apply truncate text-xs font-medium;
-}
-
-.workspace-summary-row-copy span {
-  @apply truncate text-[11px];
-  color: var(--text-muted);
-}
-
-.workspace-summary-row > svg {
-  @apply h-4 w-4 shrink-0;
-  color: var(--text-faint);
-}
-
-.workspace-summary-dot {
-  @apply h-2 w-2 shrink-0 rounded-full;
-  background: var(--accent);
-}
-
-.workspace-summary-state {
-  @apply flex min-h-24 flex-col items-center justify-center gap-2 px-3 py-4 text-center text-xs;
-  color: var(--text-muted);
-}
-
-.workspace-summary-state > svg {
-  @apply h-4 w-4;
-}
-
-.workspace-summary-state.is-error span,
-.workspace-summary-state.is-error > svg {
-  color: var(--destructive);
-}
-
-.workspace-summary-conflict {
-  @apply m-1 flex items-start gap-1.5 rounded-lg px-2 py-2 text-[11px] leading-4;
-  background: color-mix(in srgb, var(--destructive) 8%, var(--surface-elevated));
-  color: var(--destructive);
-}
-
-.workspace-summary-conflict svg {
-  @apply mt-0.5 h-3.5 w-3.5 shrink-0;
+  border-radius: var(--radius-popover) !important;
+  background: var(--surface-card) !important;
+  box-shadow: var(--shadow-popover) !important;
+  --tw-ring-shadow: 0 0 #0000 !important;
 }
 
 .workspace-branch-overlay {
@@ -593,10 +455,10 @@ function openReview(source: ReviewPanelSource): void {
 }
 
 .workspace-branch-dialog {
-  @apply fixed left-1/2 top-1/2 flex max-h-[min(42rem,calc(100dvh-2rem))] w-[min(30rem,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-2xl border shadow-2xl outline-none;
+  @apply fixed left-1/2 top-1/2 flex max-h-[min(42rem,calc(100dvh-2rem))] w-[min(30rem,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-3xl outline-none;
   z-index: 171;
-  border-color: var(--border-strong);
-  background: var(--surface-elevated);
+  background: var(--surface-sheet);
+  box-shadow: var(--shadow-float);
   color: var(--text-primary);
   --workspace-summary-success: #116b36;
 }

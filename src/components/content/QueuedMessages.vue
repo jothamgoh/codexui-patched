@@ -49,28 +49,39 @@ function selectionCountLabel(count: number): string {
 <style scoped>
 @reference "tailwindcss";
 
+/* After Claude Duet: each waiting message is its own rounded pill above the composer. */
 .queued-messages {
-  @apply w-full max-w-[42rem] mx-auto px-3 sm:px-5;
+  @apply w-full mx-auto mb-2 px-3 sm:px-5;
+  max-width: calc(var(--chat-column-width) + 2.5rem);
 }
 
 .queued-messages-inner {
-  @apply flex max-h-[30dvh] flex-col gap-px overflow-y-auto rounded-t-2xl border-x border-t border-zinc-300 bg-zinc-50/80 px-3 py-1.5;
+  @apply flex max-h-[30dvh] flex-col gap-1.5 overflow-y-auto;
 }
 
 .queued-row {
-  @apply flex min-w-0 items-center gap-2 rounded-lg py-1 text-sm;
+  @apply flex min-w-0 flex-none items-center gap-2.5 text-sm;
+  min-height: 40px;
+  padding: 3px 4px 3px 14px;
+  border-radius: 20px;
+  background: var(--surface-card);
+  box-shadow: 0 0 0 1px var(--border-subtle);
 }
 
 .queued-row-icon {
-  @apply h-4 w-4 shrink-0 text-zinc-400;
+  @apply h-4 w-4 shrink-0;
+  color: var(--text-tertiary);
 }
 
 .queued-row-text {
-  @apply min-w-0 flex-1 truncate text-zinc-700;
+  @apply min-w-0 flex-1 truncate;
+  color: var(--text-secondary);
 }
 
 .queued-row-selection-count {
-  @apply shrink-0 rounded-md bg-zinc-200/80 px-1.5 py-0.5 text-[10px] font-medium text-zinc-600;
+  @apply shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium;
+  background: var(--surface-active);
+  color: var(--text-secondary);
 }
 
 .queued-row-actions {
@@ -78,14 +89,26 @@ function selectionCountLabel(count: number): string {
 }
 
 .queued-row-steer {
-  @apply rounded-md border border-zinc-300 bg-white px-2 py-0.5 text-xs font-medium text-zinc-700 transition hover:bg-zinc-100;
+  @apply h-8 rounded-full border-0 px-3.5 text-[13px] font-semibold transition;
+  background: var(--surface-active);
+  color: var(--text-primary);
+}
+
+.queued-row-steer:hover {
+  background: var(--surface-hover);
 }
 
 .queued-row-delete {
-  @apply inline-flex h-6 w-6 items-center justify-center rounded-md border-0 bg-transparent text-zinc-400 transition hover:bg-zinc-200 hover:text-zinc-700;
+  @apply inline-flex h-8 w-8 items-center justify-center rounded-full border-0 bg-transparent transition;
+  color: var(--text-tertiary);
 }
 
-/* Phones, after Claude Duet: each waiting message is its own rounded pill above the composer. */
+.queued-row-delete:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+/* Phones: finger-sized rows and buttons. */
 @media (max-width: 767px) {
   .queued-messages {
     margin-bottom: 8px;
@@ -94,53 +117,28 @@ function selectionCountLabel(count: number): string {
 
   .queued-messages .queued-messages-inner {
     gap: 6px;
-    padding: 0;
-    border: 0;
-    border-radius: 0;
-    background: transparent;
   }
 
   .queued-messages .queued-row {
     min-height: 44px;
-    flex: none;
     gap: 10px;
     padding: 4px 4px 4px 14px;
     border-radius: 22px;
-    background: var(--surface-card);
-    box-shadow: 0 0 0 1px var(--border-subtle);
-  }
-
-  .queued-messages .queued-row-icon {
-    color: var(--text-tertiary);
   }
 
   .queued-messages .queued-row-text {
-    color: var(--text-secondary);
     font-size: 15px;
-  }
-
-  .queued-messages .queued-row-selection-count {
-    border-radius: var(--radius-pill);
-    background: var(--surface-active);
-    color: var(--text-secondary);
   }
 
   .queued-messages .queued-row-steer {
     height: 34px;
     padding: 0 14px;
-    border: 0;
-    border-radius: var(--radius-pill);
-    background: var(--surface-active);
-    color: var(--text-primary);
     font-size: 14px;
-    font-weight: 600;
   }
 
   .queued-messages .queued-row-delete {
     width: 36px;
     height: 36px;
-    border-radius: var(--radius-pill);
-    color: var(--text-tertiary);
   }
 
   .queued-messages .queued-row-delete svg {

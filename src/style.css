@@ -4,133 +4,13 @@
 @custom-variant dark (&:where([data-theme='dark'], [data-theme='dark'] *));
 @plugin "@tailwindcss/typography";
 
+/*
+ * Design tokens, modelled on Claude Duet: a warm cream palette in light mode and near-black in
+ * dark mode, at every width. Components use these instead of fixed colours.
+ */
 :root {
   color-scheme: light;
   --ui-font-scale: 1;
-  --app-bg: #f1f5f9;
-  --sidebar-bg: #f1f5f9;
-  --content-bg: #ffffff;
-  --surface-elevated: #ffffff;
-  --surface-muted: #f8fafc;
-  --surface-soft: rgba(248, 250, 252, 0.88);
-  --surface-hover: #e4e4e7;
-  --surface-active: #d4d4d8;
-  --surface-inverse: #09090b;
-  --accent: #2563eb;
-  --accent-strong: #1d4ed8;
-  --accent-soft: rgba(37, 99, 235, 0.16);
-  --border-soft: #e5e7eb;
-  --border-strong: #d4d4d8;
-  --border-subtle: #e5e7eb;
-  --text-primary: #0f172a;
-  --text-secondary: #334155;
-  --text-tertiary: #71717a;
-  --text-muted: #71717a;
-  --text-faint: #94a3b8;
-  --user-bubble: #e2e8f0;
-  --code-inline-bg: rgba(226, 232, 240, 0.8);
-  --code-inline-border: #cbd5e1;
-  --overlay: rgba(15, 23, 42, 0.42);
-  --background: var(--content-bg);
-  --foreground: var(--text-primary);
-  --popover: var(--surface-elevated);
-  --popover-foreground: var(--text-primary);
-  --primary: var(--surface-inverse);
-  --primary-foreground: var(--content-bg);
-  --secondary: var(--surface-muted);
-  --secondary-foreground: var(--text-primary);
-  --muted: var(--surface-muted);
-  --muted-foreground: var(--text-muted);
-  --shadcn-accent: var(--surface-hover);
-  --accent-foreground: var(--text-primary);
-  --destructive: #dc2626;
-  --border: var(--border-soft);
-  --input: var(--border-strong);
-  --ring: var(--text-tertiary);
-  --radius: 0.625rem;
-}
-
-html {
-  font-size: calc(16px * var(--ui-font-scale));
-}
-
-html[data-theme='dark'] {
-  color-scheme: dark;
-  --app-bg: #181820;
-  --sidebar-bg: #24252f;
-  --content-bg: #181820;
-  --surface-elevated: #252633;
-  --surface-muted: #20212b;
-  --surface-soft: rgba(36, 40, 59, 0.9);
-  --surface-hover: #2c2d39;
-  --surface-active: #333442;
-  --surface-inverse: #c0caf5;
-  --accent: #7aa2f7;
-  --accent-strong: #9d7cd8;
-  --accent-soft: rgba(122, 162, 247, 0.18);
-  --border-soft: #292e42;
-  --border-strong: #3b4261;
-  --border-subtle: #2f3549;
-  --text-primary: #c0caf5;
-  --text-secondary: #a9b1d6;
-  --text-tertiary: #7c86a8;
-  --text-muted: #787c99;
-  --text-faint: #565f89;
-  --user-bubble: #2f3549;
-  --code-inline-bg: rgba(36, 40, 59, 0.92);
-  --code-inline-border: #3b4261;
-  --overlay: rgba(10, 11, 20, 0.76);
-  --background: var(--content-bg);
-  --foreground: var(--text-primary);
-  --popover: var(--surface-elevated);
-  --popover-foreground: var(--text-primary);
-  --primary: var(--surface-inverse);
-  --primary-foreground: var(--content-bg);
-  --secondary: var(--surface-muted);
-  --secondary-foreground: var(--text-primary);
-  --muted: var(--surface-muted);
-  --muted-foreground: var(--text-muted);
-  --shadcn-accent: var(--surface-hover);
-  --accent-foreground: var(--text-primary);
-  --destructive: #f87171;
-  --border: var(--border-soft);
-  --input: var(--border-strong);
-  --ring: var(--text-tertiary);
-}
-
-/* Design tokens modelled on Claude Duet; the values below override these defaults. */
-:root {
-  --brand: #d97757;
-  --status-ready: #2f8a3a;
-  --status-attention: #b26a00;
-  --status-danger: #c2412d;
-  --status-unread: #d97757;
-  --surface-card: var(--surface-elevated);
-  --surface-sheet: var(--surface-elevated);
-  --surface-code: var(--surface-muted);
-  --bubble-user-bg: var(--user-bubble);
-  --bubble-user-fg: var(--text-primary);
-  --bubble-assistant-bg: var(--surface-muted);
-  --float-bg: rgba(255, 255, 255, 0.86);
-  --float-border: var(--border-soft);
-  --shadow-float: 0 6px 20px rgba(20, 20, 19, 0.1);
-  --radius-bubble: 22px;
-  --radius-card: 24px;
-  --radius-sheet: 28px;
-  --radius-pill: 999px;
-  --font-serif: ui-serif, 'New York', 'Iowan Old Style', Charter, Georgia, serif;
-}
-
-html[data-theme='dark'] {
-  --status-ready: #55bf50;
-  --status-attention: #da9300;
-  --status-danger: #f0715a;
-  --float-bg: rgba(37, 38, 51, 0.86);
-  --shadow-float: 0 8px 24px rgba(0, 0, 0, 0.4);
-}
-
-/* The Claude Duet palette, at every width. */
-:root {
   --app-bg: #faf9f5;
   --sidebar-bg: #f4f2ec;
   --content-bg: #faf9f5;
@@ -155,6 +35,14 @@ html[data-theme='dark'] {
   --code-inline-bg: #f0eee6;
   --code-inline-border: transparent;
   --overlay: rgba(20, 20, 19, 0.4);
+
+  --brand: #d97757;
+  /* Duet's blue for a chat that is working, its green for one ready for review. */
+  --status-working: #2f6fd0;
+  --status-ready: #2f8a3a;
+  --status-attention: #b26a00;
+  --status-danger: #c2412d;
+  --status-unread: #d97757;
   --surface-card: #ffffff;
   --surface-sheet: #faf9f5;
   --surface-code: #f0eee6;
@@ -163,9 +51,48 @@ html[data-theme='dark'] {
   --bubble-assistant-bg: #ffffff;
   --float-bg: rgba(250, 249, 245, 0.82);
   --float-border: rgba(20, 20, 19, 0.08);
+  --shadow-float: 0 6px 20px rgba(20, 20, 19, 0.1);
+  /* Menus and popovers: a card lifted off the page by a soft shadow instead of a border. */
+  --shadow-popover: 0 0 0 1px var(--border-subtle), 0 12px 32px rgba(20, 20, 19, 0.12);
+  --focus-ring: color-mix(in srgb, var(--accent) 55%, transparent);
+  --radius-bubble: 22px;
+  --radius-card: 24px;
+  --radius-sheet: 28px;
+  --radius-popover: 16px;
+  --radius-pill: 999px;
+  /* Sidebar rows: a faint tint on hover and a soft card for the open one. */
+  --sidebar-row-hover: color-mix(in srgb, var(--text-primary) 5%, transparent);
+  --sidebar-row-active: var(--surface-card);
+  --sidebar-row-active-shadow: 0 1px 2px rgba(20, 20, 19, 0.06), 0 0 0 1px var(--border-subtle);
+  /* The conversation and composer column on wide screens. */
+  --chat-column-width: 760px;
+  --font-serif: ui-serif, 'New York', 'Iowan Old Style', Charter, Georgia, serif;
+
+  --background: var(--content-bg);
+  --foreground: var(--text-primary);
+  --popover: var(--surface-card);
+  --popover-foreground: var(--text-primary);
+  --primary: var(--surface-inverse);
+  --primary-foreground: var(--content-bg);
+  --secondary: var(--surface-muted);
+  --secondary-foreground: var(--text-primary);
+  --muted: var(--surface-muted);
+  --muted-foreground: var(--text-muted);
+  --shadcn-accent: var(--surface-hover);
+  --accent-foreground: var(--text-primary);
+  --destructive: var(--status-danger);
+  --border: var(--border-soft);
+  --input: var(--border-strong);
+  --ring: var(--accent);
+  --radius: 0.625rem;
+}
+
+html {
+  font-size: calc(16px * var(--ui-font-scale));
 }
 
 html[data-theme='dark'] {
+  color-scheme: dark;
   --app-bg: #0b0b0b;
   --sidebar-bg: #111111;
   --content-bg: #0b0b0b;
@@ -190,6 +117,11 @@ html[data-theme='dark'] {
   --code-inline-bg: #2b2b2a;
   --code-inline-border: transparent;
   --overlay: rgba(0, 0, 0, 0.6);
+
+  --status-working: #6da7ec;
+  --status-ready: #55bf50;
+  --status-attention: #da9300;
+  --status-danger: #f0715a;
   --surface-card: #20201f;
   --surface-sheet: #151515;
   --surface-code: #171717;
@@ -198,6 +130,8 @@ html[data-theme='dark'] {
   --bubble-assistant-bg: #242424;
   --float-bg: rgba(36, 36, 36, 0.82);
   --float-border: rgba(255, 255, 255, 0.06);
+  --shadow-float: 0 8px 24px rgba(0, 0, 0, 0.4);
+  --shadow-popover: 0 0 0 1px var(--border-soft), 0 16px 40px rgba(0, 0, 0, 0.55);
 }
 
 body {
@@ -238,139 +172,50 @@ select {
   background: var(--accent-soft);
 }
 
+/* Thin warm scrollbars wherever the platform draws them. */
 * {
   scrollbar-color: var(--border-strong) transparent;
+  scrollbar-width: thin;
 }
 
-html[data-theme='dark'] body {
-  background: var(--app-bg);
-  color: var(--text-primary);
+/* A soft accent ring for keyboard focus; components that draw their own ring keep it. */
+:where(button, a, summary, select, [role='button'], [role='option'], [role='tab'], [tabindex]:not([tabindex='-1'])):focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
 }
 
-html[data-theme='dark'] .desktop-layout,
-html[data-theme='dark'] .desktop-sidebar,
-html[data-theme='dark'] .mobile-drawer,
-html[data-theme='dark'] .sidebar-root {
-  background: var(--sidebar-bg);
-  color: var(--text-primary);
-}
-
-html[data-theme='dark'] .desktop-sidebar,
-html[data-theme='dark'] .mobile-drawer {
-  border-color: rgba(86, 95, 137, 0.22);
-}
-
-html[data-theme='dark'] .desktop-main,
-html[data-theme='dark'] .content-root,
-html[data-theme='dark'] .content-header {
-  background: var(--content-bg);
-  color: var(--text-primary);
-}
-
-html[data-theme='dark'] .desktop-resize-handle {
-  background: var(--border-strong);
-}
-
-html[data-theme='dark'] .desktop-resize-handle:hover {
-  background: var(--text-muted);
-}
-
+/*
+ * Dark-mode fixes for parts that still use fixed light colours in their own styles (mostly the
+ * conversation). Everything else reads the tokens above in both themes.
+ */
 html[data-theme='dark'] .mobile-drawer-backdrop,
-html[data-theme='dark'] .sdm-overlay,
 html[data-theme='dark'] .image-modal-backdrop {
   background: var(--overlay);
 }
 
-html[data-theme='dark'] .content-title,
-html[data-theme='dark'] .new-thread-hero,
-html[data-theme='dark'] .skills-hub-title,
-html[data-theme='dark'] .mcp-hub-title,
-html[data-theme='dark'] .mcp-card-title,
-html[data-theme='dark'] .skill-card-name,
-html[data-theme='dark'] .sdm-title,
-html[data-theme='dark'] .api-panel-title,
-html[data-theme='dark'] .rate-limits-eyebrow,
-html[data-theme='dark'] .thread-row-title,
-html[data-theme='dark'] .project-title,
-html[data-theme='dark'] .thread-composer-file-mention-name,
 html[data-theme='dark'] .message-text,
 html[data-theme='dark'] .message-markdown-content,
 html[data-theme='dark'] .worked-separator-text {
   color: var(--text-primary);
 }
 
-html[data-theme='dark'] .sidebar-skills-link,
-html[data-theme='dark'] .sidebar-primary-link,
-html[data-theme='dark'] .sidebar-primary-link-icon,
-html[data-theme='dark'] .sidebar-tools-toggle,
-html[data-theme='dark'] .sidebar-tools-toggle-icon,
-html[data-theme='dark'] .sidebar-search-toggle,
-html[data-theme='dark'] .sidebar-thread-controls-button,
-html[data-theme='dark'] .sidebar-search-bar-icon,
-html[data-theme='dark'] .sidebar-search-clear,
-html[data-theme='dark'] .sidebar-search-input,
-html[data-theme='dark'] .sidebar-thread-controls,
-html[data-theme='dark'] .rate-limits-trigger-label,
-html[data-theme='dark'] .thread-row-time,
-html[data-theme='dark'] .thread-row-worktree-icon,
-html[data-theme='dark'] .thread-show-more-button,
-html[data-theme='dark'] .thread-composer-file-chip,
 html[data-theme='dark'] .message-file-chip,
 html[data-theme='dark'] .message-tool-summary,
 html[data-theme='dark'] .tool-call-detail,
 html[data-theme='dark'] .tool-call-progress,
-html[data-theme='dark'] .live-overlay-label,
-html[data-theme='dark'] .queued-row-text,
-html[data-theme='dark'] .queued-row-icon,
-html[data-theme='dark'] .skills-hub-subtitle,
-html[data-theme='dark'] .skills-hub-count,
-html[data-theme='dark'] .skills-hub-section-toggle,
-html[data-theme='dark'] .skill-card-owner,
-html[data-theme='dark'] .skill-card-desc,
-html[data-theme='dark'] .mcp-hub-note,
-html[data-theme='dark'] .mcp-card-detail,
-html[data-theme='dark'] .mcp-card-meta-row dd,
-html[data-theme='dark'] .sdm-desc,
-html[data-theme='dark'] .sdm-owner,
-html[data-theme='dark'] .sdm-readme,
-html[data-theme='dark'] .rate-limits-meta,
-html[data-theme='dark'] .rate-limits-row-description,
-html[data-theme='dark'] .api-panel-count,
-html[data-theme='dark'] .api-panel-loading {
+html[data-theme='dark'] .live-overlay-label {
   color: var(--text-secondary);
 }
 
-html[data-theme='dark'] .thread-composer-file-chip-name,
-html[data-theme='dark'] .thread-composer-skill-chip-name,
 html[data-theme='dark'] .message-file-chip-name {
   color: var(--text-primary);
 }
 
-html[data-theme='dark'] .pinned-section-label,
-html[data-theme='dark'] .thread-tree-header,
-html[data-theme='dark'] .organize-menu-title,
-html[data-theme='dark'] .project-menu-label,
-html[data-theme='dark'] .thread-tree-loading,
-html[data-theme='dark'] .thread-tree-no-results,
-html[data-theme='dark'] .project-empty,
-html[data-theme='dark'] .thread-composer-file-mention-dir,
-html[data-theme='dark'] .thread-composer-file-mention-empty,
 html[data-theme='dark'] .live-overlay-reasoning-summary,
 html[data-theme='dark'] .live-overlay-reasoning,
 html[data-theme='dark'] .conversation-loading,
 html[data-theme='dark'] .conversation-empty,
 html[data-theme='dark'] .message-raw-summary,
-html[data-theme='dark'] .search-dropdown-empty,
-html[data-theme='dark'] .skill-picker-empty,
-html[data-theme='dark'] .composer-dropdown-empty,
-html[data-theme='dark'] .skills-hub-loading,
-html[data-theme='dark'] .skills-hub-empty,
-html[data-theme='dark'] .mcp-hub-stat-label,
-html[data-theme='dark'] .mcp-card-meta-row dt,
-html[data-theme='dark'] .rate-limits-group-header,
-html[data-theme='dark'] .skill-card-date,
-html[data-theme='dark'] .thread-composer-file-chip-icon,
-html[data-theme='dark'] .thread-composer-file-chip-remove,
 html[data-theme='dark'] .message-file-chip-icon {
   color: var(--text-muted);
 }
@@ -379,249 +224,53 @@ html[data-theme='dark'] .live-overlay-reasoning-title {
   color: var(--text-faint);
 }
 
-html[data-theme='dark'] .pinned-section,
-html[data-theme='dark'] .thread-tree-header-row,
-html[data-theme='dark'] .thread-composer-separator,
-html[data-theme='dark'] .message-raw-details,
-html[data-theme='dark'] .rate-limits-group + .rate-limits-group,
-html[data-theme='dark'] .rate-limits-group + .rate-limits-group,
-html[data-theme='dark'] .api-panel-header,
-html[data-theme='dark'] .sdm-footer {
+html[data-theme='dark'] .message-raw-details {
   border-color: var(--border-soft);
 }
 
-html[data-theme='dark'] .sidebar-search-bar,
-html[data-theme='dark'] .composer-dropdown-menu,
-html[data-theme='dark'] .search-dropdown-menu-wrap-up,
-html[data-theme='dark'] .search-dropdown-menu-wrap-down,
-html[data-theme='dark'] .skill-picker,
 html[data-theme='dark'] .thread-type-menu-trigger,
 html[data-theme='dark'] .thread-type-menu-panel,
 html[data-theme='dark'] .thread-type-menu-actions,
-html[data-theme='dark'] .organize-menu-panel,
-html[data-theme='dark'] .project-menu-panel,
-html[data-theme='dark'] .thread-composer-shell,
-html[data-theme='dark'] .thread-composer-file-mentions,
-html[data-theme='dark'] .thread-composer-attach-menu,
-html[data-theme='dark'] .queued-messages-inner,
 html[data-theme='dark'] .message-image-button,
 html[data-theme='dark'] .message-file-chip,
 html[data-theme='dark'] .request-select,
 html[data-theme='dark'] .request-input,
 html[data-theme='dark'] .scroll-bottom-button,
-html[data-theme='dark'] .rollback-button,
-html[data-theme='dark'] .rate-limits,
-html[data-theme='dark'] .rate-limits-trigger,
-html[data-theme='dark'] .rate-limits-popover,
-html[data-theme='dark'] .skills-hub-search-wrap,
-html[data-theme='dark'] .skills-hub-sort,
-html[data-theme='dark'] .skill-card,
-html[data-theme='dark'] .sdm-panel,
-html[data-theme='dark'] .mcp-hub-stat,
-html[data-theme='dark'] .mcp-hub-empty,
-html[data-theme='dark'] .mcp-card,
-html[data-theme='dark'] .mcp-card-meta,
-html[data-theme='dark'] .mcp-card-badge,
-html[data-theme='dark'] .api-panel-root {
+html[data-theme='dark'] .rollback-button {
   background: var(--surface-elevated);
   border-color: var(--border-strong);
   color: var(--text-primary);
 }
 
-html[data-theme='dark'] .rate-limits {
-  background: var(--surface-soft);
-  border-color: var(--border-subtle);
-}
-
-html[data-theme='dark'] .thread-row:hover,
-html[data-theme='dark'] .project-header-row:hover,
-html[data-theme='dark'] .sidebar-skills-link:hover,
-html[data-theme='dark'] .sidebar-primary-link:hover,
-html[data-theme='dark'] .sidebar-tools-toggle:hover,
-html[data-theme='dark'] .thread-show-more-button:hover,
-html[data-theme='dark'] .sidebar-search-toggle:hover,
-html[data-theme='dark'] .sidebar-thread-controls-button:hover,
-html[data-theme='dark'] .organize-menu-trigger:hover,
-html[data-theme='dark'] .thread-start-button:hover,
-html[data-theme='dark'] .thread-pin-button:hover,
-html[data-theme='dark'] .queued-row-delete:hover,
-html[data-theme='dark'] .search-dropdown-option:hover,
-html[data-theme='dark'] .skill-picker-item:hover,
-html[data-theme='dark'] .composer-dropdown-option:hover,
-html[data-theme='dark'] .composer-dropdown-add:hover,
 html[data-theme='dark'] .thread-type-menu-action-button:hover,
 html[data-theme='dark'] .thread-type-menu-option:hover,
-html[data-theme='dark'] .thread-composer-file-mention-row:hover,
-html[data-theme='dark'] .thread-composer-attach-item:hover,
-html[data-theme='dark'] .thread-composer-mic:hover,
 html[data-theme='dark'] .scroll-bottom-button:hover,
-html[data-theme='dark'] .rollback-button:hover,
-html[data-theme='dark'] .sdm-close:hover,
-html[data-theme='dark'] .rate-limits-close:hover,
-html[data-theme='dark'] .rate-limits-refresh:hover,
-html[data-theme='dark'] .skills-hub-sort:hover,
-html[data-theme='dark'] .thread-composer-file-chip-remove:hover {
+html[data-theme='dark'] .rollback-button:hover {
   background: var(--surface-hover);
   color: var(--text-primary);
 }
 
-html[data-theme='dark'] .sidebar-skills-link.is-active,
-html[data-theme='dark'] .sidebar-primary-link.is-active,
-html[data-theme='dark'] .thread-row[data-active='true'],
-html[data-theme='dark'] .sidebar-search-toggle[aria-pressed='true'],
-html[data-theme='dark'] .organize-menu-item[data-active='true'],
-html[data-theme='dark'] .search-dropdown-option.is-highlighted,
-html[data-theme='dark'] .skill-picker-item.is-highlighted,
-html[data-theme='dark'] .composer-dropdown-option.is-selected,
-html[data-theme='dark'] .thread-composer-file-mention-row.is-active {
-  background: var(--surface-active);
-  color: var(--text-primary);
-}
-
-/* Model, effort and skills pickers: readable labels and options on dark surfaces. */
-html[data-theme='dark'] .composer-dropdown-trigger,
-html[data-theme='dark'] .search-dropdown-trigger,
-html[data-theme='dark'] .composer-dropdown-option,
-html[data-theme='dark'] .search-dropdown-option,
-html[data-theme='dark'] .composer-dropdown-add {
-  color: var(--text-primary);
-}
-
-html[data-theme='dark'] .composer-dropdown-chevron,
-html[data-theme='dark'] .search-dropdown-chevron,
-html[data-theme='dark'] .search-dropdown-option-desc {
-  color: var(--text-secondary);
-}
-
-html[data-theme='dark'] .composer-dropdown-trigger:disabled,
-html[data-theme='dark'] .search-dropdown-trigger:disabled {
-  color: var(--text-tertiary);
-}
-
-html[data-theme='dark'] .thread-composer-input:disabled,
-html[data-theme='dark'] .mcp-card-path-muted,
-html[data-theme='dark'] .mcp-card-badge.is-disabled,
-html[data-theme='dark'] .thread-composer-file-chip,
 html[data-theme='dark'] .message-file-chip,
-html[data-theme='dark'] .rate-limits-trigger,
-html[data-theme='dark'] .queued-messages-inner,
-html[data-theme='dark'] .composer-dropdown-search-input,
-html[data-theme='dark'] .composer-dropdown-add-input,
-html[data-theme='dark'] .composer-dropdown-add-btn,
-html[data-theme='dark'] .search-dropdown-search,
-html[data-theme='dark'] .skill-picker-search,
 html[data-theme='dark'] .request-select,
-html[data-theme='dark'] .request-input,
-html[data-theme='dark'] .skills-hub-search-wrap,
-html[data-theme='dark'] .skills-hub-sort,
-html[data-theme='dark'] .api-method-code {
+html[data-theme='dark'] .request-input {
   background: var(--surface-muted);
   border-color: var(--border-strong);
   color: var(--text-secondary);
 }
 
-html[data-theme='dark'] .sidebar-search-bar:focus-within,
-html[data-theme='dark'] .skills-hub-search-wrap:focus-within,
-html[data-theme='dark'] .composer-dropdown-search-input:focus,
-html[data-theme='dark'] .composer-dropdown-add-input:focus,
-html[data-theme='dark'] .search-dropdown-search:focus,
-html[data-theme='dark'] .skill-picker-search:focus,
 html[data-theme='dark'] .request-select:focus,
 html[data-theme='dark'] .request-input:focus {
   border-color: var(--accent);
   box-shadow: 0 0 0 1px var(--accent-soft);
 }
 
-html[data-theme='dark'] .sidebar-search-input,
-html[data-theme='dark'] .skills-hub-search,
-html[data-theme='dark'] .thread-composer-input,
-html[data-theme='dark'] .composer-dropdown-search-input,
-html[data-theme='dark'] .composer-dropdown-add-input,
-html[data-theme='dark'] .search-dropdown-search,
-html[data-theme='dark'] .skill-picker-search,
-html[data-theme='dark'] .project-menu-input,
 html[data-theme='dark'] .request-select,
 html[data-theme='dark'] .request-input {
   color: var(--text-primary);
 }
 
-html[data-theme='dark'] .sidebar-search-input::placeholder,
-html[data-theme='dark'] .skills-hub-search::placeholder,
-html[data-theme='dark'] .thread-composer-input::placeholder,
-html[data-theme='dark'] .composer-dropdown-search-input::placeholder,
-html[data-theme='dark'] .composer-dropdown-add-input::placeholder,
-html[data-theme='dark'] .search-dropdown-search::placeholder,
-html[data-theme='dark'] .skill-picker-search::placeholder,
 html[data-theme='dark'] .request-input::placeholder {
   color: var(--text-muted);
-}
-
-html[data-theme='dark'] .thread-composer-submit {
-  background: var(--accent);
-  color: #11111b;
-}
-
-html[data-theme='dark'] .thread-composer-submit:hover {
-  background: #9d7cd8;
-}
-
-html[data-theme='dark'] .thread-composer-stop {
-  background: #dc2626;
-}
-
-html[data-theme='dark'] .thread-composer-stop:hover {
-  background: #ef4444;
-}
-
-html[data-theme='dark'] .thread-composer-mic,
-html[data-theme='dark'] .thread-composer-attach-trigger {
-  color: var(--text-secondary);
-}
-
-html[data-theme='dark'] .thread-composer-attach-trigger {
-  background: transparent;
-  border-color: transparent;
-  color: #8e98bd;
-}
-
-html[data-theme='dark'] .thread-composer-attach-trigger:hover {
-  background: var(--surface-hover);
-  color: var(--text-primary);
-}
-
-html[data-theme='dark'] .thread-composer-attach-trigger:focus-visible {
-  outline-color: var(--accent);
-}
-
-html[data-theme='dark'] .thread-composer-mic {
-  background: rgba(122, 162, 247, 0.12);
-  border-color: rgba(122, 162, 247, 0.35);
-  color: var(--accent);
-}
-
-html[data-theme='dark'] .thread-composer-mic:hover {
-  background: rgba(157, 124, 216, 0.16);
-  border-color: rgba(157, 124, 216, 0.45);
-  color: #bb9af7;
-}
-
-html[data-theme='dark'] .thread-composer-mic.thread-composer-mic--recording {
-  background: #dc2626;
-  border-color: #dc2626;
-  color: #ffffff;
-}
-
-html[data-theme='dark'] .thread-composer-mic.thread-composer-mic--recording:hover {
-  background: #ef4444;
-  border-color: #ef4444;
-  color: #ffffff;
-}
-
-html[data-theme='dark'] .thread-composer-mic.thread-composer-mic--transcribing,
-html[data-theme='dark'] .thread-composer-mic.thread-composer-mic--transcribing:hover {
-  background: rgba(224, 175, 104, 0.16);
-  border-color: rgba(224, 175, 104, 0.45);
-  color: #e0af68;
 }
 
 html[data-theme='dark'] .message-card[data-role='user'] {
@@ -633,26 +282,24 @@ html[data-theme='dark'] .message-markdown-content :is(ul, ol) {
   color: var(--text-primary);
 }
 
-html[data-theme='dark'] .message-markdown-content a,
-html[data-theme='dark'] .sdm-link {
+html[data-theme='dark'] .message-markdown-content a {
   color: var(--accent);
-  text-decoration-color: rgba(122, 162, 247, 0.65);
+  text-decoration-color: color-mix(in srgb, var(--accent) 55%, transparent);
 }
 
-html[data-theme='dark'] .message-markdown-content a:hover,
-html[data-theme='dark'] .sdm-link:hover {
-  color: #bb9af7;
+html[data-theme='dark'] .message-markdown-content a:hover {
+  color: var(--accent-strong);
   text-decoration-color: currentColor;
 }
 
 html[data-theme='dark'] .message-markdown-content a code {
   color: inherit;
-  border-color: rgba(122, 162, 247, 0.3);
+  border-color: color-mix(in srgb, var(--accent) 30%, transparent);
 }
 
 html[data-theme='dark'] .message-markdown-content pre,
 html[data-theme='dark'] .cmd-output-wrap {
-  background: #16161e;
+  background: var(--surface-code);
 }
 
 html[data-theme='dark'] .cmd-output-wrap.cmd-output-visible,
@@ -673,9 +320,8 @@ html[data-theme='dark'] .image-modal-close {
   border-color: var(--border-strong);
 }
 
-html[data-theme='dark'] .message-raw-payload,
-html[data-theme='dark'] .mcp-card-path {
-  background: #16161e;
+html[data-theme='dark'] .message-raw-payload {
+  background: var(--surface-code);
   color: var(--text-secondary);
 }
 
@@ -698,42 +344,9 @@ html[data-theme='dark'] .tool-call-status {
 }
 
 html[data-theme='dark'] .tool-call-row--failed {
-  background: rgba(127, 29, 29, 0.22);
-  border-color: rgba(248, 113, 113, 0.35);
-  color: #fca5a5;
-}
-
-html[data-theme='dark'] .rate-limits-progress::-webkit-progress-bar {
-  background: var(--surface-muted);
-}
-
-html[data-theme='dark'] .rate-limits-progress::-webkit-progress-value,
-html[data-theme='dark'] .rate-limits-progress::-moz-progress-bar {
-  background: var(--accent);
-}
-
-html[data-theme='dark'] .mcp-switch-ui {
-  background: var(--surface-active);
-}
-
-html[data-theme='dark'] .mcp-switch-ui::after {
-  background: var(--text-primary);
-}
-
-html[data-theme='dark'] .sdm-badge-disabled,
-html[data-theme='dark'] .skill-card-badge-disabled {
-  background: var(--surface-muted);
-  border-color: var(--border-strong);
-  color: var(--text-muted);
-}
-
-html[data-theme='dark'] .sdm-btn-secondary {
-  background: var(--surface-muted);
-  color: var(--text-primary);
-}
-
-html[data-theme='dark'] .sdm-btn-secondary:hover {
-  background: var(--surface-hover);
+  background: color-mix(in srgb, var(--status-danger) 14%, transparent);
+  border-color: color-mix(in srgb, var(--status-danger) 40%, transparent);
+  color: var(--status-danger);
 }
 
 @media (max-width: 639px) {

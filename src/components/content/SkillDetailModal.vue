@@ -175,16 +175,28 @@ function onToggleEnabled(): void {
 <style scoped>
 @reference "tailwindcss";
 
+/* A Duet sheet: rises from the bottom on phones, a centred card on wide screens. */
 .sdm-overlay {
-  @apply fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/40;
+  @apply fixed inset-0 z-50 flex items-end sm:items-center justify-center;
+  background: var(--overlay);
 }
 
 .sdm-panel {
-  @apply w-full max-w-lg max-h-[90vh] sm:max-h-[80vh] rounded-t-2xl sm:rounded-2xl bg-white shadow-xl flex flex-col overflow-hidden;
+  @apply w-full max-w-lg max-h-[90vh] sm:max-h-[80vh] flex flex-col overflow-hidden;
+  border-radius: var(--radius-sheet) var(--radius-sheet) 0 0;
+  background: var(--surface-sheet);
+  box-shadow: var(--shadow-float);
+  color: var(--text-primary);
+}
+
+@media (min-width: 640px) {
+  .sdm-panel {
+    border-radius: var(--radius-card);
+  }
 }
 
 .sdm-header {
-  @apply flex items-start justify-between gap-3 p-4 sm:p-5 pb-3 shrink-0;
+  @apply flex items-start justify-between gap-3 p-5 pb-3 shrink-0;
 }
 
 .sdm-title-area {
@@ -192,7 +204,8 @@ function onToggleEnabled(): void {
 }
 
 .sdm-avatar {
-  @apply w-10 h-10 rounded-full shrink-0 bg-zinc-100;
+  @apply w-10 h-10 rounded-full shrink-0;
+  background: var(--surface-active);
 }
 
 .sdm-title-col {
@@ -204,55 +217,74 @@ function onToggleEnabled(): void {
 }
 
 .sdm-title {
-  @apply text-lg font-semibold text-zinc-900 m-0 truncate;
+  @apply text-lg font-semibold m-0 truncate;
+  color: var(--text-primary);
 }
 
 .sdm-badge-disabled {
-  @apply shrink-0 rounded-md border border-zinc-200 bg-zinc-100 px-1.5 py-0.5 text-[10px] font-medium text-zinc-500 leading-none;
+  @apply shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium leading-none;
+  background: var(--surface-active);
+  color: var(--text-tertiary);
 }
 
 .sdm-owner {
-  @apply text-xs text-zinc-400;
+  @apply text-xs;
+  color: var(--text-tertiary);
 }
 
 .sdm-close {
-  @apply shrink-0 h-7 w-7 rounded-lg border-0 bg-transparent text-zinc-400 flex items-center justify-center transition hover:bg-zinc-100 hover:text-zinc-700;
+  @apply shrink-0 h-9 w-9 rounded-full border-0 bg-transparent flex items-center justify-center transition;
+  color: var(--text-secondary);
+}
+
+.sdm-close:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
 }
 
 .sdm-close-icon {
-  @apply w-4 h-4;
+  @apply w-5 h-5;
 }
 
 .sdm-body {
-  @apply p-4 sm:p-5 pt-0 flex flex-col gap-3 overflow-y-auto flex-1 min-h-0;
+  @apply px-5 pb-4 flex flex-col gap-3 overflow-y-auto flex-1 min-h-0;
 }
 
 .sdm-desc {
-  @apply m-0 text-sm text-zinc-600 leading-relaxed;
+  @apply m-0 text-sm leading-relaxed;
+  color: var(--text-secondary);
 }
 
 .sdm-readme-loading {
-  @apply text-xs text-zinc-400;
+  @apply text-xs;
+  color: var(--text-tertiary);
 }
 
 .sdm-readme {
-  @apply text-xs text-zinc-700 leading-relaxed border-t border-zinc-100 pt-3;
+  @apply rounded-2xl p-4 text-[13px] leading-relaxed;
+  background: var(--surface-card);
+  color: var(--text-secondary);
 }
 
 .sdm-readme :deep(h2) {
-  @apply text-sm font-semibold text-zinc-800 mt-3 mb-1;
+  @apply text-sm font-semibold mt-3 mb-1;
+  color: var(--text-primary);
 }
 
 .sdm-readme :deep(h3) {
-  @apply text-xs font-semibold text-zinc-700 mt-2 mb-1;
+  @apply text-[13px] font-semibold mt-2 mb-1;
+  color: var(--text-primary);
 }
 
 .sdm-readme :deep(h4) {
-  @apply text-xs font-medium text-zinc-600 mt-2 mb-0.5;
+  @apply text-xs font-medium mt-2 mb-0.5;
+  color: var(--text-secondary);
 }
 
 .sdm-readme :deep(code) {
-  @apply bg-zinc-100 rounded px-1 py-0.5 text-[11px] font-mono;
+  @apply rounded-md px-1 py-0.5 text-[11.5px] font-mono;
+  background: var(--code-inline-bg);
+  color: var(--text-primary);
 }
 
 .sdm-readme :deep(ul) {
@@ -268,11 +300,12 @@ function onToggleEnabled(): void {
 }
 
 .sdm-link {
-  @apply text-xs text-blue-600 hover:text-blue-700 no-underline hover:underline shrink-0;
+  @apply text-xs no-underline hover:underline shrink-0;
+  color: var(--accent);
 }
 
 .sdm-footer {
-  @apply p-4 sm:p-5 pt-3 border-t border-zinc-100 shrink-0;
+  @apply px-5 pt-3 pb-5 shrink-0;
 }
 
 .sdm-footer-actions {
@@ -280,18 +313,34 @@ function onToggleEnabled(): void {
 }
 
 .sdm-btn {
-  @apply rounded-lg px-3 py-1.5 text-sm font-medium transition border-0 disabled:opacity-50 disabled:cursor-not-allowed;
+  @apply min-h-10 rounded-full px-4 py-2 text-sm font-medium transition border-0 disabled:opacity-50 disabled:cursor-not-allowed;
 }
 
 .sdm-btn-primary {
-  @apply bg-zinc-900 text-white hover:bg-black;
+  background: var(--text-primary);
+  color: var(--content-bg);
+}
+
+.sdm-btn-primary:hover:not(:disabled) {
+  opacity: 0.88;
 }
 
 .sdm-btn-danger {
-  @apply bg-rose-600 text-white hover:bg-rose-700;
+  background: color-mix(in srgb, var(--status-danger) 14%, transparent);
+  color: var(--status-danger);
+}
+
+.sdm-btn-danger:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--status-danger) 22%, transparent);
 }
 
 .sdm-btn-secondary {
-  @apply bg-zinc-100 text-zinc-700 hover:bg-zinc-200;
+  background: var(--surface-card);
+  box-shadow: 0 0 0 1px var(--border-soft);
+  color: var(--text-primary);
+}
+
+.sdm-btn-secondary:hover:not(:disabled) {
+  background: var(--surface-hover);
 }
 </style>

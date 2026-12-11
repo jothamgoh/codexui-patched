@@ -435,18 +435,18 @@ onBeforeUnmount(() => {
 }
 
 .plugins-hub-header {
-  @apply flex flex-col gap-3 border-b pb-4 sm:flex-row sm:items-end sm:justify-between;
-  border-color: var(--border-soft);
+  @apply flex flex-col gap-3 pb-2 sm:flex-row sm:items-end sm:justify-between;
 }
 
 .plugins-hub-title {
-  @apply m-0 text-xl font-semibold tracking-tight sm:text-2xl;
+  @apply m-0 text-[1.75rem] font-medium leading-tight tracking-tight;
+  font-family: var(--font-serif);
   color: var(--text-primary);
 }
 
 .plugins-hub-subtitle {
   @apply mt-1 text-sm;
-  color: var(--text-muted);
+  color: var(--text-tertiary);
 }
 
 .plugins-hub-summary {
@@ -454,9 +454,9 @@ onBeforeUnmount(() => {
 }
 
 .plugins-hub-stat {
-  @apply rounded-xl border px-3 py-3 sm:px-4;
-  border-color: var(--border-soft);
-  background: var(--surface-muted);
+  @apply rounded-[20px] px-4 py-3;
+  background: var(--surface-card);
+  box-shadow: 0 0 0 1px var(--border-subtle);
 }
 
 .plugins-hub-stat-value {
@@ -466,19 +466,18 @@ onBeforeUnmount(() => {
 
 .plugins-hub-stat-label {
   @apply mt-0.5 block text-xs sm:text-sm;
-  color: var(--text-muted);
+  color: var(--text-tertiary);
 }
 
 .plugins-hub-search {
-  @apply flex min-h-11 items-center gap-2 rounded-xl border px-3 transition;
-  border-color: var(--border-soft);
-  background: var(--surface-elevated);
+  @apply flex min-h-11 items-center gap-2 rounded-full px-4 transition;
+  background: var(--surface-card);
+  box-shadow: 0 0 0 1px var(--border-subtle);
   color: var(--text-tertiary);
 }
 
 .plugins-hub-search:focus-within {
-  border-color: var(--accent);
-  box-shadow: 0 0 0 1px var(--accent-soft);
+  box-shadow: 0 0 0 1px var(--border-strong), 0 0 0 4px var(--accent-soft);
 }
 
 .plugins-hub-search-icon {
@@ -491,40 +490,25 @@ onBeforeUnmount(() => {
 }
 
 .plugins-hub-search input::placeholder {
-  color: var(--text-muted);
+  color: var(--text-tertiary);
 }
 
 .plugins-hub-search-count {
   @apply whitespace-nowrap text-xs;
-  color: var(--text-muted);
+  color: var(--text-tertiary);
 }
 
 .plugins-hub-toast,
 .plugins-hub-warning {
-  @apply flex flex-col gap-0.5 rounded-xl border px-3 py-2.5 text-sm;
-  border-color: rgb(167 243 208);
-  background: rgb(236 253 245);
-  color: rgb(6 95 70);
+  @apply flex flex-col gap-0.5 rounded-2xl px-4 py-2.5 text-sm;
+  background: color-mix(in srgb, var(--status-ready) 12%, transparent);
+  color: var(--status-ready);
 }
 
 .plugins-hub-toast.is-error,
 .plugins-hub-warning {
-  border-color: rgb(254 202 202);
-  background: rgb(254 242 242);
-  color: rgb(185 28 28);
-}
-
-:global(html[data-theme='dark']) .plugins-hub-toast {
-  border-color: rgb(6 78 59);
-  background: rgb(2 44 34);
-  color: rgb(167 243 208);
-}
-
-:global(html[data-theme='dark']) .plugins-hub-toast.is-error,
-:global(html[data-theme='dark']) .plugins-hub-warning {
-  border-color: rgb(127 29 29);
-  background: rgb(69 10 10);
-  color: rgb(254 202 202);
+  background: color-mix(in srgb, var(--status-danger) 12%, transparent);
+  color: var(--status-danger);
 }
 
 .plugins-hub-sections,
@@ -533,8 +517,7 @@ onBeforeUnmount(() => {
 }
 
 .plugins-hub-section + .plugins-hub-section {
-  @apply mt-2 border-t pt-5;
-  border-color: var(--border-soft);
+  @apply mt-4;
 }
 
 .plugins-hub-section-header {
@@ -548,7 +531,7 @@ onBeforeUnmount(() => {
 
 .plugins-hub-section-header p {
   @apply mt-0.5 text-xs sm:text-sm;
-  color: var(--text-muted);
+  color: var(--text-tertiary);
 }
 
 .plugins-hub-section-header > span {
@@ -562,9 +545,9 @@ onBeforeUnmount(() => {
 }
 
 .plugins-hub-card {
-  @apply flex min-w-0 flex-col gap-3 rounded-2xl border p-4;
-  border-color: var(--border-soft);
-  background: var(--surface-elevated);
+  @apply flex min-w-0 flex-col gap-3 rounded-3xl p-4;
+  background: var(--surface-card);
+  box-shadow: 0 0 0 1px var(--border-subtle);
 }
 
 .plugins-hub-card-heading {
@@ -572,7 +555,7 @@ onBeforeUnmount(() => {
 }
 
 .plugins-hub-card-icon {
-  @apply inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl;
+  @apply inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full;
   background: var(--surface-active);
   color: var(--text-secondary);
 }
@@ -592,7 +575,7 @@ onBeforeUnmount(() => {
 
 .plugins-hub-card-title-wrap p {
   @apply mt-0.5 truncate text-xs;
-  color: var(--text-muted);
+  color: var(--text-tertiary);
 }
 
 .plugins-hub-status {
@@ -602,23 +585,13 @@ onBeforeUnmount(() => {
 }
 
 .plugins-hub-status.is-ready {
-  background: rgb(209 250 229);
-  color: rgb(4 120 87);
+  background: color-mix(in srgb, var(--status-ready) 14%, transparent);
+  color: var(--status-ready);
 }
 
 .plugins-hub-status.is-blocked {
-  background: rgb(254 226 226);
-  color: rgb(185 28 28);
-}
-
-:global(html[data-theme='dark']) .plugins-hub-status.is-ready {
-  background: rgb(6 78 59);
-  color: rgb(167 243 208);
-}
-
-:global(html[data-theme='dark']) .plugins-hub-status.is-blocked {
-  background: rgb(127 29 29);
-  color: rgb(254 202 202);
+  background: color-mix(in srgb, var(--status-danger) 14%, transparent);
+  color: var(--status-danger);
 }
 
 .plugins-hub-card-description {
@@ -628,7 +601,7 @@ onBeforeUnmount(() => {
 
 .plugins-hub-card-meta {
   @apply flex min-h-5 flex-wrap gap-x-2 gap-y-1 text-xs;
-  color: var(--text-muted);
+  color: var(--text-tertiary);
 }
 
 .plugins-hub-card-actions {
@@ -646,46 +619,35 @@ onBeforeUnmount(() => {
 }
 
 .plugins-hub-button {
-  @apply inline-flex min-h-9 items-center justify-center gap-1.5 rounded-lg border px-3 py-1.5 text-sm font-medium transition disabled:cursor-not-allowed disabled:opacity-50;
-  border-color: var(--border-medium);
-  background: var(--surface-elevated);
-  color: var(--text-secondary);
+  @apply inline-flex min-h-9 items-center justify-center gap-1.5 rounded-full border-0 px-4 py-1.5 text-sm font-medium transition disabled:cursor-not-allowed disabled:opacity-50;
+  background: var(--surface-card);
+  box-shadow: 0 0 0 1px var(--border-soft);
+  color: var(--text-primary);
 }
 
 .plugins-hub-button:hover:not(:disabled) {
   background: var(--surface-hover);
-  color: var(--text-primary);
 }
 
 .plugins-hub-button-primary {
-  border-color: var(--accent);
-  background: var(--accent);
-  color: white;
+  background: var(--text-primary);
+  box-shadow: none;
+  color: var(--content-bg);
 }
 
 .plugins-hub-button-primary:hover:not(:disabled) {
-  filter: brightness(0.92);
-  color: white;
+  background: var(--text-primary);
+  opacity: 0.88;
 }
 
 .plugins-hub-button-danger {
-  border-color: rgb(254 202 202);
-  color: rgb(185 28 28);
+  box-shadow: none;
+  background: color-mix(in srgb, var(--status-danger) 12%, transparent);
+  color: var(--status-danger);
 }
 
 .plugins-hub-button-danger:hover:not(:disabled) {
-  background: rgb(254 242 242);
-  color: rgb(153 27 27);
-}
-
-:global(html[data-theme='dark']) .plugins-hub-button-danger {
-  border-color: rgb(127 29 29);
-  color: rgb(252 165 165);
-}
-
-:global(html[data-theme='dark']) .plugins-hub-button-danger:hover:not(:disabled) {
-  background: rgb(69 10 10);
-  color: rgb(254 202 202);
+  background: color-mix(in srgb, var(--status-danger) 20%, transparent);
 }
 
 .plugins-hub-button-icon {
@@ -694,7 +656,7 @@ onBeforeUnmount(() => {
 
 .plugins-hub-managed-label {
   @apply inline-flex items-center gap-1.5 text-xs;
-  color: var(--text-muted);
+  color: var(--text-tertiary);
 }
 
 .plugins-hub-managed-label svg {
@@ -702,15 +664,16 @@ onBeforeUnmount(() => {
 }
 
 .plugins-hub-empty {
-  @apply rounded-xl border border-dashed px-4 py-8 text-center text-sm;
-  border-color: var(--border-medium);
-  background: var(--surface-muted);
-  color: var(--text-muted);
+  @apply rounded-[20px] px-4 py-8 text-center text-sm;
+  background: var(--surface-card);
+  box-shadow: 0 0 0 1px var(--border-subtle);
+  color: var(--text-tertiary);
 }
 
 .plugins-hub-empty.is-error {
-  border-color: rgb(254 202 202);
-  color: rgb(185 28 28);
+  background: color-mix(in srgb, var(--status-danger) 10%, transparent);
+  box-shadow: none;
+  color: var(--status-danger);
 }
 
 .plugins-hub-empty-compact {
@@ -718,23 +681,30 @@ onBeforeUnmount(() => {
 }
 
 .plugins-hub-modal-backdrop {
-  @apply fixed inset-0 z-[100] flex items-end justify-center bg-black/45 p-0 sm:items-center sm:p-4;
+  @apply fixed inset-0 z-[100] flex items-end justify-center p-0 sm:items-center sm:p-4;
+  background: var(--overlay);
 }
 
 .plugins-hub-modal {
-  @apply flex max-h-[90dvh] w-full flex-col overflow-hidden rounded-t-2xl border shadow-2xl sm:max-w-2xl sm:rounded-2xl;
-  border-color: var(--border-medium);
-  background: var(--surface-elevated);
+  @apply flex max-h-[90dvh] w-full flex-col overflow-hidden sm:max-w-2xl;
+  border-radius: var(--radius-sheet) var(--radius-sheet) 0 0;
+  background: var(--surface-sheet);
+  box-shadow: var(--shadow-float);
   color: var(--text-primary);
 }
 
+@media (min-width: 640px) {
+  .plugins-hub-modal {
+    border-radius: var(--radius-card);
+  }
+}
+
 .plugins-hub-modal-header {
-  @apply flex items-start gap-3 border-b p-4 sm:p-5;
-  border-color: var(--border-soft);
+  @apply flex items-start gap-3 p-4 sm:p-5;
 }
 
 .plugins-hub-modal-icon {
-  @apply inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl;
+  @apply inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full;
   background: var(--surface-active);
   color: var(--text-secondary);
 }
@@ -754,11 +724,11 @@ onBeforeUnmount(() => {
 
 .plugins-hub-modal-title-wrap p {
   @apply mt-0.5 text-sm;
-  color: var(--text-muted);
+  color: var(--text-tertiary);
 }
 
 .plugins-hub-modal-close {
-  @apply inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border-0 bg-transparent transition;
+  @apply inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full border-0 bg-transparent transition;
   color: var(--text-tertiary);
 }
 
@@ -785,14 +755,13 @@ onBeforeUnmount(() => {
 }
 
 .plugins-hub-modal-facts > div {
-  @apply rounded-xl border px-3 py-2;
-  border-color: var(--border-soft);
-  background: var(--surface-muted);
+  @apply rounded-2xl px-3 py-2;
+  background: var(--surface-card);
 }
 
 .plugins-hub-modal-facts dt {
-  @apply text-[10px] font-semibold uppercase tracking-wide;
-  color: var(--text-muted);
+  @apply text-xs;
+  color: var(--text-tertiary);
 }
 
 .plugins-hub-modal-facts dd {
@@ -821,7 +790,7 @@ onBeforeUnmount(() => {
 
 .plugins-hub-modal-identifier {
   @apply flex min-w-0 flex-col gap-1 text-xs;
-  color: var(--text-muted);
+  color: var(--text-tertiary);
 }
 
 .plugins-hub-modal-identifier code {
@@ -831,7 +800,6 @@ onBeforeUnmount(() => {
 }
 
 .plugins-hub-modal-actions {
-  @apply flex items-center justify-end gap-2 border-t p-4 sm:px-5;
-  border-color: var(--border-soft);
+  @apply flex items-center justify-end gap-2 p-4 sm:px-5;
 }
 </style>

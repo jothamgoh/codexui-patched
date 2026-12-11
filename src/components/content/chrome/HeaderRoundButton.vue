@@ -4,7 +4,7 @@
   </button>
 </template>
 
-<!-- A 44 px round button that floats over the chat on phones, as in Claude Duet's header. -->
+<!-- A 40 px round button that floats over the chat on phones, as in Claude Duet's header. -->
 
 <style scoped>
 .header-round-button {
@@ -12,8 +12,8 @@
   flex: none;
   align-items: center;
   justify-content: center;
-  width: 44px;
-  height: 44px;
+  width: 40px;
+  height: 40px;
   border-radius: var(--radius-pill);
   background: var(--float-bg);
   color: var(--text-primary);

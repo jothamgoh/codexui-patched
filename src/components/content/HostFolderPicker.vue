@@ -107,13 +107,13 @@ onBeforeUnmount(() => request?.abort())
 
 <style scoped>
 @reference "tailwindcss";
-.host-folder-overlay { @apply fixed inset-0 z-[85] bg-black/40; }
-.host-folder-dialog { @apply fixed top-1/2 left-1/2 z-[90] flex w-[calc(100%_-_2rem)] max-w-lg -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-xl border shadow-2xl; height: min(40rem, 90dvh); background: var(--surface-elevated); border-color: var(--border-soft); color: var(--text-primary); }
-header { @apply flex shrink-0 items-start justify-between gap-3 border-b p-4; border-color: var(--border-soft); }
+.host-folder-overlay { @apply fixed inset-0 z-[85]; background: var(--overlay); }
+.host-folder-dialog { @apply fixed top-1/2 left-1/2 z-[90] flex w-[calc(100%_-_2rem)] max-w-lg -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-3xl; height: min(40rem, 90dvh); background: var(--surface-sheet); box-shadow: var(--shadow-float); color: var(--text-primary); }
+header { @apply flex shrink-0 items-start justify-between gap-3 border-b p-4; border-color: var(--border-subtle); }
 header p, .host-folder-limit { @apply mt-1 mb-0 text-xs leading-5; color: var(--text-secondary); }
 .host-folder-body { @apply flex min-h-0 flex-1 flex-col gap-3 p-4; }
 nav { @apply flex shrink-0 items-center gap-2; }
-nav select { @apply min-w-0 flex-1 rounded-md border px-2; height: 44px; background: var(--surface-elevated); border-color: var(--border-strong); }
+nav select { @apply min-w-0 flex-1 rounded-xl border px-2; height: 44px; background: var(--surface-card); border-color: var(--border-soft); }
 .host-folder-path { @apply m-0 shrink-0 break-all text-sm; max-height: 3.5rem; overflow-y: auto; color: var(--text-secondary); }
 .host-folder-manual { @apply shrink-0; }
 .host-folder-manual summary { @apply min-h-11 cursor-pointer py-3 text-sm; }
@@ -126,9 +126,9 @@ nav select { @apply min-w-0 flex-1 rounded-md border px-2; height: 44px; backgro
 .host-folder-row span { @apply min-w-0 flex-1 break-words; overflow-wrap: anywhere; }
 .host-folder-row:hover { background: var(--surface-hover); }
 .host-folder-empty { @apply flex items-center justify-center gap-2 px-2 py-8 text-center text-sm; color: var(--text-secondary); }
-.host-folder-error { @apply m-0 text-sm; color: var(--color-red-500, #ef4444); }
+.host-folder-error { @apply m-0 text-sm; color: var(--status-danger); }
 .host-folder-error button { @apply underline; }
-footer { @apply flex shrink-0 justify-end gap-2 border-t p-4; border-color: var(--border-soft); }
+footer { @apply flex shrink-0 justify-end gap-2 border-t p-4; border-color: var(--border-subtle); }
 svg { @apply h-4 w-4 shrink-0; }
 header button, nav button, footer button, .host-folder-path-entry button { min-height: 44px; }
 header button { min-width: 44px; }

@@ -1,7 +1,15 @@
 <template>
   <Popover v-model:open="isOpen">
     <PopoverTrigger as-child>
+      <InboxTrigger
+        v-if="isMobile"
+        :running="runningActivity.length > 0"
+        :needs-you="needsYouCount"
+        :unread="unreadAttentionCount > 0"
+        :aria-label="triggerLabel"
+      />
       <button
+        v-else
         class="notification-trigger"
         :data-has-activity="runningActivity.length > 0 || totalAttentionCount > 0"
         type="button"
@@ -479,6 +487,7 @@ import {
 import { getThreadSummary, updateSharedThreadReadState } from '../../api/codexGateway'
 import { subscribeInPageRpcNotifications } from '../../api/codexRpcClient'
 import { useWebPushNotifications } from '../../composables/useWebPushNotifications'
+import { useMobile } from '../../composables/useMobile'
 import { useRelativeTimeClock } from '../../composables/useRelativeTimeClock'
 import type { UiServerRequest, UiThread } from '../../types/codex'
 import type { SetThreadPinnedIntent } from '../../utils/pinnedThreads'
@@ -507,6 +516,7 @@ import VoiceCommandMic from './VoiceCommandMic.vue'
 import VoiceNote from './VoiceNote.vue'
 import ThreadHelpers from './ThreadHelpers.vue'
 import InboxSettings, { refreshNotificationSettings } from './inbox/InboxSettings.vue'
+import InboxTrigger from './inbox/InboxTrigger.vue'
 
 type ManualThreadUnreadOverride = {
   unread: boolean
@@ -564,6 +574,8 @@ const emit = defineEmits<{
 }>()
 
 const isOpen = ref(false)
+/** Phones get a round floating bell. */
+const { isMobile } = useMobile()
 const activeView = ref<'activity' | 'settings'>('activity')
 const activityFilter = ref<ActivityFilter>('all')
 const history = ref<WebPushHistoryItem[]>([])

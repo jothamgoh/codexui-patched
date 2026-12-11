@@ -79,7 +79,6 @@ export function refreshNotificationSchedule(): void {
 function withPatch(current: NotificationSchedule, patch: NotificationSchedulePatch): NotificationSchedule {
   return {
     timeZone: patch.timeZone ?? current.timeZone,
-    morningBrief: { ...current.morningBrief, ...patch.morningBrief },
     quietHours: { ...current.quietHours, ...patch.quietHours },
   }
 }

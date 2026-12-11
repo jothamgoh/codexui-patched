@@ -41,14 +41,12 @@ export async function setTelegramNotificationsEnabled(
 }
 
 /**
- * When the server speaks up on its own, kept on the server so the phone and the desktop agree.
+ * When the server holds chat alerts back, kept on the server so the phone and the desktop agree.
  * Times are "HH:MM" on a 24-hour clock in `timeZone`.
  */
 export type NotificationSchedule = {
   /** An IANA time zone, such as Asia/Singapore. */
   timeZone: string
-  /** One push a day with the to-dos due, the chats that need you and what is unread. */
-  morningBrief: { enabled: boolean; time: string }
   /** Chat alerts wait from `from` to `to` and arrive as one summary; questions and approvals still come through. */
   quietHours: { enabled: boolean; from: string; to: string }
 }
@@ -56,7 +54,6 @@ export type NotificationSchedule = {
 /** The fields to change; the rest stay as they are. */
 export type NotificationSchedulePatch = {
   timeZone?: string
-  morningBrief?: Partial<NotificationSchedule['morningBrief']>
   quietHours?: Partial<NotificationSchedule['quietHours']>
 }
 

@@ -65,6 +65,7 @@ function inboxFor(input, options = {}) {
     doneAtByThreadId: input.doneAtByThreadId,
     todos: input.todos,
     latestByThreadId: input.latestByThreadId,
+    lookedUpOutcomes: input.lookedUpOutcomes,
   })
 }
 
@@ -479,6 +480,69 @@ test("a chat's latest reply from the server is its update line unless the push h
   assert.equal(rowFor(sections, 'Stale').update, 'Newer push text.')
   assert.equal(rowFor(sections, 'Only latest').update, 'Only the server knows.')
   assert.equal(rowFor(sections, 'Nothing').update, '', 'without either the line stays empty: the first prompt is not news')
+})
+
+test('a looked-up last reply fills in after live state, the latest reply and the push text, never the first prompt', () => {
+  const threads = [
+    thread('live', { title: 'Live chat', inProgress: true, updatedAtIso: minutesAgo(1) }),
+    thread('latest', { title: 'Latest reply', updatedAtIso: minutesAgo(5) }),
+    thread('pushed', { title: 'Pushed', updatedAtIso: minutesAgo(6) }),
+    thread('stand-in', { title: 'Stand-in', updatedAtIso: minutesAgo(7) }),
+    thread('elsewhere', { title: 'Run elsewhere', updatedAtIso: minutesAgo(8) }),
+    thread('unknown', { title: 'Never answered', updatedAtIso: minutesAgo(9) }),
+    thread('old', { title: 'Old chat', updatedAtIso: minutesAgo(DAYS_AGO) }),
+    thread('done', { title: 'Done chat', updatedAtIso: minutesAgo(30) }),
+    thread('pin', { title: 'Pinned chat', updatedAtIso: minutesAgo(40) }),
+    thread('todo-chat', { title: 'To-do chat', updatedAtIso: minutesAgo(50) }),
+  ]
+  const lookedUp = (body) => ({ body, completedAt: minutesAgo(60) })
+  const lookedUpOutcomes = Object.fromEntries(['live', 'latest', 'pushed', 'stand-in', 'old', 'done', 'pin', 'todo-chat', 'lost'].map((id) => [id, lookedUp(`Looked up for ${id}.`)]))
+  lookedUpOutcomes.elsewhere = lookedUp('**Shipped** the `fix`.')
+  const sections = inboxFor({
+    threads,
+    history: [
+      historyItem('h-pushed', 'pushed', { body: 'Push text.', completedAt: minutesAgo(6) }),
+      historyItem('h-stand-in', 'stand-in', { body: 'Codex finished responding', completedAt: minutesAgo(7) }),
+    ],
+    latestByThreadId: { latest: { body: 'The latest reply.', completedAt: minutesAgo(5) } },
+    lookedUpOutcomes,
+    pinnedThreadIds: ['pin'],
+    doneAtByThreadId: { done: minutesAgo(20) },
+    todos: [todo('t1', { text: 'Write it up', threadId: 'todo-chat' }), todo('t2', { text: 'Not loaded', threadId: 'lost' })],
+  }, { liveSteps: { live: 'Running npm test' } })
+  const line = (title) => rowFor(sections, title).update
+  assert.equal(line('Live chat'), 'Running npm test')
+  assert.equal(line('Latest reply'), 'The latest reply.')
+  assert.equal(line('Pushed'), 'Push text.')
+  assert.equal(line('Stand-in'), 'Looked up for stand-in.', "the server's no-text stand-in is no outcome")
+  assert.equal(line('Run elsewhere'), 'Shipped the fix.', 'markdown is flattened')
+  assert.equal(line('Never answered'), '', 'a chat the lookup knows nothing about shows no line, not its first prompt')
+  assert.deepEqual(['Old chat', 'Done chat', 'Pinned chat', 'Write it up', 'Not loaded'].map(line),
+    ['Looked up for old.', 'Looked up for done.', 'Looked up for pin.', 'Looked up for todo-chat.', 'Looked up for lost.'], 'Earlier, Done, Pinned and started to-dos alike')
+})
+
+test('only finished chats with no outcome of their own ask for a lookup', () => {
+  const threads = [
+    thread('live', { title: 'Live chat', inProgress: true }),
+    thread('waiting', { title: 'Waiting chat' }),
+    thread('latest', { title: 'Latest reply', updatedAtIso: minutesAgo(5) }),
+    thread('elsewhere', { title: 'Run elsewhere', updatedAtIso: minutesAgo(8) }),
+    thread('old', { title: 'Old chat', updatedAtIso: minutesAgo(DAYS_AGO) }),
+    thread('pin', { title: 'Pinned chat', updatedAtIso: minutesAgo(40) }),
+    thread('pin-live', { title: 'Pinned live', inProgress: true }),
+  ]
+  const sections = inboxFor({
+    threads,
+    latestByThreadId: { latest: { body: 'The latest reply.', completedAt: minutesAgo(5) } },
+    history: [historyItem('h-board', 'board-scope', { body: 'Feature done.', projectBoard: { id: 'pb', kind: 'completed', boardId: 'b', featureId: 'f', cardId: 'c', occurredAt: minutesAgo(3) }, completedAt: minutesAgo(3), readAt: null })],
+    pendingRequests: [{ id: 4, method: 'item/tool/requestUserInput', threadId: 'waiting', receivedAtIso: minutesAgo(2), params: { threadId: 'waiting', questions: [{ id: 'q', question: 'Which one?' }] } }],
+    pinnedThreadIds: ['pin', 'pin-live'],
+    lookedUpOutcomes: { elsewhere: { body: 'Already looked up.', completedAt: minutesAgo(8) } },
+  })
+  assert.ok(rowFor(sections, 'History h-board') && rowFor(sections, 'Waiting chat') && rowFor(sections, 'Pinned live'))
+  const asking = sections.flatMap((entry) => entry.rows).filter((row) => row.lookupThreadId).map((row) => [row.title, row.lookupThreadId])
+  assert.deepEqual(asking, [['Run elsewhere', 'elsewhere'], ['Pinned chat', 'pin'], ['Old chat', 'old']],
+    'not live, waiting, board or answered rows; a row keeps asking once answered, so its list stays steady')
 })
 
 test('a finished chat with no known reply shows no line but is still found by its first prompt', () => {

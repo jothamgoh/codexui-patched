@@ -125,6 +125,7 @@ import { getThreadSummary, updateSharedThreadReadState } from '../../api/codexGa
 import { subscribeInPageRpcNotifications } from '../../api/codexRpcClient'
 import { useProviderHealth } from '../../composables/useProviderHealth'
 import { useThreadDone } from '../../composables/useThreadDone'
+import { useThreadOutcomes } from '../../composables/useThreadOutcomes'
 import { useTodos } from '../../composables/useTodos'
 import { useWebPushNotifications } from '../../composables/useWebPushNotifications'
 import { useRelativeTimeClock } from '../../composables/useRelativeTimeClock'
@@ -282,6 +283,10 @@ const manualUnreadByThreadId = ref<Record<string, ManualThreadUnreadOverride>>({
 const fetchedPinnedThreadById = ref<Record<string, UiThread>>({})
 const historyBusy = ref(false)
 const historyError = ref('')
+/** Set once the first history load has settled, so its outcomes are known before any lookup. */
+const historyLoaded = ref(false)
+/** The last replies looked up for finished chats with no outcome of their own. */
+const { outcomes: lookedUpOutcomes, want: wantOutcomes } = useThreadOutcomes()
 const markAllReadBusy = ref(false)
 let refreshTimer: ReturnType<typeof setTimeout> | null = null
 /** Set while the inbox is open from a deep link (`?activity=`), such as a voice command. */
@@ -337,11 +342,17 @@ const inboxSections = computed(() => buildInbox({
   doneAtByThreadId: doneAtByThreadId.value,
   todos: todos.value,
   latestByThreadId: latestByThreadId.value,
+  lookedUpOutcomes: lookedUpOutcomes.value,
 }))
 const shownSections = computed(() => searching.value ? searchInbox(inboxSections.value, searchQuery.value ?? '') : inboxSections.value)
 /** The rows on screen, top to bottom: a closed Done group shows none. */
 const visibleRows = computed(() => shownSections.value.flatMap((section) =>
   section.id === 'done' && !doneExpanded.value && !searching.value ? [] : section.rows))
+
+// Finished chats on screen with no outcome of their own get their last reply looked up.
+watch(() => isOpen.value && historyLoaded.value
+  ? visibleRows.value.flatMap((row) => row.lookupThreadId ? [{ threadId: row.lookupThreadId, activityAt: row.at }] : [])
+  : [], wantOutcomes, { immediate: true })
 
 /** What a row's ⌘ number opens: its chat, board question or board feature. A to-do not started has none. */
 function shortcutKey(row: InboxRow): string {
@@ -535,6 +546,7 @@ async function refreshHistory(): Promise<void> {
     historyError.value = error instanceof Error ? error.message : 'Could not load recent notifications'
   } finally {
     historyBusy.value = false
+    historyLoaded.value = true
   }
 }
 

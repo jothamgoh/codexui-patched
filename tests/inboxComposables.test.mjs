@@ -153,3 +153,76 @@ test('a refused list puts back only its own chats, old marks included, and keeps
   await single
   assert.equal(done.doneAtByThreadId.value['chat-c'], '2026-12-12T03:00:00.000Z')
 })
+
+// --- Last replies looked up for the inbox --------------------------------------------
+
+/** The next request within a second (the lookup waits for rows to settle first), or undefined. */
+async function nextRequest(server) {
+  for (let tries = 0; tries < 40 && server.calls.length === 0; tries++) await new Promise((resolve) => setTimeout(resolve, 10))
+  return server.calls.shift()
+}
+
+const askedIds = (request) => new URL(request.url, 'http://localhost').searchParams.get('ids').split(',')
+const rows = (...ids) => ids.map((id) => { const [threadId, activityAt = 't1'] = id.split('@'); return { threadId, activityAt } })
+
+test('the inbox asks about its rows once they settle, in one request, then only about new or changed rows', async () => {
+  const server = serverStub()
+  const { useThreadOutcomes } = await loadFresh('../src/composables/useThreadOutcomes.ts')
+  const lookup = useThreadOutcomes()
+  lookup.want(rows('a', 'b'))
+  lookup.want(rows('a', 'b', 'c'))
+  const first = await nextRequest(server)
+  assert.deepEqual([first.method, new URL(first.url, 'http://localhost').pathname, askedIds(first)], ['GET', '/codex-api/thread-outcomes', ['a', 'b', 'c']], 'rows arriving in a burst share one request')
+  first.answer(200, { outcomes: { a: { body: 'Fixed it.', completedAt: '2026-12-12T08:00:00.000Z' }, b: { body: '', completedAt: '' } } })
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  assert.deepEqual(lookup.outcomes.value, { a: { body: 'Fixed it.', completedAt: '2026-12-12T08:00:00.000Z' } }, 'an empty reply is no outcome')
+
+  lookup.want(rows('a', 'b', 'c'))
+  lookup.want([])
+  lookup.want(rows('a', 'b', 'c'))
+  assert.equal(await nextRequest(server), undefined, 'the same rows again, as when the inbox reopens, ask nothing')
+
+  lookup.want(rows('a', 'b', 'c', 'd', 'e'))
+  const more = await nextRequest(server)
+  assert.deepEqual(askedIds(more), ['d', 'e'], '"Show more" asks only about the new rows')
+  more.answer(200, { outcomes: { d: { body: 'Done.', completedAt: '' } } })
+
+  lookup.want(rows('a@t2', 'b', 'c', 'd', 'e'))
+  const changed = await nextRequest(server)
+  assert.deepEqual(askedIds(changed), ['a'], 'a chat with new activity is asked again')
+  changed.answer(200, { outcomes: { a: { body: 'Fixed it again.', completedAt: '' } } })
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  assert.deepEqual(Object.fromEntries(Object.entries(lookup.outcomes.value).map(([id, outcome]) => [id, outcome.body])), { a: 'Fixed it again.', d: 'Done.' })
+})
+
+test('more than 40 rows ask in batches of 40', async () => {
+  const server = serverStub()
+  const { useThreadOutcomes } = await loadFresh('../src/composables/useThreadOutcomes.ts')
+  const lookup = useThreadOutcomes()
+  lookup.want(rows(...Array.from({ length: 45 }, (_, index) => `chat-${String(index)}`)))
+  const first = await nextRequest(server)
+  assert.equal(askedIds(first).length, 40)
+  first.answer(200, { outcomes: {} })
+  const second = await nextRequest(server)
+  assert.deepEqual(askedIds(second), ['chat-40', 'chat-41', 'chat-42', 'chat-43', 'chat-44'])
+  second.answer(200, { outcomes: {} })
+})
+
+test('a failed lookup leaves the rows alone and waits a minute before asking again', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 11, 12, 9) })
+  const server = serverStub()
+  const { useThreadOutcomes, OUTCOME_RETRY_MS } = await loadFresh('../src/composables/useThreadOutcomes.ts')
+  const lookup = useThreadOutcomes()
+  lookup.want(rows('a'))
+  ;(await nextRequest(server)).answer(404)
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  assert.deepEqual(lookup.outcomes.value, {}, 'a server without the lookup changes nothing')
+
+  lookup.want(rows('a', 'b'))
+  assert.equal(await nextRequest(server), undefined, 'no request while the wait lasts')
+  t.mock.timers.tick(OUTCOME_RETRY_MS)
+  lookup.want(rows('a', 'b', 'c'))
+  const retry = await nextRequest(server)
+  assert.deepEqual(askedIds(retry), ['a', 'b', 'c'], 'after the wait the chats are asked about again')
+  retry.answer(200, { outcomes: {} })
+})

@@ -465,6 +465,11 @@ export type InboxRow = {
   ownerThreadId: string
   /** What the row's actions (Mark unread, Pin, Dismiss, Delete) act on. Live rows have none. */
   item?: RecentActivityItem
+  /**
+   * A finished chat whose line has no outcome of its own (no notification or latest reply): the
+   * inbox looks its last reply up and passes it back as `lookedUpOutcomes`.
+   */
+  lookupThreadId?: string
   pinned: boolean
   /** A finished chat can be marked done; a done one can be brought back. */
   doneAction?: 'mark_done' | 'mark_not_done'
@@ -501,6 +506,8 @@ export type InboxInput = {
   todos?: TodoItem[]
   /** Each chat's newest reply, from servers that send it; the push history stands in otherwise. */
   latestByThreadId?: Record<string, LatestReply>
+  /** The last reply of finished chats with no outcome of their own, looked up for rows' `lookupThreadId`. */
+  lookedUpOutcomes?: Record<string, LatestReply>
 }
 
 /** The server's stand-ins when a reply had no text; they say nothing the state word does not. */
@@ -510,12 +517,13 @@ const PLACEHOLDER_OUTCOMES = new Set(['Codex finished responding', 'Turn failed'
  * The line under an inbox row's title: the first of these that exists. Live state
  * (the question a chat waits on, the step a reply is on) is newer than any finished
  * reply, so it leads; then the outcome (the last reply or its push text); then the
- * chat's own preview, which is usually the first prompt. A line that only repeats
- * the title (an untitled chat is named after its preview) says nothing.
+ * last reply looked up for a chat with no outcome; then the chat's own preview, which
+ * is usually the first prompt. A line that only repeats the title (an untitled chat is
+ * named after its preview) says nothing.
  */
-export function inboxLatestUpdate(parts: { live?: string; outcome?: string; preview?: string; title?: string }): string {
+export function inboxLatestUpdate(parts: { live?: string; outcome?: string; lookup?: string; preview?: string; title?: string }): string {
   const title = normalizeActivityLabel(parts.title ?? '')
-  for (const part of [parts.live, parts.outcome, parts.preview]) {
+  for (const part of [parts.live, parts.outcome, parts.lookup, parts.preview]) {
     const text = normalizeActivityLabel(part ?? '')
     if (text && text !== title && !PLACEHOLDER_OUTCOMES.has(text)) return text
   }
@@ -648,6 +656,14 @@ export function buildInbox(input: InboxInput): InboxSection[] {
     outcomeByThread.set(threadId, { text: compactNotificationText(latest.body, '', 220), at: latest.completedAt })
   }
   const outcome = (threadId: string) => outcomeByThread.get(threadId)?.text ?? ''
+  /**
+   * A finished chat's line: its own outcome, else its last reply as looked up. A row with no
+   * outcome of its own (or only the server's no-text stand-in) asks for that lookup.
+   */
+  const finishedLine = (threadId: string, title: string, known = outcome(threadId)): Pick<InboxRow, 'update' | 'lookupThreadId'> => ({
+    update: inboxLatestUpdate({ outcome: known, lookup: compactNotificationText(input.lookedUpOutcomes?.[threadId]?.body ?? '', '', 220), title }),
+    ...(inboxLatestUpdate({ outcome: known, title }) ? {} : { lookupThreadId: threadId }),
+  })
   const preview = (threadId: string) => threadById.get(threadId)?.preview ?? ''
   // A chat's last activity: a newer reply than its notification counts.
   const activityAt = (threadId: string, at: string) => {
@@ -689,16 +705,16 @@ export function buildInbox(input: InboxInput): InboxSection[] {
   const nowDate = new Date(now)
 
   /** The state a started to-do borrows from its chat; `title` keeps the line from repeating the to-do. */
-  const chatStatus = (threadId: string, title: string): Pick<InboxRow, 'state' | 'update' | 'unread' | 'at' | 'requestId'> => {
+  const chatStatus = (threadId: string, title: string): Pick<InboxRow, 'state' | 'update' | 'lookupThreadId' | 'unread' | 'at' | 'requestId'> => {
     const request = requestByThread.get(threadId)
     if (request) return { state: requestState(request), update: inboxLatestUpdate({ live: request.detail, title }), unread: false, at: request.receivedAtIso, requestId: request.requestId }
     const thread = threadById.get(threadId)
-    if (!thread) return { state: 'started', update: inboxLatestUpdate({ outcome: outcome(threadId), title }), unread: false, at: outcomeByThread.get(threadId)?.at ?? '' }
+    if (!thread) return { state: 'started', ...finishedLine(threadId, title), unread: false, at: outcomeByThread.get(threadId)?.at ?? '' }
     if (isThreadRunning(thread) || workingHelpers(threadId) > 0) {
       return { state: 'working', update: inboxLatestUpdate({ live: runningStep(thread), outcome: outcome(threadId), title }), unread: false, at: thread.updatedAtIso }
     }
     const state: InboxState = isDone(threadId, thread.updatedAtIso) ? 'done' : newestHistory.get(threadId)?.status === 'failed' ? 'failed' : 'ready'
-    return { state, update: inboxLatestUpdate({ outcome: outcome(threadId), title }), unread: state !== 'done' && unreadIds.has(threadId), at: thread.updatedAtIso }
+    return { state, ...finishedLine(threadId, title), unread: state !== 'done' && unreadIds.has(threadId), at: thread.updatedAtIso }
   }
 
   const todoRow = (todo: TodoItem): InboxRow => {
@@ -710,6 +726,7 @@ export function buildInbox(input: InboxInput): InboxSection[] {
       title,
       state: completed ? 'done' : chat?.state ?? 'todo',
       update: chat?.update ?? '',
+      lookupThreadId: chat?.lookupThreadId,
       at: completed ? todo.completedAtIso ?? '' : chat?.at ?? '',
       unread: chat?.unread ?? false,
       target: { kind: 'todo', todo },
@@ -747,11 +764,12 @@ export function buildInbox(input: InboxInput): InboxSection[] {
     title: item.title,
     state: group === 'done' ? 'done' : recentState(item, group === 'ready'),
     // A board notification says what its feature did. A chat says its newest reply, else the
-    // notification's text. Its first prompt is not news: a chat that finished where CodexUI did
-    // not see it (another app's session) shows no line until a reply is known.
-    update: item.projectBoard
-      ? inboxLatestUpdate({ outcome: item.body, preview: preview(item.threadId), title: item.title })
-      : inboxLatestUpdate({ outcome: outcome(item.threadId) || (item.source === 'history' ? item.body : ''), title: item.title }),
+    // notification's text, else its last reply looked up. Its first prompt is not news: a chat
+    // that finished where CodexUI did not see it (another app's session) shows no line until a
+    // reply is known.
+    ...(item.projectBoard
+      ? { update: inboxLatestUpdate({ outcome: item.body, preview: preview(item.threadId), title: item.title }) }
+      : finishedLine(item.threadId, item.title, outcome(item.threadId) || (item.source === 'history' ? item.body : ''))),
     at: item.completedAt,
     unread,
     target: { kind: 'recent', item },
@@ -826,23 +844,25 @@ export function buildInbox(input: InboxInput): InboxSection[] {
             : finishedChatState({ unread: isUnread, activityAt: activityAt(thread.id, pinnedAt), now })
     const title = activityThreadTitle(thread)
     const live = kind === 'waiting' || kind === 'running' || kind === 'background'
-    const update = inboxLatestUpdate({
-      live: kind === 'waiting' ? request?.detail : live ? runningStep(thread) : '',
-      outcome: outcome(thread.id),
-      // As in Ready for review: once a chat has finished, its first prompt is not news.
-      preview: live ? thread.preview : '',
-      title,
-    })
     const finishedRow = state === 'ready' || state === 'failed' || state === 'finished' || state === 'done'
+    // As in Ready for review: once a chat has finished, its first prompt is not news.
+    const line = finishedRow && !live ? finishedLine(thread.id, title) : {
+      update: inboxLatestUpdate({
+        live: kind === 'waiting' ? request?.detail : live ? runningStep(thread) : '',
+        outcome: outcome(thread.id),
+        preview: live ? thread.preview : '',
+        title,
+      }),
+    }
     return row({
       key: `pinned:${thread.id}`,
       title,
       state,
-      update,
+      ...line,
       at: pinnedAt,
       unread: isUnread,
       target: { kind: 'thread', threadId: thread.id },
-      item: { id: `pinned:${thread.id}`, threadId: thread.id, source: 'thread', status: latest?.status ?? 'completed', title, body: update, completedAt: pinnedAt, isUnread },
+      item: { id: `pinned:${thread.id}`, threadId: thread.id, source: 'thread', status: latest?.status ?? 'completed', title, body: line.update, completedAt: pinnedAt, isUnread },
       requestId: kind === 'waiting' ? request?.requestId : undefined,
       doneAction: !finishedRow ? undefined : state === 'done' ? 'mark_not_done' : 'mark_done',
     }, thread.id)

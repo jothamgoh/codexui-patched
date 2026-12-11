@@ -64,6 +64,7 @@ function inboxFor(input, options = {}) {
     now: NOW,
     doneAtByThreadId: input.doneAtByThreadId,
     todos: input.todos,
+    latestByThreadId: input.latestByThreadId,
   })
 }
 
@@ -453,6 +454,31 @@ test('a started to-do whose chat was marked done says Done until it is ticked of
   assert.deepEqual(titles(sections, 'todo'), ['Ship it'])
   assert.equal(rowFor(sections, 'Ship it').state, 'done')
   assert.deepEqual(titles(sections, 'done'), [], 'its chat is not listed on its own')
+})
+
+test("a chat's latest reply from the server is its update line unless the push history is newer", () => {
+  const threads = [
+    thread('fresh', { title: 'Fresh', updatedAtIso: minutesAgo(5) }),
+    thread('stale', { title: 'Stale', updatedAtIso: minutesAgo(6) }),
+    thread('only', { title: 'Only latest', updatedAtIso: minutesAgo(7) }),
+    thread('none', { title: 'Nothing', updatedAtIso: minutesAgo(8) }),
+  ]
+  const sections = inboxFor({
+    threads,
+    history: [
+      historyItem('h-fresh', 'fresh', { body: 'Old push text.', completedAt: minutesAgo(30) }),
+      historyItem('h-stale', 'stale', { body: 'Newer push text.', completedAt: minutesAgo(6) }),
+    ],
+    latestByThreadId: {
+      fresh: { body: 'The **newest** reply.', completedAt: minutesAgo(5) },
+      stale: { body: 'An older reply.', completedAt: minutesAgo(40) },
+      only: { body: 'Only the server knows.', completedAt: minutesAgo(7) },
+    },
+  })
+  assert.equal(rowFor(sections, 'Fresh').update, 'The newest reply.')
+  assert.equal(rowFor(sections, 'Stale').update, 'Newer push text.')
+  assert.equal(rowFor(sections, 'Only latest').update, 'Only the server knows.')
+  assert.equal(rowFor(sections, 'Nothing').update, 'First prompt of none', 'without either, the preview stands in')
 })
 
 test('search filters every group by title, update line, and to-do text and note', () => {

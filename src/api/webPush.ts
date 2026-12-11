@@ -23,6 +23,13 @@ export type WebPushHistory = {
   items: WebPushHistoryItem[]
   unreadCount: number
   dismissals: WebPushHistoryDismissal[]
+  /** Each chat's newest reply, one line long; sent by newer servers, for every chat. */
+  latestByThreadId?: Record<string, WebPushLatestReply>
+}
+
+export type WebPushLatestReply = {
+  body: string
+  completedAt: string
 }
 
 export type WebPushHistoryDismissal = {

@@ -480,6 +480,9 @@ export type InboxSection = {
   total: number
 }
 
+/** A chat's newest reply as the server summarises it (`latestByThreadId` in the push history). */
+export type LatestReply = { body: string; completedAt: string }
+
 export type InboxInput = {
   activity: NotificationActivity
   filter: 'all' | 'unread'
@@ -496,6 +499,8 @@ export type InboxInput = {
   /** When each chat was marked done. */
   doneAtByThreadId?: Record<string, string>
   todos?: TodoItem[]
+  /** Each chat's newest reply, from servers that send it; the push history stands in otherwise. */
+  latestByThreadId?: Record<string, LatestReply>
 }
 
 /** The server's stand-ins when a reply had no text; they say nothing the state word does not. */
@@ -635,8 +640,13 @@ export function buildInbox(input: InboxInput): InboxSection[] {
   const newestHistory = newestHistoryByThread(activity.visibleHistory)
   const unreadIds = new Set(activity.unreadActivity.map((item) => item.threadId))
 
-  // Each chat's newest outcome, from the push history.
+  // Each chat's newest outcome: the server's latest reply when it is at least as new as the push history.
   const outcomeByThread = new Map([...newestHistory].map(([threadId, item]) => [threadId, { text: compactNotificationText(item.body, '', 220), at: item.completedAt }]))
+  for (const [threadId, latest] of Object.entries(input.latestByThreadId ?? {})) {
+    const known = outcomeByThread.get(threadId)
+    if (known && timestampOrZero(known.at) > timestampOrZero(latest.completedAt)) continue
+    outcomeByThread.set(threadId, { text: compactNotificationText(latest.body, '', 220), at: latest.completedAt })
+  }
   const outcome = (threadId: string) => outcomeByThread.get(threadId)?.text ?? ''
   const preview = (threadId: string) => threadById.get(threadId)?.preview ?? ''
   // A chat's last activity: a newer reply than its notification counts.

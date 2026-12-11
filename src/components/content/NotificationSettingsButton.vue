@@ -112,6 +112,7 @@ import {
   markWebPushHistoryUnread,
   type WebPushHistory,
   type WebPushHistoryItem,
+  type WebPushLatestReply,
 } from '../../api/webPush'
 import { getThreadSummary, updateSharedThreadReadState } from '../../api/codexGateway'
 import { subscribeInPageRpcNotifications } from '../../api/codexRpcClient'
@@ -241,6 +242,8 @@ watch(() => route.fullPath, (next, previous) => {
 const inboxScreenRef = ref<{ scrollContainer: HTMLElement | null } | null>(null)
 const activityFilter = ref<ActivityFilter>('all')
 const history = ref<WebPushHistoryItem[]>([])
+/** Each chat's newest reply, from servers that send it with the history. */
+const latestByThreadId = ref<Record<string, WebPushLatestReply>>({})
 const dismissedActivityByThreadId = ref<Record<string, string>>({})
 /** The row whose Delete chat button waits for its confirming tap, or is deleting. */
 const pendingDelete = ref<{ itemId: string; deleting: boolean } | null>(null)
@@ -303,6 +306,7 @@ const inboxSections = computed(() => buildInbox({
   now: relativeTimeNow.value,
   doneAtByThreadId: doneAtByThreadId.value,
   todos: todos.value,
+  latestByThreadId: latestByThreadId.value,
 }))
 const shownSections = computed(() => searching.value ? searchInbox(inboxSections.value, searchQuery.value ?? '') : inboxSections.value)
 /** The rows on screen, top to bottom: a closed Done group shows none. */
@@ -955,6 +959,8 @@ function applyHistoryResult(result: WebPushHistory): void {
   dismissedActivityByThreadId.value = Object.fromEntries(
     (result.dismissals ?? []).map((item) => [item.threadId, item.activityAt]),
   )
+  // Older servers send no latest replies; keep the last ones known rather than lose the lines.
+  if (result.latestByThreadId) latestByThreadId.value = result.latestByThreadId
 }
 
 function isThreadUnread(thread: UiThread): boolean {

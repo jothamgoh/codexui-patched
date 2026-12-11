@@ -11,7 +11,8 @@
 
     <ul v-else ref="conversationListRef" class="conversation-list"
       :style="{ overflowAnchor: userHasScrolledAwayFromBottom ? 'auto' : 'none' }"
-      @scroll="onConversationScroll">
+      @scroll="onConversationScroll"
+      @click="onConversationClick">
       <li
         v-if="isLoadingEarlierMessages || earlierLoadError"
         class="conversation-history-control"
@@ -462,6 +463,8 @@
 
     <WorkLogSheet :view="workSheetView" @close="workSheetView = null" />
 
+    <CodeBlockSheet :block="expandedCode" @close="expandedCode = null" />
+
     <MessageMenuSheet
       :open="menuMessage !== null"
       :preview="menuPreview"
@@ -861,6 +864,7 @@ import WorkLog from './chat/WorkLog.vue'
 import ActivityPill from './chat/ActivityPill.vue'
 import ApprovalCard from './chat/ApprovalCard.vue'
 import QuickReplies from './chat/QuickReplies.vue'
+import CodeBlockSheet, { type ExpandedCode } from './chat/CodeBlockSheet.vue'
 import { quickRepliesForAsync, quickRepliesForRequest } from './chat/quickReplies'
 import { isClaudeThreadId } from '../../utils/chatProvider'
 import MessageMenuSheet, { type MessageMenuAction } from './chat/MessageMenuSheet.vue'
@@ -918,6 +922,37 @@ md.renderer.rules.link_open = (tokens, idx, options, env, self) => {
   token.attrSet('rel', 'noreferrer noopener')
   return defaultLinkOpenRenderer(tokens, idx, options, env, self)
 }
+
+const CODE_LANGUAGE_NAMES: Record<string, string> = {
+  '': 'Plain text', text: 'Plain text', txt: 'Plain text', plaintext: 'Plain text',
+  sh: 'Shell', bash: 'Bash', zsh: 'Zsh', shell: 'Shell', console: 'Shell',
+  js: 'JavaScript', javascript: 'JavaScript', jsx: 'JSX', ts: 'TypeScript', typescript: 'TypeScript', tsx: 'TSX',
+  py: 'Python', python: 'Python', rb: 'Ruby', rs: 'Rust', go: 'Go', swift: 'Swift', kt: 'Kotlin', java: 'Java',
+  json: 'JSON', yaml: 'YAML', yml: 'YAML', toml: 'TOML', xml: 'XML', html: 'HTML', css: 'CSS', scss: 'SCSS',
+  vue: 'Vue', md: 'Markdown', markdown: 'Markdown', sql: 'SQL', diff: 'Diff', dockerfile: 'Dockerfile',
+}
+const COPY_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>'
+const COPIED_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>'
+const EXPAND_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6"/><path d="m21 3-7 7"/><path d="m3 21 7-7"/><path d="M9 21H3v-6"/></svg>'
+
+function codeLanguageName(info: string): string {
+  const language = info.trim().split(/\s+/u)[0]?.toLowerCase() ?? ''
+  return CODE_LANGUAGE_NAMES[language] ?? `${language.charAt(0).toUpperCase()}${language.slice(1)}`
+}
+
+/** Code blocks get a header with the language, Copy and Expand; it shows on phones only. */
+function withCodeHeader(info: string, pre: string): string {
+  return `<div class="md-code-block"><div class="md-code-header"><span class="md-code-lang">${md.utils.escapeHtml(codeLanguageName(info))}</span>`
+    + `<span class="md-code-actions"><button type="button" class="md-code-action" data-code-action="copy" aria-label="Copy code">${COPY_ICON}</button>`
+    + `<button type="button" class="md-code-action" data-code-action="expand" aria-label="Expand code">${EXPAND_ICON}</button></span></div>${pre}</div>`
+}
+
+const defaultFenceRenderer = md.renderer.rules.fence!
+const defaultCodeBlockRenderer = md.renderer.rules.code_block!
+md.renderer.rules.fence = (tokens, idx, options, env, self) =>
+  withCodeHeader(tokens[idx]!.info, defaultFenceRenderer(tokens, idx, options, env, self))
+md.renderer.rules.code_block = (tokens, idx, options, env, self) =>
+  withCodeHeader('', defaultCodeBlockRenderer(tokens, idx, options, env, self))
 
 const markdownCache = new Map<string, string>()
 let markdownCacheSize = 0
@@ -1492,6 +1527,29 @@ function onMessageClickCapture(event: MouseEvent): void {
   if (Date.now() >= suppressClickUntil) return
   event.preventDefault()
   event.stopPropagation()
+}
+
+const expandedCode = ref<ExpandedCode | null>(null)
+
+/** Copy and Expand on code block headers, which come from rendered markdown. */
+function onConversationClick(event: MouseEvent): void {
+  const target = event.target
+  const button = target instanceof Element ? target.closest<HTMLElement>('[data-code-action]') : null
+  const block = button?.closest('.md-code-block')
+  if (!button || !block) return
+  const code = block.querySelector('pre')?.textContent ?? ''
+  if (button.dataset.codeAction === 'expand') {
+    expandedCode.value = { language: block.querySelector('.md-code-lang')?.textContent ?? '', code }
+    return
+  }
+  void copyText(code).then(() => {
+    button.innerHTML = COPIED_ICON
+    button.setAttribute('aria-label', 'Copied')
+    window.setTimeout(() => {
+      button.innerHTML = COPY_ICON
+      button.setAttribute('aria-label', 'Copy code')
+    }, 1500)
+  })
 }
 
 function showCopyNotice(text: string): void {
@@ -2587,6 +2645,7 @@ watch(
     workSheetView.value = null
     menuMessage.value = null
     selectableMessageId.value = null
+    expandedCode.value = null
     cancelLongPress()
     markdownCache.clear()
     markdownCacheSize = 0
@@ -4014,6 +4073,52 @@ onBeforeUnmount(() => {
     font-size: 0.75rem;
   }
 
+  .conversation-root .message-markdown-content :deep(table) {
+    display: table;
+    width: 100%;
+    margin: 0.85em 0;
+    overflow: hidden;
+    border: 1px solid var(--border-strong);
+    border-radius: 14px;
+    border-collapse: separate;
+    border-spacing: 0;
+    font-size: 0.9375rem;
+    table-layout: auto;
+  }
+
+  .conversation-root .message-markdown-content :deep(:is(th, td)) {
+    min-width: 0;
+    max-width: none;
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--border-soft);
+    color: var(--text-primary);
+    line-height: 1.45;
+    vertical-align: top;
+  }
+
+  /* Words keep whole so short columns stay readable; long paths in code still wrap. */
+  .conversation-root .message-markdown-content :deep(:is(th, td)),
+  .conversation-root .message-markdown-content :deep(:is(th, td) :not(code)) {
+    overflow-wrap: break-word;
+    word-break: normal;
+  }
+
+  .conversation-root .message-markdown-content :deep(:is(th, td) code) {
+    overflow-wrap: anywhere;
+  }
+
+  .conversation-root .message-markdown-content :deep(th) {
+    font-weight: 600;
+  }
+
+  .conversation-root .message-markdown-content :deep(:is(th, td):last-child) {
+    padding-right: 12px;
+  }
+
+  .conversation-root .message-markdown-content :deep(tbody tr:last-child td) {
+    border-bottom: 0;
+  }
+
   .conversation-root .scroll-bottom-button {
     left: auto;
     right: 16px;
@@ -4100,5 +4205,90 @@ onBeforeUnmount(() => {
 
 .cmd-output {
   @apply m-0 px-3 py-2 text-xs font-mono text-zinc-200 whitespace-pre-wrap break-words max-h-60 overflow-y-auto;
+}
+</style>
+
+<style>
+/*
+ * Code block headers come from rendered markdown, in replies and in work-log
+ * narration, so these rules are not scoped. They show on phones only.
+ */
+.conversation-root .md-code-header {
+  display: none;
+}
+
+.conversation-root .md-code-block:first-child > pre {
+  margin-top: 0;
+}
+
+.conversation-root .md-code-block:last-child > pre {
+  margin-bottom: 0;
+}
+
+@media (max-width: 767px) {
+  .conversation-root .md-code-block {
+    margin: 0.85em 0;
+    overflow: hidden;
+    border-radius: 14px;
+    background: var(--surface-code);
+  }
+
+  .conversation-root .md-code-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 4px 4px 0 14px;
+    color: var(--text-tertiary);
+    font-family: ui-monospace, 'SF Mono', Menlo, monospace;
+    font-size: 0.8125rem;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+
+  .conversation-root .md-code-actions {
+    display: flex;
+  }
+
+  .conversation-root .md-code-action {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 40px;
+    height: 40px;
+    border-radius: 10px;
+    color: var(--text-tertiary);
+  }
+
+  .conversation-root .md-code-action:active {
+    background: var(--surface-hover);
+  }
+
+  .conversation-root .md-code-action svg {
+    width: 17px;
+    height: 17px;
+  }
+
+  /* Beats the dark theme's code background in style.css. */
+  html body .conversation-root .md-code-block pre {
+    margin: 0;
+    padding: 4px 14px 14px;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    color: var(--text-primary);
+    font-size: 0.8125rem;
+    line-height: 1.55;
+  }
+
+  html body .conversation-root .md-code-block pre code {
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font-size: inherit;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
 }
 </style>

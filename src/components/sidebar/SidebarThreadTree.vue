@@ -11,7 +11,7 @@
             :data-pinned="isPinned(thread.id)"
             :data-thread-dragging="isThreadDragging(thread.id)"
             :data-thread-drop-position="getThreadDropPosition('pinned', '', index)"
-            :force-right-hover="isMobile"
+            :force-right-hover="false"
             :draggable="isThreadReorderEnabled('pinned')"
             @dragstart="onThreadDragStart($event, thread.id, 'pinned', '', index)"
             @dragover="onThreadDragOver($event, 'pinned', '', index)"
@@ -56,8 +56,11 @@
                 <span v-if="thread.unread" class="thread-unread-dot" aria-label="Unread" />
                 <span class="thread-row-time">{{ formatRelative(thread.updatedAtIso || thread.createdAtIso) }}</span>
               </span>
+              <button v-if="isMobile" type="button" class="thread-row-more" aria-label="Chat actions" @click.stop="openRowMenu(thread)">
+                <IconTablerDots class="thread-icon" />
+              </button>
             </template>
-            <template #right-hover>
+            <template v-if="!isMobile" #right-hover>
               <span class="thread-row-actions">
                 <button class="thread-rename-button" type="button" title="Edit chat name" @click="beginThreadRename(thread)">
                   <IconTablerFilePencil class="thread-icon" />
@@ -150,7 +153,7 @@
           :data-pinned="isPinned(thread.id)"
           :data-thread-dragging="isThreadDragging(thread.id)"
           :data-thread-drop-position="getThreadDropPosition('global', '', index)"
-          :force-right-hover="isMobile"
+          :force-right-hover="false"
           :draggable="isThreadReorderEnabled('global')"
           @dragstart="onThreadDragStart($event, thread.id, 'global', '', index)"
           @dragover="onThreadDragOver($event, 'global', '', index)"
@@ -195,8 +198,11 @@
                 <span v-if="thread.unread" class="thread-unread-dot" aria-label="Unread" />
                 <span class="thread-row-time">{{ formatRelative(thread.updatedAtIso || thread.createdAtIso) }}</span>
               </span>
+            <button v-if="isMobile" type="button" class="thread-row-more" aria-label="Chat actions" @click.stop="openRowMenu(thread)">
+              <IconTablerDots class="thread-icon" />
+            </button>
           </template>
-          <template #right-hover>
+          <template v-if="!isMobile" #right-hover>
             <span class="thread-row-actions">
               <button class="thread-rename-button" type="button" title="Edit chat name" @click="beginThreadRename(thread)">
                 <IconTablerFilePencil class="thread-icon" />
@@ -316,7 +322,7 @@
                 :data-pinned="isPinned(thread.id)"
                 :data-thread-dragging="isThreadDragging(thread.id)"
                 :data-thread-drop-position="getThreadDropPosition('project', group.projectName, index)"
-                :force-right-hover="isMobile"
+                :force-right-hover="false"
                 :draggable="isThreadReorderEnabled('project')"
                 @dragstart="onThreadDragStart($event, thread.id, 'project', group.projectName, index)"
                 @dragover="onThreadDragOver($event, 'project', group.projectName, index)"
@@ -361,8 +367,11 @@
                 <span v-if="thread.unread" class="thread-unread-dot" aria-label="Unread" />
                 <span class="thread-row-time">{{ formatRelative(thread.updatedAtIso || thread.createdAtIso) }}</span>
               </span>
+                  <button v-if="isMobile" type="button" class="thread-row-more" aria-label="Chat actions" @click.stop="openRowMenu(thread)">
+                    <IconTablerDots class="thread-icon" />
+                  </button>
                 </template>
-                <template #right-hover>
+                <template v-if="!isMobile" #right-hover>
                   <span class="thread-row-actions">
                     <button class="thread-rename-button" type="button" title="Edit chat name" @click="beginThreadRename(thread)">
                       <IconTablerFilePencil class="thread-icon" />
@@ -405,6 +414,28 @@
           </SidebarMenuRow>
       </article>
     </div>
+
+    <BottomSheet
+      v-if="isMobile"
+      :open="rowMenuThread !== null"
+      :title="rowMenuThread ? getThreadDisplayTitle(rowMenuThread) : 'Chat'"
+      @update:open="(open) => { if (!open) closeRowMenu() }"
+    >
+      <div v-if="rowMenuThread" class="thread-row-menu">
+        <button type="button" class="thread-row-menu-item" @click="onRowMenuRename">
+          <IconTablerFilePencil class="thread-row-menu-icon" />
+          <span>Rename</span>
+        </button>
+        <button type="button" class="thread-row-menu-item" @click="onRowMenuPin">
+          <IconTablerPin class="thread-row-menu-icon" />
+          <span>{{ isPinned(rowMenuThread.id) ? 'Unpin' : 'Pin' }}</span>
+        </button>
+        <button type="button" class="thread-row-menu-item" data-danger="true" @click="onRowMenuArchive">
+          <IconTablerArchive class="thread-row-menu-icon" />
+          <span>{{ rowMenuArchiveConfirm ? 'Tap again to archive' : 'Archive' }}</span>
+        </button>
+      </div>
+    </BottomSheet>
   </section>
 </template>
 
@@ -429,6 +460,7 @@ import IconTablerFolderOpen from '../icons/IconTablerFolderOpen.vue'
 import IconTablerGitFork from '../icons/IconTablerGitFork.vue'
 import IconTablerPin from '../icons/IconTablerPin.vue'
 import SidebarMenuRow from './SidebarMenuRow.vue'
+import BottomSheet from '../ui/sheet/BottomSheet.vue'
 import SidebarStatusGlyph, { type SidebarThreadGlyph } from './SidebarStatusGlyph.vue'
 import { isThreadInBackground, isThreadRunning } from '../../utils/notificationActivity'
 import { isClaudeThreadId } from '../../utils/chatProvider'
@@ -975,6 +1007,43 @@ function onArchiveClick(threadId: string): void {
   }
 
   archiveThread(threadId)
+}
+
+/** Phones: a row's ⋯ opens Rename, Pin and Archive in a sheet; archiving takes a second tap there. */
+const rowMenuThread = ref<UiThread | null>(null)
+const rowMenuArchiveConfirm = ref(false)
+
+function openRowMenu(thread: UiThread): void {
+  rowMenuArchiveConfirm.value = false
+  rowMenuThread.value = thread
+}
+
+function closeRowMenu(): void {
+  rowMenuThread.value = null
+  rowMenuArchiveConfirm.value = false
+}
+
+function onRowMenuRename(): void {
+  const thread = rowMenuThread.value
+  closeRowMenu()
+  if (thread) beginThreadRename(thread)
+}
+
+function onRowMenuPin(): void {
+  const thread = rowMenuThread.value
+  closeRowMenu()
+  if (thread) togglePin(thread.id)
+}
+
+function onRowMenuArchive(): void {
+  const thread = rowMenuThread.value
+  if (!thread) return
+  if (!rowMenuArchiveConfirm.value) {
+    rowMenuArchiveConfirm.value = true
+    return
+  }
+  closeRowMenu()
+  archiveThread(thread.id)
 }
 
 function getNewThreadButtonAriaLabel(projectName: string): string {
@@ -2192,5 +2261,51 @@ onBeforeUnmount(() => {
 .thread-row:hover .thread-status-indicator,
 .thread-row:focus-within .thread-status-indicator {
   @apply opacity-0;
+}
+
+.thread-row-more {
+  @apply flex h-8 w-8 shrink-0 items-center justify-center rounded-full;
+  margin-left: 2px;
+  color: var(--text-faint);
+}
+
+.thread-row-more:active {
+  background: var(--surface-hover);
+}
+
+.thread-row-menu {
+  @apply flex flex-col overflow-hidden;
+  border-radius: var(--radius-card);
+  background: var(--surface-card);
+}
+
+.thread-row-menu-item {
+  @apply flex items-center gap-3 px-4 text-left;
+  min-height: 52px;
+  color: var(--text-primary);
+  font-size: 16px;
+}
+
+.thread-row-menu-item + .thread-row-menu-item {
+  border-top: 1px solid var(--border-subtle);
+}
+
+.thread-row-menu-item:active {
+  background: var(--surface-hover);
+}
+
+.thread-row-menu-item[data-danger='true'] {
+  color: var(--status-danger);
+}
+
+.thread-row-menu-icon {
+  @apply h-5 w-5 shrink-0;
+}
+
+/* Phones: the time and the ⋯ sit side by side; rows have no hover actions to swap in. */
+.thread-row :deep(.sidebar-menu-row-right-default) {
+  display: flex;
+  align-items: center;
+  gap: 2px;
 }
 </style>

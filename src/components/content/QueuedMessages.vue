@@ -84,4 +84,68 @@ function selectionCountLabel(count: number): string {
 .queued-row-delete {
   @apply inline-flex h-6 w-6 items-center justify-center rounded-md border-0 bg-transparent text-zinc-400 transition hover:bg-zinc-200 hover:text-zinc-700;
 }
+
+/* Phones, after Claude Duet: each waiting message is its own rounded pill above the composer. */
+@media (max-width: 767px) {
+  .queued-messages {
+    margin-bottom: 8px;
+    padding: 0 16px;
+  }
+
+  .queued-messages .queued-messages-inner {
+    gap: 6px;
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+  }
+
+  .queued-messages .queued-row {
+    min-height: 44px;
+    flex: none;
+    gap: 10px;
+    padding: 4px 4px 4px 14px;
+    border-radius: 22px;
+    background: var(--surface-card);
+    box-shadow: 0 0 0 1px var(--border-subtle);
+  }
+
+  .queued-messages .queued-row-icon {
+    color: var(--text-tertiary);
+  }
+
+  .queued-messages .queued-row-text {
+    color: var(--text-secondary);
+    font-size: 15px;
+  }
+
+  .queued-messages .queued-row-selection-count {
+    border-radius: var(--radius-pill);
+    background: var(--surface-active);
+    color: var(--text-secondary);
+  }
+
+  .queued-messages .queued-row-steer {
+    height: 34px;
+    padding: 0 14px;
+    border: 0;
+    border-radius: var(--radius-pill);
+    background: var(--surface-active);
+    color: var(--text-primary);
+    font-size: 14px;
+    font-weight: 600;
+  }
+
+  .queued-messages .queued-row-delete {
+    width: 36px;
+    height: 36px;
+    border-radius: var(--radius-pill);
+    color: var(--text-tertiary);
+  }
+
+  .queued-messages .queued-row-delete svg {
+    width: 18px;
+    height: 18px;
+  }
+}
 </style>

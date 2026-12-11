@@ -101,4 +101,71 @@ function typeLabel(type: string): string {
 .background-task-stop {
   @apply shrink-0 rounded-md border border-zinc-300 bg-white px-2 py-0.5 text-xs font-medium text-zinc-700 transition hover:bg-zinc-100;
 }
+
+/* Phones, after Claude Duet: a calm rounded pill above the composer that opens into a card. */
+@media (max-width: 767px) {
+  .background-tasks {
+    margin-bottom: 8px;
+    padding: 0 16px;
+  }
+
+  .background-tasks .background-tasks-inner {
+    padding: 0;
+    border: 0;
+    border-radius: 22px;
+    background: var(--surface-card);
+    box-shadow: 0 0 0 1px var(--border-subtle);
+  }
+
+  .background-tasks .background-tasks-summary {
+    min-height: 44px;
+    gap: 10px;
+    padding: 0 14px 0 16px;
+    color: var(--text-secondary);
+    font-size: 15px;
+  }
+
+  .background-tasks .background-tasks-mark {
+    color: var(--status-ready);
+  }
+
+  .background-tasks .background-tasks-chevron {
+    width: 18px;
+    height: 18px;
+    color: var(--text-tertiary);
+  }
+
+  .background-tasks .background-tasks-list {
+    gap: 2px;
+    padding: 0 8px 8px;
+  }
+
+  .background-tasks .background-task-row {
+    min-height: 48px;
+    gap: 10px;
+    padding: 0 4px 0 8px;
+    font-size: 15px;
+  }
+
+  .background-tasks .background-task-type {
+    border-radius: var(--radius-pill);
+    background: var(--surface-active);
+    color: var(--text-secondary);
+  }
+
+  .background-tasks .background-task-text {
+    color: var(--text-primary);
+  }
+
+  .background-tasks .background-task-stop {
+    height: 34px;
+    padding: 0 14px;
+    border: 0;
+    border-radius: var(--radius-pill);
+    background: var(--surface-active);
+    color: var(--text-primary);
+    font-size: 14px;
+    font-weight: 600;
+  }
+}
 </style>

@@ -1,5 +1,5 @@
 import { normalizeAskedQuestions, normalizeAsyncQuestions } from '../api/requestUserInput'
-import { computed, ref } from 'vue'
+import { computed, getCurrentInstance, provide, ref } from 'vue'
 import {
   archiveThread,
   clearThreadGoal,
@@ -55,7 +55,7 @@ import {
 } from '../api/codexGateway'
 import { formatMcpToolCallPresentation, readMcpAppResult } from '../api/toolCallPresentation'
 import { normalizeSubAgentActivity } from '../api/subAgentActivity'
-import { normalizeThreadSourceV2 } from '../api/normalizers/v2'
+import { normalizeThreadSourceV2, readCommandDescription } from '../api/normalizers/v2'
 import type {
   CommandExecutionData,
   McpAppResultData,
@@ -87,7 +87,7 @@ import {
 import { compactNotificationText } from '../utils/notificationText'
 import type { CodexThreadAudience } from '../utils/codexThreadSource'
 import { MAX_THREAD_REFERENCE_COUNT } from '../utils/threadReferences'
-import { insertTurnSummaryMessages, sortMessagesByOrder } from '../utils/conversationMessages'
+import { THREAD_MESSAGES_KEY, insertTurnSummaryMessages, sortMessagesByOrder } from '../utils/conversationMessages'
 import { providerForModelId, providerForThreadId, type ChatProvider } from '../utils/chatProvider'
 import { readTurnContinuation } from '../utils/turnContinuation'
 
@@ -557,6 +557,7 @@ function areCommandExecutionsEqual(first?: CommandExecutionData, second?: Comman
   if (!first && !second) return true
   if (!first || !second) return false
   return first.status === second.status && first.aggregatedOutput === second.aggregatedOutput && first.exitCode === second.exitCode
+    && first.description === second.description
 }
 
 function areToolCallsEqual(first?: ToolCallData, second?: ToolCallData): boolean {
@@ -1411,6 +1412,9 @@ export function useDesktopState() {
     if (summaries.length === 0) return combined
     return insertTurnSummaryMessages(combined, summaries)
   })
+  // Phones fold finished steps into work logs, so the conversation needs the
+  // steps the page leaves out as well as the messages it shows.
+  if (getCurrentInstance()) provide(THREAD_MESSAGES_KEY, messages)
   const selectedThreadPagination = computed<ThreadPaginationState | null>(() => {
     const threadId = selectedThreadId.value
     return threadId ? paginationByThreadId.value[threadId] ?? null : null
@@ -3368,12 +3372,13 @@ export function useDesktopState() {
     const command = readString(item.command)
     if (!id) return null
     const cwd = typeof item.cwd === 'string' ? item.cwd : null
+    const description = readCommandDescription(item)
     return {
       id,
       role: 'system',
       text: command,
       messageType: 'commandExecution',
-      commandExecution: { command, cwd, status: 'inProgress', aggregatedOutput: '', exitCode: null },
+      commandExecution: { command, ...(description ? { description } : {}), cwd, status: 'inProgress', aggregatedOutput: '', exitCode: null },
     }
   }
 
@@ -3401,12 +3406,13 @@ export function useDesktopState() {
       statusRaw === 'failed' ? 'failed' : statusRaw === 'declined' ? 'declined' : statusRaw === 'interrupted' ? 'interrupted' : 'completed'
     const aggregatedOutput = typeof item.aggregatedOutput === 'string' ? item.aggregatedOutput : ''
     const exitCode = typeof item.exitCode === 'number' ? item.exitCode : null
+    const description = readCommandDescription(item)
     return {
       id,
       role: 'system',
       text: command,
       messageType: 'commandExecution',
-      commandExecution: { command, cwd, status, aggregatedOutput, exitCode },
+      commandExecution: { command, ...(description ? { description } : {}), cwd, status, aggregatedOutput, exitCode },
     }
   }
 

@@ -11,7 +11,8 @@
 
     <ul v-else ref="conversationListRef" class="conversation-list"
       :style="{ overflowAnchor: userHasScrolledAwayFromBottom ? 'auto' : 'none' }"
-      @scroll="onConversationScroll">
+      @scroll="onConversationScroll"
+      @click="onConversationClick">
       <li
         v-if="isLoadingEarlierMessages || earlierLoadError"
         class="conversation-history-control"
@@ -39,9 +40,9 @@
         </div>
       </li>
 
-      <template v-for="(message, messageIndex) in visibleMessages" :key="message.id">
+      <template v-for="(message, messageIndex) in streamMessages" :key="message.id">
         <ConversationItem
-          :eager="messageIndex >= visibleMessages.length - 20"
+          :eager="messageIndex >= streamMessages.length - 20"
           :pinned="isMessagePinned(message)"
           :estimated-height="estimateMessageHeight(message)"
           @resized="onMessageContentResize"
@@ -50,9 +51,38 @@
           :data-role="message.role"
           :data-message-type="message.messageType || ''"
         >
-        <div class="message-row" :data-role="message.role" :data-message-type="message.messageType || ''">
-          <div class="message-stack" :data-role="message.role">
-            <article class="message-body" :data-role="message.role">
+        <div
+          class="message-row"
+          :data-role="message.role"
+          :data-message-type="message.messageType || ''"
+          :data-message-id="message.id"
+          @pointerdown="messageMenu.onPointerDown($event, message)"
+          @pointermove="messageMenu.onPointerMove"
+          @pointerup="messageMenu.cancelLongPress"
+          @pointercancel="messageMenu.cancelLongPress"
+          @contextmenu="messageMenu.onContextMenu($event, message)"
+          @click.capture="messageMenu.onClickCapture"
+        >
+          <div v-if="workRunFor(message)" class="message-stack" data-role="system">
+            <WorkLog
+              :run="workRunFor(message)!"
+              :expanded-keys="expandedWorkKeys"
+              :parent-thread-id="activeThreadId"
+              :render-markdown="renderMarkdown"
+              @toggle="toggleWorkSegment"
+              @open-steps="workSheetView = { kind: 'steps', title: $event.title, steps: $event.steps }"
+              @open-step="workSheetView = { kind: 'step', step: $event }"
+              @open-question="openQuestionSheet"
+            />
+          </div>
+          <div v-else class="message-stack" :data-role="message.role">
+            <TaskNotificationNote v-if="isMobile && isTaskNotification(message)" :text="message.text" />
+            <article
+              v-else
+              class="message-body"
+              :data-role="message.role"
+              :data-selectable="selectableMessageId === message.id || undefined"
+            >
               <ul
                 v-if="message.images && message.images.length > 0"
                 class="message-image-list"
@@ -221,7 +251,12 @@
               </p>
             </article>
 
-            <div v-if="canForkMessage(message) || canRollbackMessage(message)" class="message-actions">
+            <p v-if="selectableMessageId === message.id" class="message-select-hint" role="status">
+              <span>Press and hold the text to select it.</span>
+              <button type="button" class="message-select-done" @click="messageMenu.selectableMessageId.value = null">Done</button>
+            </p>
+
+            <div v-if="!isMobile && (canForkMessage(message) || canRollbackMessage(message))" class="message-actions">
               <Button
                 v-if="canForkMessage(message)"
                 class="message-action-button"
@@ -285,7 +320,8 @@
         <div class="message-row" data-role="assistant">
           <div class="message-stack" data-role="assistant">
             <article class="live-overlay-inline" aria-live="polite">
-              <p class="live-overlay-label" :class="{ 'is-background': liveOverlay.background }">
+              <ActivityPill v-if="isMobile" :label="activityPillLabel" :background="liveOverlay.background" />
+              <p v-else class="live-overlay-label" :class="{ 'is-background': liveOverlay.background }">
                 <BackgroundWorkMark v-if="liveOverlay.background" />
                 <span v-else class="live-overlay-dots" aria-hidden="true">
                   <span class="live-overlay-dot" />
@@ -311,6 +347,16 @@
           </div>
         </div>
       </li>
+      <li v-if="unplacedApprovalRun" class="conversation-item" data-role="system">
+        <div class="message-row"><div class="message-stack">
+          <WorkLog
+            :run="unplacedApprovalRun"
+            :expanded-keys="expandedWorkKeys"
+            :parent-thread-id="activeThreadId"
+            :render-markdown="renderMarkdown"
+          />
+        </div></div>
+      </li>
       <li
         v-for="request in otherPendingRequests"
         :key="`server-request:${request.id}`"
@@ -319,7 +365,15 @@
       >
         <div class="message-row">
           <div class="message-stack">
-            <article class="request-card" :aria-label="requestTitle(request)" :aria-busy="request.replyState === 'sending'">
+            <ApprovalCard
+              v-if="isMobile && isApprovalRequest(request)"
+              :request="request"
+              :agent-name="isClaudeThreadId(request.threadId) ? 'Claude' : 'Codex'"
+              :command="requestCommand(request)"
+              :description="requestCommandDescription(request)"
+              @respond="onRespondApproval(request.id, $event)"
+            />
+            <article v-else class="request-card" :aria-label="requestTitle(request)" :aria-busy="request.replyState === 'sending'">
               <p class="request-title">{{ requestTitle(request) }}</p>
               <p class="request-meta">{{ request.replyState === 'sending' ? 'Sending your decision…' : 'Waiting for your decision' }} · {{ formatIsoTime(request.receivedAtIso) }}</p>
               <pre v-if="requestCommand(request)" class="request-command"><code>{{ requestCommand(request) }}</code></pre>
@@ -360,7 +414,36 @@
       <li v-for="request in userInputRequests" :key="`question:${request.threadId}:${request.id}`" class="conversation-item conversation-item-request"
         :class="{ 'conversation-item-request-first': otherPendingRequests.length === 0 && request.id === userInputRequests[0]?.id }">
         <div class="message-row"><div class="message-stack">
-          <RequestUserInputCard :request="request" :draft="questionDraftFor(request)" @respond="emit('respondServerRequest', $event)" />
+          <QuickReplies
+            v-if="isMobile && requestQuickReplies(request)"
+            :question="requestQuickReplies(request)!.text"
+            :options="requestQuickReplies(request)!.options"
+            :allow-other="requestQuickReplies(request)!.allowOther"
+            :sending="request.replyState === 'sending'"
+            :error="request.replyError ?? ''"
+            :note="requestWaitNote(request)"
+            @answer="answerRequestQuickly(request, $event)"
+          />
+          <RequestUserInputCard v-else :request="request" :draft="questionDraftFor(request)" @respond="emit('respondServerRequest', $event)" />
+        </div></div>
+      </li>
+      <li v-for="message in pendingAsyncQuestionMessages" :key="`async-question:${message.id}`" class="conversation-item conversation-item-request">
+        <div class="message-row"><div class="message-stack">
+          <QuickReplies
+            v-if="asyncQuickReplies(message)"
+            :question="asyncQuickReplies(message)!.text"
+            :options="asyncQuickReplies(message)!.options"
+            :allow-other="true"
+            :sending="asyncQuestionDraftFor(message.asyncQuestions![0]!).sending"
+            :error="asyncQuestionDraftFor(message.asyncQuestions![0]!).error"
+            note="Codex can keep working while you decide."
+            @answer="answerAsyncQuestion(message.asyncQuestions![0]!, $event)"
+          />
+          <template v-else>
+            <AsyncQuestionCard v-for="question in message.asyncQuestions" :key="question.id"
+              :question="question" :draft="asyncQuestionDraftFor(question)" :answer="asyncQuestionAnswers.get(question.id)"
+              :thread-id="activeThreadId" :submit="submitQuestionAnswer" />
+          </template>
         </div></div>
       </li>
       <li ref="bottomAnchorRef" class="conversation-bottom-anchor" />
@@ -377,6 +460,32 @@
         <IconTablerChevronDown class="scroll-bottom-button-icon" />
       </button>
     </Transition>
+
+    <WorkLogSheet :view="workSheetView" @close="workSheetView = null" />
+
+    <CodeBlockSheet :block="expandedCode" @close="expandedCode = null" />
+
+    <MessageMenuSheet
+      :open="messageMenu.menuMessage.value !== null"
+      :preview="messageMenu.preview.value"
+      :actions="messageMenu.actions.value"
+      @update:open="(open) => { if (!open) messageMenu.menuMessage.value = null }"
+      @action="messageMenu.onAction"
+    />
+
+    <Transition name="copy-notice">
+      <p v-if="messageMenu.copyNotice.value" class="copy-notice" role="status">{{ messageMenu.copyNotice.value }}</p>
+    </Transition>
+
+    <ConfirmSheet
+      :open="rollbackCandidate !== null"
+      title="Roll back to here?"
+      :body="rollbackConfirmBody"
+      confirm-label="Roll back"
+      destructive
+      @update:open="onRollbackConfirmOpenChange"
+      @confirm="confirmRollback"
+    />
 
     <DialogRoot :open="forkDialogMessage !== null" @update:open="onForkDialogOpenChange">
       <DialogPortal>
@@ -690,7 +799,7 @@
 
 <script setup lang="ts">
 import '@fontsource-variable/inter'
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import markdownit from 'markdown-it'
 import ConversationItem from './ConversationItem.vue'
 import SubAgentActivityCard from './SubAgentActivityCard.vue'
@@ -698,7 +807,10 @@ import RequestUserInputCard from './RequestUserInputCard.vue'
 import BackgroundWorkMark from './BackgroundWorkMark.vue'
 import AskedQuestionsCard from './AskedQuestionsCard.vue'
 import AsyncQuestionCard from './AsyncQuestionCard.vue'
-import { readAsyncQuestionReplies, type AsyncQuestion, type AsyncQuestionDraft } from '../../api/requestUserInput'
+import {
+  encodeAsyncQuestionReply, readAsyncQuestionReplies, readRequestDeadline, readRequestQuestions,
+  type AsyncQuestion, type AsyncQuestionDraft,
+} from '../../api/requestUserInput'
 import type { RequestQuestionDraft } from '../../api/requestUserInput'
 import { MessageSquare, MessageSquarePlus, MessageSquareQuote } from '@lucide/vue'
 import { RouterLink } from 'vue-router'
@@ -747,6 +859,25 @@ import IconTablerGitFork from '../icons/IconTablerGitFork.vue'
 import AutomationProposalCard from './AutomationProposalCard.vue'
 import McpAppResult from './McpAppResult.vue'
 import ReviewChangesCard from './ReviewChangesCard.vue'
+import ConfirmSheet from './chat/ConfirmSheet.vue'
+import WorkLog from './chat/WorkLog.vue'
+import ActivityPill from './chat/ActivityPill.vue'
+import ApprovalCard from './chat/ApprovalCard.vue'
+import QuickReplies from './chat/QuickReplies.vue'
+import CodeBlockSheet from './chat/CodeBlockSheet.vue'
+import { handleCodeBlockClick, installCodeBlockHeaders, type CodeBlockContent } from './chat/codeBlocks'
+import { quickRepliesForAsync, quickRepliesForRequest } from './chat/quickReplies'
+import { isClaudeThreadId } from '../../utils/chatProvider'
+import MessageMenuSheet from './chat/MessageMenuSheet.vue'
+import { useMessageMenu } from './chat/useMessageMenu'
+import TaskNotificationNote from './chat/TaskNotificationNote.vue'
+import WorkLogSheet, { type WorkLogSheetView } from './chat/WorkLogSheet.vue'
+import {
+  WORK_LOG_MESSAGE_TYPE, buildPhoneConversation, liveActivityLabel,
+  type AnsweredApproval, type ApprovalDecision, type WorkRun,
+} from './chat/workLog'
+import { useMobile } from '../../composables/useMobile'
+import { THREAD_MESSAGES_KEY } from '../../utils/conversationMessages'
 
 const md = markdownit({
   html: false,
@@ -792,6 +923,8 @@ md.renderer.rules.link_open = (tokens, idx, options, env, self) => {
   token.attrSet('rel', 'noreferrer noopener')
   return defaultLinkOpenRenderer(tokens, idx, options, env, self)
 }
+
+installCodeBlockHeaders(md)
 
 const markdownCache = new Map<string, string>()
 let markdownCacheSize = 0
@@ -1122,25 +1255,218 @@ const asyncQuestionAnswers = computed(() => {
   }
   return answers
 })
-const visibleMessages = computed(() => {
-  const supersededAppMessageIds = new Set<string>()
+/** Earlier results of an MCP app that a later call in the same turn replaced. */
+function supersededAppMessageIds(messages: UiMessage[]): Set<string> {
+  const superseded = new Set<string>()
   const latestAppMessageByTurnAndResource = new Map<string, string>()
-  for (const message of props.messages) {
+  for (const message of messages) {
     if (!message.mcpApp) continue
     const key = `${message.turnId ?? ''}\u0000${message.mcpApp.server}\u0000${message.mcpApp.resourceUri}`
     const previousMessageId = latestAppMessageByTurnAndResource.get(key)
-    if (previousMessageId) supersededAppMessageIds.add(previousMessageId)
+    if (previousMessageId) superseded.add(previousMessageId)
     latestAppMessageByTurnAndResource.set(key, message.id)
   }
-  return props.messages.filter((message) =>
-    !supersededAppMessageIds.has(message.id) && shouldDisplayMessage(message),
-  ).map((message) => {
-    const replies = message.role === 'user' ? readAsyncQuestionReplies(message.text) : []
-    return replies.length ? { ...message, text: replies.map((reply) => `${reply.question}\n\n${reply.answer}`).join('\n\n') } : message
+  return superseded
+}
+
+/** A reply sent from a question card reads as the question and its answer. */
+function withReadableQuestionReplies(message: UiMessage): UiMessage {
+  const replies = message.role === 'user' ? readAsyncQuestionReplies(message.text) : []
+  return replies.length ? { ...message, text: replies.map((reply) => `${reply.question}\n\n${reply.answer}`).join('\n\n') } : message
+}
+
+const visibleMessages = computed(() => {
+  const superseded = supersededAppMessageIds(props.messages)
+  return props.messages
+    .filter((message) => !superseded.has(message.id) && shouldDisplayMessage(message))
+    .map(withReadableQuestionReplies)
+})
+
+const { isMobile } = useMobile()
+/** The open chat's messages including the finished steps the page leaves out; phones fold them into work logs. */
+const threadMessages = inject(THREAD_MESSAGES_KEY, null)
+const phoneSourceMessages = computed(() => {
+  const all = threadMessages?.value
+  if (!all || all.length < props.messages.length) return props.messages
+  const ids = new Set(all.map((message) => message.id))
+  // Only trust the full list while it is the same chat as the messages given.
+  return props.messages.every((message) => ids.has(message.id)) ? all : props.messages
+})
+function asyncQuestionSentAnswer(question: AsyncQuestion): string | undefined {
+  return asyncQuestionAnswers.value.get(question.id) ?? asyncQuestionDrafts.value.get(`${props.activeThreadId}:${question.id}`)?.sent
+}
+
+/**
+ * Codex questions on phones still waiting for an answer, shown after the
+ * conversation. A question goes out of date once the user writes another message.
+ */
+const pendingAsyncQuestionMessages = computed(() => {
+  if (!isMobile.value) return []
+  const messages = phoneSourceMessages.value
+  let lastUserIndex = messages.length - 1
+  while (lastUserIndex >= 0 && messages[lastUserIndex]!.role !== 'user') lastUserIndex -= 1
+  return messages.filter((message, index) => Boolean(message.asyncQuestions?.length)
+    && index > lastUserIndex
+    && message.asyncQuestions!.some((question) => asyncQuestionSentAnswer(question) === undefined))
+})
+
+function asyncQuickReplies(message: UiMessage) {
+  return quickRepliesForAsync(message.asyncQuestions ?? [])
+}
+
+async function answerAsyncQuestion(question: AsyncQuestion, answer: string): Promise<void> {
+  const draft = asyncQuestionDraftFor(question)
+  if (!props.submitQuestionAnswer || draft.sending || asyncQuestionSentAnswer(question) !== undefined) return
+  draft.sending = true
+  draft.error = ''
+  try {
+    await props.submitQuestionAnswer(props.activeThreadId, encodeAsyncQuestionReply(question, answer))
+    draft.sent = answer
+  } catch (error) {
+    draft.error = error instanceof Error ? error.message : 'Could not send your answer. Try again.'
+  } finally {
+    draft.sending = false
+  }
+}
+
+function requestQuickReplies(request: UiServerRequest) {
+  return quickRepliesForRequest(readRequestQuestions(request.params))
+}
+
+function requestWaitNote(request: UiServerRequest): string {
+  const agent = isClaudeThreadId(request.threadId) ? 'Claude' : 'Codex'
+  const deadline = readRequestDeadline(request.params)
+  if (!deadline) return `${agent} will continue after you answer.`
+  return `No answer by ${deadline.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}? ${agent} carries on with its best guess.`
+}
+
+function answerRequestQuickly(request: UiServerRequest, answer: string): void {
+  const question = requestQuickReplies(request)
+  if (!question || request.replyState === 'sending') return
+  emit('respondServerRequest', { id: request.id, result: { answers: { [question.questionId]: { answers: [answer] } } } })
+}
+
+function openQuestionSheet(message: UiMessage): void {
+  const asked = message.askedQuestions
+  const items = asked
+    ? asked.questions.map((question) => ({
+      header: question.header,
+      question: question.question,
+      answer: asked.status === 'answered' ? question.answer || 'No answer' : 'Not answered',
+    }))
+    : (message.asyncQuestions ?? []).map((question) => ({
+      header: '',
+      question: question.title,
+      answer: asyncQuestionSentAnswer(question) ?? 'Not answered',
+    }))
+  workSheetView.value = { kind: 'question', items }
+}
+
+/** Approvals answered in this page; the server forgets a request once it has its answer. */
+const answeredApprovalRecords = ref<AnsweredApproval[]>([])
+// A reply that failed brings its card back, so its answer no longer stands.
+const failedReplyKeys = computed(() => props.pendingRequests
+  .filter((request) => request.replyState === 'failed')
+  .map((request) => `${request.threadId}:${request.id}`)
+  .join('\n'))
+watch(failedReplyKeys, (keys) => {
+  const failed = new Set(keys.split('\n'))
+  const kept = answeredApprovalRecords.value.filter((record) => !failed.has(record.key))
+  if (kept.length !== answeredApprovalRecords.value.length) answeredApprovalRecords.value = kept
+})
+const answeredApprovals = computed(() => {
+  const pendingKeys = new Set(props.pendingRequests.map((request) => `${request.threadId}:${request.id}`))
+  return answeredApprovalRecords.value.filter((record) =>
+    record.threadId === props.activeThreadId && !pendingKeys.has(record.key))
+})
+const phoneConversation = computed(() => {
+  if (!isMobile.value) return null
+  const superseded = supersededAppMessageIds(phoneSourceMessages.value)
+  return buildPhoneConversation({
+    messages: phoneSourceMessages.value.filter((message) => !superseded.has(message.id)).map(withReadableQuestionReplies),
+    shownIds: new Set(visibleMessages.value.map((message) => message.id)),
+    isTurnInProgress: props.isTurnInProgress === true,
+    pendingQuestionMessageIds: new Set(pendingAsyncQuestionMessages.value.map((message) => message.id)),
+    answeredApprovals: answeredApprovals.value,
   })
 })
+const unplacedApprovalRun = computed<WorkRun | null>(() => {
+  const approvals = phoneConversation.value?.unplacedApprovals ?? []
+  if (approvals.length === 0) return null
+  return {
+    key: 'work:answered-approvals',
+    turnId: null,
+    turnIndex: undefined,
+    live: false,
+    parts: approvals.map((approval) => ({ kind: 'pill' as const, pill: { kind: 'approval' as const, key: `approval:${approval.key}`, approval } })),
+  }
+})
+/** What the list renders: every visible message on wider screens, Duet's folded conversation on phones. */
+const streamMessages = computed(() => phoneConversation.value?.rows ?? visibleMessages.value)
+const expandedWorkKeys = ref<Set<string>>(new Set())
+const workSheetView = ref<WorkLogSheetView | null>(null)
+
+/** The pill under a working turn: what its newest running step is doing. */
+const activityPillLabel = computed(() => {
+  const overlay = props.liveOverlay
+  if (!overlay) return ''
+  if (overlay.background) return overlay.activityLabel
+  const messages = phoneSourceMessages.value
+  let start = messages.length
+  while (start > 0 && messages[start - 1]!.role !== 'user') start -= 1
+  return liveActivityLabel(messages.slice(start), overlay.activityLabel)
+})
+
+function workRunFor(message: UiMessage): WorkRun | null {
+  if (message.messageType !== WORK_LOG_MESSAGE_TYPE) return null
+  return phoneConversation.value?.runs.get(message.id) ?? null
+}
+
+/** Opens or closes a work log segment, keeping its line where the user tapped it. */
+function toggleWorkSegment(key: string, line: HTMLElement | null): void {
+  const next = new Set(expandedWorkKeys.value)
+  if (next.has(key)) next.delete(key)
+  else next.add(key)
+  expandedWorkKeys.value = next
+  const list = conversationListRef.value
+  if (!list || !line) return
+  const topBefore = line.getBoundingClientRect().top
+  // Reading a turn's work is reading history: stop following the bottom.
+  userHasScrolledAwayFromBottom.value = true
+  cancelBottomLock()
+  void nextTick(() => {
+    list.scrollTop += line.getBoundingClientRect().top - topBefore
+    emitScrollState(list)
+  })
+}
+
+/** Claude Code files a finished background task as a user message. */
+function isTaskNotification(message: UiMessage): boolean {
+  return message.role === 'user' && message.text.trimStart().startsWith('<task-notification>')
+}
+
+const messageMenu = useMessageMenu({
+  enabled: isMobile,
+  canFork: canForkMessage,
+  canRollback: canRollbackMessage,
+  fork: openForkDialog,
+  rollback: onRollback,
+  preview: (message) => isTaskNotification(message)
+    ? 'Background task update'
+    : message.text.replace(/\s+/gu, ' ').trim().slice(0, 200),
+})
+const { selectableMessageId } = messageMenu
+
+const expandedCode = ref<CodeBlockContent | null>(null)
+
+function onConversationClick(event: MouseEvent): void {
+  const block = handleCodeBlockClick(event)
+  if (block) expandedCode.value = block
+}
+
 function isMessagePinned(message: UiMessage): boolean {
   return Boolean(message.mcpApp)
+    || workRunFor(message)?.live === true
     || Boolean(message.asyncQuestions?.some((question) => {
       const draft = asyncQuestionDrafts.value.get(`${props.activeThreadId}:${question.id}`)
       return draft?.sending || draft?.dictating
@@ -1154,6 +1480,8 @@ function isMessagePinned(message: UiMessage): boolean {
 
 function estimateMessageHeight(message: UiMessage): number {
   if (message.messageType === 'worked') return 24
+  const run = workRunFor(message)
+  if (run) return Math.max(44, run.parts.length * 46)
   if (message.subAgentActivity) return message.subAgentActivity.task ? 96 : 64
   if (message.commandExecution || message.toolCall) return 40
   return Math.max(48, Math.min(2000, Math.ceil(message.text.length / 70) * 24 + 32))
@@ -1166,7 +1494,7 @@ function onMessageContentResize(): void {
 
 const automationProposalsByAnchorMessageId = computed(() => {
   const lastMessageIdByTurnId = new Map<string, string>()
-  for (const message of visibleMessages.value) {
+  for (const message of streamMessages.value) {
     if (message.turnId) lastMessageIdByTurnId.set(message.turnId, message.id)
   }
 
@@ -1611,6 +1939,7 @@ function toggleResponseAnnotationDictation(): void {
 function onDocumentPointerDown(event: PointerEvent): void {
   const target = event.target
   if (!(target instanceof Element)) return
+  messageMenu.onDocumentPointerDown(target, responseAnnotationEditor.value !== null)
   const action = responseSelectionPointerDownAction({
     isInteractiveTarget: Boolean(target.closest(
       '[data-response-selection-actions], [data-response-annotation-editor], .response-annotation-marker',
@@ -1761,7 +2090,36 @@ function requestPath(request: UiServerRequest): string {
   return typeof params?.cwd === 'string' ? `Folder: ${params.cwd}` : ''
 }
 
-function onRespondApproval(requestId: number, decision: 'accept' | 'acceptForSession' | 'decline' | 'cancel'): void {
+const APPROVAL_METHODS = new Set(['item/commandExecution/requestApproval', 'item/fileChange/requestApproval', 'item/permissions/requestApproval'])
+
+function isApprovalRequest(request: UiServerRequest): boolean {
+  return APPROVAL_METHODS.has(request.method)
+}
+
+function requestCommandDescription(request: UiServerRequest): string {
+  return phoneSourceMessages.value.find((message) => message.id === request.itemId)?.commandExecution?.description ?? ''
+}
+
+function approvalSubject(request: UiServerRequest): string {
+  if (request.method === 'item/commandExecution/requestApproval') return requestCommand(request).trim().split('\n')[0] || 'Run a command'
+  if (request.method === 'item/fileChange/requestApproval') return 'Edit files'
+  if (asRecord(request.params)?.permissionKind === 'computerUse') return 'Control this Mac'
+  return 'Use extra permissions'
+}
+
+function onRespondApproval(requestId: number, decision: ApprovalDecision): void {
+  const request = props.pendingRequests.find((item) => item.id === requestId)
+  if (request && isApprovalRequest(request)) {
+    const record: AnsweredApproval = {
+      key: `${request.threadId}:${request.id}`,
+      threadId: request.threadId,
+      turnId: request.turnId,
+      itemId: request.itemId,
+      subject: approvalSubject(request),
+      decision,
+    }
+    answeredApprovalRecords.value = [...answeredApprovalRecords.value.filter((item) => item.key !== record.key), record].slice(-50)
+  }
   emit('respondServerRequest', {
     id: requestId,
     result: { decision },
@@ -1840,8 +2198,33 @@ function submitFork(target: 'workspace' | 'worktree'): void {
   forkDialogMessage.value = null
 }
 
+/** Rolling back deletes this turn and every later one, so it always asks first. */
+const rollbackCandidate = ref<UiMessage | null>(null)
+const rollbackConfirmBody = computed(() => {
+  const message = rollbackCandidate.value
+  if (typeof message?.turnIndex !== 'number') return ''
+  const lastTurnIndex = props.messages.reduce((last, item) => (
+    typeof item.turnIndex === 'number' && item.turnIndex > last ? item.turnIndex : last
+  ), message.turnIndex)
+  const later = lastTurnIndex - message.turnIndex
+  return later > 0
+    ? `This removes this message and ${later} later ${later === 1 ? 'turn' : 'turns'}.`
+    : 'This removes this message.'
+})
+
 function onRollback(message: UiMessage): void {
   if (!canRollbackMessage(message)) return
+  rollbackCandidate.value = message
+}
+
+function onRollbackConfirmOpenChange(open: boolean): void {
+  if (!open) rollbackCandidate.value = null
+}
+
+function confirmRollback(): void {
+  const message = rollbackCandidate.value
+  rollbackCandidate.value = null
+  if (!message || !canRollbackMessage(message)) return
   emit('rollback', { turnIndex: message.turnIndex! })
 }
 
@@ -2145,6 +2528,11 @@ watch(
       cancelResponseAnnotationRecording()
     } else if (responseAnnotationDictationState.value === 'recording') stopResponseAnnotationRecording()
     modalImageUrl.value = ''
+    rollbackCandidate.value = null
+    expandedWorkKeys.value = new Set()
+    workSheetView.value = null
+    messageMenu.reset()
+    expandedCode.value = null
     markdownCache.clear()
     markdownCacheSize = 0
     expandedCommandIds.value = new Set()
@@ -2238,6 +2626,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('resize', onConversationViewportResize)
   viewportResizeObserver?.disconnect()
   cancelResponseAnnotationRecording()
+  messageMenu.dispose()
   if (responseAnnotationRecordingTimer) clearInterval(responseAnnotationRecordingTimer)
   cancelScheduledResponseSelectionUpdate()
   if (scrollRestoreFrame) {
@@ -3412,6 +3801,230 @@ onBeforeUnmount(() => {
 @media (hover: none) {
   .message-actions {
     @apply opacity-100;
+  }
+}
+
+.message-select-hint {
+  @apply mt-2 mb-0 flex items-center gap-3 text-sm;
+  color: var(--text-tertiary);
+}
+
+.message-select-done {
+  min-height: 36px;
+  padding: 0 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-pill);
+  color: var(--text-primary);
+  font-weight: 500;
+}
+
+.copy-notice {
+  position: absolute;
+  z-index: 40;
+  left: 50%;
+  bottom: 12px;
+  margin: 0;
+  padding: 8px 16px;
+  border-radius: var(--radius-pill);
+  background: var(--float-bg);
+  box-shadow: var(--shadow-float);
+  color: var(--text-primary);
+  font-size: 0.875rem;
+  backdrop-filter: blur(16px);
+  transform: translateX(-50%);
+}
+
+.copy-notice-enter-active,
+.copy-notice-leave-active {
+  transition: opacity 160ms ease;
+}
+
+.copy-notice-enter-from,
+.copy-notice-leave-to {
+  opacity: 0;
+}
+
+/* Phones: Claude Duet's conversation. Desktop keeps the styles above. */
+@media (max-width: 767px) {
+  .conversation-list {
+    padding-left: 16px;
+    padding-right: 16px;
+  }
+
+  /* A long press opens the message menu, so it must not start a text selection. */
+  .message-row[data-role='user'] .message-body,
+  .message-row[data-role='assistant'] .message-body {
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+  }
+
+  .message-row .message-body[data-selectable='true'] {
+    -webkit-user-select: text;
+    user-select: text;
+    -webkit-touch-callout: default;
+  }
+
+  .message-card[data-role='user'] {
+    max-width: 85%;
+    padding: 10px 16px;
+    border-radius: var(--radius-bubble);
+    background: var(--bubble-user-bg);
+    color: var(--bubble-user-fg);
+  }
+
+  .message-card[data-role='user'] .message-markdown-content {
+    color: var(--bubble-user-fg);
+    font-size: 1rem;
+    line-height: 1.45;
+  }
+
+  .message-card[data-role='user'] .message-markdown-content :deep(*) {
+    color: inherit;
+  }
+
+  .message-card[data-role='assistant'] .message-markdown-content,
+  .message-card[data-role='system'] .message-markdown-content {
+    color: var(--text-primary);
+    font-size: 1rem;
+    line-height: 1.55;
+  }
+
+  .message-card .message-markdown-content :deep(p) {
+    margin: 0 0 0.75em;
+  }
+
+  .message-card .message-markdown-content :deep(:is(ul, ol)) {
+    margin: 0 0 0.75em;
+    padding-left: 1.35em;
+  }
+
+  .message-card .message-markdown-content :deep(li) {
+    margin: 0.3em 0;
+    padding-left: 0.15em;
+  }
+
+  .message-card .message-markdown-content :deep(li::marker) {
+    color: var(--text-secondary);
+  }
+
+  .message-card .message-markdown-content :deep(:is(h1, h2, h3, h4)) {
+    margin: 1.1em 0 0.5em;
+    color: var(--text-primary);
+    font-weight: 600;
+    line-height: 1.3;
+  }
+
+  .message-card .message-markdown-content :deep(h1) { font-size: 1.25em; }
+  .message-card .message-markdown-content :deep(h2) { font-size: 1.15em; }
+  .message-card .message-markdown-content :deep(:is(h3, h4)) { font-size: 1.05em; }
+
+  .message-card .message-markdown-content :deep(strong) {
+    color: inherit;
+    font-weight: 600;
+  }
+
+  .message-card .message-markdown-content :deep(a) {
+    color: inherit;
+    text-decoration: underline;
+    text-decoration-color: color-mix(in srgb, currentColor 45%, transparent);
+    text-underline-offset: 3px;
+  }
+
+  .message-card .message-markdown-content :deep(:not(pre) > code) {
+    padding: 0.12em 0.38em;
+    border: 0;
+    border-radius: 6px;
+    background: var(--code-inline-bg);
+    color: var(--text-primary);
+    font-size: 0.875em;
+    font-weight: 450;
+  }
+
+  .message-card[data-role='user'] .message-markdown-content :deep(:not(pre) > code) {
+    background: color-mix(in srgb, currentColor 14%, transparent);
+    color: inherit;
+  }
+
+  .message-card .message-markdown-content :deep(blockquote) {
+    margin: 0 0 0.75em;
+    padding-left: 0.9em;
+    border-left: 3px solid var(--border-strong);
+    color: var(--text-secondary);
+    font-style: normal;
+  }
+
+  .message-delivery-status {
+    font-size: 0.75rem;
+  }
+
+  .conversation-root .message-markdown-content :deep(table) {
+    display: table;
+    width: 100%;
+    margin: 0.85em 0;
+    overflow: hidden;
+    border: 1px solid var(--border-strong);
+    border-radius: 14px;
+    border-collapse: separate;
+    border-spacing: 0;
+    font-size: 0.9375rem;
+    table-layout: auto;
+  }
+
+  .conversation-root .message-markdown-content :deep(:is(th, td)) {
+    min-width: 0;
+    max-width: none;
+    padding: 10px 12px;
+    border-bottom: 1px solid var(--border-soft);
+    color: var(--text-primary);
+    line-height: 1.45;
+    vertical-align: top;
+  }
+
+  /* Words keep whole so short columns stay readable; long paths in code still wrap. */
+  .conversation-root .message-markdown-content :deep(:is(th, td)),
+  .conversation-root .message-markdown-content :deep(:is(th, td) :not(code)) {
+    overflow-wrap: break-word;
+    word-break: normal;
+  }
+
+  .conversation-root .message-markdown-content :deep(:is(th, td) code) {
+    overflow-wrap: anywhere;
+  }
+
+  .conversation-root .message-markdown-content :deep(th) {
+    font-weight: 600;
+  }
+
+  .conversation-root .message-markdown-content :deep(:is(th, td):last-child) {
+    padding-right: 12px;
+  }
+
+  .conversation-root .message-markdown-content :deep(tbody tr:last-child td) {
+    border-bottom: 0;
+  }
+
+  .conversation-root .scroll-bottom-button {
+    left: auto;
+    right: 16px;
+    bottom: 12px;
+    width: 44px;
+    height: 44px;
+    border: 0;
+    background: var(--float-bg);
+    box-shadow: var(--shadow-float);
+    color: var(--text-primary);
+    backdrop-filter: blur(16px);
+    transform: none;
+  }
+
+  .scroll-bottom-button-icon {
+    width: 20px;
+    height: 20px;
+  }
+
+  .copy-notice {
+    bottom: 68px;
   }
 }
 

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { appendFile, chmod, mkdir, mkdtemp, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises'
+import { appendFile, chmod, mkdir, mkdtemp, readFile, realpath, rm, stat, utimes, writeFile } from 'node:fs/promises'
 import { spawn } from 'node:child_process'
 import { createInterface } from 'node:readline'
 import { tmpdir } from 'node:os'
@@ -9,8 +9,10 @@ import test from 'node:test'
 import { build } from 'esbuild'
 
 // Inside the checkout, so external packages resolve from its node_modules.
-const cacheDir = new URL('../node_modules/.cache/', import.meta.url).pathname
-await mkdir(cacheDir, { recursive: true })
+const linkedCacheDir = new URL('../node_modules/.cache/', import.meta.url).pathname
+await mkdir(linkedCacheDir, { recursive: true })
+// A worktree can link node_modules from another checkout; the server reports real paths.
+const cacheDir = await realpath(linkedCacheDir)
 const bundleDir = await mkdtemp(join(cacheDir, 'codexui-claude-test-'))
 test.after(() => rm(bundleDir, { recursive: true, force: true }))
 
@@ -204,6 +206,27 @@ test('maps Claude tools onto the closest Codex item', () => {
   assert.equal(item('ExitPlanMode', { plan: '1. Do it' }).type, 'plan')
   const waiting = item('AskUserQuestion', { questions: [{ question: 'Ship it?', header: 'Ship', options: [] }] })
   assert.deepEqual(waiting, { type: 'askedQuestions', id: 't', status: 'inProgress', questions: [{ header: 'Ship', question: 'Ship it?', answer: '' }] })
+})
+
+test('labels a Claude command with the description Claude gave the Bash tool, live and after a reload', () => {
+  const input = { command: 'ls ~/Library/LaunchAgents | grep finance', description: 'List launchd jobs\nand crontab' }
+  const running = transcript.toolUseItem({ id: 'toolu_ls', name: 'Bash', input }, cwd, null)
+  assert.equal(running.status, 'inProgress')
+  assert.equal(running.description, 'List launchd jobs')
+  assert.equal(running.command, input.command)
+  const plain = transcript.toolUseItem({ id: 'toolu_x', name: 'Bash', input: { command: 'ls', description: '  ' } }, cwd, null)
+  assert.equal('description' in plain, false, 'no description key without a description')
+
+  const lines = [
+    entry('u1', null, { type: 'user', timestamp: at(0), message: { role: 'user', content: 'Find the job' } }),
+    assistant('a1', 'u1', 1, 'msg_1', { type: 'tool_use', id: 'toolu_ls', name: 'Bash', input }),
+    toolResult('r1', 'a1', 2, 'toolu_ls', 'com.example.finance.plist', { stdout: 'com.example.finance.plist', stderr: '', interrupted: false }),
+  ]
+  const chain = transcript.resolveMainChain(lines.map((line) => transcript.parseTranscriptLine(JSON.stringify(line))))
+  const [turn] = transcript.buildTurnsFromChain(chain, cwd).turns
+  const command = turn.items.find((item) => item.type === 'commandExecution')
+  assert.equal(command.description, 'List launchd jobs')
+  assert.equal(command.status, 'completed')
 })
 
 test('drops thinking and unused copies when reading a transcript, keeping what the chat shows and counts', () => {

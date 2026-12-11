@@ -1,4 +1,11 @@
+import type { InjectionKey, Ref } from 'vue'
 import type { UiMessage } from '../types/codex'
+
+/**
+ * Every message of the open chat, including the finished steps the page does
+ * not show by themselves. The conversation folds them into phone work logs.
+ */
+export const THREAD_MESSAGES_KEY: InjectionKey<Readonly<Ref<UiMessage[]>>> = Symbol('threadMessages')
 
 /** Keep the native final-answer phase after work in its own turn, even when
  * late tool events and a history refresh arrive in a different order. */

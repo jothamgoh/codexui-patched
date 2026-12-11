@@ -187,3 +187,222 @@ export function readMcpAppResult(
     resultMeta: resultMeta ?? {},
   }
 }
+
+// ── Commands ─────────────────────────────────────────────────────────────
+
+const SHELLS = new Set(['sh', 'bash', 'zsh', 'dash', 'fish'])
+const INTERPRETERS = new Set(['python', 'python3', 'node', 'ruby', 'perl', 'deno', 'bun', 'osascript', ...SHELLS])
+const PREFIX_PROGRAMS = new Set(['sudo', 'time', 'nohup', 'exec', 'command', 'env', 'caffeinate'])
+const SETUP_PROGRAMS = new Set(['cd', 'pushd', 'popd', 'set', 'export', 'source', '.', 'true', 'unset', 'trap', 'umask'])
+/** Commands that rarely say what a chain is for: `echo ----`, `sleep 1`. */
+const QUIET_PROGRAMS = new Set(['echo', 'printf', 'sleep', 'exit', 'wait', ':'])
+/** Programs whose first word after the name says what they do: `git status`, `npm test`. */
+const SUBCOMMAND_PROGRAMS = new Set([
+  'git', 'npm', 'pnpm', 'yarn', 'npx', 'cargo', 'go', 'docker', 'kubectl', 'gh', 'brew', 'launchctl',
+  'systemctl', 'pip', 'pip3', 'uv', 'make', 'swift', 'xcodebuild', 'xcrun', 'codex', 'claude', 'tailscale',
+  'cswap', 'gws', 'wrangler', 'vercel', 'firebase', 'gcloud', 'aws', 'terraform', 'defaults', 'security',
+])
+const RUN_SUBCOMMANDS = new Set(['run', 'exec', 'x', 'dlx'])
+/** Programs whose arguments are output options rather than what they look at. */
+const BARE_PROGRAMS = new Set(['ps', 'top', 'uptime', 'who', 'whoami', 'w', 'date', 'hostname', 'vm_stat', 'pwd', 'id'])
+const SHELL_KEYWORDS = new Set(['for', 'while', 'until', 'if', 'case', 'select', '[[', '[', 'test'])
+/** Options that take the next word as their value, so it is not the subcommand. */
+const VALUE_OPTIONS: Record<string, Set<string>> = { git: new Set(['-C', '-c', '--git-dir', '--work-tree']) }
+
+/** Shell text split at top-level `&&`, `||`, `;`, `|` and newlines, with quotes and `$(…)` kept whole. */
+function splitShellSegments(script: string): string[] {
+  const segments: string[] = []
+  let current = ''
+  let quote = ''
+  let depth = 0
+  for (let index = 0; index < script.length; index += 1) {
+    const char = script[index]!
+    const next = script[index + 1] ?? ''
+    if (quote) {
+      current += char
+      if (char === '\\' && quote === '"') { current += next; index += 1 }
+      else if (char === quote) quote = ''
+      continue
+    }
+    if (char === '\'' || char === '"' || char === '`') { quote = char; current += char; continue }
+    if (char === '\\') { current += char + next; index += 1; continue }
+    if (char === '(') depth += 1
+    if (char === ')' && depth > 0) depth -= 1
+    if (depth === 0 && (char === ';' || char === '\n' || char === '|' || (char === '&' && next === '&'))) {
+      segments.push(current)
+      current = ''
+      if ((char === '&' || char === '|') && next === char) index += 1
+      continue
+    }
+    current += char
+  }
+  segments.push(current)
+  return segments.map((segment) => segment.trim()).filter(Boolean)
+}
+
+/** Words of one shell command, unquoted, with `$(…)` kept as one word and redirections dropped. */
+function shellWords(segment: string): string[] {
+  const words: string[] = []
+  let current = ''
+  let started = false
+  let quote = ''
+  let depth = 0
+  const push = () => {
+    if (started) words.push(current)
+    current = ''
+    started = false
+  }
+  for (let index = 0; index < segment.length; index += 1) {
+    const char = segment[index]!
+    if (quote) {
+      if (char === quote) quote = ''
+      else if (char === '\\' && quote === '"' && index + 1 < segment.length) { current += segment[index + 1]; index += 1 }
+      else current += char
+      continue
+    }
+    if (depth > 0) {
+      current += char
+      if (char === '(') depth += 1
+      if (char === ')') depth -= 1
+      continue
+    }
+    if (char === '\'' || char === '"') { quote = char; started = true; continue }
+    if (char === '$' && segment[index + 1] === '(') { depth = 1; current += '$('; index += 1; started = true; continue }
+    if (/\s/u.test(char)) { push(); continue }
+    current += char
+    started = true
+  }
+  push()
+  return words.filter((word) => !/^(?:\d*>>?|<<?<?|&>|\d*>&\d*)/u.test(word))
+}
+
+function baseName(path: string): string {
+  const trimmed = path.replace(/\/+$/u, '')
+  const leaf = trimmed.split('/').at(-1) ?? trimmed
+  return path.endsWith('/') && leaf ? `${leaf}/` : leaf || path
+}
+
+function looksLikePath(word: string): boolean {
+  return /^(?:~|\.{1,2}|\$\w+)?(?:\/[\w.@+$~-]+)+\/?$/u.test(word)
+    || /^[\w.@+$~-]+(?:\/[\w.@+$~-]+)+\/?$/u.test(word)
+    || /^[\w@+$~-][\w.@+$~-]*\.[A-Za-z][\w]{0,7}$/u.test(word)
+}
+
+function clip(text: string, limit = 40): string {
+  return text.length > limit ? `${text.slice(0, limit - 1)}…` : text
+}
+
+function summarizeWords(words: string[], depth: number): string {
+  let rest = [...words]
+  while (rest.length > 0 && (PREFIX_PROGRAMS.has(rest[0]!) || /^[A-Za-z_]\w*=/u.test(rest[0]!))) {
+    if (rest[0] === 'env') {
+      rest = rest.slice(1)
+      while (rest.length > 0 && (/^[A-Za-z_]\w*=/u.test(rest[0]!) || rest[0]!.startsWith('-'))) rest = rest.slice(1)
+      continue
+    }
+    rest = rest.slice(1)
+  }
+  if (rest.length === 0) return clip(words.join(' '))
+  const program = baseName(rest[0]!)
+  const args = rest.slice(1)
+  const scriptFlag = args.findIndex((arg) => /^-[a-z]*c[a-z]*$/u.test(arg))
+  if (SHELLS.has(program) && scriptFlag >= 0 && args[scriptFlag + 1] && depth < 2) {
+    return summarizeShellScript(args[scriptFlag + 1]!, depth + 1)
+  }
+  if (INTERPRETERS.has(program)) {
+    const inline = args.find((arg) => arg === '-' || arg === '-c' || arg === '-e' || arg === '--eval')
+    if (inline) return inline === '-' ? `${program} script` : `${program} ${inline}`
+  }
+  if (SUBCOMMAND_PROGRAMS.has(program)) {
+    const valueOptions = VALUE_OPTIONS[program]
+    const positional = args.filter((arg, index) => !arg.startsWith('-') && !valueOptions?.has(args[index - 1] ?? ''))
+    const [subcommand, target] = positional
+    if (!subcommand) return clip(`${program}${args[0] ? ` ${args[0]}` : ''}`)
+    const label = RUN_SUBCOMMANDS.has(subcommand) && target && program !== 'git' ? `${program} ${subcommand} ${target}` : `${program} ${subcommand}`
+    return clip(label, 48)
+  }
+  if (BARE_PROGRAMS.has(program)) return program
+  // Bare numbers are usually option values (`kill -9 123`), which say little.
+  const positional = args.filter((arg) => !arg.startsWith('-') && arg.length > 0 && !/^\d+$/u.test(arg))
+  const target = positional.find(looksLikePath) ?? positional[0] ?? args.find((arg) => arg.startsWith('--'))
+  if (!target) return program
+  return clip(`${program} ${looksLikePath(target) ? baseName(target) : target}`)
+}
+
+function summarizeShellScript(script: string, depth: number): string {
+  // Group openers start a segment: `(sleep 5; …)`, `{ echo x; }`.
+  const segments = splitShellSegments(script)
+    .map((segment) => segment.replace(/^[({]\s*/u, '').trim())
+    .filter((segment) => segment && !/^(?:[)}]+|done|fi|esac|then|do|else)$/u.test(segment))
+  const doesWork = (segment: string) => {
+    const words = shellWords(segment)
+    return words.length > 0 && !SETUP_PROGRAMS.has(words[0]!) && !words.every((word) => /^[A-Za-z_]\w*=/u.test(word))
+  }
+  const meaningful = segments.find((segment) => doesWork(segment) && !QUIET_PROGRAMS.has(shellWords(segment)[0]!))
+    ?? segments.find(doesWork) ?? segments[0] ?? ''
+  const words = shellWords(meaningful)
+  if (words.length === 0) return clip(script.trim())
+  if (SHELL_KEYWORDS.has(words[0]!)) return clip(meaningful.replace(/\s+/gu, ' '), 44)
+  return summarizeWords(words, depth)
+}
+
+/**
+ * A short label for a command that has no description (Codex commands): the
+ * program and the argument that says what it works on, with paths cut to the
+ * file name, such as `git status`, `npm run build` or `sed App.vue`.
+ */
+export function summarizeShellCommand(command: string): string {
+  const text = command.trim()
+  if (!text) return 'Command'
+  return summarizeShellScript(text, 0)
+}
+
+const IRREGULAR_PAST: Record<string, string> = {
+  run: 'ran', rerun: 'reran', 're-run': 're-ran', find: 'found', read: 'read', reread: 'reread', get: 'got',
+  make: 'made', write: 'wrote', rewrite: 'rewrote', build: 'built', rebuild: 'rebuilt', set: 'set', reset: 'reset',
+  put: 'put', send: 'sent', resend: 'resent', take: 'took', give: 'gave', hit: 'hit', keep: 'kept', split: 'split',
+  cut: 'cut', shut: 'shut', do: 'did', redo: 'redid', undo: 'undid', see: 'saw', spin: 'spun', begin: 'began',
+  feed: 'fed', bring: 'brought', hold: 'held', show: 'showed', seek: 'sought', draw: 'drew', tell: 'told',
+  quit: 'quit',
+}
+const DOUBLED_PAST = new Set([
+  'stop', 'grep', 'plan', 'drop', 'tag', 'skip', 'strip', 'ship', 'trim', 'scan', 'map', 'zip', 'unzip',
+  'commit', 'submit', 'swap', 'clip', 'flag', 'snap', 'step', 'wrap', 'unwrap', 'prep', 'pin', 'unpin', 'sum', 'log',
+  'grab', 'stat',
+])
+const REGULAR_VERBS = new Set([
+  'list', 'check', 'count', 'search', 'test', 'install', 'uninstall', 'create', 'remove', 'delete', 'update',
+  'fetch', 'print', 'display', 'view', 'inspect', 'verify', 'compare', 'copy', 'move', 'rename', 'push', 'pull',
+  'start', 'restart', 'kill', 'open', 'close', 'load', 'reload', 'unload', 'download', 'upload', 'extract', 'parse',
+  'look', 'locate', 'confirm', 'validate', 'format', 'lint', 'clean', 'add', 'watch', 'wait', 'measure', 'diff',
+  'apply', 'revert', 'stage', 'unstage', 'merge', 'rebase', 'checkout', 'switch', 'clone', 'sync', 'generate',
+  'convert', 'compile', 'deploy', 'query', 'ping', 'probe', 'sort', 'filter', 'kick', 'enable', 'disable', 'save',
+  'archive', 'compress', 'mount', 'unmount', 'edit', 'replace', 'append', 'insert', 'touch', 'link', 'unlink',
+  'export', 'import', 'preview', 'render', 'capture', 'record', 'retry', 'recheck', 'try', 'call', 'post', 'patch',
+  'trace', 'profile', 'benchmark', 'simulate', 'exercise', 'dump', 'peek', 'determine', 'identify', 'detect',
+  'collect', 'gather', 'summarize', 'analyze', 'audit', 'review', 'examine', 'explore', 'survey', 'tally',
+  'compute', 'calculate', 'estimate', 'resolve', 'fix', 'unpack', 'tail', 'note', 'mark', 'scrape', 'bump',
+  'boot', 'bootstrap', 'reboot', 'kickstart', 'refresh', 'repair', 'register', 'sign', 'mirror', 'hash',
+  'decode', 'encode', 'encrypt', 'decrypt', 'match', 'prune', 'echo', 'focus',
+])
+
+function pastTense(verb: string): string | null {
+  const lower = verb.toLowerCase()
+  let past = IRREGULAR_PAST[lower]
+  if (!past && DOUBLED_PAST.has(lower)) past = `${lower}${lower.at(-1)}ed`
+  if (!past && REGULAR_VERBS.has(lower)) {
+    if (lower.endsWith('e')) past = `${lower}d`
+    else if (/[^aeiou]y$/u.test(lower)) past = `${lower.slice(0, -1)}ied`
+    else past = `${lower}ed`
+  }
+  if (!past) return null
+  return verb[0] === verb[0]?.toUpperCase() ? `${past[0]!.toUpperCase()}${past.slice(1)}` : past
+}
+
+/** A finished command's description in the past tense: "List launchd jobs" becomes "Listed launchd jobs". */
+export function describeFinishedCommand(description: string): string {
+  const match = description.match(/^([A-Za-z][\w-]*)(.*)$/su)
+  if (!match) return description
+  const past = pastTense(match[1]!)
+  return past ? `${past}${match[2]}` : description
+}

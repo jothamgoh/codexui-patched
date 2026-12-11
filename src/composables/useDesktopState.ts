@@ -1,5 +1,5 @@
 import { normalizeAskedQuestions, normalizeAsyncQuestions } from '../api/requestUserInput'
-import { computed, ref } from 'vue'
+import { computed, getCurrentInstance, provide, ref } from 'vue'
 import {
   archiveThread,
   clearThreadGoal,
@@ -87,7 +87,7 @@ import {
 import { compactNotificationText } from '../utils/notificationText'
 import type { CodexThreadAudience } from '../utils/codexThreadSource'
 import { MAX_THREAD_REFERENCE_COUNT } from '../utils/threadReferences'
-import { insertTurnSummaryMessages, sortMessagesByOrder } from '../utils/conversationMessages'
+import { THREAD_MESSAGES_KEY, insertTurnSummaryMessages, sortMessagesByOrder } from '../utils/conversationMessages'
 import { providerForModelId, providerForThreadId, type ChatProvider } from '../utils/chatProvider'
 import { readTurnContinuation } from '../utils/turnContinuation'
 
@@ -1412,6 +1412,9 @@ export function useDesktopState() {
     if (summaries.length === 0) return combined
     return insertTurnSummaryMessages(combined, summaries)
   })
+  // Phones fold finished steps into work logs, so the conversation needs the
+  // steps the page leaves out as well as the messages it shows.
+  if (getCurrentInstance()) provide(THREAD_MESSAGES_KEY, messages)
   const selectedThreadPagination = computed<ThreadPaginationState | null>(() => {
     const threadId = selectedThreadId.value
     return threadId ? paginationByThreadId.value[threadId] ?? null : null

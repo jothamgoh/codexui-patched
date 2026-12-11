@@ -1,0 +1,500 @@
+import type { UiMessage } from '../../../types/codex'
+import { describeFinishedCommand, summarizeShellCommand } from '../../../api/toolCallPresentation'
+
+/**
+ * The phone conversation, modelled on Claude Duet's session view: user messages
+ * and final answers stand alone, and everything a turn did in between folds into
+ * a work log. A work log is split at pills, the things that stay visible while it
+ * is collapsed: failures, declined commands, questions and answered approvals.
+ */
+
+export type WorkStepCategory = 'command' | 'read' | 'search' | 'web' | 'plan' | 'tool' | 'other'
+export type WorkStepStatus = 'running' | 'done' | 'failed' | 'declined' | 'interrupted'
+
+export type WorkStep = {
+  id: string
+  category: WorkStepCategory
+  /** What the step did, such as "Listed launchd jobs" or `git status`. */
+  label: string
+  /** The label is a piece of a command rather than words. */
+  code: boolean
+  status: WorkStepStatus
+  message: UiMessage
+}
+
+export type ApprovalDecision = 'accept' | 'acceptForSession' | 'decline' | 'cancel'
+
+/** An approval the user answered in this page; the server forgets requests once answered. */
+export type AnsweredApproval = {
+  key: string
+  threadId: string
+  turnId: string
+  itemId: string
+  /** What was asked about, such as the command. */
+  subject: string
+  decision: ApprovalDecision
+}
+
+export type WorkPill =
+  | { kind: 'failure'; key: string; step: WorkStep }
+  | { kind: 'declined'; key: string; step: WorkStep }
+  | { kind: 'question'; key: string; topic: string; message: UiMessage }
+  | { kind: 'approval'; key: string; approval: AnsweredApproval }
+
+export type WorkEntry =
+  | { kind: 'narration'; key: string; message: UiMessage }
+  | { kind: 'steps'; key: string; category: WorkStepCategory; steps: WorkStep[] }
+  | { kind: 'helper'; key: string; message: UiMessage }
+
+export type WorkSegment = {
+  key: string
+  entries: WorkEntry[]
+  steps: number
+  replies: number
+  helpers: number
+  /** "Worked for 1m 5s", on the first segment of a turn's first log. */
+  duration: string
+}
+
+export type WorkPart = { kind: 'segment'; segment: WorkSegment } | { kind: 'pill'; pill: WorkPill }
+
+export type WorkRun = {
+  key: string
+  turnId: string | null
+  turnIndex: number | undefined
+  parts: WorkPart[]
+  /** The run of the turn that is still working. */
+  live: boolean
+}
+
+export const WORK_LOG_MESSAGE_TYPE = 'workLog'
+
+export type PhoneConversation = {
+  /** Standalone messages plus one placeholder message per work log, in order. */
+  rows: UiMessage[]
+  runs: Map<string, WorkRun>
+  /** Answered approvals no work log could place, shown after the conversation. */
+  unplacedApprovals: AnsweredApproval[]
+}
+
+export type PhoneConversationInput = {
+  messages: UiMessage[]
+  /** Messages the page shows by itself; the rest only appear inside work logs. Null shows all. */
+  shownIds: ReadonlySet<string> | null
+  isTurnInProgress: boolean
+  /** Async questions still waiting for an answer. They are shown after the conversation. */
+  pendingQuestionMessageIds: ReadonlySet<string>
+  answeredApprovals: AnsweredApproval[]
+}
+
+const READ_TOOLS = new Set(['read file', 'read notebook', 'list files', 'read command output', 'read task output', 'read mcp resource', 'list mcp resources'])
+const SEARCH_TOOLS = new Set(['search files', 'find files'])
+const PLAN_TOOLS = new Set(['update plan', 'check plan', 'plan'])
+const HIDDEN_TYPES = new Set(['turnActivity.live', 'turnError.live', 'agentReasoning.live', 'contextCompaction', 'fileChange', 'reasoning'])
+
+function plural(count: number, one: string, many = `${one}s`): string {
+  return `${count} ${count === 1 ? one : many}`
+}
+
+function baseName(path: string): string {
+  const trimmed = path.trim().replace(/\/+$/u, '')
+  return trimmed.split('/').at(-1) || trimmed
+}
+
+function firstLine(text: string): string {
+  return text.trim().split('\n')[0]?.trim() ?? ''
+}
+
+function isUrl(text: string): boolean {
+  return /^https?:\/\//iu.test(text.trim())
+}
+
+function hostOf(url: string): string {
+  try {
+    return new URL(url.trim()).hostname.replace(/^www\./u, '')
+  } catch {
+    return url
+  }
+}
+
+export function toolCategory(message: UiMessage): WorkStepCategory {
+  const toolCall = message.toolCall
+  if (!toolCall) return 'other'
+  if (toolCall.kind === 'web') return 'web'
+  if (toolCall.kind === 'collab') return 'tool'
+  const label = toolCall.label.trim().toLowerCase()
+  if (READ_TOOLS.has(label)) return 'read'
+  if (SEARCH_TOOLS.has(label)) return 'search'
+  if (PLAN_TOOLS.has(label)) return 'plan'
+  return 'tool'
+}
+
+function commandStatus(message: UiMessage): WorkStepStatus {
+  const command = message.commandExecution!
+  if (command.status === 'inProgress') return 'running'
+  if (command.status === 'declined') return 'declined'
+  if (command.status === 'interrupted') return 'interrupted'
+  if (command.status === 'failed') return 'failed'
+  return command.exitCode === null || command.exitCode === 0 ? 'done' : 'failed'
+}
+
+/** A command's label: its description, in the past tense once done, or a summary of the command. */
+export function commandLabel(message: UiMessage): { label: string; code: boolean } {
+  const command = message.commandExecution
+  const description = command?.description?.trim() ?? ''
+  if (description) {
+    return { label: command?.status === 'inProgress' ? description : describeFinishedCommand(description), code: false }
+  }
+  return { label: summarizeShellCommand(command?.command ?? message.text), code: true }
+}
+
+function toolLabel(message: UiMessage, category: WorkStepCategory, running: boolean): string {
+  const toolCall = message.toolCall!
+  const detail = firstLine(toolCall.detail)
+  const name = toolCall.label.trim().toLowerCase()
+  switch (category) {
+    case 'read':
+      if (name === 'list files') return `${running ? 'Listing' : 'Listed'} ${detail ? baseName(detail) : 'files'}`
+      if (name === 'read file' || name === 'read notebook') return `${running ? 'Reading' : 'Read'} ${detail ? baseName(detail) : 'a file'}`
+      return detail ? `${toolCall.label} · ${detail}` : toolCall.label
+    case 'search': {
+      const [pattern, where] = detail.split(/ in (?=[^ ]+$)/u)
+      if (name === 'find files') return `${running ? 'Finding' : 'Found'} files matching ${pattern || 'a pattern'}`
+      return `${running ? 'Searching' : 'Searched'} for ${pattern || 'text'}${where ? ` in ${baseName(where)}` : ''}`
+    }
+    case 'web':
+      if (isUrl(detail)) return `${running ? 'Reading' : 'Read'} ${hostOf(detail)}`
+      return detail ? `${running ? 'Searching' : 'Searched'} the web for ${detail}` : `${running ? 'Searching' : 'Searched'} the web`
+    case 'plan':
+      if (name === 'check plan') return 'Checked the plan'
+      return `${running ? 'Updating' : 'Updated'} the plan${detail ? ` · ${detail}` : ''}`
+    default:
+      return detail ? `${toolCall.label} · ${detail}` : toolCall.label
+  }
+}
+
+/** The step a tool message stands for, or null for messages that are not steps. */
+export function workStepFor(message: UiMessage): WorkStep | null {
+  if (message.commandExecution) {
+    const { label, code } = commandLabel(message)
+    return { id: message.id, category: 'command', label, code, status: commandStatus(message), message }
+  }
+  if (message.toolCall) {
+    const category = toolCategory(message)
+    const running = message.toolCall.status === 'inProgress'
+    const status: WorkStepStatus = running ? 'running' : message.toolCall.status === 'failed' ? 'failed' : 'done'
+    return { id: message.id, category, label: toolLabel(message, category, running), code: false, status, message }
+  }
+  if (message.role === 'system' && message.text.trim()) {
+    return { id: message.id, category: 'other', label: firstLine(message.text), code: false, status: 'done', message }
+  }
+  return null
+}
+
+function questionTopic(message: UiMessage): string {
+  const asked = message.askedQuestions?.questions ?? []
+  if (asked.length > 0) {
+    return asked.map((question) => question.header.trim() || firstLine(question.question)).filter(Boolean).join(' · ')
+  }
+  const titles = (message.asyncQuestions ?? []).map((question) => firstLine(question.title))
+  return titles.filter(Boolean).join(' · ') || 'Question'
+}
+
+/**
+ * Which assistant message of each turn is its answer, shown in full outside the
+ * work log: the final answer, or for older and stopped turns the last thing the
+ * agent said, when nothing ran after it. A turn that is still working has none
+ * until its final answer arrives.
+ */
+function findAnswerIds(messages: UiMessage[], liveTurnId: string | null): Set<string> {
+  const byTurn = new Map<string, UiMessage[]>()
+  const lastWorkIndex = new Map<string, number>()
+  const indexById = new Map<string, number>()
+  const answers = new Set<string>()
+  messages.forEach((message, index) => {
+    indexById.set(message.id, index)
+    const isTalk = message.role === 'assistant' && !message.asyncQuestions?.length
+    if (!isTalk) {
+      if (message.turnId && message.role === 'system' && message.messageType !== 'worked' && message.messageType !== 'turnDiff') {
+        lastWorkIndex.set(message.turnId, index)
+      }
+      return
+    }
+    if (!message.text.trim()) return
+    if (!message.turnId) {
+      answers.add(message.id)
+      return
+    }
+    const list = byTurn.get(message.turnId)
+    if (list) list.push(message)
+    else byTurn.set(message.turnId, [message])
+  })
+  for (const [turnId, list] of byTurn) {
+    const final = list.filter((message) => message.phase === 'final_answer').at(-1)
+    if (final) {
+      answers.add(final.id)
+      continue
+    }
+    if (turnId === liveTurnId) continue
+    const answer = list.filter((message) => message.phase !== 'commentary').at(-1) ?? list.at(-1)
+    if (answer && (indexById.get(answer.id) ?? 0) > (lastWorkIndex.get(turnId) ?? -1)) answers.add(answer.id)
+  }
+  return answers
+}
+
+type Folded =
+  | { kind: 'narration'; message: UiMessage }
+  | { kind: 'step'; step: WorkStep }
+  | { kind: 'helper'; message: UiMessage }
+  | { kind: 'pill'; pill: WorkPill }
+
+function groupEntries(items: Folded[]): WorkEntry[] {
+  const entries: WorkEntry[] = []
+  for (const item of items) {
+    if (item.kind === 'narration') entries.push({ kind: 'narration', key: item.message.id, message: item.message })
+    else if (item.kind === 'helper') entries.push({ kind: 'helper', key: item.message.id, message: item.message })
+    else if (item.kind === 'step') {
+      const last = entries.at(-1)
+      if (last?.kind === 'steps' && last.category === item.step.category) last.steps.push(item.step)
+      else entries.push({ kind: 'steps', key: item.step.id, category: item.step.category, steps: [item.step] })
+    }
+  }
+  return entries
+}
+
+function toSegment(key: string, items: Folded[], duration: string): WorkSegment {
+  return {
+    key,
+    entries: groupEntries(items),
+    steps: items.filter((item) => item.kind === 'step').length,
+    replies: items.filter((item) => item.kind === 'narration').length,
+    helpers: items.filter((item) => item.kind === 'helper').length,
+    duration,
+  }
+}
+
+function buildParts(runKey: string, items: Folded[], duration: string): WorkPart[] {
+  const parts: WorkPart[] = []
+  let pending: Folded[] = []
+  let segmentDuration = duration
+  const flush = () => {
+    if (pending.length === 0 && !segmentDuration) return
+    const key = pending[0] ? `${runKey}:${pending[0].kind === 'step' ? pending[0].step.id : pending[0].kind === 'pill' ? pending[0].pill.key : pending[0].message.id}` : `${runKey}:start`
+    parts.push({ kind: 'segment', segment: toSegment(key, pending, segmentDuration) })
+    pending = []
+    segmentDuration = ''
+  }
+  for (const item of items) {
+    if (item.kind === 'pill') {
+      flush()
+      parts.push({ kind: 'pill', pill: item.pill })
+    } else {
+      pending.push(item)
+    }
+  }
+  if (pending.length > 0) flush()
+  return parts
+}
+
+/** Summary line of a segment: "Worked for 1m 5s · 15 steps · 9 replies". */
+export function segmentSummary(segment: WorkSegment): string {
+  return [
+    segment.duration,
+    segment.steps ? plural(segment.steps, 'step') : '',
+    segment.replies ? plural(segment.replies, 'reply', 'replies') : '',
+    segment.helpers ? plural(segment.helpers, 'helper') : '',
+  ].filter(Boolean).join(' · ')
+}
+
+const GROUP_TITLES: Record<WorkStepCategory, (count: number) => string> = {
+  command: (count) => `Ran ${plural(count, 'command')}`,
+  read: (count) => `Read ${plural(count, 'file')}`,
+  search: (count) => `Searched ${count} times`,
+  web: (count) => `Searched the web${count > 1 ? ` ${count} times` : ''}`,
+  plan: (count) => `Updated the plan${count > 1 ? ` ${count} times` : ''}`,
+  tool: (count) => `Used ${plural(count, 'tool')}`,
+  other: (count) => plural(count, 'other step'),
+}
+
+/** The row for a group of steps: one step shows its own label, several show a count. */
+export function stepGroupTitle(category: WorkStepCategory, steps: WorkStep[]): string {
+  if (steps.length === 1) return steps[0]!.label
+  return GROUP_TITLES[category](steps.length)
+}
+
+function placeApprovals(runs: WorkRun[], approvals: AnsweredApproval[]): AnsweredApproval[] {
+  const unplaced: AnsweredApproval[] = []
+  for (const approval of approvals) {
+    const pill: WorkPart = { kind: 'pill', pill: { kind: 'approval', key: `approval:${approval.key}`, approval } }
+    let placed = false
+    for (const run of runs) {
+      const index = run.parts.findIndex((part) => part.kind === 'segment'
+        ? part.segment.entries.some((entry) => entry.kind === 'steps' && entry.steps.some((step) => step.id === approval.itemId))
+        : (part.pill.kind === 'failure' || part.pill.kind === 'declined') && part.pill.step.id === approval.itemId)
+      if (index >= 0) {
+        run.parts.splice(index, 0, pill)
+        placed = true
+        break
+      }
+    }
+    if (placed) continue
+    const sameTurn = runs.filter((run) => run.turnId && run.turnId === approval.turnId).at(-1)
+    if (sameTurn) sameTurn.parts.push(pill)
+    else unplaced.push(approval)
+  }
+  return unplaced
+}
+
+export function buildPhoneConversation(input: PhoneConversationInput): PhoneConversation {
+  const { messages, shownIds, pendingQuestionMessageIds } = input
+  const isShown = (message: UiMessage) => !shownIds || shownIds.has(message.id)
+  const lastTurnId = [...messages].reverse().find((message) => message.turnId)?.turnId ?? null
+  const liveTurnId = input.isTurnInProgress ? lastTurnId : null
+  const answerIds = findAnswerIds(messages, liveTurnId)
+  const durationByTurn = new Map<string, string>()
+
+  const rows: UiMessage[] = []
+  const runs: WorkRun[] = []
+  let current: { turnId: string | null; turnIndex: number | undefined; items: Folded[] } | null = null
+
+  const flush = () => {
+    if (!current || current.items.length === 0) {
+      current = null
+      return
+    }
+    const first = current.items[0]!
+    const firstId = first.kind === 'step' ? first.step.id : first.kind === 'pill' ? first.pill.key : first.message.id
+    const key = `work:${firstId}`
+    runs.push({ key, turnId: current.turnId, turnIndex: current.turnIndex, parts: [], live: false })
+    // Parts are built after durations are known; keep the items on the side.
+    pendingItems.set(key, current.items)
+    rows.push({ id: key, role: 'system', text: '', messageType: WORK_LOG_MESSAGE_TYPE, turnId: current.turnId ?? undefined, turnIndex: current.turnIndex })
+    current = null
+  }
+  const pendingItems = new Map<string, Folded[]>()
+  const fold = (message: UiMessage, item: Folded) => {
+    const turnId = message.turnId ?? null
+    if (current && current.turnId !== turnId && turnId !== null && current.turnId !== null) flush()
+    if (!current) current = { turnId, turnIndex: message.turnIndex, items: [] }
+    if (current.turnId === null && turnId !== null) {
+      current.turnId = turnId
+      current.turnIndex = message.turnIndex
+    }
+    current.items.push(item)
+  }
+  const standalone = (message: UiMessage) => {
+    flush()
+    rows.push(message)
+  }
+
+  for (const message of messages) {
+    if (message.messageType === 'worked') {
+      if (message.turnId) durationByTurn.set(message.turnId, message.text.trim())
+      continue
+    }
+    if (HIDDEN_TYPES.has(message.messageType ?? '')) continue
+    if (message.role === 'user') {
+      if (isShown(message)) standalone(message)
+      continue
+    }
+    if (message.mcpApp || message.messageType === 'turnDiff' || message.reviewChanges) {
+      if (isShown(message)) standalone(message)
+      continue
+    }
+    if (message.asyncQuestions?.length) {
+      if (pendingQuestionMessageIds.has(message.id)) continue
+      fold(message, { kind: 'pill', pill: { kind: 'question', key: `question:${message.id}`, topic: questionTopic(message), message } })
+      continue
+    }
+    if (message.role === 'assistant') {
+      if (answerIds.has(message.id)) {
+        if (isShown(message)) standalone(message)
+      } else if (message.text.trim()) {
+        fold(message, { kind: 'narration', message })
+      }
+      continue
+    }
+    if (message.askedQuestions) {
+      if (message.askedQuestions.status === 'waiting') continue
+      fold(message, { kind: 'pill', pill: { kind: 'question', key: `question:${message.id}`, topic: questionTopic(message), message } })
+      continue
+    }
+    if (message.subAgentActivity) {
+      fold(message, { kind: 'helper', message })
+      continue
+    }
+    const step = workStepFor(message)
+    if (!step) continue
+    if (step.status === 'failed' && isShown(message) && message.toolCall?.tone !== 'warning') {
+      fold(message, { kind: 'pill', pill: { kind: 'failure', key: `failure:${message.id}`, step } })
+    } else if (step.status === 'declined') {
+      fold(message, { kind: 'pill', pill: { kind: 'declined', key: `declined:${message.id}`, step } })
+    } else {
+      fold(message, { kind: 'step', step })
+    }
+  }
+  flush()
+
+  const firstRunOfTurn = new Set<string>()
+  const seenTurns = new Set<string>()
+  for (const run of runs) {
+    if (run.turnId && !seenTurns.has(run.turnId)) {
+      seenTurns.add(run.turnId)
+      firstRunOfTurn.add(run.key)
+    }
+  }
+  for (const run of runs) {
+    const duration = run.turnId && firstRunOfTurn.has(run.key) ? durationByTurn.get(run.turnId) ?? '' : ''
+    run.parts = buildParts(run.key, pendingItems.get(run.key) ?? [], duration)
+  }
+
+  const lastRun = runs.at(-1)
+  if (lastRun && input.isTurnInProgress) {
+    const lastRunRow = rows.findIndex((row) => row.id === lastRun.key)
+    const userAfter = rows.slice(lastRunRow + 1).some((row) => row.role === 'user')
+    lastRun.live = !userAfter
+  }
+
+  const unplacedApprovals = placeApprovals(runs, input.answeredApprovals)
+  return { rows, runs: new Map(runs.map((run) => [run.key, run])), unplacedApprovals }
+}
+
+/** Running steps of the turn in progress, newest first. */
+function runningSteps(messages: UiMessage[]): WorkStep[] {
+  const steps: WorkStep[] = []
+  for (let index = messages.length - 1; index >= 0; index -= 1) {
+    const message = messages[index]!
+    if (message.commandExecution?.status !== 'inProgress' && message.toolCall?.status !== 'inProgress') continue
+    const step = workStepFor(message)
+    if (step) steps.push(step)
+  }
+  return steps
+}
+
+const OVERLAY_LABELS: Record<string, string> = {
+  Thinking: 'Thinking it through',
+  'Writing response': 'Writing a reply',
+  'Running command': 'Running a command',
+}
+
+/**
+ * The live activity pill: what the newest running step is doing, else what
+ * the turn reports ("Thinking it through").
+ */
+export function liveActivityLabel(turnMessages: UiMessage[], overlayLabel: string): string {
+  const activeHelpers = turnMessages.filter((message) => message.subAgentActivity?.status === 'active')
+  const newestRunning = [...turnMessages].reverse().find((message) =>
+    message.commandExecution?.status === 'inProgress'
+    || message.toolCall?.status === 'inProgress'
+    || message.subAgentActivity?.status === 'active')
+  if (newestRunning?.subAgentActivity) return `Waiting for ${plural(activeHelpers.length, 'helper')}`
+  const step = runningSteps(turnMessages)[0]
+  if (step) {
+    if (step.category === 'command') return `Running: ${step.label}`
+    if (step.category === 'web') return isUrl(step.message.toolCall?.detail ?? '') ? 'Reading a page' : 'Searching the web'
+    if (step.category === 'tool') return `Using ${step.message.toolCall?.label ?? 'a tool'}`
+    return step.label
+  }
+  const trimmed = overlayLabel.trim()
+  return OVERLAY_LABELS[trimmed] ?? (trimmed || 'Thinking it through')
+}

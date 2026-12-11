@@ -39,9 +39,9 @@
         </div>
       </li>
 
-      <template v-for="(message, messageIndex) in visibleMessages" :key="message.id">
+      <template v-for="(message, messageIndex) in streamMessages" :key="message.id">
         <ConversationItem
-          :eager="messageIndex >= visibleMessages.length - 20"
+          :eager="messageIndex >= streamMessages.length - 20"
           :pinned="isMessagePinned(message)"
           :estimated-height="estimateMessageHeight(message)"
           @resized="onMessageContentResize"
@@ -51,7 +51,19 @@
           :data-message-type="message.messageType || ''"
         >
         <div class="message-row" :data-role="message.role" :data-message-type="message.messageType || ''">
-          <div class="message-stack" :data-role="message.role">
+          <div v-if="workRunFor(message)" class="message-stack" data-role="system">
+            <WorkLog
+              :run="workRunFor(message)!"
+              :expanded-keys="expandedWorkKeys"
+              :parent-thread-id="activeThreadId"
+              :render-markdown="renderMarkdown"
+              @toggle="toggleWorkSegment"
+              @open-steps="workSheetView = { kind: 'steps', title: $event.title, steps: $event.steps }"
+              @open-step="workSheetView = { kind: 'step', step: $event }"
+              @open-question="workSheetView = { kind: 'question', message: $event }"
+            />
+          </div>
+          <div v-else class="message-stack" :data-role="message.role">
             <article class="message-body" :data-role="message.role">
               <ul
                 v-if="message.images && message.images.length > 0"
@@ -378,6 +390,8 @@
       </button>
     </Transition>
 
+    <WorkLogSheet :view="workSheetView" @close="workSheetView = null" />
+
     <ConfirmSheet
       :open="rollbackCandidate !== null"
       title="Roll back to here?"
@@ -700,7 +714,7 @@
 
 <script setup lang="ts">
 import '@fontsource-variable/inter'
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import markdownit from 'markdown-it'
 import ConversationItem from './ConversationItem.vue'
 import SubAgentActivityCard from './SubAgentActivityCard.vue'
@@ -758,6 +772,11 @@ import AutomationProposalCard from './AutomationProposalCard.vue'
 import McpAppResult from './McpAppResult.vue'
 import ReviewChangesCard from './ReviewChangesCard.vue'
 import ConfirmSheet from './chat/ConfirmSheet.vue'
+import WorkLog from './chat/WorkLog.vue'
+import WorkLogSheet, { type WorkLogSheetView } from './chat/WorkLogSheet.vue'
+import { WORK_LOG_MESSAGE_TYPE, buildPhoneConversation, type WorkRun } from './chat/workLog'
+import { useMobile } from '../../composables/useMobile'
+import { THREAD_MESSAGES_KEY } from '../../utils/conversationMessages'
 
 const md = markdownit({
   html: false,
@@ -1133,25 +1152,73 @@ const asyncQuestionAnswers = computed(() => {
   }
   return answers
 })
-const visibleMessages = computed(() => {
-  const supersededAppMessageIds = new Set<string>()
+/** Earlier results of an MCP app that a later call in the same turn replaced. */
+function supersededAppMessageIds(messages: UiMessage[]): Set<string> {
+  const superseded = new Set<string>()
   const latestAppMessageByTurnAndResource = new Map<string, string>()
-  for (const message of props.messages) {
+  for (const message of messages) {
     if (!message.mcpApp) continue
     const key = `${message.turnId ?? ''}\u0000${message.mcpApp.server}\u0000${message.mcpApp.resourceUri}`
     const previousMessageId = latestAppMessageByTurnAndResource.get(key)
-    if (previousMessageId) supersededAppMessageIds.add(previousMessageId)
+    if (previousMessageId) superseded.add(previousMessageId)
     latestAppMessageByTurnAndResource.set(key, message.id)
   }
-  return props.messages.filter((message) =>
-    !supersededAppMessageIds.has(message.id) && shouldDisplayMessage(message),
-  ).map((message) => {
-    const replies = message.role === 'user' ? readAsyncQuestionReplies(message.text) : []
-    return replies.length ? { ...message, text: replies.map((reply) => `${reply.question}\n\n${reply.answer}`).join('\n\n') } : message
+  return superseded
+}
+
+/** A reply sent from a question card reads as the question and its answer. */
+function withReadableQuestionReplies(message: UiMessage): UiMessage {
+  const replies = message.role === 'user' ? readAsyncQuestionReplies(message.text) : []
+  return replies.length ? { ...message, text: replies.map((reply) => `${reply.question}\n\n${reply.answer}`).join('\n\n') } : message
+}
+
+const visibleMessages = computed(() => {
+  const superseded = supersededAppMessageIds(props.messages)
+  return props.messages
+    .filter((message) => !superseded.has(message.id) && shouldDisplayMessage(message))
+    .map(withReadableQuestionReplies)
+})
+
+const { isMobile } = useMobile()
+/** The open chat's messages including the finished steps the page leaves out; phones fold them into work logs. */
+const threadMessages = inject(THREAD_MESSAGES_KEY, null)
+const phoneSourceMessages = computed(() => {
+  const all = threadMessages?.value
+  if (!all || all.length < props.messages.length) return props.messages
+  const ids = new Set(all.map((message) => message.id))
+  // Only trust the full list while it is the same chat as the messages given.
+  return props.messages.every((message) => ids.has(message.id)) ? all : props.messages
+})
+const phoneConversation = computed(() => {
+  if (!isMobile.value) return null
+  const superseded = supersededAppMessageIds(phoneSourceMessages.value)
+  return buildPhoneConversation({
+    messages: phoneSourceMessages.value.filter((message) => !superseded.has(message.id)).map(withReadableQuestionReplies),
+    shownIds: new Set(visibleMessages.value.map((message) => message.id)),
+    isTurnInProgress: props.isTurnInProgress === true,
+    pendingQuestionMessageIds: new Set(),
+    answeredApprovals: [],
   })
 })
+/** What the list renders: every visible message on wider screens, Duet's folded conversation on phones. */
+const streamMessages = computed(() => phoneConversation.value?.rows ?? visibleMessages.value)
+const expandedWorkKeys = ref<Set<string>>(new Set())
+const workSheetView = ref<WorkLogSheetView | null>(null)
+
+function workRunFor(message: UiMessage): WorkRun | null {
+  if (message.messageType !== WORK_LOG_MESSAGE_TYPE) return null
+  return phoneConversation.value?.runs.get(message.id) ?? null
+}
+
+function toggleWorkSegment(key: string): void {
+  const next = new Set(expandedWorkKeys.value)
+  if (next.has(key)) next.delete(key)
+  else next.add(key)
+  expandedWorkKeys.value = next
+}
 function isMessagePinned(message: UiMessage): boolean {
   return Boolean(message.mcpApp)
+    || workRunFor(message)?.live === true
     || Boolean(message.asyncQuestions?.some((question) => {
       const draft = asyncQuestionDrafts.value.get(`${props.activeThreadId}:${question.id}`)
       return draft?.sending || draft?.dictating
@@ -1165,6 +1232,8 @@ function isMessagePinned(message: UiMessage): boolean {
 
 function estimateMessageHeight(message: UiMessage): number {
   if (message.messageType === 'worked') return 24
+  const run = workRunFor(message)
+  if (run) return Math.max(44, run.parts.length * 46)
   if (message.subAgentActivity) return message.subAgentActivity.task ? 96 : 64
   if (message.commandExecution || message.toolCall) return 40
   return Math.max(48, Math.min(2000, Math.ceil(message.text.length / 70) * 24 + 32))
@@ -1177,7 +1246,7 @@ function onMessageContentResize(): void {
 
 const automationProposalsByAnchorMessageId = computed(() => {
   const lastMessageIdByTurnId = new Map<string, string>()
-  for (const message of visibleMessages.value) {
+  for (const message of streamMessages.value) {
     if (message.turnId) lastMessageIdByTurnId.set(message.turnId, message.id)
   }
 
@@ -2182,6 +2251,8 @@ watch(
     } else if (responseAnnotationDictationState.value === 'recording') stopResponseAnnotationRecording()
     modalImageUrl.value = ''
     rollbackCandidate.value = null
+    expandedWorkKeys.value = new Set()
+    workSheetView.value = null
     markdownCache.clear()
     markdownCacheSize = 0
     expandedCommandIds.value = new Set()

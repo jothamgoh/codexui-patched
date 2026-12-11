@@ -135,7 +135,7 @@
     "@types/web-push": "^3.6.4",
     "@types/ws": "^8.18.1",
     "@vitejs/plugin-vue": "^5.2.1",
-    "playwright": "^1.62.1",
+    "playwright": "^1.64.1",
     "tailwindcss": "^4.1.18",
     "tsup": "^8.4.0",
     "typescript": "^5.7.3",

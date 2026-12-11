@@ -44,12 +44,20 @@ function manualTimers() {
       return timer
     },
     clearTimeout(timer) { timer.cleared = true },
-    /** Runs the newest timer and waits for the check it starts. */
+    /**
+     * Runs the newest timer and waits for the check it starts. The scheduler re-arms only once its
+     * check, state write included, has finished, so waiting for the next timer doesn't depend on how
+     * fast the disk is (a fixed number of event-loop turns was too short on CI).
+     */
     async fire() {
       const timer = armed.at(-1)
       assert.ok(timer && !timer.cleared, 'a timer is armed')
+      const before = armed.length
       timer.callback()
-      for (let turn = 0; turn < 20; turn += 1) await new Promise((resolve) => setImmediate(resolve))
+      for (let waited = 0; armed.length === before && waited < 5_000; waited += 5) {
+        await new Promise((resolve) => setTimeout(resolve, 5))
+      }
+      assert.ok(armed.length > before, 'the check finished and re-armed the timer')
     },
   }
 }

@@ -50,7 +50,18 @@
           :data-role="message.role"
           :data-message-type="message.messageType || ''"
         >
-        <div class="message-row" :data-role="message.role" :data-message-type="message.messageType || ''">
+        <div
+          class="message-row"
+          :data-role="message.role"
+          :data-message-type="message.messageType || ''"
+          :data-message-id="message.id"
+          @pointerdown="onMessagePointerDown($event, message)"
+          @pointermove="onMessagePointerMove"
+          @pointerup="cancelLongPress"
+          @pointercancel="cancelLongPress"
+          @contextmenu="onMessageContextMenu($event, message)"
+          @click.capture="onMessageClickCapture"
+        >
           <div v-if="workRunFor(message)" class="message-stack" data-role="system">
             <WorkLog
               :run="workRunFor(message)!"
@@ -64,7 +75,13 @@
             />
           </div>
           <div v-else class="message-stack" :data-role="message.role">
-            <article class="message-body" :data-role="message.role">
+            <TaskNotificationNote v-if="isMobile && isTaskNotification(message)" :text="message.text" />
+            <article
+              v-else
+              class="message-body"
+              :data-role="message.role"
+              :data-selectable="selectableMessageId === message.id || undefined"
+            >
               <ul
                 v-if="message.images && message.images.length > 0"
                 class="message-image-list"
@@ -233,7 +250,12 @@
               </p>
             </article>
 
-            <div v-if="canForkMessage(message) || canRollbackMessage(message)" class="message-actions">
+            <p v-if="selectableMessageId === message.id" class="message-select-hint" role="status">
+              <span>Press and hold the text to select it.</span>
+              <button type="button" class="message-select-done" @click="selectableMessageId = null">Done</button>
+            </p>
+
+            <div v-if="!isMobile && (canForkMessage(message) || canRollbackMessage(message))" class="message-actions">
               <Button
                 v-if="canForkMessage(message)"
                 class="message-action-button"
@@ -391,6 +413,18 @@
     </Transition>
 
     <WorkLogSheet :view="workSheetView" @close="workSheetView = null" />
+
+    <MessageMenuSheet
+      :open="menuMessage !== null"
+      :preview="menuPreview"
+      :actions="menuActions"
+      @update:open="(open) => { if (!open) menuMessage = null }"
+      @action="onMessageMenuAction"
+    />
+
+    <Transition name="copy-notice">
+      <p v-if="copyNotice" class="copy-notice" role="status">{{ copyNotice }}</p>
+    </Transition>
 
     <ConfirmSheet
       :open="rollbackCandidate !== null"
@@ -773,6 +807,9 @@ import McpAppResult from './McpAppResult.vue'
 import ReviewChangesCard from './ReviewChangesCard.vue'
 import ConfirmSheet from './chat/ConfirmSheet.vue'
 import WorkLog from './chat/WorkLog.vue'
+import MessageMenuSheet, { type MessageMenuAction } from './chat/MessageMenuSheet.vue'
+import TaskNotificationNote from './chat/TaskNotificationNote.vue'
+import { copyText } from './chat/clipboard'
 import WorkLogSheet, { type WorkLogSheetView } from './chat/WorkLogSheet.vue'
 import { WORK_LOG_MESSAGE_TYPE, buildPhoneConversation, type WorkRun } from './chat/workLog'
 import { useMobile } from '../../composables/useMobile'
@@ -1215,6 +1252,111 @@ function toggleWorkSegment(key: string): void {
   if (next.has(key)) next.delete(key)
   else next.add(key)
   expandedWorkKeys.value = next
+}
+
+/** Claude Code files a finished background task as a user message. */
+function isTaskNotification(message: UiMessage): boolean {
+  return message.role === 'user' && message.text.trimStart().startsWith('<task-notification>')
+}
+
+// Phones keep Copy, Fork and Roll back in a long-press menu instead of icons under every message.
+const LONG_PRESS_MS = 450
+const LONG_PRESS_SLOP_PX = 10
+const menuMessage = ref<UiMessage | null>(null)
+/** A message whose text can be selected, after "Select text" in its menu. */
+const selectableMessageId = ref<string | null>(null)
+const copyNotice = ref('')
+let copyNoticeTimer = 0
+let longPress: { timer: number; x: number; y: number } | null = null
+let suppressClickUntil = 0
+
+const menuActions = computed<MessageMenuAction[]>(() => {
+  const message = menuMessage.value
+  if (!message) return []
+  const hasText = message.text.trim().length > 0
+  const actions: MessageMenuAction[] = []
+  if (hasText) actions.push('copy')
+  if (hasText && message.role === 'assistant') actions.push('select')
+  if (canForkMessage(message)) actions.push('fork')
+  if (canRollbackMessage(message)) actions.push('rollback')
+  return actions
+})
+const menuPreview = computed(() => {
+  const message = menuMessage.value
+  if (!message) return ''
+  return isTaskNotification(message) ? 'Background task update' : message.text.replace(/\s+/gu, ' ').trim().slice(0, 200)
+})
+
+function canOpenMessageMenu(message: UiMessage): boolean {
+  return isMobile.value && (message.role === 'user' || message.role === 'assistant')
+    && selectableMessageId.value !== message.id
+}
+
+function cancelLongPress(): void {
+  if (longPress) window.clearTimeout(longPress.timer)
+  longPress = null
+}
+
+function onMessagePointerDown(event: PointerEvent, message: UiMessage): void {
+  if (!canOpenMessageMenu(message) || (event.pointerType === 'mouse' && event.button !== 0)) return
+  cancelLongPress()
+  longPress = {
+    x: event.clientX,
+    y: event.clientY,
+    timer: window.setTimeout(() => {
+      longPress = null
+      openMessageMenu(message)
+    }, LONG_PRESS_MS),
+  }
+}
+
+function onMessagePointerMove(event: PointerEvent): void {
+  if (!longPress) return
+  if (Math.hypot(event.clientX - longPress.x, event.clientY - longPress.y) > LONG_PRESS_SLOP_PX) cancelLongPress()
+}
+
+function onMessageContextMenu(event: MouseEvent, message: UiMessage): void {
+  if (!canOpenMessageMenu(message)) return
+  event.preventDefault()
+  cancelLongPress()
+  openMessageMenu(message)
+}
+
+function openMessageMenu(message: UiMessage): void {
+  // The press that opened the menu must not also follow a link or press a button.
+  suppressClickUntil = Date.now() + 700
+  window.getSelection()?.removeAllRanges()
+  navigator.vibrate?.(8)
+  menuMessage.value = message
+}
+
+function onMessageClickCapture(event: MouseEvent): void {
+  if (Date.now() >= suppressClickUntil) return
+  event.preventDefault()
+  event.stopPropagation()
+}
+
+function showCopyNotice(text: string): void {
+  copyNotice.value = text
+  window.clearTimeout(copyNoticeTimer)
+  copyNoticeTimer = window.setTimeout(() => { copyNotice.value = '' }, 1400)
+}
+
+function onMessageMenuAction(action: MessageMenuAction): void {
+  const message = menuMessage.value
+  menuMessage.value = null
+  if (!message) return
+  if (action === 'copy') {
+    void copyText(message.text).then(() => showCopyNotice('Copied'))
+  } else if (action === 'select') {
+    selectableMessageId.value = message.id
+  } else {
+    // Let the menu sheet close before the next dialog opens.
+    window.setTimeout(() => {
+      if (action === 'fork') openForkDialog(message)
+      else onRollback(message)
+    }, 200)
+  }
 }
 function isMessagePinned(message: UiMessage): boolean {
   return Boolean(message.mcpApp)
@@ -1691,6 +1833,9 @@ function toggleResponseAnnotationDictation(): void {
 function onDocumentPointerDown(event: PointerEvent): void {
   const target = event.target
   if (!(target instanceof Element)) return
+  if (selectableMessageId.value && !responseAnnotationEditor.value && !target.closest(
+    `[data-message-id="${CSS.escape(selectableMessageId.value)}"], [data-response-selection-actions], [data-response-annotation-editor], .response-annotation-marker`,
+  )) selectableMessageId.value = null
   const action = responseSelectionPointerDownAction({
     isInteractiveTarget: Boolean(target.closest(
       '[data-response-selection-actions], [data-response-annotation-editor], .response-annotation-marker',
@@ -2253,6 +2398,9 @@ watch(
     rollbackCandidate.value = null
     expandedWorkKeys.value = new Set()
     workSheetView.value = null
+    menuMessage.value = null
+    selectableMessageId.value = null
+    cancelLongPress()
     markdownCache.clear()
     markdownCacheSize = 0
     expandedCommandIds.value = new Set()
@@ -2346,6 +2494,8 @@ onBeforeUnmount(() => {
   window.removeEventListener('resize', onConversationViewportResize)
   viewportResizeObserver?.disconnect()
   cancelResponseAnnotationRecording()
+  cancelLongPress()
+  window.clearTimeout(copyNoticeTimer)
   if (responseAnnotationRecordingTimer) clearInterval(responseAnnotationRecordingTimer)
   cancelScheduledResponseSelectionUpdate()
   if (scrollRestoreFrame) {
@@ -3520,6 +3670,184 @@ onBeforeUnmount(() => {
 @media (hover: none) {
   .message-actions {
     @apply opacity-100;
+  }
+}
+
+.message-select-hint {
+  @apply mt-2 mb-0 flex items-center gap-3 text-sm;
+  color: var(--text-tertiary);
+}
+
+.message-select-done {
+  min-height: 36px;
+  padding: 0 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-pill);
+  color: var(--text-primary);
+  font-weight: 500;
+}
+
+.copy-notice {
+  position: absolute;
+  z-index: 40;
+  left: 50%;
+  bottom: 12px;
+  margin: 0;
+  padding: 8px 16px;
+  border-radius: var(--radius-pill);
+  background: var(--float-bg);
+  box-shadow: var(--shadow-float);
+  color: var(--text-primary);
+  font-size: 0.875rem;
+  backdrop-filter: blur(16px);
+  transform: translateX(-50%);
+}
+
+.copy-notice-enter-active,
+.copy-notice-leave-active {
+  transition: opacity 160ms ease;
+}
+
+.copy-notice-enter-from,
+.copy-notice-leave-to {
+  opacity: 0;
+}
+
+/* Phones: Claude Duet's conversation. Desktop keeps the styles above. */
+@media (max-width: 767px) {
+  .conversation-list {
+    padding-left: 16px;
+    padding-right: 16px;
+  }
+
+  /* A long press opens the message menu, so it must not start a text selection. */
+  .message-row[data-role='user'] .message-body,
+  .message-row[data-role='assistant'] .message-body {
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+  }
+
+  .message-row .message-body[data-selectable='true'] {
+    -webkit-user-select: text;
+    user-select: text;
+    -webkit-touch-callout: default;
+  }
+
+  .message-card[data-role='user'] {
+    max-width: 85%;
+    padding: 10px 16px;
+    border-radius: var(--radius-bubble);
+    background: var(--bubble-user-bg);
+    color: var(--bubble-user-fg);
+  }
+
+  .message-card[data-role='user'] .message-markdown-content {
+    color: var(--bubble-user-fg);
+    font-size: 1rem;
+    line-height: 1.45;
+  }
+
+  .message-card[data-role='user'] .message-markdown-content :deep(*) {
+    color: inherit;
+  }
+
+  .message-card[data-role='assistant'] .message-markdown-content,
+  .message-card[data-role='system'] .message-markdown-content {
+    color: var(--text-primary);
+    font-size: 1rem;
+    line-height: 1.55;
+  }
+
+  .message-card .message-markdown-content :deep(p) {
+    margin: 0 0 0.75em;
+  }
+
+  .message-card .message-markdown-content :deep(:is(ul, ol)) {
+    margin: 0 0 0.75em;
+    padding-left: 1.35em;
+  }
+
+  .message-card .message-markdown-content :deep(li) {
+    margin: 0.3em 0;
+    padding-left: 0.15em;
+  }
+
+  .message-card .message-markdown-content :deep(li::marker) {
+    color: var(--text-secondary);
+  }
+
+  .message-card .message-markdown-content :deep(:is(h1, h2, h3, h4)) {
+    margin: 1.1em 0 0.5em;
+    color: var(--text-primary);
+    font-weight: 600;
+    line-height: 1.3;
+  }
+
+  .message-card .message-markdown-content :deep(h1) { font-size: 1.25em; }
+  .message-card .message-markdown-content :deep(h2) { font-size: 1.15em; }
+  .message-card .message-markdown-content :deep(:is(h3, h4)) { font-size: 1.05em; }
+
+  .message-card .message-markdown-content :deep(strong) {
+    color: inherit;
+    font-weight: 600;
+  }
+
+  .message-card .message-markdown-content :deep(a) {
+    color: inherit;
+    text-decoration: underline;
+    text-decoration-color: color-mix(in srgb, currentColor 45%, transparent);
+    text-underline-offset: 3px;
+  }
+
+  .message-card .message-markdown-content :deep(:not(pre) > code) {
+    padding: 0.12em 0.38em;
+    border: 0;
+    border-radius: 6px;
+    background: var(--code-inline-bg);
+    color: var(--text-primary);
+    font-size: 0.875em;
+    font-weight: 450;
+  }
+
+  .message-card[data-role='user'] .message-markdown-content :deep(:not(pre) > code) {
+    background: color-mix(in srgb, currentColor 14%, transparent);
+    color: inherit;
+  }
+
+  .message-card .message-markdown-content :deep(blockquote) {
+    margin: 0 0 0.75em;
+    padding-left: 0.9em;
+    border-left: 3px solid var(--border-strong);
+    color: var(--text-secondary);
+    font-style: normal;
+  }
+
+  .message-delivery-status {
+    font-size: 0.75rem;
+  }
+
+  .conversation-root .scroll-bottom-button {
+    left: auto;
+    right: 16px;
+    bottom: 12px;
+    width: 44px;
+    height: 44px;
+    border: 0;
+    background: var(--float-bg);
+    box-shadow: var(--shadow-float);
+    color: var(--text-primary);
+    backdrop-filter: blur(16px);
+    transform: none;
+  }
+
+  .scroll-bottom-button-icon {
+    width: 20px;
+    height: 20px;
+  }
+
+  .copy-notice {
+    bottom: 68px;
   }
 }
 

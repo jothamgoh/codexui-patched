@@ -6,6 +6,7 @@ import {
 import BottomSheet from '@/components/ui/sheet/BottomSheet.vue'
 import type { UiMessage } from '../../../types/codex'
 import type { WorkStep, WorkStepCategory } from './workLog'
+import { copyText } from './clipboard'
 
 export type WorkLogSheetView =
   | { kind: 'steps'; title: string; steps: WorkStep[] }
@@ -130,19 +131,7 @@ const questions = computed(() => {
 })
 
 async function copy(key: string, text: string): Promise<void> {
-  try {
-    await navigator.clipboard.writeText(text)
-  } catch {
-    const field = document.createElement('textarea')
-    field.value = text
-    field.setAttribute('readonly', '')
-    field.style.position = 'fixed'
-    field.style.opacity = '0'
-    document.body.appendChild(field)
-    field.select()
-    document.execCommand('copy')
-    field.remove()
-  }
+  await copyText(text)
   copiedKey.value = key
   window.clearTimeout(copiedTimer)
   copiedTimer = window.setTimeout(() => { copiedKey.value = '' }, 1500)

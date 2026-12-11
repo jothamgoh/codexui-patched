@@ -11,6 +11,7 @@ import { writeFile } from 'node:fs/promises'
 import { parseEventStreamOptions } from './eventStreamOptions'
 import { PinnedThreadsStore, type PinnedThreadsOrderResult } from './pinnedThreadsStore'
 import { ThreadDoneStore } from './threadDoneStore'
+import { TodoStore } from './todoStore'
 import { createChatTaskRoutes } from './chatTaskRoutes'
 import {
   ThreadMetadataStore,
@@ -568,6 +569,7 @@ const THREAD_READ_STATE_KEY = 'codexui-thread-read-state'
 const VOICE_SETTINGS_STATE_KEY = 'codexui-voice-settings'
 const THREAD_METADATA_STATE_FILENAME = 'codexui-thread-metadata.json'
 const THREAD_DONE_STATE_FILENAME = 'codexui-thread-done.json'
+const TODOS_STATE_FILENAME = 'codexui-todos.json'
 let globalStateMutationQueue: Promise<void> = Promise.resolve()
 
 async function readCodexGlobalStateFile(): Promise<Record<string, unknown>> {
@@ -638,6 +640,10 @@ const threadMetadataStore = new ThreadMetadataStore({
 
 const threadDoneStore = new ThreadDoneStore({
   stateFilePath: join(getCodexHomeDir(), THREAD_DONE_STATE_FILENAME),
+})
+
+const todoStore = new TodoStore({
+  stateFilePath: join(getCodexHomeDir(), TODOS_STATE_FILENAME),
 })
 
 async function readPinnedThreadIds(): Promise<string[]> {
@@ -1801,7 +1807,7 @@ export function createCodexBridgeMiddleware(): CodexBridgeMiddleware {
     }
   }
 
-  const handleChatTaskRoute = createChatTaskRoutes({ threadDone: threadDoneStore, emitLocalNotification })
+  const handleChatTaskRoute = createChatTaskRoutes({ threadDone: threadDoneStore, todos: todoStore, emitLocalNotification })
 
   /** Project boards drive their own Lead chats, so the composer may not start turns in them. */
   const isBoardManagedChat = async (threadId: unknown): Promise<boolean> =>

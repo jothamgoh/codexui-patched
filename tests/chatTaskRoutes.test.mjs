@@ -21,6 +21,7 @@ async function loadModule(path) {
 
 const { createChatTaskRoutes } = await loadModule('../src/server/chatTaskRoutes.ts')
 const { ThreadDoneStore } = await loadModule('../src/server/threadDoneStore.ts')
+const { TodoStore } = await loadModule('../src/server/todoStore.ts')
 
 const NOW = '2026-12-12T09:00:00.000Z'
 
@@ -31,10 +32,11 @@ const NOW = '2026-12-12T09:00:00.000Z'
  */
 async function startServer(t) {
   const directory = await mkdtemp(join(tmpdir(), 'codexui-chat-tasks-'))
-  const files = { threadDone: join(directory, 'codexui-thread-done.json') }
+  const files = { threadDone: join(directory, 'codexui-thread-done.json'), todos: join(directory, 'codexui-todos.json') }
   const events = []
   const route = createChatTaskRoutes({
     threadDone: new ThreadDoneStore({ stateFilePath: files.threadDone, now: () => new Date(NOW) }),
+    todos: new TodoStore({ stateFilePath: files.todos, now: () => new Date(NOW) }),
     emitLocalNotification: (method, params) => events.push({ method, params }),
   })
   const server = createServer((req, res) => {
@@ -113,10 +115,80 @@ test('a corrupt done-chat file fails the request and stays as it was', async (t)
   assert.deepEqual(events, [])
 })
 
+test('GET, POST, PATCH and DELETE /codex-api/todos answer and broadcast the whole list', async (t) => {
+  const { call, events } = await startServer(t)
+
+  assert.deepEqual(await call('GET', '/codex-api/todos'), { status: 200, body: { data: { todos: [] } } })
+
+  const created = await call('POST', '/codex-api/todos', { text: ' Check the backups ', note: 'A check you set for Monday.', dueAtIso: '2026-12-14T09:00:00+08:00' })
+  assert.equal(created.status, 200)
+  const { todo } = created.body.data
+  assert.deepEqual(todo, {
+    id: todo.id, text: 'Check the backups', note: 'A check you set for Monday.', createdAtIso: NOW, updatedAtIso: NOW,
+    completedAtIso: null, threadId: null, cwd: null, dueAtIso: '2026-12-14T01:00:00.000Z',
+  })
+  assert.deepEqual(created.body.data.todos, [todo])
+
+  const second = (await call('POST', '/codex-api/todos', { text: 'Renew the domain', cwd: '/work/site' })).body.data.todo
+  const patched = await call('PATCH', `/codex-api/todos/${encodeURIComponent(todo.id)}`, { completed: true, threadId: 'chat-1', dueAtIso: null })
+  assert.equal(patched.status, 200)
+  assert.equal(patched.body.data.todo.completedAtIso, NOW)
+  assert.equal(patched.body.data.todo.threadId, 'chat-1')
+  assert.equal(patched.body.data.todo.dueAtIso, null)
+  assert.deepEqual(patched.body.data.todos.map((entry) => entry.id), [second.id, todo.id], 'newest first')
+
+  const deleted = await call('DELETE', `/codex-api/todos/${todo.id}`)
+  assert.deepEqual(deleted, { status: 200, body: { data: { todos: [second] } } })
+  assert.deepEqual(await call('GET', '/codex-api/todos'), deleted)
+
+  assert.deepEqual(events.map((event) => event.method), Array(4).fill('codexui/todos/updated'))
+  assert.deepEqual(events.map((event) => event.params), [
+    { todos: created.body.data.todos },
+    { todos: [second, todo] },
+    { todos: patched.body.data.todos },
+    { todos: [second] },
+  ])
+})
+
+test('bad to-do input is a 400 and an unknown id a 404, saving and broadcasting nothing', async (t) => {
+  const { call, events, files } = await startServer(t)
+  const stored = { id: 'a b', text: 'Seeded', note: null, createdAtIso: NOW, updatedAtIso: NOW, completedAtIso: null, threadId: null, cwd: null, dueAtIso: null }
+  const seeded = JSON.stringify({ todos: [stored] })
+  await writeFile(files.todos, seeded)
+
+  for (const body of [{}, { text: '' }, { text: '   ' }, { text: 'x'.repeat(2001) }, { text: 7 }, { text: 'x', cwd: 5 }, { text: 'x', note: 'n'.repeat(501) }, { text: 'x', dueAtIso: 'tomorrow' }, { text: 'x', dueAtIso: '2026-12-14' }, '[]', 'not json']) {
+    const response = await call('POST', '/codex-api/todos', body)
+    assert.equal(response.status, 400, JSON.stringify(body))
+    assert.equal(typeof response.body.error, 'string')
+  }
+  for (const body of [{ completed: 'yes' }, { text: '' }, { dueAtIso: '2026-02-31T09:00:00Z' }, 'not json']) {
+    assert.equal((await call('PATCH', '/codex-api/todos/a%20b', body)).status, 400, JSON.stringify(body))
+  }
+  for (const [method, path] of [['PATCH', '/codex-api/todos/missing'], ['DELETE', '/codex-api/todos/missing'], ['DELETE', '/codex-api/todos/%E0%A4%A']]) {
+    assert.deepEqual(await call(method, path, method === 'PATCH' ? { completed: true } : undefined), { status: 404, body: { error: 'No to-do has this id.' } })
+  }
+  assert.deepEqual(events, [])
+  assert.equal(await readFile(files.todos, 'utf8'), seeded)
+
+  assert.equal((await call('PATCH', '/codex-api/todos/a%20b', { text: 'Found by its encoded id' })).body.data.todo.text, 'Found by its encoded id')
+})
+
+test('a corrupt to-do file fails the request and stays as it was', async (t) => {
+  const { call, events, files } = await startServer(t)
+  await writeFile(files.todos, '{"todos": "lost"}')
+
+  const response = await call('POST', '/codex-api/todos', { text: 'Anything' })
+  assert.equal(response.status, 500)
+  assert.match(response.body.error, /codexui-todos\.json is not valid to-do state/u)
+  assert.equal((await call('GET', '/codex-api/todos')).status, 500)
+  assert.equal(await readFile(files.todos, 'utf8'), '{"todos": "lost"}')
+  assert.deepEqual(events, [])
+})
+
 test('leaves every other request to the rest of the bridge', async (t) => {
   const { call } = await startServer(t)
 
-  for (const [method, path] of [['DELETE', '/codex-api/thread-done'], ['POST', '/codex-api/thread-done'], ['GET', '/codex-api/thread-done/chat-a'], ['GET', '/codex-api/pinned-threads']]) {
+  for (const [method, path] of [['DELETE', '/codex-api/thread-done'], ['POST', '/codex-api/thread-done'], ['GET', '/codex-api/thread-done/chat-a'], ['GET', '/codex-api/pinned-threads'], ['PUT', '/codex-api/todos'], ['GET', '/codex-api/todos/some-id'], ['POST', '/codex-api/todos/some-id'], ['PATCH', '/codex-api/todos/some-id/extra']]) {
     assert.deepEqual(await call(method, path), { status: 404, body: { unhandled: true } }, `${method} ${path}`)
   }
 })

@@ -13,9 +13,9 @@
 import { Bell } from '@lucide/vue'
 
 /**
- * The phone's round bell that opens the inbox. An amber count when chats need you,
- * an orange dot when something is unread, and a small turning blue ring while work runs.
- * The panel gives it its accessible name.
+ * The round bell that opens the inbox, 40 px like the header's other round buttons. An
+ * amber count when chats need you, an orange dot when something is unread, and a small
+ * turning blue ring while work runs. The panel gives it its accessible name.
  */
 defineProps<{ running: boolean; needsYou: number; unread: boolean }>()
 </script>
@@ -24,8 +24,8 @@ defineProps<{ running: boolean; needsYou: number; unread: boolean }>()
 .inbox-trigger {
   position: relative;
   display: inline-flex;
-  width: 44px;
-  height: 44px;
+  width: 40px;
+  height: 40px;
   flex: none;
   align-items: center;
   justify-content: center;

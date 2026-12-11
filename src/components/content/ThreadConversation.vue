@@ -47,7 +47,6 @@
           :estimated-height="estimateMessageHeight(message)"
           @resized="onMessageContentResize"
           class="conversation-item"
-          :class="{ 'conversation-item-actionable': canForkMessage(message) || canRollbackMessage(message) }"
           :data-role="message.role"
           :data-message-type="message.messageType || ''"
         >
@@ -56,12 +55,6 @@
           :data-role="message.role"
           :data-message-type="message.messageType || ''"
           :data-message-id="message.id"
-          @pointerdown="messageMenu.onPointerDown($event, message)"
-          @pointermove="messageMenu.onPointerMove"
-          @pointerup="messageMenu.cancelLongPress"
-          @pointercancel="messageMenu.cancelLongPress"
-          @contextmenu="messageMenu.onContextMenu($event, message)"
-          @click.capture="messageMenu.onClickCapture"
         >
           <div v-if="workRunFor(message)" class="message-stack" data-role="system">
             <WorkLog
@@ -81,7 +74,6 @@
               v-else
               class="message-body"
               :data-role="message.role"
-              :data-selectable="selectableMessageId === message.id || undefined"
             >
               <ul
                 v-if="message.images && message.images.length > 0"
@@ -251,36 +243,14 @@
               </p>
             </article>
 
-            <p v-if="selectableMessageId === message.id" class="message-select-hint" role="status">
-              <span>Press and hold the text to select it.</span>
-              <button type="button" class="message-select-done" @click="messageMenu.selectableMessageId.value = null">Done</button>
-            </p>
-
-            <div v-if="!isMobile && (canForkMessage(message) || canRollbackMessage(message))" class="message-actions">
-              <Button
-                v-if="canForkMessage(message)"
-                class="message-action-button"
-                variant="ghost"
-                size="icon-xs"
-                type="button"
-                title="Continue in new chat"
-                aria-label="Continue in new chat from here"
-                @click="openForkDialog(message)"
-              >
-                <IconTablerGitFork class="message-action-icon" />
-              </Button>
-              <Button
-                v-if="canRollbackMessage(message)"
-                class="message-action-button"
-                variant="ghost"
-                size="icon-xs"
-                type="button"
-                title="Rollback to this message (remove this turn and all after it)"
-                aria-label="Rollback to this message"
-                @click="onRollback(message)"
-              >
-                <IconTablerArrowBackUp class="message-action-icon" />
-              </Button>
+            <div v-if="hasMessageActions(message)" class="message-actions" :data-role="message.role">
+              <MessageActionsButton
+                :actions="messageMenu.actionsFor(message)"
+                :sheet="isMobile"
+                :align="message.role === 'user' ? 'end' : 'start'"
+                @open-sheet="messageMenu.menuMessage.value = message"
+                @action="messageMenu.run(message, $event)"
+              />
             </div>
           </div>
         </div>
@@ -467,10 +437,10 @@
 
     <MessageMenuSheet
       :open="messageMenu.menuMessage.value !== null"
-      :preview="messageMenu.preview.value"
-      :actions="messageMenu.actions.value"
+      :preview="messageMenuPreview"
+      :actions="messageMenu.menuMessage.value ? messageMenu.actionsFor(messageMenu.menuMessage.value) : []"
       @update:open="(open) => { if (!open) messageMenu.menuMessage.value = null }"
-      @action="messageMenu.onAction"
+      @action="messageMenu.onSheetAction"
     />
 
     <Transition name="copy-notice">
@@ -853,7 +823,6 @@ import {
 import type { ResponseSelectionPointerType } from '../../utils/responseSelection'
 import IconTablerX from '../icons/IconTablerX.vue'
 import IconTablerChevronDown from '../icons/IconTablerChevronDown.vue'
-import IconTablerArrowBackUp from '../icons/IconTablerArrowBackUp.vue'
 import IconTablerMicrophone from '../icons/IconTablerMicrophone.vue'
 import IconTablerGitFork from '../icons/IconTablerGitFork.vue'
 import AutomationProposalCard from './AutomationProposalCard.vue'
@@ -869,7 +838,8 @@ import { handleCodeBlockClick, installCodeBlockHeaders, type CodeBlockContent } 
 import { quickRepliesForAsync, quickRepliesForRequest } from './chat/quickReplies'
 import { isClaudeThreadId } from '../../utils/chatProvider'
 import MessageMenuSheet from './chat/MessageMenuSheet.vue'
-import { useMessageMenu } from './chat/useMessageMenu'
+import { replyQuote, useMessageMenu } from './chat/useMessageMenu'
+import MessageActionsButton from './chat/MessageActionsButton.vue'
 import TaskNotificationNote from './chat/TaskNotificationNote.vue'
 import WorkLogSheet, { type WorkLogSheetView } from './chat/WorkLogSheet.vue'
 import {
@@ -1446,16 +1416,28 @@ function isTaskNotification(message: UiMessage): boolean {
 }
 
 const messageMenu = useMessageMenu({
-  enabled: isMobile,
   canFork: canForkMessage,
   canRollback: canRollbackMessage,
   fork: openForkDialog,
   rollback: onRollback,
-  preview: (message) => isTaskNotification(message)
-    ? 'Background task update'
-    : message.text.replace(/\s+/gu, ' ').trim().slice(0, 200),
+  reply: replyToMessage,
 })
-const { selectableMessageId } = messageMenu
+/** The start of the message the phone menu acts on. */
+const messageMenuPreview = computed(() => messageMenu.menuMessage.value?.text.replace(/\s+/gu, ' ').trim().slice(0, 200) ?? '')
+
+/** Jo's messages and the agent's replies get the "⋯" menu; background task notes do not. */
+function hasMessageActions(message: UiMessage): boolean {
+  if (message.role !== 'user' && message.role !== 'assistant') return false
+  if (isTaskNotification(message) || message.asyncQuestions?.length) return false
+  return messageMenu.actionsFor(message).length > 0
+}
+
+/** Reply quotes the message into the composer, the way Add to chat quotes a selection. */
+function replyToMessage(message: UiMessage): void {
+  const text = replyQuote(message.text)
+  if (!text) return
+  emit('addResponseAnnotation', { id: createResponseAnnotationId(), text, sourceMessageId: message.id })
+}
 
 const expandedCode = ref<CodeBlockContent | null>(null)
 
@@ -1939,7 +1921,6 @@ function toggleResponseAnnotationDictation(): void {
 function onDocumentPointerDown(event: PointerEvent): void {
   const target = event.target
   if (!(target instanceof Element)) return
-  messageMenu.onDocumentPointerDown(target, responseAnnotationEditor.value !== null)
   const action = responseSelectionPointerDownAction({
     isInteractiveTarget: Boolean(target.closest(
       '[data-response-selection-actions], [data-response-annotation-editor], .response-annotation-marker',
@@ -3718,25 +3699,30 @@ onBeforeUnmount(() => {
 }
 
 .message-actions {
-  @apply mt-1 flex items-center gap-0.5 self-start opacity-0 transition-opacity;
+  display: flex;
+  margin-top: 2px;
 }
 
-.conversation-item-actionable:hover .message-actions,
-.conversation-item-actionable:focus-within .message-actions {
-  @apply opacity-100;
+.message-actions[data-role='user'] {
+  justify-content: flex-end;
 }
 
-.message-action-button {
-  color: var(--text-tertiary) !important;
+.message-actions[data-role='assistant'] {
+  margin-left: -6px;
 }
 
-.message-action-button:hover {
-  background: var(--surface-hover) !important;
-  color: var(--text-primary) !important;
-}
+/* Wider screens show the "⋯" on hover; it stays reachable by keyboard and while its menu is open. */
+@media (hover: hover) and (min-width: 768px) {
+  .message-actions {
+    opacity: 0;
+    transition: opacity 120ms ease;
+  }
 
-.message-action-icon {
-  @apply h-3.5 w-3.5;
+  .message-row:hover .message-actions,
+  .message-actions:focus-within,
+  .message-actions:has([data-state='open']) {
+    opacity: 1;
+  }
 }
 
 .continue-chat-dialog-overlay {
@@ -3798,26 +3784,6 @@ onBeforeUnmount(() => {
   color: var(--text-tertiary);
 }
 
-@media (hover: none) {
-  .message-actions {
-    @apply opacity-100;
-  }
-}
-
-.message-select-hint {
-  @apply mt-2 mb-0 flex items-center gap-3 text-sm;
-  color: var(--text-tertiary);
-}
-
-.message-select-done {
-  min-height: 36px;
-  padding: 0 14px;
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-pill);
-  color: var(--text-primary);
-  font-weight: 500;
-}
-
 .copy-notice {
   position: absolute;
   z-index: 40;
@@ -3849,20 +3815,6 @@ onBeforeUnmount(() => {
   .conversation-list {
     padding-left: 16px;
     padding-right: 16px;
-  }
-
-  /* A long press opens the message menu, so it must not start a text selection. */
-  .message-row[data-role='user'] .message-body,
-  .message-row[data-role='assistant'] .message-body {
-    -webkit-user-select: none;
-    user-select: none;
-    -webkit-touch-callout: none;
-  }
-
-  .message-row .message-body[data-selectable='true'] {
-    -webkit-user-select: text;
-    user-select: text;
-    -webkit-touch-callout: default;
   }
 
   .message-card[data-role='user'] {

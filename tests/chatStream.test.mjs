@@ -164,3 +164,21 @@ test('turn times come from the first message of each turn that has them', () => 
   ])
   assert.deepEqual(times.get('a'), { startedAtMs: 5, completedAtMs: 9 })
 })
+
+test('a long press on message text is left to the browser, so phones can select text natively', async () => {
+  const { readFile } = await import('node:fs/promises')
+  const conversation = await readFile(new URL('../src/components/content/ThreadConversation.vue', import.meta.url), 'utf8')
+  const menu = await readFile(new URL('../src/components/content/chat/useMessageMenu.ts', import.meta.url), 'utf8')
+  // Round 1's long-press menu disabled selection on phones; these are the ways it did so.
+  assert.doesNotMatch(conversation, /user-select:\s*none|touch-callout:\s*none/u)
+  assert.doesNotMatch(conversation, /@contextmenu|@click\.capture|messageMenu\.onPointer/u)
+  assert.doesNotMatch(menu, /setTimeout\([^)]*LONG_PRESS|onContextMenu|pointerdown/iu)
+})
+
+test('Reply quotes a long message only up to a word boundary', async () => {
+  const { replyQuote } = await loadModule('../src/components/content/chat/useMessageMenu.ts')
+  assert.equal(replyQuote('  Short answer.  '), 'Short answer.')
+  const long = replyQuote(`${'word '.repeat(400)}end`)
+  assert.ok(long.length <= 1201)
+  assert.match(long, /word…$/u)
+})

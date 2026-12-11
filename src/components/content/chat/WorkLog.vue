@@ -157,6 +157,8 @@ function onPill(pill: WorkPill): void {
             <div
               v-if="entry.kind === 'narration'"
               class="work-narration"
+              data-response-selection-surface
+              :data-response-message-id="entry.message.id"
               v-html="renderMarkdown(entry.message.text)"
             />
             <button

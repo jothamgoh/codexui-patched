@@ -1910,10 +1910,10 @@ onBeforeUnmount(() => {
   @apply flex items-center gap-0.5;
 }
 
-/* With a mouse, a project's menu and new-chat buttons wait for the pointer. */
+/* With a mouse, a project's menu and new-chat buttons stay quiet until the pointer reaches them. */
 @media (hover: hover) and (pointer: fine) {
-  .project-header-row:not(:hover):not(:focus-within):not(:has(.project-menu-panel)) .project-hover-controls {
-    opacity: 0;
+  .project-header-row:not(:hover):not(:focus-within):not(:has(.project-menu-panel)) :is(.project-menu-trigger, .thread-start-button) {
+    color: var(--text-faint);
   }
 }
 

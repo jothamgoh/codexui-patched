@@ -343,6 +343,11 @@ function formatResetDate(resetDate: Date): string {
   color: var(--text-tertiary);
 }
 
+/* Limit names come lower-case ("codex"); start them with a capital, as the other card titles do. */
+.rate-limits-group-header::first-letter {
+  text-transform: uppercase;
+}
+
 .rate-limits-row + .rate-limits-row {
   @apply mt-2.5;
 }

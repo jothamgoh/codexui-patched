@@ -16,6 +16,8 @@ export type ThreadDoneState = {
 export type TodoItem = {
   id: string
   text: string
+  /** One line of context, often written by the chat that added it ("A check you set for Monday…"). */
+  note: string | null
   createdAtIso: string
   updatedAtIso: string
   /** Set when the to-do was ticked off. */
@@ -30,6 +32,7 @@ export type TodoItem = {
 
 export type TodoPatch = {
   text?: string
+  note?: string | null
   completed?: boolean
   threadId?: string | null
   cwd?: string | null
@@ -73,8 +76,8 @@ export async function listTodos(): Promise<TodoItem[]> {
   return (await readData<{ todos: TodoItem[] }>(await fetch('/codex-api/todos'), 'load to-dos')).todos
 }
 
-/** POST /codex-api/todos { text, cwd?, dueAtIso? } → { data: { todo, todos } } */
-export async function createTodo(input: { text: string; cwd?: string | null; dueAtIso?: string | null }): Promise<{ todo: TodoItem; todos: TodoItem[] }> {
+/** POST /codex-api/todos { text, note?, cwd?, dueAtIso? } → { data: { todo, todos } } */
+export async function createTodo(input: { text: string; note?: string | null; cwd?: string | null; dueAtIso?: string | null }): Promise<{ todo: TodoItem; todos: TodoItem[] }> {
   return readData(await fetch('/codex-api/todos', jsonRequest('POST', input)), 'add the to-do')
 }
 

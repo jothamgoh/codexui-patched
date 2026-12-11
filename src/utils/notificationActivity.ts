@@ -395,6 +395,17 @@ export const INBOX_STATE_LABELS: Record<InboxState, string> = {
   paused: 'Paused',
 }
 
+/** Each state's colour: green for working and ready, amber when it needs you, red when it failed. */
+export const INBOX_STATE_TONES: Record<InboxState, 'ready' | 'attention' | 'danger' | 'quiet'> = {
+  needs_ok: 'attention',
+  needs_answer: 'attention',
+  working: 'ready',
+  ready: 'ready',
+  failed: 'danger',
+  done: 'quiet',
+  paused: 'quiet',
+}
+
 /** The inbox groups, top to bottom. */
 export type InboxSectionId = 'needs_you' | 'working' | 'ready' | 'pinned' | 'earlier'
 
@@ -411,6 +422,8 @@ export type InboxRow = {
   stateLabel: string
   /** One line of what happened last; see inboxLatestUpdate. */
   update: string
+  /** The project board the row belongs to, named before its update; '' for a plain chat. */
+  context: string
   /** When it happened, for the relative time on the right. */
   at: string
   unread: boolean
@@ -449,12 +462,14 @@ const PLACEHOLDER_OUTCOMES = new Set(['Codex finished responding', 'Turn failed'
  * The line under an inbox row's title: the first of these that exists. Live state
  * (the question a chat waits on, the step a reply is on) is newer than any finished
  * reply, so it leads; then the outcome (the last reply or its push text); then the
- * chat's own preview, which is usually the first prompt.
+ * chat's own preview, which is usually the first prompt. A line that only repeats
+ * the title (an untitled chat is named after its preview) says nothing.
  */
-export function inboxLatestUpdate(parts: { live?: string; outcome?: string; preview?: string }): string {
+export function inboxLatestUpdate(parts: { live?: string; outcome?: string; preview?: string; title?: string }): string {
+  const title = normalizeActivityLabel(parts.title ?? '')
   for (const part of [parts.live, parts.outcome, parts.preview]) {
     const text = normalizeActivityLabel(part ?? '')
-    if (text && !PLACEHOLDER_OUTCOMES.has(text)) return text
+    if (text && text !== title && !PLACEHOLDER_OUTCOMES.has(text)) return text
   }
   return ''
 }
@@ -554,12 +569,6 @@ function boardWorkState(work: ProjectBoardActivity, helpersWorking: boolean): { 
   return { state: 'done', label: INBOX_STATE_LABELS.done }
 }
 
-/** "Product build · Which colour?": a board's name leads its rows' line. */
-function onBoard(boardName: string | undefined, update: string): string {
-  if (!boardName) return update
-  return update ? `${boardName} · ${update}` : boardName
-}
-
 /**
  * The phone inbox: Needs you, Working, Ready for review, Pinned, Earlier. Membership
  * comes from selectNotificationActivity, as in the desktop panel; a chat shows in one
@@ -590,8 +599,9 @@ export function buildInbox(input: InboxInput): InboxSection[] {
   const requestState = (item: RequestAttentionItem): InboxState => item.label === 'Approval needed' ? 'needs_ok' : 'needs_answer'
   const leadThreadId = (boardId: string, featureId: string) =>
     input.boardActivity?.find((work) => work.boardId === boardId && work.featureId === featureId)?.threadId ?? ''
-  const row = (fields: Omit<InboxRow, 'stateLabel' | 'pinned' | 'unread' | 'ownerThreadId'> & Partial<Pick<InboxRow, 'stateLabel' | 'unread' | 'ownerThreadId'>>, threadId: string): InboxRow => ({
+  const row = (fields: Omit<InboxRow, 'stateLabel' | 'pinned' | 'unread' | 'ownerThreadId' | 'context'> & Partial<Pick<InboxRow, 'stateLabel' | 'unread' | 'ownerThreadId' | 'context'>>, threadId: string): InboxRow => ({
     stateLabel: INBOX_STATE_LABELS[fields.state],
+    context: '',
     unread: false,
     ownerThreadId: threadId,
     pinned: pinnedIds.has(threadId),
@@ -603,7 +613,8 @@ export function buildInbox(input: InboxInput): InboxSection[] {
       key: `board-question:${question.questionId}`,
       title: question.title,
       state: 'needs_answer',
-      update: onBoard(input.boardActivity?.find((work) => work.boardId === question.boardId)?.boardName, inboxLatestUpdate({ live: question.prompt })),
+      update: inboxLatestUpdate({ live: question.prompt, title: question.title }),
+      context: input.boardActivity?.find((work) => work.boardId === question.boardId)?.boardName ?? '',
       at: question.createdAtIso,
       target: { kind: 'board_question', question },
       ownerThreadId: leadThreadId(question.boardId, question.featureId),
@@ -612,7 +623,8 @@ export function buildInbox(input: InboxInput): InboxSection[] {
       key: `request:${item.threadId}`,
       title: item.title,
       state: requestState(item),
-      update: onBoard(item.board?.boardName, inboxLatestUpdate({ live: item.detail, outcome: outcomeByThread.get(item.threadId), preview: preview(item.threadId) })),
+      update: inboxLatestUpdate({ live: item.detail, outcome: outcomeByThread.get(item.threadId), preview: preview(item.threadId), title: item.title }),
+      context: item.board?.boardName ?? '',
       at: item.receivedAtIso,
       target: { kind: 'thread', threadId: item.threadId },
     }, item.threadId)),
@@ -624,8 +636,8 @@ export function buildInbox(input: InboxInput): InboxSection[] {
     state: recentState(item, unread),
     // A history row's body is its push text; a chat row's body is its preview, so it takes the chat's last outcome first.
     update: item.source === 'history'
-      ? inboxLatestUpdate({ outcome: item.body, preview: preview(item.threadId) })
-      : inboxLatestUpdate({ outcome: outcomeByThread.get(item.threadId), preview: item.body }),
+      ? inboxLatestUpdate({ outcome: item.body, preview: preview(item.threadId), title: item.title })
+      : inboxLatestUpdate({ outcome: outcomeByThread.get(item.threadId), preview: item.body, title: item.title }),
     at: item.completedAt,
     unread,
     target: { kind: 'recent', item },
@@ -651,7 +663,8 @@ export function buildInbox(input: InboxInput): InboxSection[] {
         title: work.title,
         state,
         stateLabel: label,
-        update: onBoard(work.boardName, inboxLatestUpdate({ live, outcome: work.summary })),
+        update: inboxLatestUpdate({ live, outcome: work.summary, title: work.title }),
+        context: work.boardName,
         at: work.updatedAtIso,
         target: { kind: 'board_work', work },
       }, work.threadId)
@@ -660,7 +673,7 @@ export function buildInbox(input: InboxInput): InboxSection[] {
       key: `working:${thread.id}`,
       title: activityThreadTitle(thread),
       state: 'working',
-      update: inboxLatestUpdate({ live: runningStep(thread), outcome: outcomeByThread.get(thread.id), preview: thread.preview }),
+      update: inboxLatestUpdate({ live: runningStep(thread), outcome: outcomeByThread.get(thread.id), preview: thread.preview, title: activityThreadTitle(thread) }),
       at: thread.updatedAtIso,
       target: { kind: 'thread', threadId: thread.id },
     }, thread.id)),
@@ -676,12 +689,13 @@ export function buildInbox(input: InboxInput): InboxSection[] {
       : kind === 'running' || kind === 'background' ? 'working'
         : kind === 'attention' && latest ? recentState(latest, isUnread)
           : isUnread ? 'ready' : 'done'
+    const title = activityThreadTitle(thread)
     const update = inboxLatestUpdate({
       live: kind === 'waiting' ? request?.detail : kind === 'running' || kind === 'background' ? runningStep(thread) : '',
       outcome: outcomeByThread.get(thread.id),
       preview: thread.preview,
+      title,
     })
-    const title = activityThreadTitle(thread)
     return row({
       key: `pinned:${thread.id}`,
       title,

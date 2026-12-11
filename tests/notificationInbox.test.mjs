@@ -71,6 +71,14 @@ test('the latest update is live state, then the outcome, then the preview', () =
   assert.equal(inboxLatestUpdate({}), '')
 })
 
+test('the latest update never just repeats the title', () => {
+  assert.equal(inboxLatestUpdate({ preview: 'Fix the  login bug', title: 'Fix the login bug' }), '')
+  assert.equal(inboxLatestUpdate({ outcome: 'Fixed it.', preview: 'Fix the login bug', title: 'Fix the login bug' }), 'Fixed it.')
+  const sections = inboxFor({ threads: [thread('untitled', { title: '', preview: 'Summarise my inbox', inProgress: true })] })
+  const row = section(sections, 'working').rows[0]
+  assert.deepEqual([row.title, row.update], ['Summarise my inbox', ''], 'an untitled chat is named after its preview, so the line stays empty')
+})
+
 test("the server's no-text stand-ins never count as an outcome", () => {
   assert.equal(inboxLatestUpdate({ outcome: 'Codex finished responding', preview: 'Fix the login bug' }), 'Fix the login bug')
   assert.equal(inboxLatestUpdate({ outcome: 'Turn failed', preview: '' }), '')
@@ -220,11 +228,12 @@ test('board work stays in Working with its own state, and board questions need y
   const boardAttention = [{ questionId: 'q1', boardId: 'b', featureId: 'f3', title: 'Pick a plan', prompt: 'Monthly or yearly?', createdAtIso: minutesAgo(4) }]
   const sections = inboxFor({ threads, boardActivity, boardAttention }, { liveSteps: { 'lead-1': 'Running npm test' } })
   const question = rowFor(sections, 'Pick a plan')
-  assert.deepEqual([question.state, question.update, question.target.kind], ['needs_answer', 'Product build · Monthly or yearly?', 'board_question'])
+  assert.deepEqual([question.state, question.context, question.update, question.target.kind], ['needs_answer', 'Product build', 'Monthly or yearly?', 'board_question'])
   const running = rowFor(sections, 'Build search')
-  assert.deepEqual([running.state, running.update, running.target.kind], ['working', 'Product build · Running npm test', 'board_work'])
+  assert.deepEqual([running.state, running.context, running.update, running.target.kind], ['working', 'Product build', 'Running npm test', 'board_work'])
   const blocked = rowFor(sections, 'Build export')
-  assert.deepEqual([blocked.state, blocked.stateLabel, blocked.update], ['failed', 'Blocked', 'Product build · Tests fail on CI.'])
+  assert.deepEqual([blocked.state, blocked.stateLabel, blocked.update], ['failed', 'Blocked', 'Tests fail on CI.'])
+  assert.equal(rowFor(sections, 'Approve migration'), undefined)
   assert.deepEqual(titles(sections, 'working'), ['Build search', 'Build export'])
   assert.equal(rowFor(sections, 'Lead one'), undefined, 'a board Lead is listed once, as its feature')
 })

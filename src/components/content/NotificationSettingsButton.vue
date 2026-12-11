@@ -4,6 +4,7 @@
     :running="runningActivity.length > 0"
     :needs-you="needsYouCount"
     :unread="unreadAttentionCount > 0"
+    :alert="healthProblems.length > 0"
     :aria-label="triggerLabel"
     :title="`${triggerLabel} (⌘J)`"
     aria-haspopup="dialog"
@@ -38,6 +39,7 @@
     :is-saving-todo="isSavingTodo"
     :now="relativeTimeNow"
     :undo-offer="doneBatch"
+    :health-problems="healthProblems"
     @open-row="openInboxRow"
     @row-actions="showRowActions"
     @dismiss-row="dismissInboxRow"
@@ -55,6 +57,7 @@
     @mark-all-done="markAllDone"
     @undo="void undoDoneBatch()"
     @expire-undo="doneBatch = null"
+    @open-accounts="openAccounts"
     @open-settings="settingsOpen = true"
     @toggle-earlier="earlierExpanded = !earlierExpanded"
     @toggle-done-group="doneExpanded = !doneExpanded"
@@ -120,6 +123,7 @@ import {
 } from '../../api/webPush'
 import { getThreadSummary, updateSharedThreadReadState } from '../../api/codexGateway'
 import { subscribeInPageRpcNotifications } from '../../api/codexRpcClient'
+import { useProviderHealth } from '../../composables/useProviderHealth'
 import { useThreadDone } from '../../composables/useThreadDone'
 import { useTodos } from '../../composables/useTodos'
 import { useWebPushNotifications } from '../../composables/useWebPushNotifications'
@@ -225,10 +229,18 @@ const emit = defineEmits<{
   (event: 'openVoiceResult', url: string): void
   /** An approval or answer given from the inbox, sent as the chat's own card sends it. */
   (event: 'respondServerRequest', reply: UiServerRequestReply): void
+  /** A health card: show the sidebar's Accounts card. */
+  (event: 'openAccounts'): void
 }>()
 
 const isOpen = ref(false)
 const route = useRoute()
+/** Which providers Jo has chats with; only those can have a health problem worth a card. */
+const providersInUse = computed(() => ({
+  claude: props.threads.some((thread) => isClaudeThreadId(thread.id)),
+  codex: props.threads.some((thread) => !isClaudeThreadId(thread.id)),
+}))
+const { problems: healthProblems } = useProviderHealth({ open: isOpen, inUse: providersInUse })
 const settingsOpen = ref(false)
 /** The row whose actions sheet is open. */
 const actionRow = ref<InboxRow | null>(null)
@@ -410,7 +422,7 @@ const showLandingNote = computed(() => {
   }
   return liveCount[value.focus] === 0
 })
-const triggerLabel = computed(() => `Notifications: ${activitySummary.value}`)
+const triggerLabel = computed(() => `Notifications: ${[...healthProblems.value.map((problem) => problem.title), activitySummary.value].join(' · ')}`)
 
 const threadActivitySignature = computed(() =>
   props.threads
@@ -596,6 +608,12 @@ function openThread(threadId: string): void {
   void markThreadHistoryRead(threadId)
   emit('selectThread', threadId)
   isOpen.value = false
+}
+
+/** The inbox makes way for the sidebar's Accounts card, where Jo signs in again. */
+function openAccounts(): void {
+  isOpen.value = false
+  emit('openAccounts')
 }
 
 function setPinned(threadId: string, pinned: boolean): void {

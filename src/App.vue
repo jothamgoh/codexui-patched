@@ -262,6 +262,7 @@
               @select-thread="onSelectThread"
               @select-board-question="openProjectBoardQuestion"
               @open-voice-result="onNavigateVoiceResult"
+              @open-accounts="showAccounts"
             />
           </template>
         </ContentHeader>
@@ -572,6 +573,7 @@ import ChatHeaderSubtitle from './components/content/chrome/ChatHeaderSubtitle.v
 import UsageLimitBanner from './components/content/chrome/UsageLimitBanner.vue'
 import HeaderRoundButton from './components/content/chrome/HeaderRoundButton.vue'
 import { useThreadDone } from './composables/useThreadDone'
+import { refreshProviderHealth } from './composables/useProviderHealth'
 import BottomSheet from './components/ui/sheet/BottomSheet.vue'
 import { useChatDetailsSheet } from './composables/useChatDetailsSheet'
 import { chatHeaderStatus } from './utils/phoneChrome'
@@ -1101,13 +1103,12 @@ const chatStatus = computed(() => {
   })
 })
 const workspaceSummaryRef = ref<InstanceType<typeof WorkspaceSummaryButton> | null>(null)
-/** "See usage": the sidebar's usage section, opened and scrolled into view with a brief highlight. */
-function showUsage(): void {
+/** Opens the sidebar on one of its cards, scrolled into view with a brief highlight: the first selector found. */
+function revealSidebarCard(selectors: string[]): void {
   setSidebarCollapsed(false)
-  const selector = composerProvider.value === 'anthropic' ? '.claude-usage' : '.provider-status-stack .rate-limits'
   // The phone drawer slides in first.
   window.setTimeout(() => {
-    const section = document.querySelector<HTMLElement>(selector) ?? document.querySelector<HTMLElement>('.provider-status-stack')
+    const section = selectors.map((selector) => document.querySelector<HTMLElement>(selector)).find(Boolean)
     if (!section) return
     section.scrollIntoView({ block: 'center', behavior: 'smooth' })
     section.animate?.(
@@ -1115,6 +1116,16 @@ function showUsage(): void {
       { duration: 1800, easing: 'ease-out', delay: 250 },
     )
   }, isMobile.value ? 260 : 60)
+}
+
+/** "See usage": the usage section for the composer's provider. */
+function showUsage(): void {
+  revealSidebarCard([composerProvider.value === 'anthropic' ? '.claude-usage' : '.provider-status-stack .rate-limits', '.provider-status-stack'])
+}
+
+/** The inbox's health card: the Accounts card, where Codex and Claude sign in. */
+function showAccounts(): void {
+  revealSidebarCard(['.provider-accounts', '.provider-status-stack'])
 }
 
 // Phones reach the workspace summary from the chat's "⋯" sheet.
@@ -1294,6 +1305,7 @@ function onPluginsChanged(): void {
 function onProvidersChanged(): void {
   void refreshModelPreferences()
   void refreshAccountRateLimits()
+  void refreshProviderHealth()
 }
 
 function openChatSearch(): void {

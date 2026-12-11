@@ -115,6 +115,9 @@
           @wheel.passive="emit('interact')"
           @pointerdown="emit('interact')"
         >
+          <div v-if="!searching && healthProblems.length > 0" class="inbox-health-list">
+            <InboxHealthCard v-for="problem in healthProblems" :key="problem.provider" :problem="problem" @open="emit('openAccounts')" />
+          </div>
           <p v-if="helpersLoading" class="inbox-status" role="status">Loading helper activity…</p>
           <p v-else-if="helpersError" class="inbox-status" role="status">
             <span>{{ helpersError }}</span>
@@ -261,6 +264,7 @@ import { useMobile } from '../../../composables/useMobile'
 import type { UiServerRequestReply, UiThread } from '../../../types/codex'
 import type { InboxAnswer as InboxAnswerData } from '../../../utils/inboxAnswers'
 import type { InboxRow as InboxRowData, InboxSection, InboxSectionId } from '../../../utils/notificationActivity'
+import type { ProviderHealthProblem } from '../../../utils/providerHealth'
 import { formatCompactRelativeTime } from '../../../utils/relativeTime'
 import type { ActivityFocus, VoiceActivityNote } from '../../../utils/voiceLanding'
 import { IDLE_MIC_STATUS, type VoiceMicStatus } from '../../../utils/voiceMic'
@@ -270,6 +274,7 @@ import VoiceNote from '../VoiceNote.vue'
 import AddTodoField from '../tasks/AddTodoField.vue'
 import TodoRow from '../tasks/TodoRow.vue'
 import InboxAnswer from './InboxAnswer.vue'
+import InboxHealthCard from './InboxHealthCard.vue'
 import InboxRow from './InboxRow.vue'
 import InboxUndoToast from './InboxUndoToast.vue'
 
@@ -313,6 +318,8 @@ const props = defineProps<{
   now: number
   /** What the last change to many rows did, while it can still be undone. */
   undoOffer: { id: number; message: string } | null
+  /** What stops Codex or Claude from running chats; empty when all is well. */
+  healthProblems: ProviderHealthProblem[]
 }>()
 
 const open = defineModel<boolean>('open', { required: true })
@@ -340,6 +347,8 @@ const emit = defineEmits<{
   (event: 'markAllDone', rows: InboxRowData[]): void
   (event: 'undo'): void
   (event: 'expireUndo'): void
+  /** A health card: the Accounts card in the sidebar. */
+  (event: 'openAccounts'): void
   (event: 'openSettings'): void
   (event: 'toggleEarlier'): void
   (event: 'toggleDoneGroup'): void
@@ -726,6 +735,13 @@ defineExpose({ scrollContainer })
 
 .inbox-list.is-searching {
   padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 24px);
+}
+
+.inbox-health-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 2px 16px 10px;
 }
 
 .inbox-status {

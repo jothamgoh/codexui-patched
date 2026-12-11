@@ -19,7 +19,8 @@ const props = defineProps<{
 }>()
 
 const emit = defineEmits<{
-  toggle: [key: string]
+  /** The line's element, so the list can keep it in place while the log opens or closes. */
+  toggle: [key: string, line: HTMLElement | null]
   openSteps: [payload: { title: string; steps: WorkStep[] }]
   openStep: [step: WorkStep]
   openQuestion: [message: UiMessage]
@@ -133,7 +134,7 @@ function onPill(pill: WorkPill): void {
           :disabled="!hasContent(part.segment)"
           :aria-expanded="hasContent(part.segment) ? isExpanded(part.segment) : undefined"
           data-work-line
-          @click="emit('toggle', part.segment.key)"
+          @click="emit('toggle', part.segment.key, $event.currentTarget as HTMLElement | null)"
         >
           <History class="work-line-icon" aria-hidden="true" />
           <span class="work-line-text">{{ segmentSummary(part.segment) }}</span>

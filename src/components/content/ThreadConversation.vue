@@ -1422,11 +1422,22 @@ function workRunFor(message: UiMessage): WorkRun | null {
   return phoneConversation.value?.runs.get(message.id) ?? null
 }
 
-function toggleWorkSegment(key: string): void {
+/** Opens or closes a work log segment, keeping its line where the user tapped it. */
+function toggleWorkSegment(key: string, line: HTMLElement | null): void {
   const next = new Set(expandedWorkKeys.value)
   if (next.has(key)) next.delete(key)
   else next.add(key)
   expandedWorkKeys.value = next
+  const list = conversationListRef.value
+  if (!list || !line) return
+  const topBefore = line.getBoundingClientRect().top
+  // Reading a turn's work is reading history: stop following the bottom.
+  userHasScrolledAwayFromBottom.value = true
+  cancelBottomLock()
+  void nextTick(() => {
+    list.scrollTop += line.getBoundingClientRect().top - topBefore
+    emitScrollState(list)
+  })
 }
 
 /** Claude Code files a finished background task as a user message. */

@@ -209,7 +209,9 @@ function onResizeHandleMouseDown(event: MouseEvent): void {
 @reference "tailwindcss";
 
 .desktop-layout {
-  @apply grid bg-slate-100 text-slate-900 overflow-hidden;
+  @apply grid overflow-hidden;
+  background: var(--app-bg);
+  color: var(--text-primary);
   position: fixed;
   inset: 0;
   top: var(--layout-viewport-top, 0px);
@@ -223,12 +225,20 @@ function onResizeHandleMouseDown(event: MouseEvent): void {
 }
 
 .desktop-sidebar {
-  @apply bg-slate-100 min-h-0 overflow-y-auto;
+  @apply min-h-0 overflow-y-auto;
+  background: var(--sidebar-bg);
+  color: var(--text-primary);
   overscroll-behavior: contain;
 }
 
+/* The sidebar's edge: a faint line that darkens while you hover to resize. */
 .desktop-resize-handle {
-  @apply relative w-px cursor-col-resize bg-slate-300 hover:bg-slate-400 transition;
+  @apply relative w-px cursor-col-resize transition;
+  background: var(--border-subtle);
+}
+
+.desktop-resize-handle:hover {
+  background: var(--border-strong);
 }
 
 .desktop-resize-handle::before {
@@ -237,7 +247,8 @@ function onResizeHandleMouseDown(event: MouseEvent): void {
 }
 
 .desktop-main {
-  @apply bg-white min-h-0 overflow-y-hidden overflow-x-visible;
+  @apply min-h-0 overflow-y-hidden overflow-x-visible;
+  background: var(--content-bg);
   overscroll-behavior: none;
 }
 

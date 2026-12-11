@@ -746,15 +746,12 @@ export function buildInbox(input: InboxInput): InboxSection[] {
     key: `${group}:${item.id}`,
     title: item.title,
     state: group === 'done' ? 'done' : recentState(item, group === 'ready'),
-    // A board notification says what its feature did. A chat says its newest outcome, else the
-    // notification's text; a chat row's body is its preview, the last resort.
+    // A board notification says what its feature did. A chat says its newest reply, else the
+    // notification's text. Its first prompt is not news: a chat that finished where CodexUI did
+    // not see it (another app's session) shows no line until a reply is known.
     update: item.projectBoard
       ? inboxLatestUpdate({ outcome: item.body, preview: preview(item.threadId), title: item.title })
-      : inboxLatestUpdate({
-        outcome: outcome(item.threadId) || (item.source === 'history' ? item.body : ''),
-        preview: item.source === 'history' ? preview(item.threadId) : item.body,
-        title: item.title,
-      }),
+      : inboxLatestUpdate({ outcome: outcome(item.threadId) || (item.source === 'history' ? item.body : ''), title: item.title }),
     at: item.completedAt,
     unread,
     target: { kind: 'recent', item },
@@ -828,10 +825,12 @@ export function buildInbox(input: InboxInput): InboxSection[] {
           : kind === 'attention' && latest ? recentState(latest, true)
             : finishedChatState({ unread: isUnread, activityAt: activityAt(thread.id, pinnedAt), now })
     const title = activityThreadTitle(thread)
+    const live = kind === 'waiting' || kind === 'running' || kind === 'background'
     const update = inboxLatestUpdate({
-      live: kind === 'waiting' ? request?.detail : kind === 'running' || kind === 'background' ? runningStep(thread) : '',
+      live: kind === 'waiting' ? request?.detail : live ? runningStep(thread) : '',
       outcome: outcome(thread.id),
-      preview: thread.preview,
+      // As in Ready for review: once a chat has finished, its first prompt is not news.
+      preview: live ? thread.preview : '',
       title,
     })
     const finishedRow = state === 'ready' || state === 'failed' || state === 'finished' || state === 'done'
@@ -865,11 +864,14 @@ export function buildInbox(input: InboxInput): InboxSection[] {
   ]
 }
 
-/** The rows that match a search, group by group; every group lists all its matches. */
+/**
+ * The rows that match a search, group by group; every group lists all its matches. A chat's
+ * notification text counts too, which for a chat with none is its first prompt.
+ */
 export function searchInbox(sections: InboxSection[], query: string): InboxSection[] {
   if (!searchText(query)) return sections
   return sections.map((section) => {
-    const rows = section.rows.filter((entry) => matchesSearch(query, [entry.title, entry.update, entry.context, entry.todo?.item.note, entry.todo?.item.text]))
+    const rows = section.rows.filter((entry) => matchesSearch(query, [entry.title, entry.update, entry.context, entry.item?.body, entry.todo?.item.note, entry.todo?.item.text]))
     return { ...section, rows, total: rows.length }
   })
 }

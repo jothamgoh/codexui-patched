@@ -208,6 +208,27 @@ test('maps Claude tools onto the closest Codex item', () => {
   assert.deepEqual(waiting, { type: 'askedQuestions', id: 't', status: 'inProgress', questions: [{ header: 'Ship', question: 'Ship it?', answer: '' }] })
 })
 
+test('labels a Claude command with the description Claude gave the Bash tool, live and after a reload', () => {
+  const input = { command: 'ls ~/Library/LaunchAgents | grep finance', description: 'List launchd jobs\nand crontab' }
+  const running = transcript.toolUseItem({ id: 'toolu_ls', name: 'Bash', input }, cwd, null)
+  assert.equal(running.status, 'inProgress')
+  assert.equal(running.description, 'List launchd jobs')
+  assert.equal(running.command, input.command)
+  const plain = transcript.toolUseItem({ id: 'toolu_x', name: 'Bash', input: { command: 'ls', description: '  ' } }, cwd, null)
+  assert.equal('description' in plain, false, 'no description key without a description')
+
+  const lines = [
+    entry('u1', null, { type: 'user', timestamp: at(0), message: { role: 'user', content: 'Find the job' } }),
+    assistant('a1', 'u1', 1, 'msg_1', { type: 'tool_use', id: 'toolu_ls', name: 'Bash', input }),
+    toolResult('r1', 'a1', 2, 'toolu_ls', 'com.example.finance.plist', { stdout: 'com.example.finance.plist', stderr: '', interrupted: false }),
+  ]
+  const chain = transcript.resolveMainChain(lines.map((line) => transcript.parseTranscriptLine(JSON.stringify(line))))
+  const [turn] = transcript.buildTurnsFromChain(chain, cwd).turns
+  const command = turn.items.find((item) => item.type === 'commandExecution')
+  assert.equal(command.description, 'List launchd jobs')
+  assert.equal(command.status, 'completed')
+})
+
 test('drops thinking and unused copies when reading a transcript, keeping what the chat shows and counts', () => {
   const entry = transcript.parseTranscriptLine(JSON.stringify({
     type: 'assistant', uuid: 'a1', parentUuid: null, timestamp: at(1), cwd, requestId: 'req_1',

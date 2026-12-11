@@ -436,13 +436,14 @@ function toUiMessages(item: ThreadItem): UiMessage[] {
     const cwd = typeof raw.cwd === 'string' ? raw.cwd : null
     const aggregatedOutput = typeof raw.aggregatedOutput === 'string' ? raw.aggregatedOutput : ''
     const exitCode = typeof raw.exitCode === 'number' ? raw.exitCode : null
+    const description = readCommandDescription(raw)
     return [
       {
         id: item.id,
         role: 'system' as const,
         text: cmd,
         messageType: itemType,
-        commandExecution: { command: cmd, cwd, status, aggregatedOutput, exitCode },
+        commandExecution: { command: cmd, ...(description ? { description } : {}), cwd, status, aggregatedOutput, exitCode },
       },
     ]
   }
@@ -460,6 +461,11 @@ function toUiMessages(item: ThreadItem): UiMessage[] {
       mcpApp: summary.mcpApp,
     },
   ]
+}
+
+/** Claude commands carry a short description; Codex commands have none. */
+export function readCommandDescription(item: Record<string, unknown>): string {
+  return typeof item.description === 'string' ? item.description.trim() : ''
 }
 
 function normalizeCommandStatus(value: unknown): CommandExecutionData['status'] {

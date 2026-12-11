@@ -186,10 +186,13 @@ function commandItem(tool: ClaudeToolUse, cwd: string, outcome: ClaudeToolOutcom
     exitCode = outcome.isError ? exitCodeFrom(outcome.text) ?? 1 : 0
     if (outcome.isError && /interrupted by user/iu.test(outcome.text)) status = 'interrupted'
   }
+  // The few words Claude gives the Bash tool label the command in the chat.
+  const description = firstLine(tool.input.description)
   return {
     type: 'commandExecution',
     id: tool.id,
     command: readString(tool.input.command),
+    ...(description ? { description } : {}),
     cwd,
     status,
     aggregatedOutput,

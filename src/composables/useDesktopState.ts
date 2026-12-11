@@ -55,7 +55,7 @@ import {
 } from '../api/codexGateway'
 import { formatMcpToolCallPresentation, readMcpAppResult } from '../api/toolCallPresentation'
 import { normalizeSubAgentActivity } from '../api/subAgentActivity'
-import { normalizeThreadSourceV2 } from '../api/normalizers/v2'
+import { normalizeThreadSourceV2, readCommandDescription } from '../api/normalizers/v2'
 import type {
   CommandExecutionData,
   McpAppResultData,
@@ -557,6 +557,7 @@ function areCommandExecutionsEqual(first?: CommandExecutionData, second?: Comman
   if (!first && !second) return true
   if (!first || !second) return false
   return first.status === second.status && first.aggregatedOutput === second.aggregatedOutput && first.exitCode === second.exitCode
+    && first.description === second.description
 }
 
 function areToolCallsEqual(first?: ToolCallData, second?: ToolCallData): boolean {
@@ -3368,12 +3369,13 @@ export function useDesktopState() {
     const command = readString(item.command)
     if (!id) return null
     const cwd = typeof item.cwd === 'string' ? item.cwd : null
+    const description = readCommandDescription(item)
     return {
       id,
       role: 'system',
       text: command,
       messageType: 'commandExecution',
-      commandExecution: { command, cwd, status: 'inProgress', aggregatedOutput: '', exitCode: null },
+      commandExecution: { command, ...(description ? { description } : {}), cwd, status: 'inProgress', aggregatedOutput: '', exitCode: null },
     }
   }
 
@@ -3401,12 +3403,13 @@ export function useDesktopState() {
       statusRaw === 'failed' ? 'failed' : statusRaw === 'declined' ? 'declined' : statusRaw === 'interrupted' ? 'interrupted' : 'completed'
     const aggregatedOutput = typeof item.aggregatedOutput === 'string' ? item.aggregatedOutput : ''
     const exitCode = typeof item.exitCode === 'number' ? item.exitCode : null
+    const description = readCommandDescription(item)
     return {
       id,
       role: 'system',
       text: command,
       messageType: 'commandExecution',
-      commandExecution: { command, cwd, status, aggregatedOutput, exitCode },
+      commandExecution: { command, ...(description ? { description } : {}), cwd, status, aggregatedOutput, exitCode },
     }
   }
 

@@ -81,6 +81,8 @@ export type UiThread = UiThreadSource & {
 
 export type CommandExecutionData = {
   command: string
+  /** What the command does, in Claude's words (the Bash tool's description). */
+  description?: string
   cwd: string | null
   status: 'inProgress' | 'completed' | 'failed' | 'declined' | 'interrupted'
   aggregatedOutput: string

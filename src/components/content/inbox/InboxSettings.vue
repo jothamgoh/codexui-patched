@@ -97,6 +97,8 @@
       <p v-if="telegramError" class="notification-error" role="alert">{{ telegramError }}</p>
     </section>
 
+    <NotificationScheduleSettings />
+
     <section class="notification-setting-group" aria-label="Voice commands">
       <div class="notification-toggle-row">
         <div>
@@ -157,6 +159,7 @@ import {
 } from '../../../api/notificationSettings'
 import { getVoiceSettings, saveVoiceSettings, type VoiceSettingsResponse } from '../../../api/voice'
 import type { VoiceProjectOption, VoiceSettings } from '../../../types/voice'
+import { refreshNotificationSchedule } from './NotificationScheduleSettings.vue'
 
 // Module state, like the web push composable's: the panel refreshes it as it opens,
 // so the Settings view has its values before it is shown.
@@ -201,9 +204,10 @@ async function refreshTelegramConfig(): Promise<void> {
   }
 }
 
-/** Load the Telegram and voice settings; the notification panel calls this each time it opens. */
+/** Load the Telegram, schedule and voice settings; the notification panel calls this each time it opens. */
 export function refreshNotificationSettings(): void {
   void refreshTelegramConfig()
+  refreshNotificationSchedule()
   void refreshVoiceSettings()
 }
 </script>
@@ -212,10 +216,11 @@ export function refreshNotificationSettings(): void {
 import { Bell, BellRing, LoaderCircle } from '@lucide/vue'
 import { useWebPushNotifications, type TurnNotificationMode } from '../../../composables/useWebPushNotifications'
 import { VOICE_SEND_DELAYS, type VoiceSendDelay } from '../../../types/voice'
+import NotificationScheduleSettings from './NotificationScheduleSettings.vue'
 
 /**
- * The notification panel's settings: Web Push, the Telegram fallback and voice
- * commands. The desktop popover shows them as a tab; the phone inbox in a sheet.
+ * The notification panel's settings: Web Push, the Telegram fallback, the morning brief and
+ * quiet hours, and voice commands. The desktop popover shows them as a tab; the phone inbox in a sheet.
  */
 const {
   status,

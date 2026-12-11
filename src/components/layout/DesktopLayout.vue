@@ -242,14 +242,91 @@ function onResizeHandleMouseDown(event: MouseEvent): void {
 }
 
 .mobile-drawer-backdrop {
-  @apply fixed inset-0 z-40 bg-black/40;
+  @apply fixed inset-0 z-40;
+  background: var(--overlay);
 }
 
+/*
+ * The phone drawer, after Claude Duet: the sidebar on its own rounded surface, with larger
+ * rounded rows, quieter badges and row actions, and pill filters.
+ */
 .mobile-drawer {
-  @apply absolute top-0 left-0 bottom-0 bg-slate-100 overflow-y-auto shadow-2xl;
-  width: min(92vw, 26rem);
-  max-width: calc(100vw - 0.75rem);
+  @apply absolute top-0 left-0 bottom-0 overflow-y-auto;
+  width: min(88vw, 25rem);
+  max-width: calc(100vw - 2.5rem);
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  border-radius: 0 var(--radius-sheet) var(--radius-sheet) 0;
+  background: var(--sidebar-bg);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-float);
   overscroll-behavior: contain;
+}
+
+.mobile-drawer :deep(.sidebar-primary-link) {
+  height: auto;
+  min-height: 48px;
+  gap: 14px;
+  padding: 0 12px;
+  border-radius: 14px;
+  color: var(--text-primary);
+  font-size: 16px;
+}
+
+.mobile-drawer :deep(.sidebar-primary-link-icon) {
+  width: 22px;
+  height: 22px;
+  color: var(--text-secondary);
+}
+
+.mobile-drawer :deep(.thread-status-filter) {
+  min-height: 36px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--surface-card);
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+
+.mobile-drawer :deep(.thread-status-filter[data-active='true']) {
+  background: var(--text-primary);
+  color: var(--content-bg);
+}
+
+.mobile-drawer :deep(.thread-tree-header-row) {
+  border-color: var(--border-subtle);
+}
+
+.mobile-drawer :deep(.thread-row) {
+  min-height: 48px;
+  border-radius: 14px;
+}
+
+.mobile-drawer :deep(.thread-row[data-active='true']) {
+  background: var(--surface-card);
+}
+
+.mobile-drawer :deep(.thread-row-title) {
+  color: var(--text-primary);
+  font-size: 16px;
+  line-height: 22px;
+}
+
+.mobile-drawer :deep(.thread-row-provider) {
+  border: 0;
+  padding: 0;
+  color: var(--text-faint);
+}
+
+.mobile-drawer :deep(.thread-rename-button),
+.mobile-drawer :deep(.thread-archive-button:not([data-confirm='true'])) {
+  color: var(--text-faint);
+}
+
+.mobile-drawer :deep(.thread-rename-button .thread-icon),
+.mobile-drawer :deep(.thread-archive-button .thread-icon) {
+  width: 18px;
+  height: 18px;
 }
 
 .drawer-enter-active,

@@ -378,6 +378,16 @@
       </button>
     </Transition>
 
+    <ConfirmSheet
+      :open="rollbackCandidate !== null"
+      title="Roll back to here?"
+      :body="rollbackConfirmBody"
+      confirm-label="Roll back"
+      destructive
+      @update:open="onRollbackConfirmOpenChange"
+      @confirm="confirmRollback"
+    />
+
     <DialogRoot :open="forkDialogMessage !== null" @update:open="onForkDialogOpenChange">
       <DialogPortal>
         <DialogOverlay class="continue-chat-dialog-overlay" />
@@ -747,6 +757,7 @@ import IconTablerGitFork from '../icons/IconTablerGitFork.vue'
 import AutomationProposalCard from './AutomationProposalCard.vue'
 import McpAppResult from './McpAppResult.vue'
 import ReviewChangesCard from './ReviewChangesCard.vue'
+import ConfirmSheet from './chat/ConfirmSheet.vue'
 
 const md = markdownit({
   html: false,
@@ -1840,8 +1851,33 @@ function submitFork(target: 'workspace' | 'worktree'): void {
   forkDialogMessage.value = null
 }
 
+/** Rolling back deletes this turn and every later one, so it always asks first. */
+const rollbackCandidate = ref<UiMessage | null>(null)
+const rollbackConfirmBody = computed(() => {
+  const message = rollbackCandidate.value
+  if (typeof message?.turnIndex !== 'number') return ''
+  const lastTurnIndex = props.messages.reduce((last, item) => (
+    typeof item.turnIndex === 'number' && item.turnIndex > last ? item.turnIndex : last
+  ), message.turnIndex)
+  const later = lastTurnIndex - message.turnIndex
+  return later > 0
+    ? `This removes this message and ${later} later ${later === 1 ? 'turn' : 'turns'}.`
+    : 'This removes this message.'
+})
+
 function onRollback(message: UiMessage): void {
   if (!canRollbackMessage(message)) return
+  rollbackCandidate.value = message
+}
+
+function onRollbackConfirmOpenChange(open: boolean): void {
+  if (!open) rollbackCandidate.value = null
+}
+
+function confirmRollback(): void {
+  const message = rollbackCandidate.value
+  rollbackCandidate.value = null
+  if (!message || !canRollbackMessage(message)) return
   emit('rollback', { turnIndex: message.turnIndex! })
 }
 
@@ -2145,6 +2181,7 @@ watch(
       cancelResponseAnnotationRecording()
     } else if (responseAnnotationDictationState.value === 'recording') stopResponseAnnotationRecording()
     modalImageUrl.value = ''
+    rollbackCandidate.value = null
     markdownCache.clear()
     markdownCacheSize = 0
     expandedCommandIds.value = new Set()

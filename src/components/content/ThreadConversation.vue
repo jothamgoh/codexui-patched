@@ -56,12 +56,12 @@
           :data-role="message.role"
           :data-message-type="message.messageType || ''"
           :data-message-id="message.id"
-          @pointerdown="onMessagePointerDown($event, message)"
-          @pointermove="onMessagePointerMove"
-          @pointerup="cancelLongPress"
-          @pointercancel="cancelLongPress"
-          @contextmenu="onMessageContextMenu($event, message)"
-          @click.capture="onMessageClickCapture"
+          @pointerdown="messageMenu.onPointerDown($event, message)"
+          @pointermove="messageMenu.onPointerMove"
+          @pointerup="messageMenu.cancelLongPress"
+          @pointercancel="messageMenu.cancelLongPress"
+          @contextmenu="messageMenu.onContextMenu($event, message)"
+          @click.capture="messageMenu.onClickCapture"
         >
           <div v-if="workRunFor(message)" class="message-stack" data-role="system">
             <WorkLog
@@ -253,7 +253,7 @@
 
             <p v-if="selectableMessageId === message.id" class="message-select-hint" role="status">
               <span>Press and hold the text to select it.</span>
-              <button type="button" class="message-select-done" @click="selectableMessageId = null">Done</button>
+              <button type="button" class="message-select-done" @click="messageMenu.selectableMessageId.value = null">Done</button>
             </p>
 
             <div v-if="!isMobile && (canForkMessage(message) || canRollbackMessage(message))" class="message-actions">
@@ -466,15 +466,15 @@
     <CodeBlockSheet :block="expandedCode" @close="expandedCode = null" />
 
     <MessageMenuSheet
-      :open="menuMessage !== null"
-      :preview="menuPreview"
-      :actions="menuActions"
-      @update:open="(open) => { if (!open) menuMessage = null }"
-      @action="onMessageMenuAction"
+      :open="messageMenu.menuMessage.value !== null"
+      :preview="messageMenu.preview.value"
+      :actions="messageMenu.actions.value"
+      @update:open="(open) => { if (!open) messageMenu.menuMessage.value = null }"
+      @action="messageMenu.onAction"
     />
 
     <Transition name="copy-notice">
-      <p v-if="copyNotice" class="copy-notice" role="status">{{ copyNotice }}</p>
+      <p v-if="messageMenu.copyNotice.value" class="copy-notice" role="status">{{ messageMenu.copyNotice.value }}</p>
     </Transition>
 
     <ConfirmSheet
@@ -864,12 +864,13 @@ import WorkLog from './chat/WorkLog.vue'
 import ActivityPill from './chat/ActivityPill.vue'
 import ApprovalCard from './chat/ApprovalCard.vue'
 import QuickReplies from './chat/QuickReplies.vue'
-import CodeBlockSheet, { type ExpandedCode } from './chat/CodeBlockSheet.vue'
+import CodeBlockSheet from './chat/CodeBlockSheet.vue'
+import { handleCodeBlockClick, installCodeBlockHeaders, type CodeBlockContent } from './chat/codeBlocks'
 import { quickRepliesForAsync, quickRepliesForRequest } from './chat/quickReplies'
 import { isClaudeThreadId } from '../../utils/chatProvider'
-import MessageMenuSheet, { type MessageMenuAction } from './chat/MessageMenuSheet.vue'
+import MessageMenuSheet from './chat/MessageMenuSheet.vue'
+import { useMessageMenu } from './chat/useMessageMenu'
 import TaskNotificationNote from './chat/TaskNotificationNote.vue'
-import { copyText } from './chat/clipboard'
 import WorkLogSheet, { type WorkLogSheetView } from './chat/WorkLogSheet.vue'
 import {
   WORK_LOG_MESSAGE_TYPE, buildPhoneConversation, liveActivityLabel,
@@ -923,36 +924,7 @@ md.renderer.rules.link_open = (tokens, idx, options, env, self) => {
   return defaultLinkOpenRenderer(tokens, idx, options, env, self)
 }
 
-const CODE_LANGUAGE_NAMES: Record<string, string> = {
-  '': 'Plain text', text: 'Plain text', txt: 'Plain text', plaintext: 'Plain text',
-  sh: 'Shell', bash: 'Bash', zsh: 'Zsh', shell: 'Shell', console: 'Shell',
-  js: 'JavaScript', javascript: 'JavaScript', jsx: 'JSX', ts: 'TypeScript', typescript: 'TypeScript', tsx: 'TSX',
-  py: 'Python', python: 'Python', rb: 'Ruby', rs: 'Rust', go: 'Go', swift: 'Swift', kt: 'Kotlin', java: 'Java',
-  json: 'JSON', yaml: 'YAML', yml: 'YAML', toml: 'TOML', xml: 'XML', html: 'HTML', css: 'CSS', scss: 'SCSS',
-  vue: 'Vue', md: 'Markdown', markdown: 'Markdown', sql: 'SQL', diff: 'Diff', dockerfile: 'Dockerfile',
-}
-const COPY_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>'
-const COPIED_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>'
-const EXPAND_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6"/><path d="m21 3-7 7"/><path d="m3 21 7-7"/><path d="M9 21H3v-6"/></svg>'
-
-function codeLanguageName(info: string): string {
-  const language = info.trim().split(/\s+/u)[0]?.toLowerCase() ?? ''
-  return CODE_LANGUAGE_NAMES[language] ?? `${language.charAt(0).toUpperCase()}${language.slice(1)}`
-}
-
-/** Code blocks get a header with the language, Copy and Expand; it shows on phones only. */
-function withCodeHeader(info: string, pre: string): string {
-  return `<div class="md-code-block"><div class="md-code-header"><span class="md-code-lang">${md.utils.escapeHtml(codeLanguageName(info))}</span>`
-    + `<span class="md-code-actions"><button type="button" class="md-code-action" data-code-action="copy" aria-label="Copy code">${COPY_ICON}</button>`
-    + `<button type="button" class="md-code-action" data-code-action="expand" aria-label="Expand code">${EXPAND_ICON}</button></span></div>${pre}</div>`
-}
-
-const defaultFenceRenderer = md.renderer.rules.fence!
-const defaultCodeBlockRenderer = md.renderer.rules.code_block!
-md.renderer.rules.fence = (tokens, idx, options, env, self) =>
-  withCodeHeader(tokens[idx]!.info, defaultFenceRenderer(tokens, idx, options, env, self))
-md.renderer.rules.code_block = (tokens, idx, options, env, self) =>
-  withCodeHeader('', defaultCodeBlockRenderer(tokens, idx, options, env, self))
+installCodeBlockHeaders(md)
 
 const markdownCache = new Map<string, string>()
 let markdownCacheSize = 0
@@ -1452,128 +1424,25 @@ function isTaskNotification(message: UiMessage): boolean {
   return message.role === 'user' && message.text.trimStart().startsWith('<task-notification>')
 }
 
-// Phones keep Copy, Fork and Roll back in a long-press menu instead of icons under every message.
-const LONG_PRESS_MS = 450
-const LONG_PRESS_SLOP_PX = 10
-const menuMessage = ref<UiMessage | null>(null)
-/** A message whose text can be selected, after "Select text" in its menu. */
-const selectableMessageId = ref<string | null>(null)
-const copyNotice = ref('')
-let copyNoticeTimer = 0
-let longPress: { timer: number; x: number; y: number } | null = null
-let suppressClickUntil = 0
-
-const menuActions = computed<MessageMenuAction[]>(() => {
-  const message = menuMessage.value
-  if (!message) return []
-  const hasText = message.text.trim().length > 0
-  const actions: MessageMenuAction[] = []
-  if (hasText) actions.push('copy')
-  if (hasText && message.role === 'assistant') actions.push('select')
-  if (canForkMessage(message)) actions.push('fork')
-  if (canRollbackMessage(message)) actions.push('rollback')
-  return actions
+const messageMenu = useMessageMenu({
+  enabled: isMobile,
+  canFork: canForkMessage,
+  canRollback: canRollbackMessage,
+  fork: openForkDialog,
+  rollback: onRollback,
+  preview: (message) => isTaskNotification(message)
+    ? 'Background task update'
+    : message.text.replace(/\s+/gu, ' ').trim().slice(0, 200),
 })
-const menuPreview = computed(() => {
-  const message = menuMessage.value
-  if (!message) return ''
-  return isTaskNotification(message) ? 'Background task update' : message.text.replace(/\s+/gu, ' ').trim().slice(0, 200)
-})
+const { selectableMessageId } = messageMenu
 
-function canOpenMessageMenu(message: UiMessage): boolean {
-  return isMobile.value && (message.role === 'user' || message.role === 'assistant')
-    && selectableMessageId.value !== message.id
-}
+const expandedCode = ref<CodeBlockContent | null>(null)
 
-function cancelLongPress(): void {
-  if (longPress) window.clearTimeout(longPress.timer)
-  longPress = null
-}
-
-function onMessagePointerDown(event: PointerEvent, message: UiMessage): void {
-  if (!canOpenMessageMenu(message) || (event.pointerType === 'mouse' && event.button !== 0)) return
-  cancelLongPress()
-  longPress = {
-    x: event.clientX,
-    y: event.clientY,
-    timer: window.setTimeout(() => {
-      longPress = null
-      openMessageMenu(message)
-    }, LONG_PRESS_MS),
-  }
-}
-
-function onMessagePointerMove(event: PointerEvent): void {
-  if (!longPress) return
-  if (Math.hypot(event.clientX - longPress.x, event.clientY - longPress.y) > LONG_PRESS_SLOP_PX) cancelLongPress()
-}
-
-function onMessageContextMenu(event: MouseEvent, message: UiMessage): void {
-  if (!canOpenMessageMenu(message)) return
-  event.preventDefault()
-  cancelLongPress()
-  openMessageMenu(message)
-}
-
-function openMessageMenu(message: UiMessage): void {
-  // The press that opened the menu must not also follow a link or press a button.
-  suppressClickUntil = Date.now() + 700
-  window.getSelection()?.removeAllRanges()
-  navigator.vibrate?.(8)
-  menuMessage.value = message
-}
-
-function onMessageClickCapture(event: MouseEvent): void {
-  if (Date.now() >= suppressClickUntil) return
-  event.preventDefault()
-  event.stopPropagation()
-}
-
-const expandedCode = ref<ExpandedCode | null>(null)
-
-/** Copy and Expand on code block headers, which come from rendered markdown. */
 function onConversationClick(event: MouseEvent): void {
-  const target = event.target
-  const button = target instanceof Element ? target.closest<HTMLElement>('[data-code-action]') : null
-  const block = button?.closest('.md-code-block')
-  if (!button || !block) return
-  const code = block.querySelector('pre')?.textContent ?? ''
-  if (button.dataset.codeAction === 'expand') {
-    expandedCode.value = { language: block.querySelector('.md-code-lang')?.textContent ?? '', code }
-    return
-  }
-  void copyText(code).then(() => {
-    button.innerHTML = COPIED_ICON
-    button.setAttribute('aria-label', 'Copied')
-    window.setTimeout(() => {
-      button.innerHTML = COPY_ICON
-      button.setAttribute('aria-label', 'Copy code')
-    }, 1500)
-  })
+  const block = handleCodeBlockClick(event)
+  if (block) expandedCode.value = block
 }
 
-function showCopyNotice(text: string): void {
-  copyNotice.value = text
-  window.clearTimeout(copyNoticeTimer)
-  copyNoticeTimer = window.setTimeout(() => { copyNotice.value = '' }, 1400)
-}
-
-function onMessageMenuAction(action: MessageMenuAction): void {
-  const message = menuMessage.value
-  menuMessage.value = null
-  if (!message) return
-  if (action === 'copy') {
-    void copyText(message.text).then(() => showCopyNotice('Copied'))
-  } else if (action === 'select') {
-    selectableMessageId.value = message.id
-  } else {
-    // Let the menu sheet close before the next dialog opens.
-    window.setTimeout(() => {
-      if (action === 'fork') openForkDialog(message)
-      else onRollback(message)
-    }, 200)
-  }
-}
 function isMessagePinned(message: UiMessage): boolean {
   return Boolean(message.mcpApp)
     || workRunFor(message)?.live === true
@@ -2049,9 +1918,7 @@ function toggleResponseAnnotationDictation(): void {
 function onDocumentPointerDown(event: PointerEvent): void {
   const target = event.target
   if (!(target instanceof Element)) return
-  if (selectableMessageId.value && !responseAnnotationEditor.value && !target.closest(
-    `[data-message-id="${CSS.escape(selectableMessageId.value)}"], [data-response-selection-actions], [data-response-annotation-editor], .response-annotation-marker`,
-  )) selectableMessageId.value = null
+  messageMenu.onDocumentPointerDown(target, responseAnnotationEditor.value !== null)
   const action = responseSelectionPointerDownAction({
     isInteractiveTarget: Boolean(target.closest(
       '[data-response-selection-actions], [data-response-annotation-editor], .response-annotation-marker',
@@ -2643,10 +2510,8 @@ watch(
     rollbackCandidate.value = null
     expandedWorkKeys.value = new Set()
     workSheetView.value = null
-    menuMessage.value = null
-    selectableMessageId.value = null
+    messageMenu.reset()
     expandedCode.value = null
-    cancelLongPress()
     markdownCache.clear()
     markdownCacheSize = 0
     expandedCommandIds.value = new Set()
@@ -2740,8 +2605,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('resize', onConversationViewportResize)
   viewportResizeObserver?.disconnect()
   cancelResponseAnnotationRecording()
-  cancelLongPress()
-  window.clearTimeout(copyNoticeTimer)
+  messageMenu.dispose()
   if (responseAnnotationRecordingTimer) clearInterval(responseAnnotationRecordingTimer)
   cancelScheduledResponseSelectionUpdate()
   if (scrollRestoreFrame) {
@@ -4205,90 +4069,5 @@ onBeforeUnmount(() => {
 
 .cmd-output {
   @apply m-0 px-3 py-2 text-xs font-mono text-zinc-200 whitespace-pre-wrap break-words max-h-60 overflow-y-auto;
-}
-</style>
-
-<style>
-/*
- * Code block headers come from rendered markdown, in replies and in work-log
- * narration, so these rules are not scoped. They show on phones only.
- */
-.conversation-root .md-code-header {
-  display: none;
-}
-
-.conversation-root .md-code-block:first-child > pre {
-  margin-top: 0;
-}
-
-.conversation-root .md-code-block:last-child > pre {
-  margin-bottom: 0;
-}
-
-@media (max-width: 767px) {
-  .conversation-root .md-code-block {
-    margin: 0.85em 0;
-    overflow: hidden;
-    border-radius: 14px;
-    background: var(--surface-code);
-  }
-
-  .conversation-root .md-code-header {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    padding: 4px 4px 0 14px;
-    color: var(--text-tertiary);
-    font-family: ui-monospace, 'SF Mono', Menlo, monospace;
-    font-size: 0.8125rem;
-    -webkit-user-select: none;
-    user-select: none;
-  }
-
-  .conversation-root .md-code-actions {
-    display: flex;
-  }
-
-  .conversation-root .md-code-action {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 40px;
-    height: 40px;
-    border-radius: 10px;
-    color: var(--text-tertiary);
-  }
-
-  .conversation-root .md-code-action:active {
-    background: var(--surface-hover);
-  }
-
-  .conversation-root .md-code-action svg {
-    width: 17px;
-    height: 17px;
-  }
-
-  /* Beats the dark theme's code background in style.css. */
-  html body .conversation-root .md-code-block pre {
-    margin: 0;
-    padding: 4px 14px 14px;
-    border: 0;
-    border-radius: 0;
-    background: transparent;
-    color: var(--text-primary);
-    font-size: 0.8125rem;
-    line-height: 1.55;
-  }
-
-  html body .conversation-root .md-code-block pre code {
-    padding: 0;
-    border: 0;
-    background: transparent;
-    color: inherit;
-    font-size: inherit;
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
-  }
 }
 </style>

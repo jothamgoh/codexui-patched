@@ -3,10 +3,9 @@ import { ref, watch } from 'vue'
 import { Check, Copy } from '@lucide/vue'
 import BottomSheet from '@/components/ui/sheet/BottomSheet.vue'
 import { copyText } from './clipboard'
+import type { CodeBlockContent } from './codeBlocks'
 
-export type ExpandedCode = { language: string; code: string }
-
-const props = defineProps<{ block: ExpandedCode | null }>()
+const props = defineProps<{ block: CodeBlockContent | null }>()
 const emit = defineEmits<{ close: [] }>()
 
 const copied = ref(false)
@@ -75,5 +74,89 @@ async function copy(): Promise<void> {
 
 :global(html[data-theme='dark']) .code-sheet-code {
   background: var(--surface-card);
+}
+</style>
+<style>
+/*
+ * The headers codeBlocks.ts adds to rendered code blocks, in replies and in
+ * work-log narration, so these rules are not scoped. They show on phones only.
+ */
+.conversation-root .md-code-header {
+  display: none;
+}
+
+.conversation-root .md-code-block:first-child > pre {
+  margin-top: 0;
+}
+
+.conversation-root .md-code-block:last-child > pre {
+  margin-bottom: 0;
+}
+
+@media (max-width: 767px) {
+  .conversation-root .md-code-block {
+    margin: 0.85em 0;
+    overflow: hidden;
+    border-radius: 14px;
+    background: var(--surface-code);
+  }
+
+  .conversation-root .md-code-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 4px 4px 0 14px;
+    color: var(--text-tertiary);
+    font-family: ui-monospace, 'SF Mono', Menlo, monospace;
+    font-size: 0.8125rem;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+
+  .conversation-root .md-code-actions {
+    display: flex;
+  }
+
+  .conversation-root .md-code-action {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 40px;
+    height: 40px;
+    border-radius: 10px;
+    color: var(--text-tertiary);
+  }
+
+  .conversation-root .md-code-action:active {
+    background: var(--surface-hover);
+  }
+
+  .conversation-root .md-code-action svg {
+    width: 17px;
+    height: 17px;
+  }
+
+  /* Beats the dark theme's code background in style.css. */
+  html body .conversation-root .md-code-block pre {
+    margin: 0;
+    padding: 4px 14px 14px;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    color: var(--text-primary);
+    font-size: 0.8125rem;
+    line-height: 1.55;
+  }
+
+  html body .conversation-root .md-code-block pre code {
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font-size: inherit;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
 }
 </style>

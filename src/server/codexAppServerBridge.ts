@@ -10,6 +10,8 @@ import { basename, isAbsolute, join, resolve } from 'node:path'
 import { writeFile } from 'node:fs/promises'
 import { parseEventStreamOptions } from './eventStreamOptions'
 import { PinnedThreadsStore, type PinnedThreadsOrderResult } from './pinnedThreadsStore'
+import { ThreadDoneStore } from './threadDoneStore'
+import { createChatTaskRoutes } from './chatTaskRoutes'
 import {
   ThreadMetadataStore,
   type SharedThreadReadState,
@@ -565,6 +567,7 @@ const PINNED_THREADS_STATE_FILENAME = 'codexui-pinned-threads.json'
 const THREAD_READ_STATE_KEY = 'codexui-thread-read-state'
 const VOICE_SETTINGS_STATE_KEY = 'codexui-voice-settings'
 const THREAD_METADATA_STATE_FILENAME = 'codexui-thread-metadata.json'
+const THREAD_DONE_STATE_FILENAME = 'codexui-thread-done.json'
 let globalStateMutationQueue: Promise<void> = Promise.resolve()
 
 async function readCodexGlobalStateFile(): Promise<Record<string, unknown>> {
@@ -631,6 +634,10 @@ const threadMetadataStore = new ThreadMetadataStore({
     const payload = await readCodexGlobalState()
     return payload[THREAD_READ_STATE_KEY]
   },
+})
+
+const threadDoneStore = new ThreadDoneStore({
+  stateFilePath: join(getCodexHomeDir(), THREAD_DONE_STATE_FILENAME),
 })
 
 async function readPinnedThreadIds(): Promise<string[]> {
@@ -1794,6 +1801,8 @@ export function createCodexBridgeMiddleware(): CodexBridgeMiddleware {
     }
   }
 
+  const handleChatTaskRoute = createChatTaskRoutes({ threadDone: threadDoneStore, emitLocalNotification })
+
   /** Project boards drive their own Lead chats, so the composer may not start turns in them. */
   const isBoardManagedChat = async (threadId: unknown): Promise<boolean> =>
     typeof threadId === 'string' && projectBoardThreadIds(await projectBoardService.read()).has(threadId)
@@ -2747,6 +2756,8 @@ export function createCodexBridgeMiddleware(): CodexBridgeMiddleware {
         setJson(res, 200, { data: await saveThreadReadState(threadId, unread, readAtIso) })
         return
       }
+
+      if (await handleChatTaskRoute(req, res, url)) return
 
       if (req.method === 'GET' && url.pathname === '/codex-api/skills-hub') {
         try {

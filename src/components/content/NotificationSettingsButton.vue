@@ -54,6 +54,7 @@
         @delete="void deleteActionRow()"
       />
     </InboxScreen>
+    <NeedsYouPill :agent="needsYouPill?.agent ?? 'Claude'" :title="needsYouPill?.title ?? ''" @open="needsYouPill && openThread(needsYouPill.threadId)" />
   </template>
   <Popover v-else v-model:open="isOpen">
     <PopoverTrigger as-child>
@@ -501,6 +502,7 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import {
   Bell,
   CheckCircle2,
@@ -534,6 +536,7 @@ import { useWebPushNotifications } from '../../composables/useWebPushNotificatio
 import { useMobile } from '../../composables/useMobile'
 import { useRelativeTimeClock } from '../../composables/useRelativeTimeClock'
 import type { UiServerRequest, UiThread } from '../../types/codex'
+import { isClaudeThreadId } from '../../utils/chatProvider'
 import type { SetThreadPinnedIntent } from '../../utils/pinnedThreads'
 import { formatCompactRelativeTime } from '../../utils/relativeTime'
 import { openProjectBoardDeepLink, projectBoardNotificationDeepLink, type ProjectBoardNotification } from '../../utils/projectBoardNotifications'
@@ -566,6 +569,7 @@ import InboxRowActions from './inbox/InboxRowActions.vue'
 import InboxScreen from './inbox/InboxScreen.vue'
 import InboxSettings, { refreshNotificationSettings } from './inbox/InboxSettings.vue'
 import InboxTrigger from './inbox/InboxTrigger.vue'
+import NeedsYouPill from './inbox/NeedsYouPill.vue'
 
 type ManualThreadUnreadOverride = {
   unread: boolean
@@ -627,6 +631,7 @@ const emit = defineEmits<{
 const isOpen = ref(false)
 /** Phones get a full-screen inbox instead of the popover. */
 const { isMobile } = useMobile()
+const route = useRoute()
 const settingsOpen = ref(false)
 /** The phone inbox row whose actions sheet is open. */
 const actionRow = ref<InboxRow | null>(null)
@@ -728,6 +733,16 @@ const inboxSections = computed(() => buildInbox({
   liveSteps: liveSteps.value,
   earlierLimit: earlierExpanded.value ? MAX_RECENT_ACTIVITY_ITEMS : PHONE_EARLIER_LIMIT,
 }))
+/** In a chat, the newest other chat waiting for an approval or an answer. */
+const needsYouPill = computed(() => {
+  if (!isMobile.value || isOpen.value || route.name !== 'thread') return null
+  const waiting = requestAttention.value
+    .filter((item) => item.threadId !== props.activeThreadId)
+    .reduce<typeof requestAttention.value[number] | undefined>((newest, item) =>
+      !newest || Date.parse(item.receivedAtIso) > Date.parse(newest.receivedAtIso) ? item : newest, undefined)
+  if (!waiting) return null
+  return { threadId: waiting.threadId, title: waiting.title, agent: isClaudeThreadId(waiting.threadId) ? 'Claude' as const : 'Codex' as const }
+})
 const recentHistory = computed(() => allRecentHistory.value.slice(0, recentLimit.value))
 const visibleRecentHistory = computed(() =>
   activityFilter.value === 'unread' ? unreadActivity.value : recentHistory.value,

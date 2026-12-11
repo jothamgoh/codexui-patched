@@ -123,7 +123,13 @@ function respond(decision: ApprovalDecision): void {
   padding: 20px 20px 16px;
   border-radius: var(--radius-card);
   background: var(--surface-card);
+  box-shadow: 0 0 0 1px var(--border-subtle), 0 2px 8px rgba(20, 20, 19, 0.05);
   color: var(--text-primary);
+}
+
+/* Duet's dark card needs no outline: it is lighter than the page. */
+:global(html[data-theme='dark']) .approval-card {
+  box-shadow: none;
 }
 
 .approval-lock {

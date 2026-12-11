@@ -231,12 +231,18 @@ function onPill(pill: WorkPill): void {
 
 <style scoped>
 .work-log {
+  /* Tinted rows stand out from the page: a warm grey in light, Duet's dark grey in dark. */
+  --work-tint-bg: var(--surface-muted);
   display: flex;
   flex-direction: column;
   gap: 2px;
   width: 100%;
   min-width: 0;
   font-size: 1rem;
+}
+
+:global(html[data-theme='dark']) .work-log {
+  --work-tint-bg: var(--bubble-assistant-bg);
 }
 
 .work-segment {
@@ -423,7 +429,7 @@ function onPill(pill: WorkPill): void {
 }
 
 .work-pill[data-kind='declined'] {
-  background: var(--bubble-assistant-bg);
+  background: var(--work-tint-bg);
   color: var(--text-tertiary);
 }
 
@@ -455,7 +461,7 @@ function onPill(pill: WorkPill): void {
 
 .work-approval-asked {
   border-radius: 10px;
-  background: var(--bubble-assistant-bg);
+  background: var(--work-tint-bg);
 }
 
 .work-approval-row {
@@ -466,7 +472,7 @@ function onPill(pill: WorkPill): void {
   margin: 0;
   padding: 8px 14px;
   border-radius: 10px;
-  background: var(--bubble-assistant-bg);
+  background: var(--work-tint-bg);
   color: var(--text-secondary);
   font-size: 0.9375rem;
   list-style: none;

@@ -74,12 +74,16 @@ const summary = computed(() => readTag('summary') || readTag('status') || 'Backg
   padding: 14px 16px;
   overflow: auto;
   border-radius: 18px;
-  background: var(--bubble-assistant-bg);
+  background: var(--surface-muted);
   color: var(--text-secondary);
   font-family: ui-monospace, 'SF Mono', Menlo, monospace;
   font-size: 0.8125rem;
   line-height: 1.5;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+:global(html[data-theme='dark']) .task-note-raw {
+  background: var(--bubble-assistant-bg);
 }
 </style>

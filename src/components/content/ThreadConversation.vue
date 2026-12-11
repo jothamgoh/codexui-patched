@@ -2791,7 +2791,7 @@ onBeforeUnmount(() => {
 .conversation-root {
   @apply relative h-full min-h-0 p-0 flex flex-col overflow-y-hidden overflow-x-hidden bg-transparent border-none rounded-none;
   /* Duet's column: about 760 px of conversation, centred. */
-  --conversation-readable-width: 760px;
+  --conversation-readable-width: var(--chat-column-width, 760px);
   font-family: "Inter Variable", ui-sans-serif, system-ui, sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji";
   font-weight: 430;
   -webkit-font-smoothing: antialiased;

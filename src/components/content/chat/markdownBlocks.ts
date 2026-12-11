@@ -1,10 +1,12 @@
 import type MarkdownIt from 'markdown-it'
 import { copyText } from './clipboard'
+import './markdownBlocks.css'
 
 /**
- * Code blocks in rendered markdown get a header with the language, Copy and
- * Expand. The header is part of the cached HTML everywhere; CodeBlockSheet's
- * styles show it on phones only, so wider screens render blocks as before.
+ * Blocks in rendered markdown, as in Claude Duet: code blocks get a header with
+ * the language, Copy and Expand, and tables become bordered cards that scroll
+ * sideways only when their columns cannot fit. Replies and work-log narration
+ * share the renderer, so the styles in markdownBlocks.css are global.
  */
 
 const LANGUAGE_NAMES: Record<string, string> = {
@@ -36,6 +38,12 @@ export function installCodeBlockHeaders(md: MarkdownIt): void {
   const codeBlock = md.renderer.rules.code_block!
   md.renderer.rules.fence = (tokens, idx, options, env, self) => withHeader(tokens[idx]!.info, fence(tokens, idx, options, env, self))
   md.renderer.rules.code_block = (tokens, idx, options, env, self) => withHeader('', codeBlock(tokens, idx, options, env, self))
+}
+
+/** Wraps each table in a card that scrolls sideways when the table is too wide for the column. */
+export function installTableCards(md: MarkdownIt): void {
+  md.renderer.rules.table_open = (tokens, idx, options, _env, self) => `<div class="md-table">${self.renderToken(tokens, idx, options)}`
+  md.renderer.rules.table_close = (tokens, idx, options, _env, self) => `${self.renderToken(tokens, idx, options)}</div>`
 }
 
 export type CodeBlockContent = { language: string; code: string }

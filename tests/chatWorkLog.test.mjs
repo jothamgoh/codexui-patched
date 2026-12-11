@@ -15,7 +15,7 @@ async function loadModule(path) {
 }
 
 const { summarizeShellCommand, describeFinishedCommand } = await loadModule('../src/api/toolCallPresentation.ts')
-const { buildPhoneConversation, liveActivityLabel, segmentSummary, stepGroupTitle, workStepFor } = await loadModule('../src/components/content/chat/workLog.ts')
+const { buildFoldedConversation, liveActivityLabel, segmentSummary, stepGroupTitle, workStepFor } = await loadModule('../src/components/content/chat/workLog.ts')
 const { normalizeThreadMessagesV2 } = await loadModule('../src/api/normalizers/v2.ts')
 
 const user = (id, turnId, text = 'Fix the finance job') => ({ id, role: 'user', text, messageType: 'userMessage', turnId, turnIndex: 0 })
@@ -31,7 +31,7 @@ const tool = (id, turnId, toolCall) => ({
 const worked = (turnId, text = 'Worked for 1m 5s') => ({ id: `turn-summary:${turnId}`, role: 'system', text, messageType: 'worked', turnId, turnIndex: 0 })
 
 function conversation(messages, overrides = {}) {
-  return buildPhoneConversation({
+  return buildFoldedConversation({
     messages,
     shownIds: null,
     isTurnInProgress: false,

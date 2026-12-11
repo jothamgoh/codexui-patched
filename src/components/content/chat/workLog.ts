@@ -2,7 +2,7 @@ import type { UiMessage } from '../../../types/codex'
 import { describeFinishedCommand, summarizeShellCommand } from '../../../api/toolCallPresentation'
 
 /**
- * The phone conversation, modelled on Claude Duet's session view: user messages
+ * The conversation, modelled on Claude Duet's session view: user messages
  * and final answers stand alone, and everything a turn did in between folds into
  * a work log. A work log is split at pills, the things that stay visible while it
  * is collapsed: failures, declined commands, questions and answered approvals.
@@ -69,7 +69,7 @@ export type WorkRun = {
 
 export const WORK_LOG_MESSAGE_TYPE = 'workLog'
 
-export type PhoneConversation = {
+export type FoldedConversation = {
   /** Standalone messages plus one placeholder message per work log, in order. */
   rows: UiMessage[]
   runs: Map<string, WorkRun>
@@ -77,7 +77,7 @@ export type PhoneConversation = {
   unplacedApprovals: AnsweredApproval[]
 }
 
-export type PhoneConversationInput = {
+export type FoldedConversationInput = {
   messages: UiMessage[]
   /** Messages the page shows by itself; the rest only appear inside work logs. Null shows all. */
   shownIds: ReadonlySet<string> | null
@@ -345,7 +345,7 @@ function placeApprovals(runs: WorkRun[], approvals: AnsweredApproval[]): Answere
   return unplaced
 }
 
-export function buildPhoneConversation(input: PhoneConversationInput): PhoneConversation {
+export function buildFoldedConversation(input: FoldedConversationInput): FoldedConversation {
   const { messages, shownIds, pendingQuestionMessageIds } = input
   const isShown = (message: UiMessage) => !shownIds || shownIds.has(message.id)
   const lastTurnId = [...messages].reverse().find((message) => message.turnId)?.turnId ?? null

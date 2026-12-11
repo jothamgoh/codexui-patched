@@ -69,7 +69,7 @@
             />
           </div>
           <div v-else class="message-stack" :data-role="message.role">
-            <TaskNotificationNote v-if="isMobile && isTaskNotification(message)" :text="message.text" />
+            <TaskNotificationNote v-if="isTaskNotification(message)" :text="message.text" />
             <article
               v-else
               class="message-body"
@@ -290,16 +290,7 @@
         <div class="message-row" data-role="assistant">
           <div class="message-stack" data-role="assistant">
             <article class="live-overlay-inline" aria-live="polite">
-              <ActivityPill v-if="isMobile" :label="activityPillLabel" :background="liveOverlay.background" />
-              <p v-else class="live-overlay-label" :class="{ 'is-background': liveOverlay.background }">
-                <BackgroundWorkMark v-if="liveOverlay.background" />
-                <span v-else class="live-overlay-dots" aria-hidden="true">
-                  <span class="live-overlay-dot" />
-                  <span class="live-overlay-dot" />
-                  <span class="live-overlay-dot" />
-                </span>
-                <span class="live-overlay-label-text">{{ liveOverlay.activityLabel }}</span>
-              </p>
+              <ActivityPill :label="activityPillLabel" :background="liveOverlay.background" />
               <details
                 v-if="liveOverlay.reasoningText"
                 class="live-overlay-reasoning-details"
@@ -336,7 +327,7 @@
         <div class="message-row">
           <div class="message-stack">
             <ApprovalCard
-              v-if="isMobile && isApprovalRequest(request)"
+              v-if="isApprovalRequest(request)"
               :request="request"
               :agent-name="isClaudeThreadId(request.threadId) ? 'Claude' : 'Codex'"
               :command="requestCommand(request)"
@@ -385,7 +376,7 @@
         :class="{ 'conversation-item-request-first': otherPendingRequests.length === 0 && request.id === userInputRequests[0]?.id }">
         <div class="message-row"><div class="message-stack">
           <QuickReplies
-            v-if="isMobile && requestQuickReplies(request)"
+            v-if="requestQuickReplies(request)"
             :question="requestQuickReplies(request)!.text"
             :options="requestQuickReplies(request)!.options"
             :allow-other="requestQuickReplies(request)!.allowOther"
@@ -774,7 +765,6 @@ import markdownit from 'markdown-it'
 import ConversationItem from './ConversationItem.vue'
 import SubAgentActivityCard from './SubAgentActivityCard.vue'
 import RequestUserInputCard from './RequestUserInputCard.vue'
-import BackgroundWorkMark from './BackgroundWorkMark.vue'
 import AskedQuestionsCard from './AskedQuestionsCard.vue'
 import AsyncQuestionCard from './AsyncQuestionCard.vue'
 import {
@@ -834,7 +824,7 @@ import ActivityPill from './chat/ActivityPill.vue'
 import ApprovalCard from './chat/ApprovalCard.vue'
 import QuickReplies from './chat/QuickReplies.vue'
 import CodeBlockSheet from './chat/CodeBlockSheet.vue'
-import { handleCodeBlockClick, installCodeBlockHeaders, type CodeBlockContent } from './chat/codeBlocks'
+import { handleCodeBlockClick, installCodeBlockHeaders, installTableCards, type CodeBlockContent } from './chat/markdownBlocks'
 import { quickRepliesForAsync, quickRepliesForRequest } from './chat/quickReplies'
 import { isClaudeThreadId } from '../../utils/chatProvider'
 import MessageMenuSheet from './chat/MessageMenuSheet.vue'
@@ -843,7 +833,7 @@ import MessageActionsButton from './chat/MessageActionsButton.vue'
 import TaskNotificationNote from './chat/TaskNotificationNote.vue'
 import WorkLogSheet, { type WorkLogSheetView } from './chat/WorkLogSheet.vue'
 import {
-  WORK_LOG_MESSAGE_TYPE, buildPhoneConversation, liveActivityLabel,
+  WORK_LOG_MESSAGE_TYPE, buildFoldedConversation, liveActivityLabel,
   type AnsweredApproval, type ApprovalDecision, type WorkRun,
 } from './chat/workLog'
 import { useMobile } from '../../composables/useMobile'
@@ -895,6 +885,7 @@ md.renderer.rules.link_open = (tokens, idx, options, env, self) => {
 }
 
 installCodeBlockHeaders(md)
+installTableCards(md)
 
 const markdownCache = new Map<string, string>()
 let markdownCacheSize = 0
@@ -1253,9 +1244,9 @@ const visibleMessages = computed(() => {
 })
 
 const { isMobile } = useMobile()
-/** The open chat's messages including the finished steps the page leaves out; phones fold them into work logs. */
+/** The open chat's messages including the finished steps the page leaves out, which fold into work logs. */
 const threadMessages = inject(THREAD_MESSAGES_KEY, null)
-const phoneSourceMessages = computed(() => {
+const sourceMessages = computed(() => {
   const all = threadMessages?.value
   if (!all || all.length < props.messages.length) return props.messages
   const ids = new Set(all.map((message) => message.id))
@@ -1271,8 +1262,7 @@ function asyncQuestionSentAnswer(question: AsyncQuestion): string | undefined {
  * conversation. A question goes out of date once the user writes another message.
  */
 const pendingAsyncQuestionMessages = computed(() => {
-  if (!isMobile.value) return []
-  const messages = phoneSourceMessages.value
+  const messages = sourceMessages.value
   let lastUserIndex = messages.length - 1
   while (lastUserIndex >= 0 && messages[lastUserIndex]!.role !== 'user') lastUserIndex -= 1
   return messages.filter((message, index) => Boolean(message.asyncQuestions?.length)
@@ -1349,11 +1339,10 @@ const answeredApprovals = computed(() => {
   return answeredApprovalRecords.value.filter((record) =>
     record.threadId === props.activeThreadId && !pendingKeys.has(record.key))
 })
-const phoneConversation = computed(() => {
-  if (!isMobile.value) return null
-  const superseded = supersededAppMessageIds(phoneSourceMessages.value)
-  return buildPhoneConversation({
-    messages: phoneSourceMessages.value.filter((message) => !superseded.has(message.id)).map(withReadableQuestionReplies),
+const foldedConversation = computed(() => {
+  const superseded = supersededAppMessageIds(sourceMessages.value)
+  return buildFoldedConversation({
+    messages: sourceMessages.value.filter((message) => !superseded.has(message.id)).map(withReadableQuestionReplies),
     shownIds: new Set(visibleMessages.value.map((message) => message.id)),
     isTurnInProgress: props.isTurnInProgress === true,
     pendingQuestionMessageIds: new Set(pendingAsyncQuestionMessages.value.map((message) => message.id)),
@@ -1361,7 +1350,7 @@ const phoneConversation = computed(() => {
   })
 })
 const unplacedApprovalRun = computed<WorkRun | null>(() => {
-  const approvals = phoneConversation.value?.unplacedApprovals ?? []
+  const approvals = foldedConversation.value.unplacedApprovals ?? []
   if (approvals.length === 0) return null
   return {
     key: 'work:answered-approvals',
@@ -1371,8 +1360,8 @@ const unplacedApprovalRun = computed<WorkRun | null>(() => {
     parts: approvals.map((approval) => ({ kind: 'pill' as const, pill: { kind: 'approval' as const, key: `approval:${approval.key}`, approval } })),
   }
 })
-/** What the list renders: every visible message on wider screens, Duet's folded conversation on phones. */
-const streamMessages = computed(() => phoneConversation.value?.rows ?? visibleMessages.value)
+/** What the list renders: Duet's conversation, with each turn's work folded into work logs. */
+const streamMessages = computed(() => foldedConversation.value.rows)
 const expandedWorkKeys = ref<Set<string>>(new Set())
 const workSheetView = ref<WorkLogSheetView | null>(null)
 
@@ -1381,7 +1370,7 @@ const activityPillLabel = computed(() => {
   const overlay = props.liveOverlay
   if (!overlay) return ''
   if (overlay.background) return overlay.activityLabel
-  const messages = phoneSourceMessages.value
+  const messages = sourceMessages.value
   let start = messages.length
   while (start > 0 && messages[start - 1]!.role !== 'user') start -= 1
   return liveActivityLabel(messages.slice(start), overlay.activityLabel)
@@ -1389,7 +1378,7 @@ const activityPillLabel = computed(() => {
 
 function workRunFor(message: UiMessage): WorkRun | null {
   if (message.messageType !== WORK_LOG_MESSAGE_TYPE) return null
-  return phoneConversation.value?.runs.get(message.id) ?? null
+  return foldedConversation.value.runs.get(message.id) ?? null
 }
 
 /** Opens or closes a work log segment, keeping its line where the user tapped it. */
@@ -2078,7 +2067,7 @@ function isApprovalRequest(request: UiServerRequest): boolean {
 }
 
 function requestCommandDescription(request: UiServerRequest): string {
-  return phoneSourceMessages.value.find((message) => message.id === request.itemId)?.commandExecution?.description ?? ''
+  return sourceMessages.value.find((message) => message.id === request.itemId)?.commandExecution?.description ?? ''
 }
 
 function approvalSubject(request: UiServerRequest): string {
@@ -2627,7 +2616,8 @@ onBeforeUnmount(() => {
 
 .conversation-root {
   @apply relative h-full min-h-0 p-0 flex flex-col overflow-y-hidden overflow-x-hidden bg-transparent border-none rounded-none;
-  --conversation-readable-width: calc(44rem - 2.5rem);
+  /* Duet's column: about 760 px of conversation, centred. */
+  --conversation-readable-width: 760px;
   font-family: "Inter Variable", ui-sans-serif, system-ui, sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji";
   font-weight: 430;
   -webkit-font-smoothing: antialiased;
@@ -2795,24 +2785,6 @@ onBeforeUnmount(() => {
   max-width: var(--conversation-readable-width);
 }
 
-.live-overlay-label {
-  @apply m-0 text-sm leading-5 font-medium text-zinc-600 flex items-center gap-2;
-}
-
-/* --- Bouncing dots indicator --- */
-.live-overlay-dots {
-  @apply inline-flex items-center gap-1 shrink-0;
-}
-
-.live-overlay-dot {
-  @apply inline-block w-1.5 h-1.5 rounded-full bg-emerald-500;
-  animation: live-dot-bounce 1.4s ease-in-out infinite;
-}
-
-.live-overlay-dot:nth-child(1) { animation-delay: 0s; }
-.live-overlay-dot:nth-child(2) { animation-delay: 0.16s; }
-.live-overlay-dot:nth-child(3) { animation-delay: 0.32s; }
-
 @keyframes live-dot-bounce {
   0%, 60%, 100% {
     transform: translateY(0);
@@ -2822,39 +2794,6 @@ onBeforeUnmount(() => {
     transform: translateY(-4px);
     opacity: 1;
   }
-}
-
-/* --- Shimmer sweep on label text --- */
-.live-overlay-label-text {
-  background: linear-gradient(
-    90deg,
-    theme('colors.zinc.600') 0%,
-    theme('colors.zinc.600') 40%,
-    theme('colors.zinc.400') 50%,
-    theme('colors.zinc.600') 60%,
-    theme('colors.zinc.600') 100%
-  );
-  background-size: 200% 100%;
-  -webkit-background-clip: text;
-  background-clip: text;
-  -webkit-text-fill-color: transparent;
-  animation: live-shimmer 2.4s ease-in-out infinite;
-}
-
-@keyframes live-shimmer {
-  0% { background-position: 100% 0; }
-  100% { background-position: -100% 0; }
-}
-
-/* Background work after the reply: still, not the live reply's dots and shimmer. */
-.live-overlay-label.is-background {
-  @apply font-normal text-zinc-500;
-}
-
-.live-overlay-label.is-background .live-overlay-label-text {
-  animation: none;
-  background: none;
-  -webkit-text-fill-color: currentColor;
 }
 
 .live-overlay-reasoning-details {
@@ -3553,37 +3492,6 @@ onBeforeUnmount(() => {
   white-space: pre;
 }
 
-.message-markdown-content :deep(table) {
-  @apply my-5 block max-w-full overflow-x-auto border-separate border-spacing-0 text-left text-sm sm:my-4;
-  color: var(--text-secondary);
-  scrollbar-width: thin;
-  -webkit-overflow-scrolling: touch;
-}
-
-.message-markdown-content :deep(th),
-.message-markdown-content :deep(td) {
-  @apply border-b px-0 py-2 pr-5 align-top;
-  border-color: var(--border-soft);
-  min-width: 8rem;
-  max-width: 20rem;
-  overflow-wrap: anywhere;
-}
-
-.message-markdown-content :deep(th) {
-  @apply font-semibold;
-  border-color: var(--border-strong);
-  color: var(--text-primary);
-}
-
-.message-markdown-content :deep(td) {
-  color: var(--text-secondary);
-}
-
-.message-markdown-content :deep(th:last-child),
-.message-markdown-content :deep(td:last-child) {
-  padding-right: 0;
-}
-
 .message-markdown-content :deep(img) {
   @apply w-auto h-auto max-w-full sm:max-w-[min(560px,85vw)] max-h-[min(460px,62vh)] object-contain bg-white rounded-xl border border-slate-300;
 }
@@ -3610,10 +3518,14 @@ onBeforeUnmount(() => {
 }
 
 .message-card[data-role='user'] {
-  @apply w-fit rounded-2xl bg-slate-200 px-3 sm:px-4 py-2 sm:py-3 max-w-[92%] sm:max-w-[min(35rem,100%)];
   width: max-content;
+  max-width: min(85%, 600px);
   margin-left: auto;
   align-self: flex-end;
+  padding: 10px 16px;
+  border-radius: var(--radius-bubble);
+  background: var(--bubble-user-bg);
+  color: var(--bubble-user-fg);
 }
 
 .message-delivery-status {
@@ -3810,169 +3722,124 @@ onBeforeUnmount(() => {
   opacity: 0;
 }
 
-/* Phones: Claude Duet's conversation. Desktop keeps the styles above. */
+/* Claude Duet's conversation, at every width. */
+.message-card[data-role='user'] .message-markdown-content {
+  color: var(--bubble-user-fg);
+  font-size: 1rem;
+  line-height: 1.45;
+}
+
+.message-card[data-role='user'] .message-markdown-content :deep(*) {
+  color: inherit;
+}
+
+.message-card[data-role='assistant'] .message-markdown-content,
+.message-card[data-role='system'] .message-markdown-content {
+  color: var(--text-primary);
+  font-size: 1rem;
+  line-height: 1.55;
+}
+
+.message-card .message-markdown-content :deep(p) {
+  margin: 0 0 0.75em;
+}
+
+.message-card .message-markdown-content :deep(:is(ul, ol)) {
+  margin: 0 0 0.75em;
+  padding-left: 1.35em;
+}
+
+.message-card .message-markdown-content :deep(li) {
+  margin: 0.3em 0;
+  padding-left: 0.15em;
+}
+
+.message-card .message-markdown-content :deep(li::marker) {
+  color: var(--text-secondary);
+}
+
+.message-card .message-markdown-content :deep(:is(h1, h2, h3, h4)) {
+  margin: 1.1em 0 0.5em;
+  color: var(--text-primary);
+  font-weight: 600;
+  line-height: 1.3;
+}
+
+.message-card .message-markdown-content :deep(h1) { font-size: 1.25em; }
+.message-card .message-markdown-content :deep(h2) { font-size: 1.15em; }
+.message-card .message-markdown-content :deep(:is(h3, h4)) { font-size: 1.05em; }
+
+.message-card .message-markdown-content :deep(strong) {
+  color: inherit;
+  font-weight: 600;
+}
+
+.message-card .message-markdown-content :deep(a) {
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, currentColor 45%, transparent);
+  text-underline-offset: 3px;
+}
+
+.message-card .message-markdown-content :deep(:not(pre) > code) {
+  padding: 0.12em 0.38em;
+  border: 0;
+  border-radius: 6px;
+  background: var(--code-inline-bg);
+  color: var(--text-primary);
+  font-size: 0.875em;
+  font-weight: 450;
+}
+
+.message-card[data-role='user'] .message-markdown-content :deep(:not(pre) > code) {
+  background: color-mix(in srgb, currentColor 14%, transparent);
+  color: inherit;
+}
+
+.message-card .message-markdown-content :deep(blockquote) {
+  margin: 0 0 0.75em;
+  padding-left: 0.9em;
+  border-left: 3px solid var(--border-strong);
+  color: var(--text-secondary);
+  font-style: normal;
+}
+
+.message-delivery-status {
+  font-size: 0.75rem;
+}
+
+.conversation-root .scroll-bottom-button {
+  width: 40px;
+  height: 40px;
+  border: 0;
+  background: var(--float-bg);
+  box-shadow: var(--shadow-float);
+  color: var(--text-primary);
+  backdrop-filter: blur(16px);
+}
+
+.conversation-root .scroll-bottom-button:hover {
+  background: var(--float-bg);
+  color: var(--text-primary);
+}
+
+.scroll-bottom-button-icon {
+  width: 20px;
+  height: 20px;
+}
+
+/* Phones only: touch gestures and screen-edge placement. */
 @media (max-width: 767px) {
   .conversation-list {
     padding-left: 16px;
     padding-right: 16px;
   }
 
-  .message-card[data-role='user'] {
-    max-width: 85%;
-    padding: 10px 16px;
-    border-radius: var(--radius-bubble);
-    background: var(--bubble-user-bg);
-    color: var(--bubble-user-fg);
-  }
-
-  .message-card[data-role='user'] .message-markdown-content {
-    color: var(--bubble-user-fg);
-    font-size: 1rem;
-    line-height: 1.45;
-  }
-
-  .message-card[data-role='user'] .message-markdown-content :deep(*) {
-    color: inherit;
-  }
-
-  .message-card[data-role='assistant'] .message-markdown-content,
-  .message-card[data-role='system'] .message-markdown-content {
-    color: var(--text-primary);
-    font-size: 1rem;
-    line-height: 1.55;
-  }
-
-  .message-card .message-markdown-content :deep(p) {
-    margin: 0 0 0.75em;
-  }
-
-  .message-card .message-markdown-content :deep(:is(ul, ol)) {
-    margin: 0 0 0.75em;
-    padding-left: 1.35em;
-  }
-
-  .message-card .message-markdown-content :deep(li) {
-    margin: 0.3em 0;
-    padding-left: 0.15em;
-  }
-
-  .message-card .message-markdown-content :deep(li::marker) {
-    color: var(--text-secondary);
-  }
-
-  .message-card .message-markdown-content :deep(:is(h1, h2, h3, h4)) {
-    margin: 1.1em 0 0.5em;
-    color: var(--text-primary);
-    font-weight: 600;
-    line-height: 1.3;
-  }
-
-  .message-card .message-markdown-content :deep(h1) { font-size: 1.25em; }
-  .message-card .message-markdown-content :deep(h2) { font-size: 1.15em; }
-  .message-card .message-markdown-content :deep(:is(h3, h4)) { font-size: 1.05em; }
-
-  .message-card .message-markdown-content :deep(strong) {
-    color: inherit;
-    font-weight: 600;
-  }
-
-  .message-card .message-markdown-content :deep(a) {
-    color: inherit;
-    text-decoration: underline;
-    text-decoration-color: color-mix(in srgb, currentColor 45%, transparent);
-    text-underline-offset: 3px;
-  }
-
-  .message-card .message-markdown-content :deep(:not(pre) > code) {
-    padding: 0.12em 0.38em;
-    border: 0;
-    border-radius: 6px;
-    background: var(--code-inline-bg);
-    color: var(--text-primary);
-    font-size: 0.875em;
-    font-weight: 450;
-  }
-
-  .message-card[data-role='user'] .message-markdown-content :deep(:not(pre) > code) {
-    background: color-mix(in srgb, currentColor 14%, transparent);
-    color: inherit;
-  }
-
-  .message-card .message-markdown-content :deep(blockquote) {
-    margin: 0 0 0.75em;
-    padding-left: 0.9em;
-    border-left: 3px solid var(--border-strong);
-    color: var(--text-secondary);
-    font-style: normal;
-  }
-
-  .message-delivery-status {
-    font-size: 0.75rem;
-  }
-
-  .conversation-root .message-markdown-content :deep(table) {
-    display: table;
-    width: 100%;
-    margin: 0.85em 0;
-    overflow: hidden;
-    border: 1px solid var(--border-strong);
-    border-radius: 14px;
-    border-collapse: separate;
-    border-spacing: 0;
-    font-size: 0.9375rem;
-    table-layout: auto;
-  }
-
-  .conversation-root .message-markdown-content :deep(:is(th, td)) {
-    min-width: 0;
-    max-width: none;
-    padding: 10px 12px;
-    border-bottom: 1px solid var(--border-soft);
-    color: var(--text-primary);
-    line-height: 1.45;
-    vertical-align: top;
-  }
-
-  /* Words keep whole so short columns stay readable; long paths in code still wrap. */
-  .conversation-root .message-markdown-content :deep(:is(th, td)),
-  .conversation-root .message-markdown-content :deep(:is(th, td) :not(code)) {
-    overflow-wrap: break-word;
-    word-break: normal;
-  }
-
-  .conversation-root .message-markdown-content :deep(:is(th, td) code) {
-    overflow-wrap: anywhere;
-  }
-
-  .conversation-root .message-markdown-content :deep(th) {
-    font-weight: 600;
-  }
-
-  .conversation-root .message-markdown-content :deep(:is(th, td):last-child) {
-    padding-right: 12px;
-  }
-
-  .conversation-root .message-markdown-content :deep(tbody tr:last-child td) {
-    border-bottom: 0;
-  }
-
+  /* Small and centred just above the composer, so it never sits on the text's line ends. */
   .conversation-root .scroll-bottom-button {
-    left: auto;
-    right: 16px;
-    bottom: 12px;
-    width: 44px;
-    height: 44px;
-    border: 0;
-    background: var(--float-bg);
-    box-shadow: var(--shadow-float);
-    color: var(--text-primary);
-    backdrop-filter: blur(16px);
-    transform: none;
-  }
-
-  .scroll-bottom-button-icon {
-    width: 20px;
-    height: 20px;
+    bottom: 8px;
+    width: 36px;
+    height: 36px;
   }
 
   .copy-notice {

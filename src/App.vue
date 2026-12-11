@@ -464,6 +464,7 @@
                   :is-forking-thread="isForkingThread"
                   :is-rolling-back="isRollingBack"
                   :thread-cwd="selectedThread?.cwd ?? ''"
+                  :model-options="availableModels"
                   :thread-has-worktree="selectedThread?.hasWorktree === true"
                   :automation-proposals="selectedAutomationProposals"
                   :automation-tasks="automationSnapshot.tasks"

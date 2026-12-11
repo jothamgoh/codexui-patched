@@ -4,7 +4,8 @@ import { DialogContent, DialogDescription, DialogOverlay, DialogPortal, DialogRo
 import BottomSheet from '@/components/ui/sheet/BottomSheet.vue'
 import type { UiMessage } from '../../../types/codex'
 import type { OpenChatContext } from '../../../utils/conversationMessages'
-import { setThreadName } from '../../../api/codexGateway'
+import { setThreadName, type AvailableModel } from '../../../api/codexGateway'
+import { shortModelLabel } from '../../../utils/phoneChrome'
 import ChatDetailsBody, { type ChatDetailsView } from './ChatDetailsBody.vue'
 import {
   changesFrom, decisionsFrom, goalFrom, modelLabel, outcomeFrom, workSummaryFor, type ChangedFile,
@@ -28,6 +29,8 @@ const props = defineProps<{
   liveTurnId: string | null
   running: boolean
   context: OpenChatContext | null
+  /** The composer's model list; its labels name "claude-default" as "Opus 5.5". */
+  modelOptions: AvailableModel[]
   agentName: string
   /** The to-do this chat was started from; its words are the goal. */
   todoText: string
@@ -35,6 +38,12 @@ const props = defineProps<{
 }>()
 
 const emit = defineEmits<{ close: []; openFile: [file: ChangedFile] }>()
+
+/** The chat's model as the composer names it ("Opus 5.5"), falling back to a name read from the id. */
+function displayModel(model: string): string {
+  const option = props.modelOptions.find((candidate) => candidate.id === model)
+  return option?.label ? shortModelLabel(option.label) : modelLabel(model)
+}
 
 const done = useChatDone(toRef(props, 'threadId'))
 watch(() => props.open, (open) => { if (open) void done.refresh() }, { immediate: true })
@@ -67,7 +76,7 @@ const view = computed<ChatDetailsView>(() => {
   const createdMs = thread ? Date.parse(thread.createdAtIso) : Number.NaN
   const session = [
     { label: 'Runs with', value: props.agentName },
-    ...(context?.model ? [{ label: 'Model', value: modelLabel(context.model) }] : []),
+    ...(context?.model ? [{ label: 'Model', value: displayModel(context.model) }] : []),
     ...(context?.reasoningEffort ? [{ label: 'Effort', value: context.reasoningEffort.charAt(0).toUpperCase() + context.reasoningEffort.slice(1) }] : []),
     ...(thread?.cwd ? [{ label: 'Folder', value: thread.cwd }] : []),
     ...(Number.isFinite(createdMs) ? [{ label: 'Started', value: new Date(createdMs).toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit', hour12: true }).replace(/\b(am|pm)\b/giu, (part) => part.toLowerCase()) }] : []),

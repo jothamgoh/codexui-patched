@@ -472,6 +472,7 @@
       :live-turn-id="liveTurnId"
       :running="isTurnInProgress === true"
       :context="openChat"
+      :model-options="modelOptions ?? []"
       :agent-name="agentName"
       :todo-text="chatTodo?.text ?? ''"
       :sheet="isMobile"
@@ -889,6 +890,7 @@ import TaskNotificationNote from './chat/TaskNotificationNote.vue'
 import StreamMark from './chat/StreamMark.vue'
 import PlanPill from './chat/PlanPill.vue'
 import ChatDetailsSheet from './chat/ChatDetailsSheet.vue'
+import type { AvailableModel } from '../../api/codexGateway'
 import TodoToolRow from './chat/TodoToolRow.vue'
 import { useChatTodos } from './chat/useChatTodos'
 import type { ChangedFile } from './chat/chatDetails'
@@ -1121,6 +1123,8 @@ function scheduleCollapse(messageId: string): void {
 
 const props = defineProps<{
   messages: UiMessage[]
+  /** The model list the composer shows, so the details sheet names models the same way. */
+  modelOptions?: AvailableModel[]
   pendingRequests: UiServerRequest[]
   liveOverlay: UiLiveOverlay | null
   isLoading: boolean

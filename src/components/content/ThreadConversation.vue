@@ -41,6 +41,11 @@
       </li>
 
       <template v-for="(message, messageIndex) in streamMessages" :key="message.id">
+        <StreamMark
+          v-if="timeLabels.has(message.id) || newDividerRowId === message.id"
+          :time="timeLabels.get(message.id) ?? ''"
+          :is-new="newDividerRowId === message.id"
+        />
         <ConversationItem
           :eager="messageIndex >= streamMessages.length - 20"
           :pinned="isMessagePinned(message)"
@@ -831,13 +836,15 @@ import MessageMenuSheet from './chat/MessageMenuSheet.vue'
 import { replyQuote, useMessageMenu } from './chat/useMessageMenu'
 import MessageActionsButton from './chat/MessageActionsButton.vue'
 import TaskNotificationNote from './chat/TaskNotificationNote.vue'
+import StreamMark from './chat/StreamMark.vue'
+import { firstNewRowId, timeLabelsByRowId, turnTimesFrom } from './chat/streamMarks'
 import WorkLogSheet, { type WorkLogSheetView } from './chat/WorkLogSheet.vue'
 import {
   WORK_LOG_MESSAGE_TYPE, buildFoldedConversation, liveActivityLabel,
   type AnsweredApproval, type ApprovalDecision, type WorkRun,
 } from './chat/workLog'
 import { useMobile } from '../../composables/useMobile'
-import { THREAD_MESSAGES_KEY } from '../../utils/conversationMessages'
+import { OPEN_CHAT_CONTEXT_KEY, THREAD_MESSAGES_KEY } from '../../utils/conversationMessages'
 
 const md = markdownit({
   html: false,
@@ -1362,6 +1369,40 @@ const unplacedApprovalRun = computed<WorkRun | null>(() => {
 })
 /** What the list renders: Duet's conversation, with each turn's work folded into work logs. */
 const streamMessages = computed(() => foldedConversation.value.rows)
+
+/** The open chat's thread, read state at the start of this visit, plan and session, from the app state. */
+const openChatContext = inject(OPEN_CHAT_CONTEXT_KEY, null)
+const openChat = computed(() => openChatContext?.value.thread?.id === props.activeThreadId ? openChatContext.value : null)
+
+const turnTimes = computed(() => turnTimesFrom(sourceMessages.value))
+const timeLabels = computed(() => timeLabelsByRowId(streamMessages.value, turnTimes.value))
+/** The row the orange "New" line goes above, fixed for this visit by what Jo had read when it began. */
+const newDividerRowId = computed(() => {
+  const unread = openChat.value?.unreadSince
+  if (!unread || unread.threadId !== props.activeThreadId) return null
+  return firstNewRowId(streamMessages.value, turnTimes.value, unread.readAtIso)
+})
+
+/** Opening a chat with something new lands on the "New" line instead of the bottom. */
+let newDividerScrollUntil = 0
+function scrollToNewDivider(): boolean {
+  if (Date.now() > newDividerScrollUntil || !newDividerRowId.value) return false
+  const list = conversationListRef.value
+  const divider = list?.querySelector<HTMLElement>('[data-new-divider]')
+  if (!list || !divider) return false
+  newDividerScrollUntil = 0
+  const target = list.scrollTop + divider.getBoundingClientRect().top - list.getBoundingClientRect().top - 24
+  // Everything new already fits above the composer: stay at the bottom.
+  if (target >= list.scrollHeight - list.clientHeight - 4) return false
+  list.scrollTop = Math.max(0, target)
+  userHasScrolledAwayFromBottom.value = true
+  cancelBottomLock()
+  emitScrollState(list)
+  return true
+}
+watch(newDividerRowId, (rowId) => {
+  if (rowId) void nextTick(() => requestAnimationFrame(() => { scrollToNewDivider() }))
+}, { flush: 'post' })
 const expandedWorkKeys = ref<Set<string>>(new Set())
 const workSheetView = ref<WorkLogSheetView | null>(null)
 
@@ -2301,6 +2342,7 @@ async function scheduleThreadOpenScroll(): Promise<void> {
   }
   scrollRestoreFrame = requestAnimationFrame(() => {
     scrollRestoreFrame = 0
+    if (scrollToNewDivider()) return
     enforceBottomState()
     userHasScrolledAwayFromBottom.value = false
     bindPendingImageHandlers()
@@ -2516,6 +2558,7 @@ watch(
     responseAnnotationAnchors.clear()
     responseAnnotationMarkers.value = []
     showScrollToBottom.value = false
+    newDividerScrollUntil = Date.now() + 8000
     cancelBottomLock()
     lastScrollMetrics = null
     userHasScrolledAwayFromBottom.value = false

@@ -346,6 +346,16 @@
           </div>
         </div>
       </li>
+      <li v-if="unplacedApprovalRun" class="conversation-item" data-role="system">
+        <div class="message-row"><div class="message-stack">
+          <WorkLog
+            :run="unplacedApprovalRun"
+            :expanded-keys="expandedWorkKeys"
+            :parent-thread-id="activeThreadId"
+            :render-markdown="renderMarkdown"
+          />
+        </div></div>
+      </li>
       <li
         v-for="request in otherPendingRequests"
         :key="`server-request:${request.id}`"
@@ -354,7 +364,15 @@
       >
         <div class="message-row">
           <div class="message-stack">
-            <article class="request-card" :aria-label="requestTitle(request)" :aria-busy="request.replyState === 'sending'">
+            <ApprovalCard
+              v-if="isMobile && isApprovalRequest(request)"
+              :request="request"
+              :agent-name="isClaudeThreadId(request.threadId) ? 'Claude' : 'Codex'"
+              :command="requestCommand(request)"
+              :description="requestCommandDescription(request)"
+              @respond="onRespondApproval(request.id, $event)"
+            />
+            <article v-else class="request-card" :aria-label="requestTitle(request)" :aria-busy="request.replyState === 'sending'">
               <p class="request-title">{{ requestTitle(request) }}</p>
               <p class="request-meta">{{ request.replyState === 'sending' ? 'Sending your decision…' : 'Waiting for your decision' }} · {{ formatIsoTime(request.receivedAtIso) }}</p>
               <pre v-if="requestCommand(request)" class="request-command"><code>{{ requestCommand(request) }}</code></pre>
@@ -809,11 +827,16 @@ import ReviewChangesCard from './ReviewChangesCard.vue'
 import ConfirmSheet from './chat/ConfirmSheet.vue'
 import WorkLog from './chat/WorkLog.vue'
 import ActivityPill from './chat/ActivityPill.vue'
+import ApprovalCard from './chat/ApprovalCard.vue'
+import { isClaudeThreadId } from '../../utils/chatProvider'
 import MessageMenuSheet, { type MessageMenuAction } from './chat/MessageMenuSheet.vue'
 import TaskNotificationNote from './chat/TaskNotificationNote.vue'
 import { copyText } from './chat/clipboard'
 import WorkLogSheet, { type WorkLogSheetView } from './chat/WorkLogSheet.vue'
-import { WORK_LOG_MESSAGE_TYPE, buildPhoneConversation, liveActivityLabel, type WorkRun } from './chat/workLog'
+import {
+  WORK_LOG_MESSAGE_TYPE, buildPhoneConversation, liveActivityLabel,
+  type AnsweredApproval, type ApprovalDecision, type WorkRun,
+} from './chat/workLog'
 import { useMobile } from '../../composables/useMobile'
 import { THREAD_MESSAGES_KEY } from '../../utils/conversationMessages'
 
@@ -1228,6 +1251,13 @@ const phoneSourceMessages = computed(() => {
   // Only trust the full list while it is the same chat as the messages given.
   return props.messages.every((message) => ids.has(message.id)) ? all : props.messages
 })
+/** Approvals answered in this page; the server forgets a request once it has its answer. */
+const answeredApprovalRecords = ref<AnsweredApproval[]>([])
+const answeredApprovals = computed(() => {
+  const pendingKeys = new Set(props.pendingRequests.map((request) => `${request.threadId}:${request.id}`))
+  return answeredApprovalRecords.value.filter((record) =>
+    record.threadId === props.activeThreadId && !pendingKeys.has(record.key))
+})
 const phoneConversation = computed(() => {
   if (!isMobile.value) return null
   const superseded = supersededAppMessageIds(phoneSourceMessages.value)
@@ -1236,8 +1266,19 @@ const phoneConversation = computed(() => {
     shownIds: new Set(visibleMessages.value.map((message) => message.id)),
     isTurnInProgress: props.isTurnInProgress === true,
     pendingQuestionMessageIds: new Set(),
-    answeredApprovals: [],
+    answeredApprovals: answeredApprovals.value,
   })
+})
+const unplacedApprovalRun = computed<WorkRun | null>(() => {
+  const approvals = phoneConversation.value?.unplacedApprovals ?? []
+  if (approvals.length === 0) return null
+  return {
+    key: 'work:answered-approvals',
+    turnId: null,
+    turnIndex: undefined,
+    live: false,
+    parts: approvals.map((approval) => ({ kind: 'pill' as const, pill: { kind: 'approval' as const, key: `approval:${approval.key}`, approval } })),
+  }
 })
 /** What the list renders: every visible message on wider screens, Duet's folded conversation on phones. */
 const streamMessages = computed(() => phoneConversation.value?.rows ?? visibleMessages.value)
@@ -1999,7 +2040,36 @@ function requestPath(request: UiServerRequest): string {
   return typeof params?.cwd === 'string' ? `Folder: ${params.cwd}` : ''
 }
 
-function onRespondApproval(requestId: number, decision: 'accept' | 'acceptForSession' | 'decline' | 'cancel'): void {
+const APPROVAL_METHODS = new Set(['item/commandExecution/requestApproval', 'item/fileChange/requestApproval', 'item/permissions/requestApproval'])
+
+function isApprovalRequest(request: UiServerRequest): boolean {
+  return APPROVAL_METHODS.has(request.method)
+}
+
+function requestCommandDescription(request: UiServerRequest): string {
+  return phoneSourceMessages.value.find((message) => message.id === request.itemId)?.commandExecution?.description ?? ''
+}
+
+function approvalSubject(request: UiServerRequest): string {
+  if (request.method === 'item/commandExecution/requestApproval') return requestCommand(request).trim().split('\n')[0] || 'Run a command'
+  if (request.method === 'item/fileChange/requestApproval') return 'Edit files'
+  if (asRecord(request.params)?.permissionKind === 'computerUse') return 'Control this Mac'
+  return 'Use extra permissions'
+}
+
+function onRespondApproval(requestId: number, decision: ApprovalDecision): void {
+  const request = props.pendingRequests.find((item) => item.id === requestId)
+  if (request && isApprovalRequest(request)) {
+    const record: AnsweredApproval = {
+      key: `${request.threadId}:${request.id}`,
+      threadId: request.threadId,
+      turnId: request.turnId,
+      itemId: request.itemId,
+      subject: approvalSubject(request),
+      decision,
+    }
+    answeredApprovalRecords.value = [...answeredApprovalRecords.value.filter((item) => item.key !== record.key), record].slice(-50)
+  }
   emit('respondServerRequest', {
     id: requestId,
     result: { decision },

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { appendFile, chmod, mkdir, mkdtemp, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises'
+import { appendFile, chmod, mkdir, mkdtemp, readFile, realpath, rm, stat, utimes, writeFile } from 'node:fs/promises'
 import { spawn } from 'node:child_process'
 import { createInterface } from 'node:readline'
 import { tmpdir } from 'node:os'
@@ -9,8 +9,10 @@ import test from 'node:test'
 import { build } from 'esbuild'
 
 // Inside the checkout, so external packages resolve from its node_modules.
-const cacheDir = new URL('../node_modules/.cache/', import.meta.url).pathname
-await mkdir(cacheDir, { recursive: true })
+const linkedCacheDir = new URL('../node_modules/.cache/', import.meta.url).pathname
+await mkdir(linkedCacheDir, { recursive: true })
+// A worktree can link node_modules from another checkout; the server reports real paths.
+const cacheDir = await realpath(linkedCacheDir)
 const bundleDir = await mkdtemp(join(cacheDir, 'codexui-claude-test-'))
 test.after(() => rm(bundleDir, { recursive: true, force: true }))
 

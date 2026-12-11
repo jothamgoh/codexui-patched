@@ -31,6 +31,9 @@ const wakeLockModule = await loadTypeScriptModule(
 const visibilityIntervalModule = await loadTypeScriptModule(
   new URL('../src/utils/visibilityAwareInterval.ts', import.meta.url),
 )
+const phoneChromeModule = await loadTypeScriptModule(
+  new URL('../src/utils/phoneChrome.ts', import.meta.url),
+)
 
 const {
   settleComposerFocusAfterSubmit,
@@ -39,6 +42,56 @@ const {
 const { shouldSubmitComposerWithCommandEnter } = composerKeyboardModule
 const { createScreenWakeLockController } = wakeLockModule
 const { createVisibilityAwareInterval } = visibilityIntervalModule
+const {
+  chatHeaderStatus,
+  composerPhoneActions,
+  composerPlaceholder,
+  displayFolderPath,
+  shortModelLabel,
+  skillDisplayName,
+} = phoneChromeModule
+
+test('the phone model chip drops the provider and the default wrapper from model names', () => {
+  assert.equal(shortModelLabel('Claude · Default (Opus 5.5)'), 'Opus 5.5')
+  assert.equal(shortModelLabel('Claude Opus 5.5'), 'Opus 5.5')
+  assert.equal(shortModelLabel('Claude Opus 5 (1M context)'), 'Opus 5 (1M context)')
+  assert.equal(shortModelLabel('GPT-6-Luna'), 'GPT-6-Luna')
+  assert.equal(shortModelLabel('  Claude  '), 'Claude')
+})
+
+test('the phone placeholder names the agent of the chosen model', () => {
+  assert.equal(composerPlaceholder('anthropic'), 'Message Claude')
+  assert.equal(composerPlaceholder('openai'), 'Message Codex')
+})
+
+test('the phone composer shows Send only with something to send, and Stop while a turn runs', () => {
+  const state = (overrides = {}) => ({ hasContent: false, isDictating: false, isTurnInProgress: false, ...overrides })
+  assert.deepEqual(composerPhoneActions(state()), { send: false, stop: false }, 'an empty idle composer is the field and the mic')
+  assert.deepEqual(composerPhoneActions(state({ hasContent: true })), { send: true, stop: false })
+  assert.deepEqual(composerPhoneActions(state({ isTurnInProgress: true })), { send: false, stop: true }, 'Send turns into Stop')
+  assert.deepEqual(composerPhoneActions(state({ isTurnInProgress: true, hasContent: true })), { send: true, stop: true }, 'a steering message keeps Stop in reach')
+  assert.deepEqual(composerPhoneActions(state({ isDictating: true })), { send: true, stop: false }, 'Send transcribes a recording')
+})
+
+test('the phone chat header puts a chat waiting on the person before its running turn', () => {
+  assert.deepEqual(chatHeaderStatus({ needsInput: true, inProgress: true }), { label: 'Needs you', tone: 'attention' })
+  assert.deepEqual(chatHeaderStatus({ needsInput: false, inProgress: true }), { label: 'Working', tone: 'working' })
+  assert.deepEqual(chatHeaderStatus({ needsInput: false, inProgress: false, hasBackgroundTasks: true }), { label: 'Working', tone: 'working' })
+  assert.deepEqual(chatHeaderStatus({ needsInput: false, inProgress: false }), { label: 'Done', tone: 'done' })
+})
+
+test('the phone skill list names a plugin skill without its plugin prefix', () => {
+  assert.equal(skillDisplayName('app-1f2e3d:activities-search'), 'activities-search')
+  assert.equal(skillDisplayName('frontend-design'), 'frontend-design')
+  assert.equal(skillDisplayName('broken:'), 'broken:')
+})
+
+test('folder paths under the home folder read from ~', () => {
+  assert.equal(displayFolderPath('/Users/you/workspace/repos/app', '/Users/you'), '~/workspace/repos/app')
+  assert.equal(displayFolderPath('/Users/you/', '/Users/you'), '~')
+  assert.equal(displayFolderPath('/home/younger/app', '/home/you'), '/home/younger/app', 'a sibling folder that shares the prefix stays whole')
+  assert.equal(displayFolderPath('/srv/app', ''), '/srv/app')
+})
 
 test('the composer sends with Command+Enter while plain Enter remains a newline', () => {
   assert.match(threadComposerSource, /<form class="thread-composer" @submit\.prevent>/)

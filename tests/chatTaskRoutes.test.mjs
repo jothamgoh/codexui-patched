@@ -103,6 +103,49 @@ test('PATCH /codex-api/thread-done rejects a bad body without saving or broadcas
   await assert.rejects(access(files.threadDone), { code: 'ENOENT' })
 })
 
+test('PATCH /codex-api/thread-done with threadIds marks many chats in one write and one broadcast', async (t) => {
+  const { call, events } = await startServer(t)
+  await call('PATCH', '/codex-api/thread-done', { threadId: 'kept', done: true })
+  events.length = 0
+
+  const marked = await call('PATCH', '/codex-api/thread-done', { threadIds: [' chat-a ', 'chat-b', 'chat-a'], done: true })
+  assert.deepEqual(marked, { status: 200, body: { data: { doneAtByThreadId: { 'chat-a': NOW, 'chat-b': NOW, kept: NOW } } } })
+  assert.deepEqual(events, [{ method: 'codexui/threadDone/updated', params: marked.body.data }], 'one broadcast for the whole list')
+
+  const cleared = await call('PATCH', '/codex-api/thread-done', { threadIds: ['chat-a', 'chat-b', 'never-done'], done: false })
+  assert.deepEqual(cleared.body.data, { doneAtByThreadId: { kept: NOW } })
+  assert.equal(events.length, 2)
+  assert.deepEqual(await call('GET', '/codex-api/thread-done'), cleared)
+
+  const most = Array.from({ length: 200 }, (_, index) => `chat-${index.toString()}`)
+  const full = await call('PATCH', '/codex-api/thread-done', { threadIds: most, done: true })
+  assert.equal(full.status, 200, '200 ids is the limit, not past it')
+  assert.equal(Object.keys(full.body.data.doneAtByThreadId).length, 201)
+})
+
+test('PATCH /codex-api/thread-done rejects a bad list without saving or broadcasting', async (t) => {
+  const { call, events, files } = await startServer(t)
+  const tooMany = Array.from({ length: 201 }, (_, index) => `chat-${index.toString()}`)
+
+  for (const [body, error] of [
+    [{ threadIds: [], done: true }, /threadIds must list 1 to 200 chat ids/u],
+    [{ threadIds: tooMany, done: true }, /threadIds must list 1 to 200 chat ids/u],
+    [{ threadIds: 'chat-a', done: true }, /threadIds must list 1 to 200 chat ids/u],
+    [{ threadIds: null, done: true }, /threadIds must list 1 to 200 chat ids/u],
+    [{ threadIds: ['chat-a', 7], done: true }, /Every entry of threadIds must be a chat id/u],
+    [{ threadIds: ['chat-a', '  '], done: true }, /Every entry of threadIds must be a chat id/u],
+    [{ threadIds: ['chat-a'] }, /done must be true or false/u],
+    [{ threadIds: ['chat-a'], done: 'true' }, /done must be true or false/u],
+    [{ threadIds: ['chat-a'], threadId: 'chat-b', done: true }, /threadId or threadIds, not both/u],
+  ]) {
+    const response = await call('PATCH', '/codex-api/thread-done', body)
+    assert.equal(response.status, 400, JSON.stringify(body).slice(0, 80))
+    assert.match(response.body.error, error)
+  }
+  assert.deepEqual(events, [])
+  await assert.rejects(access(files.threadDone), { code: 'ENOENT' })
+})
+
 test('a corrupt done-chat file fails the request and stays as it was', async (t) => {
   const { call, events, files } = await startServer(t)
   await writeFile(files.threadDone, 'not json')

@@ -1,43 +1,4 @@
 <template>
-  <section class="notification-setting-group schedule-group" aria-label="Morning brief">
-    <div class="schedule-toggle-row">
-      <div>
-        <p class="schedule-title">Morning brief</p>
-        <p class="schedule-description">
-          One push a day with the to-dos due, the chats that need you and what's unread. Skipped when there's nothing to say.
-        </p>
-      </div>
-      <button
-        class="schedule-switch-target"
-        type="button"
-        role="switch"
-        :aria-checked="briefOn"
-        aria-label="Morning brief"
-        :disabled="!schedule"
-        @click="save({ morningBrief: { enabled: !briefOn } })"
-      >
-        <span class="schedule-switch" :data-enabled="briefOn"><span class="schedule-switch-thumb" /></span>
-      </button>
-    </div>
-    <label class="schedule-field">
-      <span class="schedule-label">Time</span>
-      <input
-        class="schedule-time"
-        type="time"
-        required
-        :value="schedule?.morningBrief.time ?? '08:00'"
-        :disabled="!schedule || !briefOn"
-        @change="onTimeChange($event, (time) => ({ morningBrief: { time } }))"
-      >
-    </label>
-    <p v-if="schedule" class="schedule-note">
-      Times are {{ zoneName(schedule.timeZone) }} time.
-      <button v-if="deviceZoneDiffers" class="schedule-link" type="button" @click="save({ timeZone: deviceZone })">
-        Use {{ zoneName(deviceZone) }} time
-      </button>
-    </p>
-  </section>
-
   <section class="notification-setting-group schedule-group" aria-label="Quiet hours">
     <div class="schedule-toggle-row">
       <div>
@@ -80,6 +41,12 @@
         @change="onTimeChange($event, (to) => ({ quietHours: { to } }))"
       >
     </label>
+    <p v-if="schedule" class="schedule-note">
+      Times are {{ zoneName(schedule.timeZone) }} time.
+      <button v-if="deviceZoneDiffers" class="schedule-link" type="button" @click="save({ timeZone: deviceZone })">
+        Use {{ zoneName(deviceZone) }} time
+      </button>
+    </p>
     <p v-if="errorMessage" class="schedule-error" role="alert">{{ errorMessage }}</p>
   </section>
 </template>
@@ -105,7 +72,7 @@ export function refreshNotificationSchedule(): void {
     schedule.value = value
     errorMessage.value = ''
   }, (error: unknown) => {
-    errorMessage.value = `Could not load the morning brief and quiet hours: ${error instanceof Error ? error.message : 'no answer'}`
+    errorMessage.value = `Could not load quiet hours: ${error instanceof Error ? error.message : 'no answer'}`
   })
 }
 
@@ -149,8 +116,7 @@ const deviceZone = new Intl.DateTimeFormat().resolvedOptions().timeZone
 </script>
 
 <script setup lang="ts">
-/** The morning brief and quiet hours, saved on the server so the phone and the desktop agree. */
-const briefOn = computed(() => schedule.value?.morningBrief.enabled === true)
+/** Quiet hours, saved on the server so the phone and the desktop agree. */
 const quietOn = computed(() => schedule.value?.quietHours.enabled === true)
 const deviceZoneDiffers = computed(() => Boolean(schedule.value && deviceZone && schedule.value.timeZone !== deviceZone))
 

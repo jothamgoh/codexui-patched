@@ -219,8 +219,8 @@ import { VOICE_SEND_DELAYS, type VoiceSendDelay } from '../../../types/voice'
 import NotificationScheduleSettings from './NotificationScheduleSettings.vue'
 
 /**
- * The notification panel's settings: Web Push, the Telegram fallback, the morning brief and
- * quiet hours, and voice commands. The desktop popover shows them as a tab; the phone inbox in a sheet.
+ * The notification panel's settings: Web Push, the Telegram fallback, quiet hours, and voice
+ * commands. The desktop popover shows them as a tab; the phone inbox in a sheet.
  */
 const {
   status,

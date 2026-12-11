@@ -289,16 +289,25 @@ async function scenario(name, run, panelOverrides = {}) {
 const base = 'http://127.0.0.1:4196/output/voice-pages/index.html'
 const composer = (page) => page.locator('textarea.thread-composer-input')
 const waitForHashWithout = (page, text) => page.waitForFunction((value) => !window.location.hash.includes(value), text)
-const sheet = (page) => page.locator('.notification-popover')
+// Desktop opens the popover; a phone opens the full-screen inbox.
+const sheet = (page) => page.locator('.notification-popover, .inbox-screen')
+const bell = (page) => page.locator('button[aria-label^="Notifications:"]')
+const closePanel = (page) => page.getByRole('button', { name: /^Close (notifications|inbox)$/u }).click()
+const rowTitles = (locator) => locator.locator('.notification-row-title, .inbox-row-title')
 const section = (page, name) => page.locator(`[data-activity-section="${name}"]`)
 const filterPressed = (page, label) => page.getByRole('group', { name: 'Activity filter' }).getByRole('button', { name: new RegExp(`^${label}`, 'u') }).getAttribute('aria-pressed')
 const voiceNote = (page) => page.getByRole('status', { name: 'Voice command' })
-const panelMic = (page) => sheet(page).locator('.notification-header').getByRole('button', { name: /voice command/u })
+const panelMic = (page) => sheet(page).locator('.notification-header, .inbox-voice').getByRole('button', { name: /voice command/u })
 const micStatus = (page) => page.getByRole('status', { name: 'Voice mic' })
 async function openPanel(page) {
   await page.goto(`${base}#/`)
-  await page.locator('.notification-trigger').click()
+  await bell(page).click()
   await sheet(page).waitFor()
+}
+/** The Settings tab on desktop; the gear's sheet on a phone. */
+async function openSettings(page) {
+  if (await page.locator('.inbox-screen').count()) await page.getByRole('button', { name: 'Notification settings' }).click()
+  else await page.getByRole('tab', { name: 'Settings' }).click()
 }
 /** Tap the panel mic, then tap it again to stop, as a user would. */
 async function sayIntoPanel(page) {
@@ -313,7 +322,7 @@ async function openedOn(page, focus) {
 }
 /** How far the section's top sits below the top of the scrolling list. */
 const sectionOffset = (page, name) => page.evaluate((value) => {
-  const list = document.querySelector('.notification-activity')
+  const list = document.querySelector('.notification-activity, .inbox-list')
   const target = document.querySelector(`[data-activity-section="${value}"]`)
   return Math.round(target.getBoundingClientRect().top - list.getBoundingClientRect().top)
 }, name)
@@ -337,7 +346,7 @@ try {
     await composer(page).waitFor()
     await page.evaluate((value) => { window.location.hash = `#/voice/${value}` }, code('G'))
     await openedOn(page, 'running')
-    await page.getByRole('button', { name: 'Close notifications' }).click()
+    await closePanel(page)
     await page.goBack()
     await page.waitForFunction(() => window.location.hash === '#/thread/thread-webhook')
   })
@@ -435,7 +444,7 @@ try {
     await voiceNote(page).getByText('Heard: “uh can you, the thing from before”').waitFor()
     await page.waitForFunction(() => window.location.hash === '#/')
     assert.equal(await filterPressed(page, 'All'), 'true')
-    assert.equal(await page.locator('.notification-activity').evaluate((el) => el.scrollTop), 0)
+    assert.equal(await page.locator('.notification-activity, .inbox-list').evaluate((el) => el.scrollTop), 0)
     assert.equal(await page.locator('.is-landing-focus').count(), 0)
     assert.equal(await voiceNote(page).getByRole('button').count(), 0, 'the panel header has the mic')
     assert.equal(await panelMic(page).getAttribute('aria-label'), 'Say a voice command')
@@ -450,14 +459,14 @@ try {
 
   await scenario('the bell opens the panel exactly as before: All, from the top, no voice note, not a sheet', async (page) => {
     await page.goto(`${base}#/`)
-    await page.locator('.notification-trigger').click()
+    await bell(page).click()
     await sheet(page).waitFor()
     await section(page, 'recent').waitFor()
     assert.equal(await filterPressed(page, 'All'), 'true')
     assert.equal(await voiceNote(page).count(), 0)
     assert.equal(await page.locator('.is-landing-focus').count(), 0)
     assert.equal(await sheet(page).evaluate((el) => el.classList.contains('is-landing')), false)
-    assert.equal(await page.locator('.notification-activity').evaluate((el) => el.scrollTop), 0)
+    assert.equal(await page.locator('.notification-activity, .inbox-list').evaluate((el) => el.scrollTop), 0)
     assert.deepEqual(await page.locator('[data-activity-section]').evaluateAll((els) => els.map((el) => el.dataset.activitySection)), ['needs_you', 'running', 'unread', 'recent'])
     await page.screenshot({ path: `${shotsDir}/10-bell-panel.png` })
   })
@@ -481,13 +490,13 @@ try {
     await page.goto(`${base}#/?activity=unread`)
     await openedOn(page, 'unread')
     assert.equal(await filterPressed(page, 'Unread'), 'true')
-    assert.deepEqual(await section(page, 'unread').locator('.notification-row-title').allInnerTexts(), ['Stripe webhook bug', 'Customer email bounces'])
+    assert.deepEqual(await rowTitles(section(page, 'unread')).allInnerTexts(), ['Stripe webhook bug', 'Customer email bounces'])
   })
 
   await scenario('?activity=recent scrolls down to Recent activity', async (page) => {
     await page.goto(`${base}#/?activity=recent`)
     await openedOn(page, 'recent')
-    assert.ok(await page.locator('.notification-activity').evaluate((el) => el.scrollTop) > 0, 'the list scrolled')
+    assert.ok(await page.locator('.notification-activity, .inbox-list').evaluate((el) => el.scrollTop) > 0, 'the list scrolled')
     assert.ok(await section(page, 'recent').isVisible())
   })
 
@@ -528,22 +537,22 @@ try {
     assert.equal(await page.locator('.is-landing-focus').count(), 0)
   })
 
-  await scenario('on a phone the landing is a full-height sheet with 44 px controls that closes back to the app', async (page) => {
+  await scenario('on a phone the landing is the full-screen inbox with 44 px controls that closes back to the app', async (page) => {
     await page.goto(`${base}#/?activity=running`)
     await openedOn(page, 'running')
-    await page.waitForTimeout(300) // the open animation scales the sheet
+    await page.waitForTimeout(300) // the open animation moves the inbox
     const box = await sheet(page).boundingBox()
-    assert.ok(box.y + box.height >= 844 - 12, `sheet reaches the bottom (${box.y + box.height})`)
-    for (const name of ['Close notifications', 'Mark all as read', 'Activity', 'Settings']) {
-      const control = await page.getByRole(name === 'Activity' || name === 'Settings' ? 'tab' : 'button', { name, exact: true }).boundingBox()
+    assert.ok(box.y <= 1 && box.y + box.height >= 844 - 1, `the inbox fills the screen (${box.y}, ${box.y + box.height})`)
+    for (const name of ['Close inbox', 'Notification settings', 'Mark all as read', 'All']) {
+      const control = await page.getByRole('button', { name, exact: true }).boundingBox()
       assert.ok(control.height >= 44, `${name} is ${control.height}px tall`)
     }
-    for (const row of await sheet(page).locator('.notification-row').all()) assert.ok((await row.boundingBox()).height >= 48)
-    await page.getByRole('button', { name: 'Close notifications' }).click()
+    for (const row of await sheet(page).locator('.inbox-row-main').all()) assert.ok((await row.boundingBox()).height >= 48)
+    await closePanel(page)
     await sheet(page).waitFor({ state: 'detached' })
     assert.equal(await page.evaluate(() => window.location.hash), '#/')
     await composer(page).waitFor()
-    await page.locator('.notification-trigger').click()
+    await bell(page).click()
     await sheet(page).waitFor()
     assert.equal(await sheet(page).evaluate((el) => el.classList.contains('is-landing')), false, 'reopening from the bell is a normal open')
   })
@@ -694,7 +703,7 @@ try {
     await openPanel(page)
     await panelMic(page).click()
     await micStatus(page).getByText(/^Listening… 0:0\d · tap to stop$/u).waitFor()
-    await page.getByRole('button', { name: 'Close notifications' }).click()
+    await closePanel(page)
     await sheet(page).waitFor({ state: 'detached' })
     await page.waitForTimeout(200)
     assert.equal(commandRequests.length, 0)
@@ -856,7 +865,7 @@ try {
   for (const desktop of [false, true]) {
     await scenario(`settings: auto-send, the undo window and the default project save to the server${desktop ? ' (desktop)' : ''}`, async (page, { settingsWrites }) => {
       await openPanel(page)
-      await page.getByRole('tab', { name: 'Settings' }).click()
+      await openSettings(page)
       const group = page.getByRole('region', { name: 'Voice commands' })
       const toggle = group.getByRole('switch', { name: 'Auto-send voice commands' })
       await toggle.waitFor()

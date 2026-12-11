@@ -1,5 +1,62 @@
 <template>
-  <Popover v-model:open="isOpen">
+  <template v-if="isMobile">
+    <InboxTrigger
+      :running="runningActivity.length > 0"
+      :needs-you="needsYouCount"
+      :unread="unreadAttentionCount > 0"
+      :aria-label="triggerLabel"
+      aria-haspopup="dialog"
+      :aria-expanded="isOpen"
+      @click="isOpen = true"
+    />
+    <InboxScreen
+      ref="inboxScreenRef"
+      v-model:open="isOpen"
+      v-model:filter="activityFilter"
+      :sections="inboxSections"
+      :unread-count="totalAttentionCount"
+      :can-read-all="unreadAttentionCount > 0"
+      :read-all-busy="markAllReadBusy"
+      :earlier-expanded="earlierExpanded"
+      :helpers-by-owner-id="threadHelpers.helpersByOwnerId"
+      :waiting-thread-ids="waitingThreadIds"
+      :helpers-loading="helpersLoading"
+      :helpers-error="helpersError"
+      :history-busy="historyBusy"
+      :history-error="historyError"
+      :landing-voice="landing?.voice ?? null"
+      :show-landing-note="showLandingNote"
+      :highlighted-section="highlightedSection"
+      :can-dismiss="canDismissRow"
+      @open-row="openInboxRow"
+      @row-actions="showRowActions"
+      @dismiss-row="dismissInboxRow"
+      @read-all="void markAllActivityRead()"
+      @open-settings="settingsOpen = true"
+      @toggle-earlier="earlierExpanded = !earlierExpanded"
+      @refresh-helpers="emit('refreshHelpers')"
+      @select-thread="openThread"
+      @voice-result="onPanelVoiceResult"
+      @interact="stopLandingScroll"
+    >
+      <BottomSheet v-model:open="settingsOpen" title="Notification settings">
+        <InboxSettings />
+      </BottomSheet>
+      <InboxRowActions
+        :row="actionRow"
+        :dismissable="actionRow !== null && canDismissRow(actionRow)"
+        :delete-label="actionRow?.item ? deleteLabel(actionRow.item) : 'Delete chat'"
+        @close="closeRowActions"
+        @toggle-unread="void toggleRowUnread()"
+        @toggle-pin="toggleRowPin"
+        @view-board="viewRowBoard"
+        @dismiss="dismissActionRow"
+        @delete="void deleteActionRow()"
+      />
+    </InboxScreen>
+    <NeedsYouPill :agent="needsYouPill?.agent ?? 'Claude'" :title="needsYouPill?.title ?? ''" @open="needsYouPill && openThread(needsYouPill.threadId)" />
+  </template>
+  <Popover v-else v-model:open="isOpen">
     <PopoverTrigger as-child>
       <button
         class="notification-trigger"
@@ -30,7 +87,6 @@
       align="end"
       :side-offset="8"
       class="notification-popover"
-      :class="{ 'is-landing': landing && !landing.inPanel }"
       @open-auto-focus.prevent
     >
       <header class="notification-header">
@@ -53,8 +109,7 @@
         >
           <LoaderCircle v-if="markAllReadBusy" class="notification-mark-all-icon is-spinning" />
           <MailOpen v-else class="notification-mark-all-icon" />
-          <span class="notification-mark-all-label">{{ markAllReadBusy ? 'Marking…' : 'Mark all as read' }}</span>
-          <span class="notification-mark-all-short" aria-hidden="true">{{ markAllReadBusy ? 'Marking…' : 'Read all' }}</span>
+          <span>{{ markAllReadBusy ? 'Marking…' : 'Mark all as read' }}</span>
         </button>
         <VoiceCommandMic
           ref="voiceMicRef"
@@ -63,9 +118,6 @@
           size="compact"
           @result="onPanelVoiceResult"
         />
-        <button class="notification-close" type="button" aria-label="Close notifications" @click="isOpen = false">
-          <X />
-        </button>
       </header>
 
       <div
@@ -442,151 +494,7 @@
       </div>
 
       <div v-else class="notification-settings" role="tabpanel">
-        <section class="notification-setting-group">
-          <div>
-            <p class="notification-setting-title">Web Push</p>
-            <p class="notification-setting-status" :data-status="pushIndicatorStatus">{{ statusLabel }}</p>
-          </div>
-
-          <p class="notification-setting-description">{{ statusDescription }}</p>
-
-          <ol v-if="status === 'needs-install'" class="notification-install-steps">
-            <li>Open this site in Safari.</li>
-            <li>Tap Share, then Add to Home Screen.</li>
-            <li>Open Agents from its new Home Screen icon.</li>
-          </ol>
-
-          <template v-else-if="status !== 'unsupported'">
-            <label class="notification-mode-field">
-              <span class="notification-mode-label">Chat and board alerts</span>
-              <select
-                class="notification-mode-select"
-                :value="mode"
-                :disabled="isBusy || status === 'blocked'"
-                @change="onModeChange"
-              >
-                <option value="off">Never</option>
-                <option value="unfocused">Only when unfocused</option>
-                <option value="always">Always</option>
-              </select>
-            </label>
-
-            <div class="notification-settings-actions">
-              <button
-                v-if="!isEnabled && status !== 'blocked'"
-                class="notification-primary-action"
-                type="button"
-                :disabled="isBusy"
-                @click="void enableWebPushNotifications()"
-              >
-                <LoaderCircle v-if="isBusy" class="notification-action-icon is-spinning" />
-                <BellRing v-else class="notification-action-icon" />
-                <span>{{ isBusy ? 'Enabling…' : 'Enable notifications' }}</span>
-              </button>
-
-              <button
-                v-if="isEnabled"
-                class="notification-secondary-action"
-                type="button"
-                :disabled="isBusy"
-                @click="void testWebPushNotification()"
-              >
-                <LoaderCircle v-if="isBusy" class="notification-action-icon is-spinning" />
-                <Bell v-else class="notification-action-icon" />
-                <span>{{ isBusy ? 'Sending…' : 'Send test' }}</span>
-              </button>
-            </div>
-          </template>
-
-          <p v-if="status === 'blocked' && isIOS" class="notification-note">
-            On iPhone, open Settings → Notifications → Agents and turn on Allow Notifications, then reopen this panel.
-            If Agents is not listed there, remove it from the Home Screen, add it again from Safari, and tap Allow when asked.
-          </p>
-          <p v-else-if="status === 'blocked'" class="notification-note">
-            Allow Agents notifications in your browser and macOS settings, then reopen this panel.
-          </p>
-          <p v-if="errorMessage" class="notification-error" role="alert">{{ errorMessage }}</p>
-          <p v-if="testMessage" class="notification-success" role="status">
-            {{ testMessage }}
-            <span>If no banner appeared, allow Google Chrome in macOS Settings → Notifications.</span>
-          </p>
-        </section>
-
-        <section class="notification-setting-group">
-          <div class="notification-toggle-row">
-            <div>
-              <p class="notification-setting-title">Telegram fallback</p>
-              <p class="notification-setting-description">
-                Send turn-complete links through the existing bot. Turning this off keeps its setup.
-              </p>
-            </div>
-            <button
-              class="notification-switch"
-              :data-enabled="telegramConfig?.enabled === true"
-              type="button"
-              role="switch"
-              :aria-checked="telegramConfig?.enabled === true"
-              :aria-label="telegramConfig?.enabled ? 'Disable Telegram notifications' : 'Enable Telegram notifications'"
-              :disabled="telegramBusy || telegramConfig?.available !== true"
-              @click="void toggleTelegramNotifications()"
-            >
-              <span class="notification-switch-thumb" />
-            </button>
-          </div>
-          <p class="notification-note">
-            {{ telegramStatusLabel }}
-          </p>
-          <p v-if="telegramError" class="notification-error" role="alert">{{ telegramError }}</p>
-        </section>
-
-        <section class="notification-setting-group" aria-label="Voice commands">
-          <div class="notification-toggle-row">
-            <div>
-              <p class="notification-setting-title">Auto-send voice commands</p>
-              <p class="notification-setting-description">
-                A clear send or new chat goes out without a tap. Say “draft” or “don't send” to only type it in.
-              </p>
-            </div>
-            <button
-              class="voice-setting-switch"
-              type="button"
-              role="switch"
-              :aria-checked="voiceSettings?.autoSend === true"
-              aria-label="Auto-send voice commands"
-              :disabled="voiceBusy || !voiceSettings"
-              @click="void saveVoice({ autoSend: !voiceSettings?.autoSend })"
-            >
-              <span class="notification-switch" :data-enabled="voiceSettings?.autoSend === true"><span class="notification-switch-thumb" /></span>
-            </button>
-          </div>
-          <label class="notification-mode-field">
-            <span class="notification-mode-label">Undo window</span>
-            <select
-              class="notification-mode-select voice-setting-select"
-              :value="voiceSettings?.delaySeconds ?? 0"
-              :disabled="voiceBusy || !voiceSettings || !voiceSettings.autoSend"
-              @change="void saveVoice({ delaySeconds: Number(($event.target as HTMLSelectElement).value) as VoiceSendDelay })"
-            >
-              <option v-for="delay in VOICE_SEND_DELAYS" :key="delay" :value="delay">{{ delay === 0 ? 'Send immediately' : `${delay} s to cancel` }}</option>
-            </select>
-          </label>
-          <label class="notification-mode-field">
-            <span class="notification-mode-label">Default project for voice new chats</span>
-            <select
-              class="notification-mode-select voice-setting-select"
-              :value="voiceSettings?.defaultProject ?? ''"
-              :disabled="voiceBusy || !voiceSettings"
-              @change="void saveVoice({ defaultProject: ($event.target as HTMLSelectElement).value })"
-            >
-              <option value="">{{ voiceFallbackProject ? `${voiceFallbackProject.label} (server)` : 'None: ask me' }}</option>
-              <option v-for="project in voiceProjects" :key="project.id" :value="project.id">{{ project.label }}</option>
-            </select>
-          </label>
-          <p class="notification-note">
-            Used when you name no project, for example “find me hotels in Johor Bahru”. A project you name always wins.
-          </p>
-          <p v-if="voiceError" class="notification-error" role="alert">{{ voiceError }}</p>
-        </section>
+        <InboxSettings />
       </div>
     </PopoverContent>
   </Popover>
@@ -594,9 +502,9 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import {
   Bell,
-  BellRing,
   CheckCircle2,
   CircleAlert,
   Circle,
@@ -613,6 +521,7 @@ import {
   X,
 } from '@lucide/vue'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
+import BottomSheet from '@/components/ui/sheet/BottomSheet.vue'
 import {
   dismissWebPushHistoryActivity,
   getWebPushHistory,
@@ -623,17 +532,11 @@ import {
 } from '../../api/webPush'
 import { getThreadSummary, updateSharedThreadReadState } from '../../api/codexGateway'
 import { subscribeInPageRpcNotifications } from '../../api/codexRpcClient'
-import {
-  getTelegramNotificationConfig,
-  setTelegramNotificationsEnabled,
-  type TelegramNotificationConfig,
-} from '../../api/notificationSettings'
-import {
-  useWebPushNotifications,
-  type TurnNotificationMode,
-} from '../../composables/useWebPushNotifications'
+import { useWebPushNotifications } from '../../composables/useWebPushNotifications'
+import { useMobile } from '../../composables/useMobile'
 import { useRelativeTimeClock } from '../../composables/useRelativeTimeClock'
 import type { UiServerRequest, UiThread } from '../../types/codex'
+import { isClaudeThreadId } from '../../utils/chatProvider'
 import type { SetThreadPinnedIntent } from '../../utils/pinnedThreads'
 import { formatCompactRelativeTime } from '../../utils/relativeTime'
 import { openProjectBoardDeepLink, projectBoardNotificationDeepLink, type ProjectBoardNotification } from '../../utils/projectBoardNotifications'
@@ -642,22 +545,31 @@ import type { ThreadSourceMap } from '../../utils/threadHelpers'
 import {
   activityThreadTitle,
   boardQuestionShortcutKey,
+  buildInbox,
+  isAttentionStatus,
   isThreadInBackground,
   isThreadRunning,
   MAX_RECENT_ACTIVITY_ITEMS,
+  readLiveStep,
   selectNotificationActivity,
+  selectPinnedActivity,
   shortcutTargets,
+  type InboxRow,
   type RecentActivityItem,
   type RunningActivityItem,
 } from '../../utils/notificationActivity'
 import { planPanelVoiceLanding, type ActivityFocus, type ActivityLanding } from '../../utils/voiceLanding'
 import { IDLE_MIC_STATUS, type VoiceMicStatus } from '../../utils/voiceMic'
-import { getVoiceSettings, saveVoiceSettings, type VoiceCommandResponse, type VoiceSettingsResponse } from '../../api/voice'
-import { VOICE_SEND_DELAYS, type VoiceProjectOption, type VoiceSendDelay, type VoiceSettings } from '../../types/voice'
+import type { VoiceCommandResponse } from '../../api/voice'
 import NotificationRow from './NotificationRow.vue'
 import VoiceCommandMic from './VoiceCommandMic.vue'
 import VoiceNote from './VoiceNote.vue'
 import ThreadHelpers from './ThreadHelpers.vue'
+import InboxRowActions from './inbox/InboxRowActions.vue'
+import InboxScreen from './inbox/InboxScreen.vue'
+import InboxSettings, { refreshNotificationSettings } from './inbox/InboxSettings.vue'
+import InboxTrigger from './inbox/InboxTrigger.vue'
+import NeedsYouPill from './inbox/NeedsYouPill.vue'
 
 type ManualThreadUnreadOverride = {
   unread: boolean
@@ -676,6 +588,8 @@ type PinnedRow = {
 }
 
 const DEFAULT_RECENT_LIMIT = 6
+/** Earlier rows the phone inbox shows before "Show more"; it has the whole screen. */
+const PHONE_EARLIER_LIMIT = 10
 const LANDING_HIGHLIGHT_MS = 2400
 const LANDING_SCROLL_WAIT_MS = 6000
 const relativeTimeNow = useRelativeTimeClock()
@@ -715,6 +629,16 @@ const emit = defineEmits<{
 }>()
 
 const isOpen = ref(false)
+/** Phones get a full-screen inbox instead of the popover. */
+const { isMobile } = useMobile()
+const route = useRoute()
+const settingsOpen = ref(false)
+/** The phone inbox row whose actions sheet is open. */
+const actionRow = ref<InboxRow | null>(null)
+const earlierExpanded = ref(false)
+/** What each running reply is doing now, from live notifications. */
+const liveSteps = ref<Record<string, string>>({})
+const inboxScreenRef = ref<{ scrollContainer: HTMLElement | null } | null>(null)
 const activeView = ref<'activity' | 'settings'>('activity')
 const activityFilter = ref<ActivityFilter>('all')
 const history = ref<WebPushHistoryItem[]>([])
@@ -734,21 +658,6 @@ const fetchedPinnedThreadById = ref<Record<string, UiThread>>({})
 const historyBusy = ref(false)
 const historyError = ref('')
 const markAllReadBusy = ref(false)
-const telegramConfig = ref<TelegramNotificationConfig | null>(null)
-const telegramBusy = ref(false)
-const voiceSettings = ref<VoiceSettings | null>(null)
-const voiceProjectList = ref<VoiceProjectOption[]>([])
-const voiceFallbackProject = ref<VoiceProjectOption | null>(null)
-const voiceBusy = ref(false)
-const voiceError = ref('')
-/** The workspace roots, plus a saved default that is no longer one of them. */
-const voiceProjects = computed(() => {
-  const saved = voiceSettings.value?.defaultProject ?? ''
-  const listed = voiceProjectList.value
-  if (!saved || listed.some((project) => project.id === saved)) return listed
-  return [...listed, { id: saved, label: saved.split('/').filter(Boolean).at(-1) ?? saved }]
-})
-const telegramError = ref('')
 let refreshTimer: ReturnType<typeof setTimeout> | null = null
 let swipeStartX = 0
 let swipeStartY = 0
@@ -763,22 +672,12 @@ const voiceMicStatus = ref<VoiceMicStatus>(IDLE_MIC_STATUS)
 const pendingLandingFocus = ref<ActivityFocus | null>(null)
 const highlightedSection = ref<ActivityFocus | ''>('')
 const activityScrollRef = ref<HTMLElement | null>(null)
+/** The scrolling list: the popover's on desktop, the inbox's on a phone. */
+const listElement = computed(() => isMobile.value ? inboxScreenRef.value?.scrollContainer ?? null : activityScrollRef.value)
 let landingHighlightTimer: ReturnType<typeof setTimeout> | null = null
 let landingScrollTimer: ReturnType<typeof setTimeout> | null = null
 
-const {
-  status,
-  mode,
-  isBusy,
-  errorMessage,
-  testMessage,
-  isEnabled,
-  isIOS,
-  initializeWebPushNotifications,
-  enableWebPushNotifications,
-  setTurnNotificationMode,
-  testWebPushNotification,
-} = useWebPushNotifications()
+const { initializeWebPushNotifications } = useWebPushNotifications()
 
 const activity = computed(() => selectNotificationActivity({
   threads: props.threads,
@@ -806,7 +705,6 @@ const boardWorkActivity = computed(() => activity.value.boardWorkActivity)
 const runningThreads = computed(() => activity.value.runningThreads)
 const runningActivity = computed(() => activity.value.runningActivity)
 const unreadThreads = computed(() => activity.value.unreadThreads)
-const visibleHistory = computed(() => activity.value.visibleHistory)
 const allRecentHistory = computed(() => activity.value.allRecentHistory)
 const unreadActivity = computed(() => activity.value.unreadActivity)
 const pinnedThreadIdSet = computed(() => new Set(props.pinnedThreadIds ?? []))
@@ -816,25 +714,34 @@ const pinnedThreads = computed(() => (props.pinnedThreadIds ?? []).flatMap((thre
 }))
 const listedRunningThreads = computed(() => runningThreads.value.filter((thread) => !pinnedThreadIdSet.value.has(thread.id)))
 const listedUnreadThreads = computed(() => unreadThreads.value.filter((thread) => !pinnedThreadIdSet.value.has(thread.id)))
-const pinnedRows = computed<PinnedRow[]>(() => {
-  const unreadIds = new Set(unreadActivity.value.map((item) => item.threadId))
-  return pinnedThreads.value.map((thread) => {
-    const latest = visibleHistory.value.reduce<WebPushHistoryItem | undefined>((best, item) =>
-      item.threadId === thread.id && (!best || Date.parse(item.completedAt) > Date.parse(best.completedAt)) ? item : best, undefined)
-    const isUnread = unreadIds.has(thread.id) || isThreadUnread(thread)
-    const activityAt = thread.updatedAtIso || thread.createdAtIso
-    const row = { threadId: thread.id, title: threadTitle(thread), activityAt, pill: isUnread ? 'Unread' : '' }
-    if (waitingThreadIds.value.has(thread.id)) return { ...row, tone: 'failed', statusLabel: 'Waiting for you', pill: 'Needs you' }
-    if (isThreadRunning(thread) || hasWorkingHelpers(thread.id)) {
-      return runningTone(thread) === 'background'
-        ? { ...row, tone: 'background', statusLabel: 'Reply finished · background task running', pill: '' }
-        : { ...row, tone: 'running', statusLabel: 'In progress', pill: '' }
-    }
-    if (latest && isAttentionStatus(latest.status)) {
-      return { ...row, tone: 'failed', activityAt: latest.completedAt, statusLabel: activityStatusLabel({ status: latest.status, projectBoard: latest.projectBoard }) }
-    }
-    return { ...row, tone: isUnread ? 'unread' : 'pinned', statusLabel: isUnread ? 'Completed — not opened' : 'Pinned' }
-  })
+const pinnedActivity = computed(() => selectPinnedActivity(activity.value, pinnedThreads.value, isThreadUnread))
+const pinnedRows = computed<PinnedRow[]>(() => pinnedActivity.value.map(({ thread, kind, isUnread, activityAt, latest }) => {
+  const row = { threadId: thread.id, title: threadTitle(thread), activityAt, pill: isUnread ? 'Unread' : '' }
+  if (kind === 'waiting') return { ...row, tone: 'failed', statusLabel: 'Waiting for you', pill: 'Needs you' }
+  if (kind === 'background') return { ...row, tone: 'background', statusLabel: 'Reply finished · background task running', pill: '' }
+  if (kind === 'running') return { ...row, tone: 'running', statusLabel: 'In progress', pill: '' }
+  if (kind === 'attention' && latest) return { ...row, tone: 'failed', statusLabel: activityStatusLabel({ status: latest.status, projectBoard: latest.projectBoard }) }
+  return { ...row, tone: isUnread ? 'unread' : 'pinned', statusLabel: isUnread ? 'Completed — not opened' : 'Pinned' }
+}))
+const inboxSections = computed(() => buildInbox({
+  activity: activity.value,
+  filter: activityFilter.value,
+  threads: props.threads,
+  boardActivity: props.boardActivity,
+  boardAttention: props.boardAttention,
+  pinned: pinnedActivity.value,
+  liveSteps: liveSteps.value,
+  earlierLimit: earlierExpanded.value ? MAX_RECENT_ACTIVITY_ITEMS : PHONE_EARLIER_LIMIT,
+}))
+/** In a chat, the newest other chat waiting for an approval or an answer. */
+const needsYouPill = computed(() => {
+  if (!isMobile.value || isOpen.value || route.name !== 'thread') return null
+  const waiting = requestAttention.value
+    .filter((item) => item.threadId !== props.activeThreadId)
+    .reduce<typeof requestAttention.value[number] | undefined>((newest, item) =>
+      !newest || Date.parse(item.receivedAtIso) > Date.parse(newest.receivedAtIso) ? item : newest, undefined)
+  if (!waiting) return null
+  return { threadId: waiting.threadId, title: waiting.title, agent: isClaudeThreadId(waiting.threadId) ? 'Claude' as const : 'Codex' as const }
 })
 const recentHistory = computed(() => allRecentHistory.value.slice(0, recentLimit.value))
 const visibleRecentHistory = computed(() =>
@@ -897,50 +804,6 @@ const showLandingNote = computed(() => {
 })
 const triggerLabel = computed(() => `Notifications: ${activitySummary.value}`)
 
-const pushIndicatorStatus = computed(() => {
-  if (isEnabled.value) return 'enabled'
-  if (status.value === 'blocked' || status.value === 'error') return 'attention'
-  return 'inactive'
-})
-
-const statusLabel = computed(() => {
-  if (status.value === 'enabled') return 'Enabled on this device'
-  if (status.value === 'loading') return 'Checking this device…'
-  if (status.value === 'needs-install') return 'Home Screen app required'
-  if (status.value === 'blocked') return 'Blocked'
-  if (status.value === 'unsupported') return 'Unavailable'
-  if (status.value === 'error') return 'Needs attention'
-  return 'Not enabled'
-})
-
-const statusDescription = computed(() => {
-  if (status.value === 'enabled') {
-    return 'Get chat completions and board questions, stopped runs, and finished features, even while this app is closed.'
-  }
-  if (status.value === 'needs-install') {
-    return 'iPhone only allows Web Push from a Home Screen web app.'
-  }
-  if (status.value === 'blocked') {
-    return 'Notification permission was denied for Agents.'
-  }
-  if (status.value === 'unsupported') {
-    return 'This browser or connection does not support secure Web Push.'
-  }
-  if (status.value === 'error') {
-    return 'Agents could not finish notification setup.'
-  }
-  return 'Enable chat and project board alerts on this device.'
-})
-
-const telegramStatusLabel = computed(() => {
-  if (telegramBusy.value) return 'Updating…'
-  if (!telegramConfig.value) return 'Checking Telegram setup…'
-  if (!telegramConfig.value.available) return 'No Telegram bot is configured on this server.'
-  return telegramConfig.value.enabled
-    ? 'On — chat and board alerts are also sent to Telegram.'
-    : 'Off — the bot setup is kept and can be re-enabled here.'
-})
-
 const threadActivitySignature = computed(() =>
   props.threads
     .map((thread) => `${thread.id}:${isThreadRunning(thread) ? '1' : '0'}:${thread.unread ? '1' : '0'}`)
@@ -948,6 +811,8 @@ const threadActivitySignature = computed(() =>
 )
 
 watch(isOpen, (open) => {
+  settingsOpen.value = false
+  actionRow.value = null
   if (!open) {
     clearLanding()
     return
@@ -956,14 +821,14 @@ watch(isOpen, (open) => {
   activeView.value = 'activity'
   activityFilter.value = 'all'
   recentLimit.value = DEFAULT_RECENT_LIMIT
+  earlierExpanded.value = false
   resetRecentSwipe()
   expandedActionItemId.value = ''
   if (landing.value) applyLandingFocus(landing.value.focus)
   void refreshHistory()
   void fetchMissingPinnedThreads()
   void initializeWebPushNotifications(true)
-  void refreshTelegramConfig()
-  void refreshVoiceSettings()
+  refreshNotificationSettings()
 })
 
 watch(() => props.pinnedThreadIds, () => {
@@ -992,7 +857,7 @@ watch(
 watch(
   () => [
     pendingLandingFocus.value,
-    activityScrollRef.value,
+    listElement.value,
     activityFilter.value,
     needsYouCount.value,
     pinnedRows.value.length,
@@ -1000,13 +865,14 @@ watch(
     listedRunningThreads.value.length,
     listedUnreadThreads.value.length,
     visibleRecentHistory.value.length,
+    isMobile.value ? inboxSections.value.map((section) => section.rows.length).join() : '',
     props.helpersLoading,
     props.helpersError,
   ] as const,
   async ([focus]) => {
     if (!focus) return
     await nextTick()
-    const container = activityScrollRef.value
+    const container = listElement.value
     const section = container?.querySelector<HTMLElement>(`[data-activity-section="${focus}"]`)
     if (!container || !section || pendingLandingFocus.value !== focus) return
     container.scrollTop += section.getBoundingClientRect().top - container.getBoundingClientRect().top
@@ -1030,6 +896,12 @@ onBeforeUnmount(() => {
 
 const unsubscribeBoardNotifications = subscribeInPageRpcNotifications((notification) => {
   if (notification.method === 'codexui/projectBoards/notification' || notification.method === 'codexui/projectBoards/historyUpdated') void refreshHistory()
+  const live = readLiveStep(notification)
+  if (!live || (liveSteps.value[live.threadId] ?? '') === live.step) return
+  const next = { ...liveSteps.value }
+  if (live.step) next[live.threadId] = live.step
+  else delete next[live.threadId]
+  liveSteps.value = next
 })
 
 void refreshHistory()
@@ -1095,56 +967,6 @@ async function markAllActivityRead(): Promise<void> {
     void refreshHistory()
   } finally {
     markAllReadBusy.value = false
-  }
-}
-
-function applyVoiceSettings(answer: VoiceSettingsResponse): void {
-  voiceSettings.value = answer.settings
-  voiceProjectList.value = answer.projects
-  voiceFallbackProject.value = answer.fallbackProject
-}
-
-async function refreshVoiceSettings(): Promise<void> {
-  voiceError.value = ''
-  try {
-    applyVoiceSettings(await getVoiceSettings())
-  } catch (error) {
-    voiceError.value = error instanceof Error ? error.message : 'Could not load voice settings'
-  }
-}
-
-async function saveVoice(patch: Partial<VoiceSettings>): Promise<void> {
-  if (voiceBusy.value) return
-  voiceBusy.value = true
-  voiceError.value = ''
-  try {
-    applyVoiceSettings(await saveVoiceSettings(patch))
-  } catch (error) {
-    voiceError.value = error instanceof Error ? error.message : 'Could not save voice settings'
-  } finally {
-    voiceBusy.value = false
-  }
-}
-
-async function refreshTelegramConfig(): Promise<void> {
-  telegramError.value = ''
-  try {
-    telegramConfig.value = await getTelegramNotificationConfig()
-  } catch (error) {
-    telegramError.value = error instanceof Error ? error.message : 'Could not load Telegram settings'
-  }
-}
-
-async function toggleTelegramNotifications(): Promise<void> {
-  if (telegramBusy.value || !telegramConfig.value?.available) return
-  telegramBusy.value = true
-  telegramError.value = ''
-  try {
-    telegramConfig.value = await setTelegramNotificationsEnabled(!telegramConfig.value.enabled)
-  } catch (error) {
-    telegramError.value = error instanceof Error ? error.message : 'Could not update Telegram settings'
-  } finally {
-    telegramBusy.value = false
   }
 }
 
@@ -1226,10 +1048,6 @@ function openRecentItem(item: RecentActivityItem): void {
   openThread(item.threadId)
 }
 
-function isAttentionStatus(status: string): boolean {
-  return status === 'failed' || status === 'question' || status === 'native_request'
-}
-
 function activityStatusLabel(item: Pick<RecentActivityItem, 'status' | 'projectBoard'>): string {
   if (item.status === 'failed') return 'Needs attention'
   if (item.status === 'question') return 'Question'
@@ -1268,7 +1086,7 @@ function applyLandingFocus(focus: ActivityFocus): void {
   highlightedSection.value = ''
   if (landingHighlightTimer) clearTimeout(landingHighlightTimer)
   landingHighlightTimer = null
-  if (activityScrollRef.value) activityScrollRef.value.scrollTop = 0
+  if (listElement.value) listElement.value.scrollTop = 0
   pendingLandingFocus.value = focus === 'all' ? null : focus
   if (landingScrollTimer) clearTimeout(landingScrollTimer)
   // Stop following after a few seconds, so a later update cannot yank the list.
@@ -1325,6 +1143,68 @@ function selectActivityShortcut(index: number): boolean {
   if (item) openRecentItem(item)
   else openThread(threadId)
   return true
+}
+
+function openInboxRow(row: InboxRow): void {
+  const { target } = row
+  if (target.kind === 'board_question') openBoardQuestion(target.question)
+  else if (target.kind === 'board_work') {
+    if (target.work.threadId) openThread(target.work.threadId)
+    else openActivityBoard(target.work)
+  } else if (target.kind === 'recent') openRecentItem(target.item)
+  else openThread(target.threadId)
+}
+
+/** Finished rows can be dismissed, as on desktop; under Unread only a notification can, not a chat row. */
+function canDismissRow(row: InboxRow): boolean {
+  return row.target.kind === 'recent' && (activityFilter.value === 'all' || row.target.item.source === 'history')
+}
+
+function dismissInboxRow(row: InboxRow): void {
+  if (row.target.kind === 'recent') void dismissRecentActivity(row.target.item)
+}
+
+function showRowActions(row: InboxRow): void {
+  pendingDelete.value = null
+  actionRow.value = row
+}
+
+function closeRowActions(): void {
+  if (!pendingDelete.value?.deleting) pendingDelete.value = null
+  actionRow.value = null
+}
+
+async function toggleRowUnread(): Promise<void> {
+  const row = actionRow.value
+  closeRowActions()
+  if (row?.item) await setRecentActivityUnread(row.item, !row.unread)
+}
+
+function toggleRowPin(): void {
+  const row = actionRow.value
+  closeRowActions()
+  if (row?.item) setPinned(row.item.threadId, !row.pinned)
+}
+
+function viewRowBoard(): void {
+  const row = actionRow.value
+  closeRowActions()
+  if (row?.target.kind === 'board_work') openActivityBoard(row.target.work)
+  else if (row?.item?.projectBoard) openActivityBoard(row.item.projectBoard)
+}
+
+function dismissActionRow(): void {
+  const row = actionRow.value
+  closeRowActions()
+  if (row) dismissInboxRow(row)
+}
+
+/** The first tap asks to confirm; the second deletes, then the sheet closes. */
+async function deleteActionRow(): Promise<void> {
+  const row = actionRow.value
+  if (!row?.item) return
+  await deleteRecentChat(row.item)
+  if (!pendingDelete.value) actionRow.value = null
 }
 
 defineExpose({
@@ -1534,11 +1414,6 @@ function compactCount(value: number): string {
   return value > 99 ? '99+' : value.toString()
 }
 
-function onModeChange(event: Event): void {
-  const value = (event.target as HTMLSelectElement).value
-  if (value !== 'off' && value !== 'unfocused' && value !== 'always') return
-  void setTurnNotificationMode(value as TurnNotificationMode)
-}
 </script>
 
 <style scoped>
@@ -1637,32 +1512,8 @@ function onModeChange(event: Event): void {
   @apply h-3.5 w-3.5 shrink-0;
 }
 
-.notification-mark-all-short {
-  @apply hidden;
-}
-
 .notification-header > div:first-child {
   @apply min-w-0 flex-1;
-}
-
-/* Only the phone sheet needs a close button; elsewhere a click outside or Escape closes it. */
-.notification-close {
-  @apply -mr-2 -mt-1.5 hidden h-11 w-11 shrink-0 items-center justify-center rounded-full transition;
-  color: var(--text-muted);
-}
-
-.notification-close:hover {
-  background: var(--surface-muted);
-  color: var(--text-primary);
-}
-
-.notification-close:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: -2px;
-}
-
-.notification-close svg {
-  @apply h-5 w-5;
 }
 
 .notification-voice {
@@ -2024,174 +1875,9 @@ function onModeChange(event: Event): void {
   border-color: var(--border-soft);
 }
 
-.notification-setting-group {
-  @apply px-4 py-4;
-}
-
-.notification-setting-group + .notification-setting-group {
-  @apply border-t;
-  border-color: var(--border-soft);
-}
-
-.notification-setting-title {
-  @apply text-sm font-semibold;
-  color: var(--text-primary);
-}
-
-.notification-setting-status {
-  @apply mt-0.5 text-xs;
-  color: var(--text-muted);
-}
-
-.notification-setting-status[data-status='enabled'] {
-  color: #22c55e;
-}
-
-.notification-setting-status[data-status='attention'] {
-  color: #f97316;
-}
-
-.notification-setting-description {
-  @apply mt-2 text-xs leading-4;
-  color: var(--text-secondary);
-}
-
-.notification-install-steps {
-  @apply mt-3 list-decimal space-y-1 pl-5 text-xs leading-5;
-  color: var(--text-secondary);
-}
-
-.notification-mode-field {
-  @apply mt-4 flex items-center justify-between gap-3 border-t pt-4;
-  border-color: var(--border-soft);
-}
-
-.notification-mode-label {
-  @apply text-sm font-medium;
-  color: var(--text-primary);
-}
-
-.notification-mode-select {
-  @apply min-h-9 max-w-48 rounded-lg border px-2.5 text-sm outline-none;
-  border-color: var(--border-strong);
-  background: var(--surface-muted);
-  color: var(--text-primary);
-}
-
-.notification-mode-select:focus {
-  box-shadow: 0 0 0 2px var(--accent-soft);
-}
-
-.notification-settings-actions {
-  @apply mt-4 flex flex-wrap gap-2;
-}
-
-.notification-primary-action,
-.notification-secondary-action {
-  @apply inline-flex min-h-9 items-center justify-center gap-2 rounded-lg px-3 text-sm font-medium transition disabled:cursor-not-allowed disabled:opacity-60;
-}
-
-.notification-primary-action {
-  background: var(--surface-inverse);
-  color: var(--primary-foreground);
-}
-
-.notification-secondary-action {
-  border: 1px solid var(--border-strong);
-  background: var(--surface-muted);
-  color: var(--text-primary);
-}
-
-.notification-primary-action:hover:not(:disabled),
-.notification-secondary-action:hover:not(:disabled) {
-  filter: brightness(0.96);
-}
-
-.notification-action-icon {
-  @apply h-4 w-4;
-}
-
-.notification-toggle-row {
-  @apply flex items-start justify-between gap-4;
-}
-
-.notification-toggle-row .notification-setting-description {
-  @apply mt-1;
-}
-
-.notification-switch {
-  @apply relative mt-0.5 h-6 w-11 shrink-0 rounded-full border transition disabled:cursor-not-allowed disabled:opacity-50;
-  border-color: var(--border-strong);
-  background: var(--surface-muted);
-}
-
-.notification-switch[data-enabled='true'] {
-  border-color: #22c55e;
-  background: #22c55e;
-}
-
-.voice-setting-switch {
-  @apply -my-2.5 grid min-h-11 min-w-11 shrink-0 place-items-center rounded-lg disabled:cursor-not-allowed disabled:opacity-50;
-}
-
-.voice-setting-switch .notification-switch {
-  @apply mt-0 block;
-}
-
-.voice-setting-switch:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
-
-.voice-setting-select {
-  @apply min-h-11;
-}
-
-.notification-switch:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
-
-.notification-switch-thumb {
-  @apply absolute left-0.5 top-0.5 h-4.5 w-4.5 rounded-full transition;
-  background: var(--surface-elevated);
-  box-shadow: 0 1px 3px color-mix(in srgb, var(--text-primary) 22%, transparent);
-}
-
-.notification-switch[data-enabled='true'] .notification-switch-thumb {
-  transform: translateX(1.25rem);
-}
-
-.notification-note,
-.notification-error,
-.notification-success {
-  @apply mt-3 text-xs leading-4;
-}
-
-.notification-note {
-  color: var(--text-muted);
-}
-
 .notification-error {
-  @apply px-4 pb-3;
+  @apply mt-3 px-4 pb-3 text-xs leading-4;
   color: var(--destructive);
-}
-
-.notification-setting-group .notification-error {
-  @apply px-0 pb-0;
-}
-
-.notification-success {
-  color: #15803d;
-}
-
-.notification-success span {
-  @apply mt-1 block;
-  color: var(--text-muted);
-}
-
-:global(html[data-theme='dark']) .notification-success {
-  color: #86efac;
 }
 
 .is-spinning {
@@ -2201,105 +1887,6 @@ function onModeChange(event: Event): void {
 @keyframes notification-spin {
   to {
     transform: rotate(360deg);
-  }
-}
-
-@media (max-width: 640px) {
-  :global(.notification-popover) {
-    width: min(32rem, calc(100vw - 0.25rem));
-    max-height: calc(100dvh - 4.5rem);
-  }
-
-  /* Opened from a link, the panel is the page: a full-height sheet down to the home indicator. */
-  :global(.notification-popover.is-landing) {
-    height: var(--reka-popover-content-available-height, calc(100dvh - 4.5rem));
-    max-height: var(--reka-popover-content-available-height, calc(100dvh - 4.5rem));
-  }
-
-  :global(.notification-popover.is-landing) .notification-activity,
-  :global(.notification-popover.is-landing) .notification-settings {
-    flex: 1 1 auto;
-    min-height: 0;
-    max-height: none;
-    padding-bottom: env(safe-area-inset-bottom);
-  }
-
-  .notification-close {
-    @apply inline-flex;
-  }
-
-  .notification-voice-mic {
-    @apply -mt-1.5 -mr-1;
-  }
-
-  .notification-header {
-    @apply gap-2;
-  }
-
-  .notification-mic-status-retry {
-    @apply min-h-11;
-  }
-
-  .notification-mark-all-label {
-    @apply hidden;
-  }
-
-  .notification-mark-all-short {
-    @apply inline;
-  }
-
-  .notification-mark-all,
-  .notification-tab,
-  .notification-filter-button,
-  .notification-show-more {
-    @apply min-h-11;
-  }
-
-  .notification-activity,
-  .notification-settings {
-    max-height: calc(100dvh - 12rem);
-  }
-
-  .notification-row.notification-recent-main {
-    @apply pr-12;
-  }
-
-  .notification-row.notification-board-main {
-    @apply pr-3;
-  }
-
-  .notification-section {
-    @apply py-1.5;
-  }
-
-  .notification-more-button {
-    @apply right-1 top-0.5 h-11 w-11;
-  }
-
-  .notification-row-actions {
-    @apply gap-2 px-3.5 py-2.5;
-  }
-
-  .notification-row-actions button {
-    @apply min-h-9 flex-1 justify-center;
-  }
-
-  /* A phone row holds three actions; deleting gets its own. */
-  .notification-row-actions button.notification-delete-action {
-    @apply basis-full;
-  }
-
-  .notification-mode-field {
-    @apply items-start;
-  }
-
-  .notification-mode-select {
-    max-width: 11rem;
-  }
-
-  .notification-primary-action,
-  .notification-secondary-action {
-    @apply w-full;
   }
 }
 </style>

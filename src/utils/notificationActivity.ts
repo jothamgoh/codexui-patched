@@ -333,6 +333,391 @@ export function selectNotificationActivity(input: NotificationActivityInput): No
   }
 }
 
+/** A notification that still asks something of the user: a failure, a board question or a Lead request. */
+export function isAttentionStatus(status: string): boolean {
+  return status === 'failed' || status === 'question' || status === 'native_request'
+}
+
+/** Each chat's newest notification; on a tie the first listed wins. */
+function newestHistoryByThread(history: ActivityHistoryItem[]): Map<string, ActivityHistoryItem> {
+  const newest = new Map<string, ActivityHistoryItem>()
+  for (const item of history) {
+    const best = newest.get(item.threadId)
+    if (!best || Date.parse(item.completedAt) > Date.parse(best.completedAt)) newest.set(item.threadId, item)
+  }
+  return newest
+}
+
+/** What a pinned chat is doing, in the order the checks run: the first that holds wins. */
+export type PinnedActivityKind = 'waiting' | 'running' | 'background' | 'attention' | 'unread' | 'idle'
+
+export type PinnedActivity = {
+  thread: UiThread
+  kind: PinnedActivityKind
+  isUnread: boolean
+  /** The chat's last activity, or for `attention` the notification that needs it. */
+  activityAt: string
+  latest?: ActivityHistoryItem
+}
+
+/** The Pinned section's rows, shared by the desktop panel and the phone inbox. */
+export function selectPinnedActivity(
+  activity: NotificationActivity,
+  pinnedThreads: UiThread[],
+  isThreadUnread: (thread: UiThread) => boolean = (thread) => thread.unread,
+): PinnedActivity[] {
+  const unreadIds = new Set(activity.unreadActivity.map((item) => item.threadId))
+  const latestByThread = newestHistoryByThread(activity.visibleHistory)
+  return pinnedThreads.map((thread): PinnedActivity => {
+    const latest = latestByThread.get(thread.id)
+    const row = { thread, latest, isUnread: unreadIds.has(thread.id) || isThreadUnread(thread), activityAt: thread.updatedAtIso || thread.createdAtIso }
+    if (activity.waitingThreadIds.has(thread.id)) return { ...row, kind: 'waiting' }
+    if (isThreadRunning(thread) || activity.hasWorkingHelpers(thread.id)) {
+      return { ...row, kind: isThreadInBackground(thread) && !activity.hasWorkingHelpers(thread.id) ? 'background' : 'running' }
+    }
+    if (latest && isAttentionStatus(latest.status)) return { ...row, kind: 'attention', activityAt: latest.completedAt }
+    return { ...row, kind: row.isUnread ? 'unread' : 'idle' }
+  })
+}
+
+// --- Phone inbox ---------------------------------------------------------------
+
+/** The coloured word on a phone inbox row; it also picks the row's leading glyph. */
+export type InboxState = 'needs_ok' | 'needs_answer' | 'working' | 'ready' | 'failed' | 'done' | 'paused'
+
+export const INBOX_STATE_LABELS: Record<InboxState, string> = {
+  needs_ok: 'Needs your OK',
+  needs_answer: 'Answer needed',
+  working: 'Working',
+  ready: 'Ready for review',
+  failed: 'Failed',
+  done: 'Done',
+  paused: 'Paused',
+}
+
+/** Each state's colour: green for working and ready, amber when it needs you, red when it failed. */
+export const INBOX_STATE_TONES: Record<InboxState, 'ready' | 'attention' | 'danger' | 'quiet'> = {
+  needs_ok: 'attention',
+  needs_answer: 'attention',
+  working: 'ready',
+  ready: 'ready',
+  failed: 'danger',
+  done: 'quiet',
+  paused: 'quiet',
+}
+
+/** The inbox groups, top to bottom. */
+export type InboxSectionId = 'needs_you' | 'working' | 'ready' | 'pinned' | 'earlier'
+
+export type InboxRowTarget =
+  | { kind: 'thread'; threadId: string }
+  | { kind: 'board_question'; question: BoardAttentionItem }
+  | { kind: 'board_work'; work: ProjectBoardActivity }
+  | { kind: 'recent'; item: RecentActivityItem }
+
+export type InboxRow = {
+  key: string
+  title: string
+  state: InboxState
+  stateLabel: string
+  /** One line of what happened last; see inboxLatestUpdate. */
+  update: string
+  /** The project board the row belongs to, named before its update; '' for a plain chat. */
+  context: string
+  /** When it happened, for the relative time on the right. */
+  at: string
+  unread: boolean
+  target: InboxRowTarget
+  /** The chat whose helpers are listed under the row; '' when there is none. */
+  ownerThreadId: string
+  /** What the row's actions (Mark unread, Pin, Dismiss, Delete) act on. Live rows have none. */
+  item?: RecentActivityItem
+  pinned: boolean
+}
+
+export type InboxSection = {
+  id: InboxSectionId
+  rows: InboxRow[]
+  /** Rows in the group before Earlier's limit; more than `rows.length` when some are hidden. */
+  total: number
+}
+
+export type InboxInput = {
+  activity: NotificationActivity
+  filter: 'all' | 'unread'
+  threads: UiThread[]
+  boardActivity?: ProjectBoardActivity[]
+  boardAttention: BoardAttentionItem[]
+  pinned: PinnedActivity[]
+  /** What each running reply is doing now, from readLiveStep. */
+  liveSteps?: Record<string, string>
+  /** How many Earlier rows to show. */
+  earlierLimit: number
+}
+
+/** The server's stand-ins when a reply had no text; they say nothing the state word does not. */
+const PLACEHOLDER_OUTCOMES = new Set(['Codex finished responding', 'Turn failed'])
+
+/**
+ * The line under an inbox row's title: the first of these that exists. Live state
+ * (the question a chat waits on, the step a reply is on) is newer than any finished
+ * reply, so it leads; then the outcome (the last reply or its push text); then the
+ * chat's own preview, which is usually the first prompt. A line that only repeats
+ * the title (an untitled chat is named after its preview) says nothing.
+ */
+export function inboxLatestUpdate(parts: { live?: string; outcome?: string; preview?: string; title?: string }): string {
+  const title = normalizeActivityLabel(parts.title ?? '')
+  for (const part of [parts.live, parts.outcome, parts.preview]) {
+    const text = normalizeActivityLabel(part ?? '')
+    if (text && text !== title && !PLACEHOLDER_OUTCOMES.has(text)) return text
+  }
+  return ''
+}
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null
+}
+
+function readString(value: unknown): string {
+  return typeof value === 'string' ? value.trim() : ''
+}
+
+function fileName(path: string): string {
+  return path.split(/[\\/]/u).filter(Boolean).at(-1) ?? ''
+}
+
+/** "npm test" from "/bin/zsh -lc 'cd app && npm test | tail'": the command itself, not its wrapper. */
+function commandSummary(command: string): string {
+  const unwrapped = (command.split('\n')[0] ?? '').trim().replace(/^(?:\/bin\/)?(?:ba|z)?sh\s+-l?c\s+(['"])(.*)\1$/u, '$2')
+  const head = unwrapped.replace(/^cd\s+\S+\s*(?:&&|;)\s*/u, '').split(/\s*(?:&&|\|\||;|\|)\s*/u)[0]?.trim() ?? ''
+  return head.length > 40 ? `${head.slice(0, 39).trimEnd()}…` : head
+}
+
+/** Claude's built-in tools arrive as `mcpToolCall` items whose tool is a label and whose server is the detail. */
+const CLAUDE_TOOL_STEPS: Record<string, (detail: string) => string> = {
+  'Read file': (detail) => fileName(detail) ? `Reading ${fileName(detail)}` : 'Reading a file',
+  'Find files': () => 'Finding files',
+  'Search files': () => 'Searching files',
+  'List files': () => 'Listing files',
+  'Update plan': () => 'Updating the plan',
+  'Use skill': (detail) => detail ? `Using the ${detail} skill` : 'Using a skill',
+}
+
+function itemStep(item: Record<string, unknown> | null): string | null {
+  switch (readString(item?.type)) {
+    case 'reasoning':
+      return 'Thinking'
+    case 'agentMessage':
+      return 'Writing a reply'
+    case 'commandExecution': {
+      const command = commandSummary(readString(item?.command))
+      return command ? `Running ${command}` : 'Running a command'
+    }
+    case 'fileChange': {
+      const changes = Array.isArray(item?.changes) ? item.changes : []
+      const path = readString(asRecord(changes[0])?.path)
+      return path ? `Editing ${fileName(path)}` : 'Editing files'
+    }
+    case 'webSearch':
+      return readString(asRecord(item?.action)?.type) === 'openPage' ? 'Reading a page' : 'Searching the web'
+    case 'mcpToolCall': {
+      const tool = readString(item?.tool)
+      const server = readString(item?.server)
+      const claudeStep = CLAUDE_TOOL_STEPS[tool]
+      if (claudeStep) return claudeStep(server)
+      return server || tool ? `Using ${server || tool}` : null
+    }
+    case 'subAgentActivity':
+    case 'collabAgentToolCall':
+      return 'Working with helpers'
+    case 'plan':
+      return 'Planning'
+    default:
+      return null
+  }
+}
+
+/**
+ * The step a running reply is on, from one live notification: a short label, '' once
+ * the turn ends, or null when the notification says nothing about the step.
+ */
+export function readLiveStep(notification: { method: string; params: unknown }): { threadId: string; step: string } | null {
+  const params = asRecord(notification.params)
+  const threadId = readString(params?.threadId) || readString(params?.conversationId) || readString(asRecord(params?.turn)?.threadId)
+  if (!threadId) return null
+  if (notification.method === 'turn/started') return { threadId, step: 'Thinking' }
+  if (notification.method === 'turn/completed') return { threadId, step: '' }
+  if (notification.method !== 'item/started') return null
+  const step = itemStep(asRecord(params?.item))
+  return step === null ? null : { threadId, step }
+}
+
+/** A finished notification's state: what it still asks, else read or not. */
+function recentState(item: Pick<RecentActivityItem, 'status' | 'projectBoard'>, unread: boolean): InboxState {
+  if (item.status === 'failed') return 'failed'
+  if (item.status === 'question') return 'needs_answer'
+  if (item.status === 'native_request') return item.projectBoard?.requestKind === 'approval' ? 'needs_ok' : 'needs_answer'
+  return unread ? 'ready' : 'done'
+}
+
+function boardWorkState(work: ProjectBoardActivity, helpersWorking: boolean): { state: InboxState; label: string } {
+  if (work.status === 'running' || helpersWorking) return { state: 'working', label: INBOX_STATE_LABELS.working }
+  if (work.status === 'needs_input') return { state: 'needs_answer', label: 'Waiting for you' }
+  if (work.status === 'review') return { state: 'ready', label: INBOX_STATE_LABELS.ready }
+  if (work.status === 'blocked') return { state: 'failed', label: 'Blocked' }
+  if (work.status === 'paused') return { state: 'paused', label: INBOX_STATE_LABELS.paused }
+  return { state: 'done', label: INBOX_STATE_LABELS.done }
+}
+
+/**
+ * The phone inbox: Needs you, Working, Ready for review, Pinned, Earlier. Membership
+ * comes from selectNotificationActivity, as in the desktop panel; a chat shows in one
+ * group only, except a pinned chat that needs you, which also stays in Pinned.
+ * Board work sits in Working with its own state, where the panel lists it as current work.
+ */
+export function buildInbox(input: InboxInput): InboxSection[] {
+  const { activity, filter } = input
+  const steps = input.liveSteps ?? {}
+  const threadById = new Map(input.threads.map((thread) => [thread.id, thread]))
+  const pinnedIds = new Set(input.pinned.map((row) => row.thread.id))
+  const outcomeByThread = new Map([...newestHistoryByThread(activity.visibleHistory)].map(([threadId, item]) =>
+    [threadId, compactNotificationText(item.body, '', 220)]))
+  const preview = (threadId: string) => threadById.get(threadId)?.preview ?? ''
+  const workingHelpers = (threadId: string) =>
+    activity.threadHelpers.helpersByOwnerId[threadId]?.filter((helper) => helper.inProgress && !activity.waitingThreadIds.has(helper.id)).length ?? 0
+  const helpersStep = (threadId: string, replying: boolean): string => {
+    const count = workingHelpers(threadId)
+    if (count === 0) return ''
+    const helpers = `${count.toString()} ${count === 1 ? 'helper' : 'helpers'}`
+    return replying ? `${helpers} working` : `Waiting on ${helpers}`
+  }
+  const runningStep = (thread: UiThread): string => {
+    if (thread.inProgress) return steps[thread.id] || helpersStep(thread.id, true)
+    return helpersStep(thread.id, false) || (isThreadInBackground(thread) ? 'Background task running' : '')
+  }
+  const requestByThread = new Map(activity.requestAttention.map((item) => [item.threadId, item]))
+  const requestState = (item: RequestAttentionItem): InboxState => item.label === 'Approval needed' ? 'needs_ok' : 'needs_answer'
+  const leadThreadId = (boardId: string, featureId: string) =>
+    input.boardActivity?.find((work) => work.boardId === boardId && work.featureId === featureId)?.threadId ?? ''
+  const row = (fields: Omit<InboxRow, 'stateLabel' | 'pinned' | 'unread' | 'ownerThreadId' | 'context'> & Partial<Pick<InboxRow, 'stateLabel' | 'unread' | 'ownerThreadId' | 'context'>>, threadId: string): InboxRow => ({
+    stateLabel: INBOX_STATE_LABELS[fields.state],
+    context: '',
+    unread: false,
+    ownerThreadId: threadId,
+    pinned: pinnedIds.has(threadId),
+    ...fields,
+  })
+
+  const needsYou: InboxRow[] = [
+    ...input.boardAttention.map((question) => row({
+      key: `board-question:${question.questionId}`,
+      title: question.title,
+      state: 'needs_answer',
+      update: inboxLatestUpdate({ live: question.prompt, title: question.title }),
+      context: input.boardActivity?.find((work) => work.boardId === question.boardId)?.boardName ?? '',
+      at: question.createdAtIso,
+      target: { kind: 'board_question', question },
+      ownerThreadId: leadThreadId(question.boardId, question.featureId),
+    }, '')),
+    ...activity.requestAttention.map((item) => row({
+      key: `request:${item.threadId}`,
+      title: item.title,
+      state: requestState(item),
+      update: inboxLatestUpdate({ live: item.detail, outcome: outcomeByThread.get(item.threadId), preview: preview(item.threadId), title: item.title }),
+      context: item.board?.boardName ?? '',
+      at: item.receivedAtIso,
+      target: { kind: 'thread', threadId: item.threadId },
+    }, item.threadId)),
+  ]
+
+  const recentRow = (item: RecentActivityItem, unread: boolean): InboxRow => row({
+    key: `${unread ? 'ready' : 'earlier'}:${item.id}`,
+    title: item.title,
+    state: recentState(item, unread),
+    // A history row's body is its push text; a chat row's body is its preview, so it takes the chat's last outcome first.
+    update: item.source === 'history'
+      ? inboxLatestUpdate({ outcome: item.body, preview: preview(item.threadId), title: item.title })
+      : inboxLatestUpdate({ outcome: outcomeByThread.get(item.threadId), preview: item.body, title: item.title }),
+    at: item.completedAt,
+    unread,
+    target: { kind: 'recent', item },
+    item,
+  }, item.projectBoard ? '' : item.threadId)
+  const unreadRows = (items: RecentActivityItem[]) => items.map((item) => recentRow(item, true))
+
+  if (filter === 'unread') {
+    return [
+      { id: 'needs_you', rows: needsYou, total: needsYou.length },
+      { id: 'ready', rows: unreadRows(activity.unreadActivity), total: activity.unreadActivity.length },
+    ]
+  }
+
+  const working: InboxRow[] = [
+    ...activity.boardWorkActivity.map((work) => {
+      const { state, label } = boardWorkState(work, workingHelpers(work.threadId) > 0)
+      const live = state !== 'working' ? ''
+        : work.status === 'running' ? steps[work.threadId] || helpersStep(work.threadId, true)
+          : helpersStep(work.threadId, false)
+      return row({
+        key: `board-work:${work.boardId}:${work.featureId}`,
+        title: work.title,
+        state,
+        stateLabel: label,
+        update: inboxLatestUpdate({ live, outcome: work.summary, title: work.title }),
+        context: work.boardName,
+        at: work.updatedAtIso,
+        target: { kind: 'board_work', work },
+      }, work.threadId)
+    }),
+    ...activity.runningThreads.filter((thread) => !pinnedIds.has(thread.id)).map((thread) => row({
+      key: `working:${thread.id}`,
+      title: activityThreadTitle(thread),
+      state: 'working',
+      update: inboxLatestUpdate({ live: runningStep(thread), outcome: outcomeByThread.get(thread.id), preview: thread.preview, title: activityThreadTitle(thread) }),
+      at: thread.updatedAtIso,
+      target: { kind: 'thread', threadId: thread.id },
+    }, thread.id)),
+  ]
+
+  const listed = new Set([...needsYou, ...working].map((entry) => entry.ownerThreadId).filter(Boolean))
+  const ready = unreadRows(activity.unreadActivity.filter((item) => !pinnedIds.has(item.threadId) && !listed.has(item.threadId)))
+  const unreadIds = new Set(activity.unreadActivity.map((item) => item.threadId))
+
+  const pinned = input.pinned.map(({ thread, kind, isUnread, activityAt, latest }) => {
+    const request = requestByThread.get(thread.id)
+    const state: InboxState = kind === 'waiting' && request ? requestState(request)
+      : kind === 'running' || kind === 'background' ? 'working'
+        : kind === 'attention' && latest ? recentState(latest, isUnread)
+          : isUnread ? 'ready' : 'done'
+    const title = activityThreadTitle(thread)
+    const update = inboxLatestUpdate({
+      live: kind === 'waiting' ? request?.detail : kind === 'running' || kind === 'background' ? runningStep(thread) : '',
+      outcome: outcomeByThread.get(thread.id),
+      preview: thread.preview,
+      title,
+    })
+    return row({
+      key: `pinned:${thread.id}`,
+      title,
+      state,
+      update,
+      at: activityAt,
+      unread: isUnread,
+      target: { kind: 'thread', threadId: thread.id },
+      item: { id: `pinned:${thread.id}`, threadId: thread.id, source: 'thread', status: latest?.status ?? 'completed', title, body: update, completedAt: activityAt, isUnread },
+    }, thread.id)
+  })
+
+  const earlierItems = activity.allRecentHistory.filter((item) => !unreadIds.has(item.threadId) && !listed.has(item.threadId))
+  return [
+    { id: 'needs_you', rows: needsYou, total: needsYou.length },
+    { id: 'working', rows: working, total: working.length },
+    { id: 'ready', rows: ready, total: ready.length },
+    { id: 'pinned', rows: pinned, total: pinned.length },
+    { id: 'earlier', rows: earlierItems.slice(0, input.earlierLimit).map((item) => recentRow(item, false)), total: earlierItems.length },
+  ]
+}
+
 /** The ⌘1–9 key for a board question, which has no chat of its own yet. */
 export const boardQuestionShortcutKey = (questionId: string) => `board-question:${questionId}`
 

@@ -1455,11 +1455,16 @@ try {
     const trigger = target.locator('button[aria-label^="Notifications:"]')
     await target.getByRole('button', { name: 'Notifications: 3 running', exact: true }).waitFor()
     await press(trigger)
-    const activity = target.locator('.notification-popover')
-    const boardWork = activity.getByRole('region', { name: 'Board work', exact: true })
-    const owner = (title) => boardWork.locator(':scope > div').filter({ has: target.getByRole('button', { name: `Open Lead chat for ${title}`, exact: true }) })
+    // Desktop opens the popover; a touch phone opens the full-screen inbox, which lists board
+    // work and running chats together under Working.
+    const activity = target.locator('.notification-popover, .inbox-screen')
+    const boardWork = activity.getByRole('region', { name: touch ? 'Working' : 'Board work', exact: true })
+    const leadButton = (title) => target.getByRole('button', { name: `Open Lead chat for ${title}`, exact: true })
+    const owner = (title) => boardWork.locator(touch ? '.inbox-row' : ':scope > div').filter({ has: leadButton(title) })
+    const rowButtons = touch ? '.inbox-row-main' : '.notification-row'
+    const closeActivity = () => touch ? press(activity.getByRole('button', { name: 'Close inbox', exact: true })) : press(trigger)
     const primary = owner('Build notifications'), secondary = owner('Build search')
-    assert.equal(await boardWork.locator('.notification-board-main').count(), 2, 'Two independent boards retain two Lead rows')
+    assert.equal(await boardWork.locator(touch ? '.inbox-row-main[aria-label^="Open Lead chat for"]' : '.notification-board-main').count(), 2, 'Two independent boards retain two Lead rows')
     assert.equal(await primary.locator('details').getAttribute('open'), null)
     assert.equal(await secondary.locator('details').getAttribute('open'), null)
     assert.equal(await primary.getByRole('button', { name: 'View helper Nested check', exact: true }).isVisible(), false)
@@ -1472,8 +1477,10 @@ try {
     await primary.getByRole('button', { name: 'View helper Nested check', exact: true }).waitFor()
     assert.equal(await primary.getByRole('button', { name: 'View helper Search check', exact: true }).count(), 0)
     await secondary.getByRole('button', { name: 'View helper Search check', exact: true }).waitFor()
-    const ordinary = activity.getByRole('region', { name: 'Chats running', exact: true })
-    assert.equal(await ordinary.locator('.notification-row').count(), 1)
+    const ordinary = touch
+      ? boardWork.locator('.inbox-row').filter({ hasNot: target.getByRole('button', { name: /^Open Lead chat for /u }) })
+      : activity.getByRole('region', { name: 'Chats running', exact: true })
+    assert.equal(await ordinary.locator(rowButtons).count(), 1)
     await ordinary.getByText('Layout check', { exact: true }).waitFor()
     if (touch) for (const width of [320, 390]) {
       await target.setViewportSize({ width, height: 844 })
@@ -1503,12 +1510,12 @@ try {
     await primary.getByRole('button', { name: 'View helper Nested check', exact: true }).getByText('Idle', { exact: true }).waitFor()
     assert.equal(await trigger.getAttribute('aria-label'), 'Notifications: 3 running', 'A helper completion cannot add a separate unread badge')
     assert.equal(await activity.getByText('Nested helper completed', { exact: true }).count(), 0, 'Internal completion history stays out of user-facing activity')
-    await press(trigger)
+    await closeActivity()
     const helperRequest = { id: 8701, receivedAtIso: now, method: 'item/tool/requestUserInput', params: { threadId: 'layout-child', turnId: 'layout-child-turn', itemId: 'helper-question', questions: [{ id: 'scope', question: 'Can the helper keep the current layout?', options: [{ label: 'Keep the current layout', description: 'Continue the reviewed plan.' }, { label: 'Ask the Lead to revise', description: 'Return to planning.' }] }] } }
     helperRequests = [helperRequest]
     await notify('server/request', helperRequest)
     await press(trigger)
-    const questionRow = activity.locator('.notification-row').filter({ hasText: 'Answer needed' })
+    const questionRow = activity.locator(rowButtons).filter({ hasText: 'Answer needed' })
     await questionRow.getByText('Layout check', { exact: true }).waitFor()
     await questionRow.getByText('Product build', { exact: true }).waitFor()
     await press(questionRow)
@@ -1524,12 +1531,14 @@ try {
     helperRequests = [leadRequest]
     await notify('server/request', leadRequest)
     await press(trigger)
-    const leadWaiting = activity.locator('section').filter({ has: target.locator('.notification-section-header').getByText('Needs you', { exact: true }) })
+    const leadWaiting = touch
+      ? activity.getByRole('region', { name: 'Needs you', exact: true })
+      : activity.locator('section').filter({ has: target.locator('.notification-section-header').getByText('Needs you', { exact: true }) })
     await leadWaiting.getByText('Build notifications', { exact: true }).waitFor()
     await leadWaiting.locator('summary').getByText('2 helpers', { exact: true }).waitFor()
     await press(leadWaiting.locator('summary'))
     await leadWaiting.getByRole('button', { name: 'View helper Layout check', exact: true }).waitFor()
-    const waitingTitle = await leadWaiting.locator('.notification-row-title').evaluate((element) => {
+    const waitingTitle = await leadWaiting.locator('.notification-row-title, .inbox-row-title').evaluate((element) => {
       const range = document.createRange(); range.selectNodeContents(element)
       const bounds = element.getBoundingClientRect()
       return { width: bounds.width, height: bounds.height,

@@ -37,6 +37,7 @@
     :arrived-todo-ids="arrivedTodoIds"
     :is-saving-todo="isSavingTodo"
     :now="relativeTimeNow"
+    :undo-offer="doneBatch"
     @open-row="openInboxRow"
     @row-actions="showRowActions"
     @dismiss-row="dismissInboxRow"
@@ -51,6 +52,9 @@
     @todo-added="activityFilter = 'all'"
     @start-new-todo="startTodoItem"
     @read-all="void markAllActivityRead()"
+    @mark-all-done="markAllDone"
+    @undo="void undoDoneBatch()"
+    @expire-undo="doneBatch = null"
     @open-settings="settingsOpen = true"
     @toggle-earlier="earlierExpanded = !earlierExpanded"
     @toggle-done-group="doneExpanded = !doneExpanded"
@@ -160,6 +164,17 @@ type ActivityFilter = 'all' | 'unread'
 
 type FolderOption = { value: string; label: string }
 
+/** What one "Mark all done" changed, while its undo is on offer. */
+type DoneBatch = {
+  id: number
+  message: string
+  threadIds: string[]
+  /** The rows it read, as marking done reads a chat: undo makes them unread again. */
+  readItems: RecentActivityItem[]
+  /** Settles once the marks (and reads) are saved: true, or false when saving failed. */
+  saving: Promise<boolean>
+}
+
 /** Earlier rows the inbox shows before "Show more". */
 const EARLIER_LIMIT = 10
 const LANDING_HIGHLIGHT_MS = 2400
@@ -231,7 +246,10 @@ const todoError = ref('')
 const liveSteps = ref<Record<string, string>>({})
 
 const { todos, arrivedIds: arrivedTodoIds, isSaving: isSavingTodo, updateTodo, removeTodo, refresh: refreshTodos } = useTodos()
-const { doneAtByThreadId, setDone, refresh: refreshDone } = useThreadDone()
+const { doneAtByThreadId, setDone, setManyDone, refresh: refreshDone } = useThreadDone()
+/** The last "Mark all done", while it can be undone. */
+const doneBatch = ref<DoneBatch | null>(null)
+let doneBatchCount = 0
 
 // A chat opened another way (a push notification, a link) must not stay hidden behind the inbox.
 // Links that open the inbox on purpose carry ?activity= and are left alone.
@@ -407,6 +425,7 @@ watch(isOpen, (open) => {
   startingTodoId.value = ''
   expandedAnswerKey.value = ''
   searchQuery.value = null
+  doneBatch.value = null
   if (!open) {
     clearLanding()
     return
@@ -715,12 +734,17 @@ function closeRowActions(): void {
   actionRow.value = null
 }
 
+/** The chat a row's Mark done acts on. */
+function rowThreadId(row: InboxRow): string {
+  return row.item?.threadId || row.ownerThreadId
+}
+
 /**
  * Marks a finished chat done, or brings it back. Done also reads it: what is handled no
  * longer counts as unread.
  */
 async function toggleRowDone(row: InboxRow): Promise<void> {
-  const threadId = row.item?.threadId || row.ownerThreadId
+  const threadId = rowThreadId(row)
   if (!row.doneAction || !threadId) return
   const done = row.doneAction === 'mark_done'
   historyError.value = ''
@@ -730,6 +754,53 @@ async function toggleRowDone(row: InboxRow): Promise<void> {
   } catch (error) {
     historyError.value = error instanceof Error ? error.message : 'Could not mark the chat done'
   }
+}
+
+/**
+ * "Mark all done" on Ready for review: every chat its rows show, in one request, read as one
+ * chat's Mark done reads it. The rows leave at once and an undo is offered for a few seconds.
+ */
+function markAllDone(rows: InboxRow[]): void {
+  const marked = rows.filter((row) => row.doneAction === 'mark_done' && rowThreadId(row))
+  const threadIds = [...new Set(marked.map(rowThreadId))]
+  if (threadIds.length === 0) return
+  const readItems = marked.flatMap((row) => row.unread && row.item ? [row.item] : [])
+  const id = ++doneBatchCount
+  historyError.value = ''
+  const saving = setManyDone(threadIds, true).then(
+    async () => {
+      await setActivityUnread(readItems, false)
+      return true
+    },
+    (error: unknown) => {
+      if (doneBatch.value?.id === id) doneBatch.value = null
+      historyError.value = error instanceof Error ? error.message : 'Could not mark the chats done'
+      return false
+    },
+  )
+  const count = threadIds.length
+  doneBatch.value = { id, message: `Marked ${count.toString()} ${count === 1 ? 'chat' : 'chats'} done`, threadIds, readItems, saving }
+}
+
+/** Brings back exactly the chats the last "Mark all done" marked, unread again where they were. */
+async function undoDoneBatch(): Promise<void> {
+  const batch = doneBatch.value
+  if (!batch) return
+  doneBatch.value = null
+  // Only once the marks are saved, so the undo cannot reach the server first.
+  if (!await batch.saving) return
+  historyError.value = ''
+  try {
+    await setManyDone(batch.threadIds, false)
+    await setActivityUnread(batch.readItems, true)
+  } catch (error) {
+    historyError.value = error instanceof Error ? error.message : 'Could not bring the chats back'
+  }
+}
+
+/** One after the other: each reply carries the whole history and replaces it. */
+async function setActivityUnread(items: RecentActivityItem[], unread: boolean): Promise<void> {
+  for (const item of items) await setRecentActivityUnread(item, unread)
 }
 
 function toggleActionRowDone(): void {

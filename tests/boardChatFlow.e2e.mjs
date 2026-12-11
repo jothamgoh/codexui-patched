@@ -321,14 +321,14 @@ try {
       ordinaryRunning.turns[0].status = 'inProgress'
       await notify('thread/started', { thread: ordinaryRunning })
       await page.locator('button[aria-label^="Notifications:"]').click()
-      // Desktop lists board work and running chats apart; the phone inbox puts both under Working.
-      const activity = page.locator('.notification-popover, .inbox-screen')
-      const boardWork = activity.getByRole('region', { name: mobile ? 'Working' : 'Board work', exact: true })
-      const ordinaryWork = activity.getByRole('region', { name: mobile ? 'Working' : 'Chats running', exact: true })
+      // The inbox (a full screen on a phone, a panel on desktop) puts board work and running chats together under Working.
+      const activity = page.locator('.inbox-screen')
+      const boardWork = activity.getByRole('region', { name: 'Working', exact: true })
+      const ordinaryWork = boardWork
       const openBoardLead = boardWork.getByRole('button', { name: `Open Lead chat for ${feature.title}`, exact: true })
-      const boardRow = mobile ? activity.locator('.inbox-row').filter({ has: page.getByRole('button', { name: `Open Lead chat for ${feature.title}`, exact: true }) }) : boardWork
-      const approvalLabel = mobile ? 'Needs your OK' : 'Approval needed'
-      const closeActivity = () => mobile ? activity.getByRole('button', { name: 'Close inbox', exact: true }).click() : page.locator('button[aria-label^="Notifications:"]').click()
+      const boardRow = activity.locator('.inbox-row').filter({ has: page.getByRole('button', { name: `Open Lead chat for ${feature.title}`, exact: true }) })
+      const approvalLabel = 'Needs your OK'
+      const closeActivity = () => activity.getByRole('button', { name: 'Close inbox', exact: true }).click()
       await openBoardLead.waitFor()
       await ordinaryWork.getByText(ordinaryRunning.name, { exact: true }).waitFor()
       assert.equal(await openBoardLead.count(), 1, 'Unlisted board Leads have one dedicated current-work entry')
@@ -337,12 +337,13 @@ try {
       await notify('thread/started', { thread: leadThread })
       assert.equal(await openBoardLead.count(), 1, 'Listing the native Lead must not duplicate its board row')
       assert.equal(await ordinaryWork.getByText(leadThread.name, { exact: true }).count(), 0)
-      // A phone keeps View board in the row's More sheet.
+      // A phone keeps View board in the row's More sheet; with a mouse it shows on the row's hover.
       const boardButton = mobile
         ? boardRow.getByRole('button', { name: `More actions for ${feature.title}`, exact: true })
-        : boardWork.getByRole('button', { name: `View board for ${feature.title}`, exact: true })
+        : boardRow.getByRole('button', { name: `View board for ${feature.title}`, exact: true })
+      if (!mobile) await boardRow.locator('.inbox-row-face').hover()
       const boardButtonBounds = await boardButton.boundingBox()
-      assert.ok(boardButtonBounds.width >= 44 && boardButtonBounds.height >= 44, 'Board navigation remains touch-sized')
+      assert.ok(boardButtonBounds.width >= (mobile ? 44 : 32) && boardButtonBounds.height >= (mobile ? 44 : 32), 'Board navigation keeps a comfortable target')
       await page.screenshot({ path: join(output, `board-running-${label}.png`), fullPage: true })
       // A finished turn with unfinished work remains discoverable as paused.
       const pausedView = await readSnapshot()
@@ -352,6 +353,7 @@ try {
       await page.screenshot({ path: join(output, `board-paused-${label}.png`), fullPage: true })
       await publish()
       await boardRow.getByText('Working', { exact: true }).waitFor()
+      if (!mobile) await boardRow.locator('.inbox-row-face').hover()
       await boardButton.click()
       if (mobile) await page.getByRole('dialog', { name: 'More' }).getByRole('button', { name: 'View board', exact: true }).click()
       await page.waitForURL(`**/#/board/${board.id}?feature=${featureId}`)
@@ -367,14 +369,17 @@ try {
       await page.locator('button[aria-label^="Notifications:"]').click()
       await activity.getByText(approvalLabel, { exact: true }).waitFor()
       assert.equal(await activity.getByText(approvalLabel, { exact: true }).count(), 1, 'Durable native alert and live request share one Activity row')
-      assert.equal(await (mobile ? openBoardLead : boardWork).count(), 0, 'Waiting Lead appears only in Needs you, not duplicated as working')
+      assert.equal(await openBoardLead.count(), 0, 'Waiting Lead appears only in Needs you, not duplicated as working')
       assert.equal(await ordinaryWork.getByText(ordinaryRunning.name, { exact: true }).count(), 1, 'Ordinary chat work stays separate while the board waits')
       assert.equal(await activity.locator('.notification-board-label, .inbox-row-context').filter({ hasText: board.name }).count(), 1)
       await page.screenshot({ path: join(output, `board-approval-${label}.png`), fullPage: true })
       ordinaryRunning.status = { type: 'idle' }
       ordinaryRunning.turns[0].status = 'completed'
       await notify('thread/status/changed', { threadId: ordinaryRunning.id, status: { type: 'idle' } })
+      // A command approval opens in place in the inbox; its chat is one more tap away.
       await activity.getByRole('button').filter({ hasText: approvalLabel }).click()
+      await activity.locator('[data-inbox-answer]').getByRole('button', { name: 'Allow once', exact: true }).waitFor()
+      await activity.locator('[data-inbox-answer]').getByRole('button', { name: 'Open chat', exact: true }).click()
       await page.waitForURL(`**/#/thread/${leadId}`)
       await tracked.getByText('Approval needed', { exact: true }).waitFor()
       await page.getByRole('article', { name: 'Permission to run a command', exact: true }).waitFor()
@@ -501,10 +506,10 @@ try {
       await openOriginal()
       await notify('codexui/projectBoards/notification', outcome)
       await page.locator('button[aria-label^="Notifications:"]').click()
-      // A phone row says Ready for review, then the completion's own line.
-      const completeRow = activity.getByRole('button').filter({ hasText: mobile ? 'Open the Lead chat to review the result.' : 'Feature complete' }).first()
+      // The row says Ready for review, then the completion's own line.
+      const completeRow = activity.getByRole('button').filter({ hasText: 'Open the Lead chat to review the result.' }).first()
       await completeRow.waitFor()
-      if (mobile) await completeRow.getByText('Ready for review', { exact: true }).waitFor()
+      await completeRow.getByText('Ready for review', { exact: true }).waitFor()
       await completeRow.click()
       await page.waitForURL(`**/#/thread/${leadId}`)
       await page.getByText(finalText, { exact: true }).waitFor()

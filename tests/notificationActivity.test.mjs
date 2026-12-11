@@ -54,8 +54,8 @@ function unreadWithOverrides(overrides) {
 function projectNew(selection, threads) {
   return {
     activityThreadIds: selection.activityThreads.map((row) => row.id),
-    // The question text came after the old panel; it is checked on its own below.
-    requestAttention: selection.requestAttention.map(({ detail: _detail, ...item }) => item),
+    // The question text and the request id came after the old panel; they are checked on their own.
+    requestAttention: selection.requestAttention.map(({ detail: _detail, requestId: _requestId, ...item }) => item),
     waitingThreadIds: [...selection.waitingThreadIds],
     boardWorkActivity: selection.boardWorkActivity,
     runningThreadIds: [...selection.runningThreadIds],

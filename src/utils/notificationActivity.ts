@@ -1,4 +1,6 @@
+import type { TodoItem } from '../api/chatTasks'
 import type { UiServerRequest, UiThread } from '../types/codex'
+import { finishedChatState, isMarkedDone, matchesSearch, REVIEW_WINDOW_MS, searchText, sortOpenTodos, todoDue, type TodoDue } from './inboxTasks'
 import { inputRequestSummary, readInputRequestDetail } from './inputRequestNotifications'
 import { compactNotificationText } from './notificationText'
 import type { ProjectBoardActivity } from './projectBoardActivity'
@@ -60,6 +62,8 @@ export type NotificationActivityInput = {
 
 export type RequestAttentionItem = {
   threadId: string
+  /** The pending request the row answers: the chat's first one. */
+  requestId: number
   title: string
   label: 'Approval needed' | 'Answer needed'
   /** The question, or what the approval is for; empty when the request does not say. */
@@ -190,6 +194,7 @@ export function selectNotificationActivity(input: NotificationActivityInput): No
     const thread = threads.find((item) => item.id === request.threadId)
     return {
       threadId: request.threadId,
+      requestId: request.id,
       title: threadHelpers.childIds.has(request.threadId) ? (thread ? activityThreadTitle(thread) : 'Helper needs your input') : board?.title || (thread ? activityThreadTitle(thread) : 'Chat needs your input'),
       label: request.method.endsWith('/requestApproval') ? 'Approval needed' : 'Answer needed',
       detail: requestSummary(request),
@@ -380,10 +385,20 @@ export function selectPinnedActivity(
   })
 }
 
-// --- Phone inbox ---------------------------------------------------------------
+// --- Inbox -----------------------------------------------------------------------
 
-/** The coloured word on a phone inbox row; it also picks the row's leading glyph. */
-export type InboxState = 'needs_ok' | 'needs_answer' | 'working' | 'ready' | 'failed' | 'done' | 'paused'
+/** The coloured word on an inbox row; it also picks the row's leading glyph. */
+export type InboxState =
+  | 'needs_ok'
+  | 'needs_answer'
+  | 'working'
+  | 'ready'
+  | 'failed'
+  | 'done'
+  | 'finished'
+  | 'paused'
+  | 'todo'
+  | 'started'
 
 export const INBOX_STATE_LABELS: Record<InboxState, string> = {
   needs_ok: 'Needs your OK',
@@ -392,28 +407,46 @@ export const INBOX_STATE_LABELS: Record<InboxState, string> = {
   ready: 'Ready for review',
   failed: 'Failed',
   done: 'Done',
+  finished: 'Finished',
   paused: 'Paused',
+  todo: 'To do',
+  started: 'Started',
 }
 
-/** Each state's colour: green for working and ready, amber when it needs you, red when it failed. */
-export const INBOX_STATE_TONES: Record<InboxState, 'ready' | 'attention' | 'danger' | 'quiet'> = {
+/** Each state's colour, as Duet's: blue while working, green when ready, amber when it needs you, red when it failed. */
+export type InboxTone = 'working' | 'ready' | 'attention' | 'danger' | 'quiet'
+
+export const INBOX_STATE_TONES: Record<InboxState, InboxTone> = {
   needs_ok: 'attention',
   needs_answer: 'attention',
-  working: 'ready',
+  working: 'working',
   ready: 'ready',
   failed: 'danger',
   done: 'quiet',
+  finished: 'quiet',
   paused: 'quiet',
+  todo: 'quiet',
+  started: 'quiet',
 }
 
 /** The inbox groups, top to bottom. */
-export type InboxSectionId = 'needs_you' | 'working' | 'ready' | 'pinned' | 'earlier'
+export type InboxSectionId = 'todo' | 'needs_you' | 'working' | 'ready' | 'pinned' | 'earlier' | 'done'
 
 export type InboxRowTarget =
   | { kind: 'thread'; threadId: string }
   | { kind: 'board_question'; question: BoardAttentionItem }
   | { kind: 'board_work'; work: ProjectBoardActivity }
   | { kind: 'recent'; item: RecentActivityItem }
+  | { kind: 'todo'; todo: TodoItem }
+
+/** What a to-do row shows besides its text. */
+export type InboxTodo = {
+  item: TodoItem
+  /** When it is due; none once it is ticked off. */
+  due: TodoDue | null
+  /** Started as a chat: the row shows that chat's state and opens it. */
+  started: boolean
+}
 
 export type InboxRow = {
   key: string
@@ -424,7 +457,7 @@ export type InboxRow = {
   update: string
   /** The project board the row belongs to, named before its update; '' for a plain chat. */
   context: string
-  /** When it happened, for the relative time on the right. */
+  /** When it happened, for the relative time on the right; '' for a to-do not started yet. */
   at: string
   unread: boolean
   target: InboxRowTarget
@@ -433,6 +466,11 @@ export type InboxRow = {
   /** What the row's actions (Mark unread, Pin, Dismiss, Delete) act on. Live rows have none. */
   item?: RecentActivityItem
   pinned: boolean
+  /** A finished chat can be marked done; a done one can be brought back. */
+  doneAction?: 'mark_done' | 'mark_not_done'
+  /** The waiting request a Needs-you row may answer in place. */
+  requestId?: number
+  todo?: InboxTodo
 }
 
 export type InboxSection = {
@@ -441,6 +479,9 @@ export type InboxSection = {
   /** Rows in the group before Earlier's limit; more than `rows.length` when some are hidden. */
   total: number
 }
+
+/** A chat's newest reply as the server summarises it (`latestByThreadId` in the push history). */
+export type LatestReply = { body: string; completedAt: string }
 
 export type InboxInput = {
   activity: NotificationActivity
@@ -453,6 +494,13 @@ export type InboxInput = {
   liveSteps?: Record<string, string>
   /** How many Earlier rows to show. */
   earlierLimit: number
+  /** The time now, in ms: what counts as finished lately, and which to-dos are overdue. */
+  now: number
+  /** When each chat was marked done. */
+  doneAtByThreadId?: Record<string, string>
+  todos?: TodoItem[]
+  /** Each chat's newest reply, from servers that send it; the push history stands in otherwise. */
+  latestByThreadId?: Record<string, LatestReply>
 }
 
 /** The server's stand-ins when a reply had no text; they say nothing the state word does not. */
@@ -552,15 +600,17 @@ export function readLiveStep(notification: { method: string; params: unknown }):
   return step === null ? null : { threadId, step }
 }
 
-/** A finished notification's state: what it still asks, else read or not. */
-function recentState(item: Pick<RecentActivityItem, 'status' | 'projectBoard'>, unread: boolean): InboxState {
+/** A finished notification's state: what it still asks, else ready for review or not. */
+function recentState(item: Pick<RecentActivityItem, 'status' | 'projectBoard'>, ready: boolean): InboxState {
   if (item.status === 'failed') return 'failed'
   if (item.status === 'question') return 'needs_answer'
   if (item.status === 'native_request') return item.projectBoard?.requestKind === 'approval' ? 'needs_ok' : 'needs_answer'
-  return unread ? 'ready' : 'done'
+  return ready ? 'ready' : 'finished'
 }
 
 function boardWorkState(work: ProjectBoardActivity, helpersWorking: boolean): { state: InboxState; label: string } {
+  // A Lead answering a follow-up question is talking, not building.
+  if (work.status === 'running' && work.runKind === 'follow_up') return { state: 'working', label: 'Conversation' }
   if (work.status === 'running' || helpersWorking) return { state: 'working', label: INBOX_STATE_LABELS.working }
   if (work.status === 'needs_input') return { state: 'needs_answer', label: 'Waiting for you' }
   if (work.status === 'review') return { state: 'ready', label: INBOX_STATE_LABELS.ready }
@@ -570,19 +620,42 @@ function boardWorkState(work: ProjectBoardActivity, helpersWorking: boolean): { 
 }
 
 /**
- * The phone inbox: Needs you, Working, Ready for review, Pinned, Earlier. Membership
- * comes from selectNotificationActivity, as in the desktop panel; a chat shows in one
- * group only, except a pinned chat that needs you, which also stays in Pinned.
- * Board work sits in Working with its own state, where the panel lists it as current work.
+ * The inbox: To do, Needs you, Working, Ready for review, Pinned, Earlier and Done.
+ * Membership comes from selectNotificationActivity, as in the voice route.
+ *
+ * - A finished chat stays in Ready for review until it is marked done, even once read, for
+ *   REVIEW_WINDOW_MS; after that it is Earlier. Unread news is ready for review at any age.
+ * - Done holds chats marked done with no activity since, and ticked-off to-dos, newest first.
+ * - A to-do started as a chat stands for that chat: the chat leaves Working, Ready, Earlier and
+ *   Done, and shows its state on the to-do. Like a pinned chat, it still shows in Needs you.
+ * - Otherwise a chat shows in one group, except a pinned chat that needs you, which also stays
+ *   in Pinned. Board work sits in Working with its own state.
  */
 export function buildInbox(input: InboxInput): InboxSection[] {
-  const { activity, filter } = input
+  const { activity, filter, now } = input
   const steps = input.liveSteps ?? {}
+  const doneAtByThreadId = input.doneAtByThreadId ?? {}
   const threadById = new Map(input.threads.map((thread) => [thread.id, thread]))
   const pinnedIds = new Set(input.pinned.map((row) => row.thread.id))
-  const outcomeByThread = new Map([...newestHistoryByThread(activity.visibleHistory)].map(([threadId, item]) =>
-    [threadId, compactNotificationText(item.body, '', 220)]))
+  const newestHistory = newestHistoryByThread(activity.visibleHistory)
+  const unreadIds = new Set(activity.unreadActivity.map((item) => item.threadId))
+
+  // Each chat's newest outcome: the server's latest reply when it is at least as new as the push history.
+  const outcomeByThread = new Map([...newestHistory].map(([threadId, item]) => [threadId, { text: compactNotificationText(item.body, '', 220), at: item.completedAt }]))
+  for (const [threadId, latest] of Object.entries(input.latestByThreadId ?? {})) {
+    const known = outcomeByThread.get(threadId)
+    if (known && timestampOrZero(known.at) > timestampOrZero(latest.completedAt)) continue
+    outcomeByThread.set(threadId, { text: compactNotificationText(latest.body, '', 220), at: latest.completedAt })
+  }
+  const outcome = (threadId: string) => outcomeByThread.get(threadId)?.text ?? ''
   const preview = (threadId: string) => threadById.get(threadId)?.preview ?? ''
+  // A chat's last activity: a newer reply than its notification counts.
+  const activityAt = (threadId: string, at: string) => {
+    const updatedAt = threadById.get(threadId)?.updatedAtIso ?? ''
+    return timestampOrZero(updatedAt) > timestampOrZero(at) ? updatedAt : at
+  }
+  const isDone = (threadId: string, at: string) => isMarkedDone(doneAtByThreadId[threadId], activityAt(threadId, at))
+
   const workingHelpers = (threadId: string) =>
     activity.threadHelpers.helpersByOwnerId[threadId]?.filter((helper) => helper.inProgress && !activity.waitingThreadIds.has(helper.id)).length ?? 0
   const helpersStep = (threadId: string, replying: boolean): string => {
@@ -608,6 +681,43 @@ export function buildInbox(input: InboxInput): InboxSection[] {
     ...fields,
   })
 
+  const todos = input.todos ?? []
+  const openTodos = sortOpenTodos(todos.filter((todo) => !todo.completedAtIso))
+  const completedTodos = todos.filter((todo) => todo.completedAtIso)
+  const openTodoThreadIds = new Set(openTodos.flatMap((todo) => todo.threadId ? [todo.threadId] : []))
+  const completedTodoThreadIds = new Set(completedTodos.flatMap((todo) => todo.threadId ? [todo.threadId] : []))
+  const nowDate = new Date(now)
+
+  /** The state a started to-do borrows from its chat; `title` keeps the line from repeating the to-do. */
+  const chatStatus = (threadId: string, title: string): Pick<InboxRow, 'state' | 'update' | 'unread' | 'at' | 'requestId'> => {
+    const request = requestByThread.get(threadId)
+    if (request) return { state: requestState(request), update: inboxLatestUpdate({ live: request.detail, title }), unread: false, at: request.receivedAtIso, requestId: request.requestId }
+    const thread = threadById.get(threadId)
+    if (!thread) return { state: 'started', update: inboxLatestUpdate({ outcome: outcome(threadId), title }), unread: false, at: outcomeByThread.get(threadId)?.at ?? '' }
+    if (isThreadRunning(thread) || workingHelpers(threadId) > 0) {
+      return { state: 'working', update: inboxLatestUpdate({ live: runningStep(thread), outcome: outcome(threadId), title }), unread: false, at: thread.updatedAtIso }
+    }
+    const state: InboxState = isDone(threadId, thread.updatedAtIso) ? 'done' : newestHistory.get(threadId)?.status === 'failed' ? 'failed' : 'ready'
+    return { state, update: inboxLatestUpdate({ outcome: outcome(threadId), title }), unread: state !== 'done' && unreadIds.has(threadId), at: thread.updatedAtIso }
+  }
+
+  const todoRow = (todo: TodoItem): InboxRow => {
+    const title = normalizeActivityLabel(todo.text) || 'Untitled to-do'
+    const completed = Boolean(todo.completedAtIso)
+    const chat = !completed && todo.threadId ? chatStatus(todo.threadId, title) : null
+    return row({
+      key: `todo:${todo.id}`,
+      title,
+      state: completed ? 'done' : chat?.state ?? 'todo',
+      update: chat?.update ?? '',
+      at: completed ? todo.completedAtIso ?? '' : chat?.at ?? '',
+      unread: chat?.unread ?? false,
+      target: { kind: 'todo', todo },
+      requestId: chat?.requestId,
+      todo: { item: todo, due: completed ? null : todoDue(todo.dueAtIso, nowDate), started: Boolean(todo.threadId) },
+    }, todo.threadId ?? '')
+  }
+
   const needsYou: InboxRow[] = [
     ...input.boardAttention.map((question) => row({
       key: `board-question:${question.questionId}`,
@@ -623,32 +733,41 @@ export function buildInbox(input: InboxInput): InboxSection[] {
       key: `request:${item.threadId}`,
       title: item.title,
       state: requestState(item),
-      update: inboxLatestUpdate({ live: item.detail, outcome: outcomeByThread.get(item.threadId), preview: preview(item.threadId), title: item.title }),
+      update: inboxLatestUpdate({ live: item.detail, outcome: outcome(item.threadId), preview: preview(item.threadId), title: item.title }),
       context: item.board?.boardName ?? '',
       at: item.receivedAtIso,
       target: { kind: 'thread', threadId: item.threadId },
+      requestId: item.requestId,
     }, item.threadId)),
   ]
 
-  const recentRow = (item: RecentActivityItem, unread: boolean): InboxRow => row({
-    key: `${unread ? 'ready' : 'earlier'}:${item.id}`,
+  /** A finished chat's row in Ready for review, Earlier or Done. */
+  const recentRow = (item: RecentActivityItem, unread: boolean, group: 'ready' | 'earlier' | 'done'): InboxRow => row({
+    key: `${group}:${item.id}`,
     title: item.title,
-    state: recentState(item, unread),
-    // A history row's body is its push text; a chat row's body is its preview, so it takes the chat's last outcome first.
-    update: item.source === 'history'
+    state: group === 'done' ? 'done' : recentState(item, group === 'ready'),
+    // A board notification says what its feature did. A chat says its newest outcome, else the
+    // notification's text; a chat row's body is its preview, the last resort.
+    update: item.projectBoard
       ? inboxLatestUpdate({ outcome: item.body, preview: preview(item.threadId), title: item.title })
-      : inboxLatestUpdate({ outcome: outcomeByThread.get(item.threadId), preview: item.body, title: item.title }),
+      : inboxLatestUpdate({
+        outcome: outcome(item.threadId) || (item.source === 'history' ? item.body : ''),
+        preview: item.source === 'history' ? preview(item.threadId) : item.body,
+        title: item.title,
+      }),
     at: item.completedAt,
     unread,
     target: { kind: 'recent', item },
     item,
+    doneAction: item.projectBoard ? undefined : group === 'done' ? 'mark_not_done' : 'mark_done',
   }, item.projectBoard ? '' : item.threadId)
-  const unreadRows = (items: RecentActivityItem[]) => items.map((item) => recentRow(item, true))
 
+  const unreadReady = activity.unreadActivity.filter((item) => item.projectBoard || !isDone(item.threadId, item.completedAt))
   if (filter === 'unread') {
+    const ready = unreadReady.map((item) => recentRow(item, true, 'ready'))
     return [
       { id: 'needs_you', rows: needsYou, total: needsYou.length },
-      { id: 'ready', rows: unreadRows(activity.unreadActivity), total: activity.unreadActivity.length },
+      { id: 'ready', rows: ready, total: ready.length },
     ]
   }
 
@@ -669,53 +788,90 @@ export function buildInbox(input: InboxInput): InboxSection[] {
         target: { kind: 'board_work', work },
       }, work.threadId)
     }),
-    ...activity.runningThreads.filter((thread) => !pinnedIds.has(thread.id)).map((thread) => row({
+    ...activity.runningThreads.filter((thread) => !pinnedIds.has(thread.id) && !openTodoThreadIds.has(thread.id)).map((thread) => row({
       key: `working:${thread.id}`,
       title: activityThreadTitle(thread),
       state: 'working',
-      update: inboxLatestUpdate({ live: runningStep(thread), outcome: outcomeByThread.get(thread.id), preview: thread.preview, title: activityThreadTitle(thread) }),
+      update: inboxLatestUpdate({ live: runningStep(thread), outcome: outcome(thread.id), preview: thread.preview, title: activityThreadTitle(thread) }),
       at: thread.updatedAtIso,
       target: { kind: 'thread', threadId: thread.id },
     }, thread.id)),
   ]
 
-  const listed = new Set([...needsYou, ...working].map((entry) => entry.ownerThreadId).filter(Boolean))
-  const ready = unreadRows(activity.unreadActivity.filter((item) => !pinnedIds.has(item.threadId) && !listed.has(item.threadId)))
-  const unreadIds = new Set(activity.unreadActivity.map((item) => item.threadId))
+  const listed = new Set([...[...needsYou, ...working].map((entry) => entry.ownerThreadId), ...openTodoThreadIds].filter(Boolean))
+  // Unread news first, so a chat's unread notification wins over its read one.
+  const finished = new Map<string, { item: RecentActivityItem; unread: boolean }>()
+  for (const item of unreadReady) if (!finished.has(item.threadId)) finished.set(item.threadId, { item, unread: true })
+  for (const item of activity.allRecentHistory) if (!finished.has(item.threadId)) finished.set(item.threadId, { item, unread: false })
 
-  const pinned = input.pinned.map(({ thread, kind, isUnread, activityAt, latest }) => {
+  const ready: InboxRow[] = []
+  const earlierItems: RecentActivityItem[] = []
+  const doneEntries: Array<{ row: InboxRow; doneAt: string }> = []
+  for (const { item, unread } of [...finished.values()].sort((left, right) => newestFirst(left.item, right.item))) {
+    if (pinnedIds.has(item.threadId) || listed.has(item.threadId)) continue
+    if (!item.projectBoard && isDone(item.threadId, item.completedAt)) {
+      // A ticked-off to-do stands for its chat in Done.
+      if (!completedTodoThreadIds.has(item.threadId)) doneEntries.push({ row: recentRow(item, false, 'done'), doneAt: doneAtByThreadId[item.threadId] ?? '' })
+      continue
+    }
+    const lately = now - timestampOrZero(activityAt(item.threadId, item.completedAt)) <= REVIEW_WINDOW_MS
+    if (unread || (!item.projectBoard && lately)) ready.push(recentRow(item, unread, 'ready'))
+    else earlierItems.push(item)
+  }
+
+  const pinned = input.pinned.map(({ thread, kind, isUnread, activityAt: pinnedAt, latest }) => {
     const request = requestByThread.get(thread.id)
+    const done = kind !== 'waiting' && kind !== 'running' && kind !== 'background' && isDone(thread.id, pinnedAt)
     const state: InboxState = kind === 'waiting' && request ? requestState(request)
       : kind === 'running' || kind === 'background' ? 'working'
-        : kind === 'attention' && latest ? recentState(latest, isUnread)
-          : isUnread ? 'ready' : 'done'
+        : done ? 'done'
+          : kind === 'attention' && latest ? recentState(latest, true)
+            : finishedChatState({ unread: isUnread, activityAt: activityAt(thread.id, pinnedAt), now })
     const title = activityThreadTitle(thread)
     const update = inboxLatestUpdate({
       live: kind === 'waiting' ? request?.detail : kind === 'running' || kind === 'background' ? runningStep(thread) : '',
-      outcome: outcomeByThread.get(thread.id),
+      outcome: outcome(thread.id),
       preview: thread.preview,
       title,
     })
+    const finishedRow = state === 'ready' || state === 'failed' || state === 'finished' || state === 'done'
     return row({
       key: `pinned:${thread.id}`,
       title,
       state,
       update,
-      at: activityAt,
+      at: pinnedAt,
       unread: isUnread,
       target: { kind: 'thread', threadId: thread.id },
-      item: { id: `pinned:${thread.id}`, threadId: thread.id, source: 'thread', status: latest?.status ?? 'completed', title, body: update, completedAt: activityAt, isUnread },
+      item: { id: `pinned:${thread.id}`, threadId: thread.id, source: 'thread', status: latest?.status ?? 'completed', title, body: update, completedAt: pinnedAt, isUnread },
+      requestId: kind === 'waiting' ? request?.requestId : undefined,
+      doneAction: !finishedRow ? undefined : state === 'done' ? 'mark_not_done' : 'mark_done',
     }, thread.id)
   })
 
-  const earlierItems = activity.allRecentHistory.filter((item) => !unreadIds.has(item.threadId) && !listed.has(item.threadId))
+  const done = [
+    ...doneEntries,
+    ...completedTodos.map((todo) => ({ row: todoRow(todo), doneAt: todo.completedAtIso ?? '' })),
+  ].sort((left, right) => timestampOrZero(right.doneAt) - timestampOrZero(left.doneAt)).map((entry) => entry.row)
+
   return [
+    { id: 'todo', rows: openTodos.map(todoRow), total: openTodos.length },
     { id: 'needs_you', rows: needsYou, total: needsYou.length },
     { id: 'working', rows: working, total: working.length },
     { id: 'ready', rows: ready, total: ready.length },
     { id: 'pinned', rows: pinned, total: pinned.length },
-    { id: 'earlier', rows: earlierItems.slice(0, input.earlierLimit).map((item) => recentRow(item, false)), total: earlierItems.length },
+    { id: 'earlier', rows: earlierItems.slice(0, input.earlierLimit).map((item) => recentRow(item, false, 'earlier')), total: earlierItems.length },
+    { id: 'done', rows: done, total: done.length },
   ]
+}
+
+/** The rows that match a search, group by group; every group lists all its matches. */
+export function searchInbox(sections: InboxSection[], query: string): InboxSection[] {
+  if (!searchText(query)) return sections
+  return sections.map((section) => {
+    const rows = section.rows.filter((entry) => matchesSearch(query, [entry.title, entry.update, entry.context, entry.todo?.item.note, entry.todo?.item.text]))
+    return { ...section, rows, total: rows.length }
+  })
 }
 
 /** The ⌘1–9 key for a board question, which has no chat of its own yet. */

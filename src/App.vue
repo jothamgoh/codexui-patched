@@ -252,6 +252,11 @@
               :pinned-thread-ids="pinnedThreadIds"
               :read-at-by-thread-id="readStateByThreadId"
               :delete-thread="deleteThreadById"
+              :new-chat-folders="newThreadFolderOptions"
+              :new-chat-cwd="newThreadCwd"
+              :home-directory="homeDirectory"
+              :start-chat="startChatFromInbox"
+              @respond-server-request="onRespondServerRequest"
               @refresh-helpers="refreshHelperActivity"
               @set-thread-pinned="updatePinnedThread"
               @select-thread="onSelectThread"
@@ -2383,6 +2388,15 @@ watch(isMobile, (mobile) => {
     setSidebarCollapsed(true)
   }
 }, { immediate: true })
+
+/** A to-do started from the inbox: a new chat in that folder, sent the way the new-chat screen sends one. */
+async function startChatFromInbox(text: string, cwd: string): Promise<string> {
+  requestBrowserTurnNotificationsPermission()
+  if (cwd) onSelectNewThreadFolder(cwd)
+  const threadId = await sendMessageToNewThread(text, cwd || newThreadCwd.value)
+  if (threadId) await router.push({ name: 'thread', params: { threadId } })
+  return threadId
+}
 
 async function submitFirstMessageForNewThread(
   text: string,

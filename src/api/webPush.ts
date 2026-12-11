@@ -27,7 +27,12 @@ export type WebPushHistory = {
    * Each chat's newest outcome line, kept after its item leaves the 30-item history. Every history
    * route returns it; a server older than this field leaves it out.
    */
-  latestByThreadId?: Record<string, { body: string; completedAt: string }>
+  latestByThreadId?: Record<string, WebPushLatestReply>
+}
+
+export type WebPushLatestReply = {
+  body: string
+  completedAt: string
 }
 
 export type WebPushHistoryDismissal = {

@@ -289,15 +289,15 @@ async function scenario(name, run, panelOverrides = {}) {
 const base = 'http://127.0.0.1:4196/output/voice-pages/index.html'
 const composer = (page) => page.locator('textarea.thread-composer-input')
 const waitForHashWithout = (page, text) => page.waitForFunction((value) => !window.location.hash.includes(value), text)
-// Desktop opens the popover; a phone opens the full-screen inbox.
-const sheet = (page) => page.locator('.notification-popover, .inbox-screen')
+// The inbox: a panel on desktop, the full screen on a phone.
+const sheet = (page) => page.locator('.inbox-screen')
 const bell = (page) => page.locator('button[aria-label^="Notifications:"]')
 const closePanel = (page) => page.getByRole('button', { name: /^Close (notifications|inbox)$/u }).click()
 const rowTitles = (locator) => locator.locator('.notification-row-title, .inbox-row-title')
 const section = (page, name) => page.locator(`[data-activity-section="${name}"]`)
 const filterPressed = (page, label) => page.getByRole('group', { name: 'Activity filter' }).getByRole('button', { name: new RegExp(`^${label}`, 'u') }).getAttribute('aria-pressed')
 const voiceNote = (page) => page.getByRole('status', { name: 'Voice command' })
-const panelMic = (page) => sheet(page).locator('.notification-header, .inbox-voice').getByRole('button', { name: /voice command/u })
+const panelMic = (page) => sheet(page).locator('.inbox-header').getByRole('button', { name: /voice command/u })
 const micStatus = (page) => page.getByRole('status', { name: 'Voice mic' })
 async function openPanel(page) {
   await page.goto(`${base}#/`)

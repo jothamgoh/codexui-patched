@@ -1,11 +1,15 @@
 <template>
   <span class="inbox-glyph" :class="`is-${tone}`" aria-hidden="true">
     <svg viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-      <circle v-if="shape === 'ring'" class="inbox-glyph-spin" cx="10" cy="10" r="7.5" stroke-dasharray="35 12.1" />
+      <circle v-if="shape === 'ring'" class="inbox-glyph-spin" cx="10" cy="10" r="7.5" stroke-dasharray="3.2 2.7" />
+      <template v-else-if="shape === 'filled-check'">
+        <circle cx="10" cy="10" r="8.5" fill="currentColor" stroke="none" />
+        <path class="inbox-glyph-knock" d="M6.6 10.3l2.3 2.3 4.5-4.8" />
+      </template>
       <template v-else>
         <circle cx="10" cy="10" r="7.5" />
-        <circle v-if="shape === 'dot'" cx="10" cy="10" r="3" fill="currentColor" stroke="none" />
-        <path v-else-if="shape === 'check'" d="M6.9 10.2l2.2 2.2 4-4.4" />
+        <template v-if="shape === 'circle'" />
+        <circle v-else-if="shape === 'dot'" cx="10" cy="10" r="3" fill="currentColor" stroke="none" />
         <template v-else-if="shape === 'alert'">
           <path d="M10 6.4v4.3" />
           <circle cx="10" cy="13.5" r="1.05" fill="currentColor" stroke="none" />
@@ -21,9 +25,11 @@ import { computed } from 'vue'
 import { INBOX_STATE_TONES, type InboxState } from '../../../utils/notificationActivity'
 
 /**
- * The 20 px status mark that leads an inbox row, as in Claude Duet: a turning green
- * ring while working, amber when it needs you, a green check when it is ready, a grey
- * check once done, and red when it failed.
+ * The 20 px status mark that leads an inbox row, as Claude Duet draws it: a turning blue
+ * dashed ring while working, an amber ring with a dot when it needs you, a green ring when
+ * it is ready for review, a grey filled check once done, and red when it failed. A grey
+ * ring is a chat finished long ago and never marked done, or a to-do's chat the inbox
+ * knows nothing more about.
  */
 const props = defineProps<{ state: InboxState }>()
 
@@ -31,10 +37,13 @@ const shape = computed(() => ({
   working: 'ring',
   needs_ok: 'dot',
   needs_answer: 'dot',
-  ready: 'check',
-  done: 'check',
+  ready: 'circle',
+  done: 'filled-check',
+  finished: 'circle',
   failed: 'alert',
   paused: 'pause',
+  todo: 'circle',
+  started: 'circle',
 } as const)[props.state])
 
 const tone = computed(() => INBOX_STATE_TONES[props.state])
@@ -53,6 +62,10 @@ const tone = computed(() => INBOX_STATE_TONES[props.state])
   height: 20px;
 }
 
+.inbox-glyph.is-working {
+  color: var(--status-working, #6da7ec);
+}
+
 .inbox-glyph.is-ready {
   color: var(--status-ready);
 }
@@ -69,9 +82,15 @@ const tone = computed(() => INBOX_STATE_TONES[props.state])
   color: var(--text-faint);
 }
 
+/* The check is cut out of the filled circle in the page's own colour. */
+.inbox-glyph-knock {
+  stroke: var(--inbox-bg, var(--content-bg));
+  stroke-width: 2.2;
+}
+
 .inbox-glyph-spin {
   transform-origin: 10px 10px;
-  animation: inbox-glyph-spin 1.1s linear infinite;
+  animation: inbox-glyph-spin 2.4s linear infinite;
 }
 
 @keyframes inbox-glyph-spin {

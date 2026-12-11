@@ -8,6 +8,11 @@
         </p>
       </div>
       <div class="inbox-actions-group">
+        <button v-if="row.doneAction" type="button" class="inbox-action" :class="{ 'is-mark-done': row.doneAction === 'mark_done' }" @click="emit('toggleDone')">
+          <CircleCheck v-if="row.doneAction === 'mark_done'" />
+          <RotateCcw v-else />
+          {{ row.doneAction === 'mark_done' ? 'Mark done' : 'Mark not done' }}
+        </button>
         <button v-if="row.item" type="button" class="inbox-action" @click="emit('toggleUnread')">
           <MailOpen v-if="row.unread" />
           <Mail v-else />
@@ -44,13 +49,14 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
-import { Mail, MailOpen, Pin, PinOff, SquareKanban, Trash2, X } from '@lucide/vue'
+import { CircleCheck, Mail, MailOpen, Pin, PinOff, RotateCcw, SquareKanban, Trash2, X } from '@lucide/vue'
 import BottomSheet from '@/components/ui/sheet/BottomSheet.vue'
 import { INBOX_STATE_TONES, type InboxRow } from '../../../utils/notificationActivity'
 
 /**
  * An inbox row's actions in a bottom sheet, as Duet's More sheet: the row on a card,
- * then Mark unread, Pin, Dismiss and Delete chat. Deleting takes a second tap.
+ * then Mark done, Mark unread, Pin, View board, Dismiss and Delete chat. Deleting takes
+ * a second tap.
  */
 const props = defineProps<{
   row: InboxRow | null
@@ -61,6 +67,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   (event: 'close'): void
+  (event: 'toggleDone'): void
   (event: 'toggleUnread'): void
   (event: 'togglePin'): void
   (event: 'viewBoard'): void
@@ -98,6 +105,10 @@ const board = computed(() => Boolean(props.row?.item?.projectBoard) || props.row
   line-height: 20px;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.is-working {
+  color: var(--status-working, #6da7ec);
 }
 
 .is-ready {
@@ -151,6 +162,10 @@ const board = computed(() => Boolean(props.row?.item?.projectBoard) || props.row
 
 .inbox-action.is-danger {
   color: var(--status-danger);
+}
+
+.inbox-action.is-mark-done svg {
+  color: var(--status-ready);
 }
 
 .inbox-action.is-confirming {

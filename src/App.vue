@@ -118,12 +118,7 @@
 
               <div class="sidebar-tools-settings">
                 <span class="sidebar-tools-settings-label">Settings</span>
-                <ThemeToggleButton
-                  variant="sidebar"
-                  :is-dark-theme="isDarkTheme"
-                  :label="themeToggleLabel"
-                  @toggle="toggleTheme"
-                />
+                <AppearanceSetting :model-value="themePreference" @update:model-value="setThemePreference" />
                 <UiFontSizeControl
                   :model-value="uiFontSize"
                   @update:model-value="setUiFontSize"
@@ -601,7 +596,7 @@ import { Popover, PopoverContent, PopoverTrigger } from './components/ui/popover
 import ChatSearchDialog from './components/content/ChatSearchDialog.vue'
 import UnifiedProviderStatus from './components/content/UnifiedProviderStatus.vue'
 import { providerForModelId, providerForThreadId, type ChatProvider } from './utils/chatProvider'
-import ThemeToggleButton from './components/content/ThemeToggleButton.vue'
+import AppearanceSetting from './components/content/AppearanceSetting.vue'
 import UiFontSizeControl from './components/content/UiFontSizeControl.vue'
 import SpeedSettingControl from './components/content/SpeedSettingControl.vue'
 import NotificationSettingsButton from './components/content/NotificationSettingsButton.vue'
@@ -736,7 +731,7 @@ const {
 const route = useRoute()
 const router = useRouter()
 const { isMobile } = useMobile()
-const { isDarkTheme, toggleTheme } = useTheme()
+const { themePreference, setThemePreference } = useTheme()
 const { uiFontSize, setUiFontSize } = useUiFontSize()
 const {
   pinnedThreadIds,
@@ -1067,7 +1062,6 @@ const activeProjectBoard = computed(() => projectBoardSnapshot.value.boards.find
 const activeProjectBoardFeature = computed(() => projectBoardSnapshot.value.cards.find((card) => card.id === routeFeatureId.value && card.boardId === activeProjectBoard.value?.id && !card.parentCardId))
 const contentProjectLabel = computed(() => activeProjectBoard.value?.projectName || selectedThreadProjectLabel.value)
 const contentProjectPath = computed(() => activeProjectBoard.value?.projectPath || selectedThread.value?.cwd || '')
-const themeToggleLabel = computed(() => (isDarkTheme.value ? 'Switch to light mode' : 'Switch to dark mode'))
 const contentTitle = computed(() => {
   if (isScheduledRoute.value) return 'Scheduled tasks'
   if (isBoardsRoute.value) return isBoardOverview.value ? 'Work overview' : activeProjectBoard.value?.name ?? 'Project boards'

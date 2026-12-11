@@ -19,11 +19,15 @@ const {
   buildInbox,
   inboxLatestUpdate,
   readLiveStep,
+  searchInbox,
   selectNotificationActivity,
   selectPinnedActivity,
 } = await loadModule('../src/utils/notificationActivity.ts')
 
-const minutesAgo = (minutes) => new Date(Date.UTC(2026, 11, 12, 12, 0, 0) - minutes * 60_000).toISOString()
+const NOW = Date.UTC(2026, 11, 12, 12, 0, 0)
+const minutesAgo = (minutes) => new Date(NOW - minutes * 60_000).toISOString()
+/** Older than the two days a read chat waits in Ready for review. */
+const DAYS_AGO = 3 * 24 * 60
 
 function thread(id, overrides = {}) {
   return {
@@ -57,6 +61,9 @@ function inboxFor(input, options = {}) {
     pinned: selectPinnedActivity(activity, pinnedThreads),
     liveSteps: options.liveSteps,
     earlierLimit: options.earlierLimit ?? 10,
+    now: NOW,
+    doneAtByThreadId: input.doneAtByThreadId,
+    todos: input.todos,
   })
 }
 
@@ -137,14 +144,14 @@ test('each pinned chat gets one kind, checked in order', () => {
   assert.equal(pinned.find((row) => row.thread.id === 'idle').activityAt, minutesAgo(30))
 })
 
-test('the inbox groups run Needs you, Working, Ready for review, Pinned, Earlier', () => {
+test('the inbox groups run To do, Needs you, Working, Ready for review, Pinned, Earlier, Done', () => {
   const threads = [
     thread('approve', { title: 'Approve migration', inProgress: true, updatedAtIso: minutesAgo(3) }),
     thread('ask', { title: 'Pick a cutoff', inProgress: true, updatedAtIso: minutesAgo(2) }),
     thread('build', { title: 'Nightly build', inProgress: true, updatedAtIso: minutesAgo(1) }),
     thread('fresh', { title: 'Fresh result', unread: true, updatedAtIso: minutesAgo(12) }),
     thread('pinned', { title: 'Pinned chat', updatedAtIso: minutesAgo(200) }),
-    thread('old', { title: 'Old chat', updatedAtIso: minutesAgo(300) }),
+    thread('old', { title: 'Old chat', updatedAtIso: minutesAgo(DAYS_AGO) }),
   ]
   const sections = inboxFor({
     threads,
@@ -155,7 +162,7 @@ test('the inbox groups run Needs you, Working, Ready for review, Pinned, Earlier
     ],
   }, { liveSteps: { build: 'Running npm test' } })
 
-  assert.deepEqual(sections.map((entry) => entry.id), ['needs_you', 'working', 'ready', 'pinned', 'earlier'])
+  assert.deepEqual(sections.map((entry) => entry.id), ['todo', 'needs_you', 'working', 'ready', 'pinned', 'earlier', 'done'])
   assert.deepEqual(titles(sections, 'needs_you'), ['Approve migration', 'Pick a cutoff'])
   assert.deepEqual(titles(sections, 'working'), ['Nightly build'])
   assert.deepEqual(titles(sections, 'ready'), ['Fresh result'])
@@ -172,8 +179,9 @@ test('the inbox groups run Needs you, Working, Ready for review, Pinned, Earlier
   const fresh = rowFor(sections, 'Fresh result')
   assert.deepEqual([fresh.state, fresh.stateLabel, fresh.unread], ['ready', 'Ready for review', true])
   const old = rowFor(sections, 'Old chat')
-  assert.deepEqual([old.state, old.stateLabel, old.unread], ['done', 'Done', false])
+  assert.deepEqual([old.state, old.stateLabel, old.unread], ['finished', 'Finished', false], 'never marked done, and past the review window')
   assert.ok(old.item, 'a finished row has row actions')
+  assert.equal(approve.requestId, 1, 'a Needs-you row knows the request it can answer')
 })
 
 test('a chat with an outcome shows it on every row instead of its first prompt', () => {
@@ -236,6 +244,9 @@ test('board work stays in Working with its own state, and board questions need y
   assert.equal(rowFor(sections, 'Approve migration'), undefined)
   assert.deepEqual(titles(sections, 'working'), ['Build search', 'Build export'])
   assert.equal(rowFor(sections, 'Lead one'), undefined, 'a board Lead is listed once, as its feature')
+
+  const followUp = inboxFor({ threads, boardActivity: [{ ...boardActivity[0], runKind: 'follow_up' }] })
+  assert.deepEqual([rowFor(followUp, 'Build search').state, rowFor(followUp, 'Build search').stateLabel], ['working', 'Conversation'], 'a Lead answering a follow-up says so, as the desktop panel did')
 })
 
 test('a chat shows once, except a pinned chat that needs you', () => {
@@ -258,20 +269,25 @@ test('a chat shows once, except a pinned chat that needs you', () => {
   assert.deepEqual(titles(sections, 'ready'), [], 'a working lead is not also ready for review')
 })
 
-test('an unread notification is ready for review, not Earlier, until its chat is read', () => {
+test('a finished chat stays ready for review once read, until it is marked done', () => {
   const threads = [thread('news', { title: 'Has news', updatedAtIso: minutesAgo(5) }), thread('seen', { title: 'Seen in chat', updatedAtIso: minutesAgo(6) })]
   const history = [
     historyItem('h-news', 'news', { readAt: null, completedAt: minutesAgo(5) }),
     historyItem('h-seen', 'seen', { readAt: null, completedAt: minutesAgo(6) }),
   ]
   const sections = inboxFor({ threads, history, readAtByThreadId: { seen: minutesAgo(1) } })
-  assert.deepEqual(titles(sections, 'ready'), ['Has news'])
-  assert.deepEqual(titles(sections, 'earlier'), ['Seen in chat'], 'read in its chat after it finished, so it is read')
-  assert.equal(rowFor(sections, 'Seen in chat').unread, false)
+  assert.deepEqual(titles(sections, 'ready'), ['Has news', 'Seen in chat'])
+  assert.deepEqual([rowFor(sections, 'Has news').unread, rowFor(sections, 'Seen in chat').unread], [true, false], 'read in its chat after it finished, so it is read')
+  assert.equal(rowFor(sections, 'Seen in chat').doneAction, 'mark_done')
+
+  const marked = inboxFor({ threads, history, readAtByThreadId: { seen: minutesAgo(1) }, doneAtByThreadId: { seen: minutesAgo(1) } })
+  assert.deepEqual(titles(marked, 'ready'), ['Has news'])
+  assert.deepEqual(titles(marked, 'done'), ['Seen in chat'])
+  assert.deepEqual([rowFor(marked, 'Seen in chat').state, rowFor(marked, 'Seen in chat').doneAction], ['done', 'mark_not_done'])
 })
 
 test('Earlier shows read activity up to its limit and counts the rest', () => {
-  const threads = Array.from({ length: 8 }, (_, index) => thread(`t${index}`, { title: `Chat ${index}`, updatedAtIso: minutesAgo(100 + index) }))
+  const threads = Array.from({ length: 8 }, (_, index) => thread(`t${index}`, { title: `Chat ${index}`, updatedAtIso: minutesAgo(DAYS_AGO + index) }))
   const sections = inboxFor({ threads }, { earlierLimit: 3 })
   const earlier = section(sections, 'earlier')
   assert.deepEqual(earlier.rows.map((row) => row.title), ['Chat 0', 'Chat 1', 'Chat 2'])
@@ -305,3 +321,152 @@ test('the Unread filter shows what needs you and everything unread, pinned chats
   assert.deepEqual(titles(sections, 'needs_you'), ['Asks'])
   assert.deepEqual(titles(sections, 'ready'), ['Pinned unread', 'Fresh'])
 })
+
+// --- Done chats, to-dos, latest replies and search ----------------------------------
+
+/** Noon on the day `offset` days from NOW, on this machine's calendar, as due dates are kept. */
+const dayAt = (offset) => { const now = new Date(NOW); return new Date(now.getFullYear(), now.getMonth(), now.getDate() + offset, 12).toISOString() }
+
+function todo(id, overrides = {}) {
+  return {
+    id,
+    text: `To-do ${id}`,
+    note: null,
+    createdAtIso: minutesAgo(60),
+    updatedAtIso: minutesAgo(60),
+    completedAtIso: null,
+    threadId: null,
+    cwd: null,
+    dueAtIso: null,
+    ...overrides,
+  }
+}
+
+test('marking a chat done moves it to Done; a newer reply brings it back', () => {
+  const threads = [thread('a', { title: 'Alpha', updatedAtIso: minutesAgo(30) }), thread('b', { title: 'Beta', updatedAtIso: minutesAgo(40) })]
+  const open = inboxFor({ threads })
+  assert.deepEqual(titles(open, 'ready'), ['Alpha', 'Beta'])
+  assert.deepEqual(titles(open, 'done'), [])
+
+  const done = inboxFor({ threads, doneAtByThreadId: { a: minutesAgo(20), b: minutesAgo(10) } })
+  assert.deepEqual(titles(done, 'ready'), [])
+  assert.deepEqual(titles(done, 'done'), ['Beta', 'Alpha'], 'newest done first')
+
+  const revived = inboxFor({ threads: [thread('a', { title: 'Alpha', updatedAtIso: minutesAgo(5) }), threads[1]], doneAtByThreadId: { a: minutesAgo(20), b: minutesAgo(10) } })
+  assert.deepEqual(titles(revived, 'ready'), ['Alpha'])
+  assert.equal(rowFor(revived, 'Alpha').doneAction, 'mark_done')
+  assert.deepEqual(titles(revived, 'done'), ['Beta'])
+})
+
+test('a running or waiting chat is live whatever its done mark says', () => {
+  const threads = [thread('run', { title: 'Running', inProgress: true }), thread('ask', { title: 'Asking', inProgress: true })]
+  const sections = inboxFor({
+    threads,
+    doneAtByThreadId: { run: minutesAgo(1), ask: minutesAgo(1) },
+    pendingRequests: [{ id: 7, method: 'item/tool/requestUserInput', threadId: 'ask', receivedAtIso: minutesAgo(2) }],
+  })
+  assert.deepEqual(titles(sections, 'working'), ['Running'])
+  assert.deepEqual(titles(sections, 'needs_you'), ['Asking'])
+  assert.deepEqual(titles(sections, 'done'), [])
+  assert.equal(rowFor(sections, 'Running').doneAction, undefined, 'a live row cannot be marked done')
+})
+
+test('a done chat leaves the Unread tab and a done pinned chat says so', () => {
+  const threads = [thread('news', { title: 'News', unread: true, updatedAtIso: minutesAgo(8) }), thread('pin', { title: 'Pinned', updatedAtIso: minutesAgo(9) })]
+  const doneAtByThreadId = { news: minutesAgo(2), pin: minutesAgo(2) }
+  assert.deepEqual(titles(inboxFor({ threads, doneAtByThreadId }, { filter: 'unread' }), 'ready'), [])
+  const pinned = section(inboxFor({ threads, pinnedThreadIds: ['pin'], doneAtByThreadId }), 'pinned').rows[0]
+  assert.deepEqual([pinned.state, pinned.doneAction], ['done', 'mark_not_done'])
+  const openPinned = section(inboxFor({ threads, pinnedThreadIds: ['pin'] }), 'pinned').rows[0]
+  assert.deepEqual([openPinned.state, openPinned.doneAction], ['ready', 'mark_done'])
+})
+
+test('board notifications are never marked done and leave Ready once read', () => {
+  const board = { id: 'pb1', kind: 'completed', boardId: 'b', featureId: 'f', threadId: '', occurredAt: minutesAgo(15) }
+  const sections = inboxFor({
+    threads: [],
+    history: [historyItem('h-board', 'board:b:f', { projectBoard: board, completedAt: minutesAgo(15), readAt: minutesAgo(5) })],
+  })
+  const boardRow = section(sections, 'earlier').rows[0]
+  assert.ok(boardRow, 'a read board notification is Earlier')
+  assert.equal(boardRow.doneAction, undefined)
+})
+
+// --- To-dos ----------------------------------------------------------------------
+
+test('the To do group leads with overdue, then the soonest due, then the newest undated', () => {
+  const todos = [
+    todo('undated-old', { createdAtIso: minutesAgo(300) }),
+    todo('next-week', { dueAtIso: dayAt(6) }),
+    todo('overdue', { dueAtIso: dayAt(-2) }),
+    todo('undated-new', { createdAtIso: minutesAgo(5) }),
+    todo('tomorrow', { dueAtIso: dayAt(1) }),
+    todo('done', { completedAtIso: minutesAgo(3), dueAtIso: dayAt(-3) }),
+  ]
+  const sections = inboxFor({ threads: [], todos })
+  assert.equal(sections[0].id, 'todo', 'To do is the first group')
+  assert.deepEqual(titles(sections, 'todo'), ['To-do overdue', 'To-do tomorrow', 'To-do next-week', 'To-do undated-new', 'To-do undated-old'])
+  const overdue = rowFor(sections, 'To-do overdue')
+  assert.deepEqual([overdue.state, overdue.todo.due.label, overdue.todo.due.overdue, overdue.todo.started, overdue.at], ['todo', 'Overdue', true, false, ''])
+  assert.deepEqual(titles(sections, 'done'), ['To-do done'], 'a ticked-off to-do folds into Done')
+  assert.equal(rowFor(sections, 'To-do done').todo.due, null)
+})
+
+test('a started to-do shows its chat live and stands for it in the other groups', () => {
+  const threads = [
+    thread('run', { title: 'Run chat', inProgress: true, updatedAtIso: minutesAgo(1) }),
+    thread('ask', { title: 'Ask chat', inProgress: true, updatedAtIso: minutesAgo(2) }),
+    thread('fin', { title: 'Finished chat', updatedAtIso: minutesAgo(15) }),
+    thread('closed', { title: 'Closed chat', updatedAtIso: minutesAgo(25) }),
+  ]
+  const todos = [
+    todo('t-run', { text: 'Run the tests', threadId: 'run' }),
+    todo('t-ask', { text: 'Pick a plan', threadId: 'ask' }),
+    todo('t-fin', { text: 'Write the report', threadId: 'fin' }),
+    todo('t-closed', { text: 'Close the loop', threadId: 'closed', completedAtIso: minutesAgo(4) }),
+    todo('t-lost', { text: 'Chat not loaded', threadId: 'elsewhere' }),
+  ]
+  const sections = inboxFor({
+    threads,
+    todos,
+    history: [historyItem('h-fin', 'fin', { body: 'Report written.', completedAt: minutesAgo(15) })],
+    pendingRequests: [{ id: 9, method: 'item/tool/requestUserInput', threadId: 'ask', receivedAtIso: minutesAgo(2), params: { threadId: 'ask', questions: [{ id: 'q', question: 'Team or Enterprise?' }] } }],
+    doneAtByThreadId: { closed: minutesAgo(4) },
+  }, { liveSteps: { run: 'Running npm test' } })
+
+  const state = (title) => { const found = rowFor(sections, title); return [found.state, found.stateLabel, found.update] }
+  assert.deepEqual(state('Run the tests'), ['working', 'Working', 'Running npm test'])
+  assert.deepEqual(state('Pick a plan'), ['needs_answer', 'Answer needed', 'Team or Enterprise?'])
+  assert.equal(rowFor(sections, 'Pick a plan').requestId, 9)
+  assert.deepEqual(state('Write the report'), ['ready', 'Ready for review', 'Report written.'])
+  assert.deepEqual(state('Chat not loaded'), ['started', 'Started', ''])
+  assert.equal(rowFor(sections, 'Run the tests').todo.started, true)
+
+  assert.deepEqual(titles(sections, 'working'), [], 'the to-do stands for its running chat')
+  assert.deepEqual(titles(sections, 'ready'), [])
+  assert.deepEqual(titles(sections, 'needs_you'), ['Ask chat'], 'a chat that needs you is listed there too')
+  assert.deepEqual(titles(sections, 'done'), ['Close the loop'], 'a ticked-off to-do stands for its done chat')
+})
+
+test('a started to-do whose chat was marked done says Done until it is ticked off', () => {
+  const sections = inboxFor({ threads: [thread('c', { updatedAtIso: minutesAgo(30) })], todos: [todo('t', { text: 'Ship it', threadId: 'c' })], doneAtByThreadId: { c: minutesAgo(10) } })
+  assert.deepEqual(titles(sections, 'todo'), ['Ship it'])
+  assert.equal(rowFor(sections, 'Ship it').state, 'done')
+  assert.deepEqual(titles(sections, 'done'), [], 'its chat is not listed on its own')
+})
+
+test('search filters every group by title, update line, and to-do text and note', () => {
+  const sections = inboxFor({
+    threads: [thread('cafe', { title: 'Café opening hours', updatedAtIso: minutesAgo(5) }), thread('db', { title: 'Database', updatedAtIso: minutesAgo(6) })],
+    history: [historyItem('h-db', 'db', { body: 'Migrated the cafe orders table.', completedAt: minutesAgo(6) })],
+    todos: [todo('t1', { text: 'Call the bakery', note: 'About the cafe order' }), todo('t2', { text: 'Renew passport' })],
+  })
+  const found = searchInbox(sections, '  CAFE ')
+  assert.deepEqual(titles(found, 'ready'), ['Café opening hours', 'Database'])
+  assert.deepEqual(titles(found, 'todo'), ['Call the bakery'])
+  assert.equal(section(found, 'todo').total, 1)
+  assert.deepEqual(titles(searchInbox(sections, 'cafe order'), 'ready'), ['Database'], 'every word must match')
+  assert.equal(searchInbox(sections, '   '), sections, 'an empty search changes nothing')
+})
+
+// --- Answering from the inbox ------------------------------------------------------

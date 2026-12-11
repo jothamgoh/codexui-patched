@@ -541,7 +541,7 @@ function onModeChange(event: Event): void {
 
   .notification-mode-select {
     min-height: 44px;
-    max-width: 11rem;
+    max-width: 13rem;
     border: 0;
     border-radius: 12px;
     background: var(--surface-hover);

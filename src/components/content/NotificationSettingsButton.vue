@@ -1,15 +1,63 @@
 <template>
-  <Popover v-model:open="isOpen">
-    <PopoverTrigger as-child>
-      <InboxTrigger
-        v-if="isMobile"
-        :running="runningActivity.length > 0"
-        :needs-you="needsYouCount"
-        :unread="unreadAttentionCount > 0"
-        :aria-label="triggerLabel"
+  <template v-if="isMobile">
+    <InboxTrigger
+      :running="runningActivity.length > 0"
+      :needs-you="needsYouCount"
+      :unread="unreadAttentionCount > 0"
+      :aria-label="triggerLabel"
+      aria-haspopup="dialog"
+      :aria-expanded="isOpen"
+      @click="isOpen = true"
+    />
+    <InboxScreen
+      ref="inboxScreenRef"
+      v-model:open="isOpen"
+      v-model:filter="activityFilter"
+      :sections="inboxSections"
+      :unread-count="totalAttentionCount"
+      :can-read-all="unreadAttentionCount > 0"
+      :read-all-busy="markAllReadBusy"
+      :earlier-expanded="earlierExpanded"
+      :helpers-by-owner-id="threadHelpers.helpersByOwnerId"
+      :waiting-thread-ids="waitingThreadIds"
+      :helpers-loading="helpersLoading"
+      :helpers-error="helpersError"
+      :history-busy="historyBusy"
+      :history-error="historyError"
+      :landing-voice="landing?.voice ?? null"
+      :show-landing-note="showLandingNote"
+      :highlighted-section="highlightedSection"
+      :can-dismiss="canDismissRow"
+      @open-row="openInboxRow"
+      @row-actions="showRowActions"
+      @dismiss-row="dismissInboxRow"
+      @read-all="void markAllActivityRead()"
+      @open-settings="settingsOpen = true"
+      @toggle-earlier="earlierExpanded = !earlierExpanded"
+      @refresh-helpers="emit('refreshHelpers')"
+      @select-thread="openThread"
+      @voice-result="onPanelVoiceResult"
+      @interact="stopLandingScroll"
+    >
+      <BottomSheet v-model:open="settingsOpen" title="Notification settings">
+        <InboxSettings />
+      </BottomSheet>
+      <InboxRowActions
+        :row="actionRow"
+        :dismissable="actionRow !== null && canDismissRow(actionRow)"
+        :delete-label="actionRow?.item ? deleteLabel(actionRow.item) : 'Delete chat'"
+        @close="closeRowActions"
+        @toggle-unread="void toggleRowUnread()"
+        @toggle-pin="toggleRowPin"
+        @view-board="viewRowBoard"
+        @dismiss="dismissActionRow"
+        @delete="void deleteActionRow()"
       />
+    </InboxScreen>
+  </template>
+  <Popover v-else v-model:open="isOpen">
+    <PopoverTrigger as-child>
       <button
-        v-else
         class="notification-trigger"
         :data-has-activity="runningActivity.length > 0 || totalAttentionCount > 0"
         type="button"
@@ -38,7 +86,6 @@
       align="end"
       :side-offset="8"
       class="notification-popover"
-      :class="{ 'is-landing': landing && !landing.inPanel }"
       @open-auto-focus.prevent
     >
       <header class="notification-header">
@@ -61,8 +108,7 @@
         >
           <LoaderCircle v-if="markAllReadBusy" class="notification-mark-all-icon is-spinning" />
           <MailOpen v-else class="notification-mark-all-icon" />
-          <span class="notification-mark-all-label">{{ markAllReadBusy ? 'Marking…' : 'Mark all as read' }}</span>
-          <span class="notification-mark-all-short" aria-hidden="true">{{ markAllReadBusy ? 'Marking…' : 'Read all' }}</span>
+          <span>{{ markAllReadBusy ? 'Marking…' : 'Mark all as read' }}</span>
         </button>
         <VoiceCommandMic
           ref="voiceMicRef"
@@ -71,9 +117,6 @@
           size="compact"
           @result="onPanelVoiceResult"
         />
-        <button class="notification-close" type="button" aria-label="Close notifications" @click="isOpen = false">
-          <X />
-        </button>
       </header>
 
       <div
@@ -476,6 +519,7 @@ import {
   X,
 } from '@lucide/vue'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
+import BottomSheet from '@/components/ui/sheet/BottomSheet.vue'
 import {
   dismissWebPushHistoryActivity,
   getWebPushHistory,
@@ -498,13 +542,16 @@ import type { ThreadSourceMap } from '../../utils/threadHelpers'
 import {
   activityThreadTitle,
   boardQuestionShortcutKey,
+  buildInbox,
   isAttentionStatus,
   isThreadInBackground,
   isThreadRunning,
   MAX_RECENT_ACTIVITY_ITEMS,
+  readLiveStep,
   selectNotificationActivity,
   selectPinnedActivity,
   shortcutTargets,
+  type InboxRow,
   type RecentActivityItem,
   type RunningActivityItem,
 } from '../../utils/notificationActivity'
@@ -515,6 +562,8 @@ import NotificationRow from './NotificationRow.vue'
 import VoiceCommandMic from './VoiceCommandMic.vue'
 import VoiceNote from './VoiceNote.vue'
 import ThreadHelpers from './ThreadHelpers.vue'
+import InboxRowActions from './inbox/InboxRowActions.vue'
+import InboxScreen from './inbox/InboxScreen.vue'
 import InboxSettings, { refreshNotificationSettings } from './inbox/InboxSettings.vue'
 import InboxTrigger from './inbox/InboxTrigger.vue'
 
@@ -535,6 +584,8 @@ type PinnedRow = {
 }
 
 const DEFAULT_RECENT_LIMIT = 6
+/** Earlier rows the phone inbox shows before "Show more"; it has the whole screen. */
+const PHONE_EARLIER_LIMIT = 10
 const LANDING_HIGHLIGHT_MS = 2400
 const LANDING_SCROLL_WAIT_MS = 6000
 const relativeTimeNow = useRelativeTimeClock()
@@ -574,8 +625,15 @@ const emit = defineEmits<{
 }>()
 
 const isOpen = ref(false)
-/** Phones get a round floating bell. */
+/** Phones get a full-screen inbox instead of the popover. */
 const { isMobile } = useMobile()
+const settingsOpen = ref(false)
+/** The phone inbox row whose actions sheet is open. */
+const actionRow = ref<InboxRow | null>(null)
+const earlierExpanded = ref(false)
+/** What each running reply is doing now, from live notifications. */
+const liveSteps = ref<Record<string, string>>({})
+const inboxScreenRef = ref<{ scrollContainer: HTMLElement | null } | null>(null)
 const activeView = ref<'activity' | 'settings'>('activity')
 const activityFilter = ref<ActivityFilter>('all')
 const history = ref<WebPushHistoryItem[]>([])
@@ -609,6 +667,8 @@ const voiceMicStatus = ref<VoiceMicStatus>(IDLE_MIC_STATUS)
 const pendingLandingFocus = ref<ActivityFocus | null>(null)
 const highlightedSection = ref<ActivityFocus | ''>('')
 const activityScrollRef = ref<HTMLElement | null>(null)
+/** The scrolling list: the popover's on desktop, the inbox's on a phone. */
+const listElement = computed(() => isMobile.value ? inboxScreenRef.value?.scrollContainer ?? null : activityScrollRef.value)
 let landingHighlightTimer: ReturnType<typeof setTimeout> | null = null
 let landingScrollTimer: ReturnType<typeof setTimeout> | null = null
 
@@ -657,6 +717,16 @@ const pinnedRows = computed<PinnedRow[]>(() => pinnedActivity.value.map(({ threa
   if (kind === 'running') return { ...row, tone: 'running', statusLabel: 'In progress', pill: '' }
   if (kind === 'attention' && latest) return { ...row, tone: 'failed', statusLabel: activityStatusLabel({ status: latest.status, projectBoard: latest.projectBoard }) }
   return { ...row, tone: isUnread ? 'unread' : 'pinned', statusLabel: isUnread ? 'Completed — not opened' : 'Pinned' }
+}))
+const inboxSections = computed(() => buildInbox({
+  activity: activity.value,
+  filter: activityFilter.value,
+  threads: props.threads,
+  boardActivity: props.boardActivity,
+  boardAttention: props.boardAttention,
+  pinned: pinnedActivity.value,
+  liveSteps: liveSteps.value,
+  earlierLimit: earlierExpanded.value ? MAX_RECENT_ACTIVITY_ITEMS : PHONE_EARLIER_LIMIT,
 }))
 const recentHistory = computed(() => allRecentHistory.value.slice(0, recentLimit.value))
 const visibleRecentHistory = computed(() =>
@@ -726,6 +796,8 @@ const threadActivitySignature = computed(() =>
 )
 
 watch(isOpen, (open) => {
+  settingsOpen.value = false
+  actionRow.value = null
   if (!open) {
     clearLanding()
     return
@@ -734,6 +806,7 @@ watch(isOpen, (open) => {
   activeView.value = 'activity'
   activityFilter.value = 'all'
   recentLimit.value = DEFAULT_RECENT_LIMIT
+  earlierExpanded.value = false
   resetRecentSwipe()
   expandedActionItemId.value = ''
   if (landing.value) applyLandingFocus(landing.value.focus)
@@ -769,7 +842,7 @@ watch(
 watch(
   () => [
     pendingLandingFocus.value,
-    activityScrollRef.value,
+    listElement.value,
     activityFilter.value,
     needsYouCount.value,
     pinnedRows.value.length,
@@ -777,13 +850,14 @@ watch(
     listedRunningThreads.value.length,
     listedUnreadThreads.value.length,
     visibleRecentHistory.value.length,
+    isMobile.value ? inboxSections.value.map((section) => section.rows.length).join() : '',
     props.helpersLoading,
     props.helpersError,
   ] as const,
   async ([focus]) => {
     if (!focus) return
     await nextTick()
-    const container = activityScrollRef.value
+    const container = listElement.value
     const section = container?.querySelector<HTMLElement>(`[data-activity-section="${focus}"]`)
     if (!container || !section || pendingLandingFocus.value !== focus) return
     container.scrollTop += section.getBoundingClientRect().top - container.getBoundingClientRect().top
@@ -807,6 +881,12 @@ onBeforeUnmount(() => {
 
 const unsubscribeBoardNotifications = subscribeInPageRpcNotifications((notification) => {
   if (notification.method === 'codexui/projectBoards/notification' || notification.method === 'codexui/projectBoards/historyUpdated') void refreshHistory()
+  const live = readLiveStep(notification)
+  if (!live || (liveSteps.value[live.threadId] ?? '') === live.step) return
+  const next = { ...liveSteps.value }
+  if (live.step) next[live.threadId] = live.step
+  else delete next[live.threadId]
+  liveSteps.value = next
 })
 
 void refreshHistory()
@@ -991,7 +1071,7 @@ function applyLandingFocus(focus: ActivityFocus): void {
   highlightedSection.value = ''
   if (landingHighlightTimer) clearTimeout(landingHighlightTimer)
   landingHighlightTimer = null
-  if (activityScrollRef.value) activityScrollRef.value.scrollTop = 0
+  if (listElement.value) listElement.value.scrollTop = 0
   pendingLandingFocus.value = focus === 'all' ? null : focus
   if (landingScrollTimer) clearTimeout(landingScrollTimer)
   // Stop following after a few seconds, so a later update cannot yank the list.
@@ -1048,6 +1128,68 @@ function selectActivityShortcut(index: number): boolean {
   if (item) openRecentItem(item)
   else openThread(threadId)
   return true
+}
+
+function openInboxRow(row: InboxRow): void {
+  const { target } = row
+  if (target.kind === 'board_question') openBoardQuestion(target.question)
+  else if (target.kind === 'board_work') {
+    if (target.work.threadId) openThread(target.work.threadId)
+    else openActivityBoard(target.work)
+  } else if (target.kind === 'recent') openRecentItem(target.item)
+  else openThread(target.threadId)
+}
+
+/** Finished rows can be dismissed, as on desktop; under Unread only a notification can, not a chat row. */
+function canDismissRow(row: InboxRow): boolean {
+  return row.target.kind === 'recent' && (activityFilter.value === 'all' || row.target.item.source === 'history')
+}
+
+function dismissInboxRow(row: InboxRow): void {
+  if (row.target.kind === 'recent') void dismissRecentActivity(row.target.item)
+}
+
+function showRowActions(row: InboxRow): void {
+  pendingDelete.value = null
+  actionRow.value = row
+}
+
+function closeRowActions(): void {
+  if (!pendingDelete.value?.deleting) pendingDelete.value = null
+  actionRow.value = null
+}
+
+async function toggleRowUnread(): Promise<void> {
+  const row = actionRow.value
+  closeRowActions()
+  if (row?.item) await setRecentActivityUnread(row.item, !row.unread)
+}
+
+function toggleRowPin(): void {
+  const row = actionRow.value
+  closeRowActions()
+  if (row?.item) setPinned(row.item.threadId, !row.pinned)
+}
+
+function viewRowBoard(): void {
+  const row = actionRow.value
+  closeRowActions()
+  if (row?.target.kind === 'board_work') openActivityBoard(row.target.work)
+  else if (row?.item?.projectBoard) openActivityBoard(row.item.projectBoard)
+}
+
+function dismissActionRow(): void {
+  const row = actionRow.value
+  closeRowActions()
+  if (row) dismissInboxRow(row)
+}
+
+/** The first tap asks to confirm; the second deletes, then the sheet closes. */
+async function deleteActionRow(): Promise<void> {
+  const row = actionRow.value
+  if (!row?.item) return
+  await deleteRecentChat(row.item)
+  if (!pendingDelete.value) actionRow.value = null
 }
 
 defineExpose({
@@ -1355,32 +1497,8 @@ function compactCount(value: number): string {
   @apply h-3.5 w-3.5 shrink-0;
 }
 
-.notification-mark-all-short {
-  @apply hidden;
-}
-
 .notification-header > div:first-child {
   @apply min-w-0 flex-1;
-}
-
-/* Only the phone sheet needs a close button; elsewhere a click outside or Escape closes it. */
-.notification-close {
-  @apply -mr-2 -mt-1.5 hidden h-11 w-11 shrink-0 items-center justify-center rounded-full transition;
-  color: var(--text-muted);
-}
-
-.notification-close:hover {
-  background: var(--surface-muted);
-  color: var(--text-primary);
-}
-
-.notification-close:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: -2px;
-}
-
-.notification-close svg {
-  @apply h-5 w-5;
 }
 
 .notification-voice {
@@ -1754,92 +1872,6 @@ function compactCount(value: number): string {
 @keyframes notification-spin {
   to {
     transform: rotate(360deg);
-  }
-}
-
-@media (max-width: 640px) {
-  :global(.notification-popover) {
-    width: min(32rem, calc(100vw - 0.25rem));
-    max-height: calc(100dvh - 4.5rem);
-  }
-
-  /* Opened from a link, the panel is the page: a full-height sheet down to the home indicator. */
-  :global(.notification-popover.is-landing) {
-    height: var(--reka-popover-content-available-height, calc(100dvh - 4.5rem));
-    max-height: var(--reka-popover-content-available-height, calc(100dvh - 4.5rem));
-  }
-
-  :global(.notification-popover.is-landing) .notification-activity,
-  :global(.notification-popover.is-landing) .notification-settings {
-    flex: 1 1 auto;
-    min-height: 0;
-    max-height: none;
-    padding-bottom: env(safe-area-inset-bottom);
-  }
-
-  .notification-close {
-    @apply inline-flex;
-  }
-
-  .notification-voice-mic {
-    @apply -mt-1.5 -mr-1;
-  }
-
-  .notification-header {
-    @apply gap-2;
-  }
-
-  .notification-mic-status-retry {
-    @apply min-h-11;
-  }
-
-  .notification-mark-all-label {
-    @apply hidden;
-  }
-
-  .notification-mark-all-short {
-    @apply inline;
-  }
-
-  .notification-mark-all,
-  .notification-tab,
-  .notification-filter-button,
-  .notification-show-more {
-    @apply min-h-11;
-  }
-
-  .notification-activity,
-  .notification-settings {
-    max-height: calc(100dvh - 12rem);
-  }
-
-  .notification-row.notification-recent-main {
-    @apply pr-12;
-  }
-
-  .notification-row.notification-board-main {
-    @apply pr-3;
-  }
-
-  .notification-section {
-    @apply py-1.5;
-  }
-
-  .notification-more-button {
-    @apply right-1 top-0.5 h-11 w-11;
-  }
-
-  .notification-row-actions {
-    @apply gap-2 px-3.5 py-2.5;
-  }
-
-  .notification-row-actions button {
-    @apply min-h-9 flex-1 justify-center;
-  }
-
-  /* A phone row holds three actions; deleting gets its own. */
-  .notification-row-actions button.notification-delete-action {
-    @apply basis-full;
   }
 }
 </style>

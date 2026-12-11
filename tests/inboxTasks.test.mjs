@@ -59,6 +59,7 @@ test('a chat is done while nothing happened after it was marked done, to the sec
   assert.equal(isMarkedDone('2026-12-12T02:00:00.900Z', '2026-12-12T02:00:00.100Z'), true, 'the same second counts as before')
   assert.equal(isMarkedDone(minutesAgo(5), minutesAgo(1)), false, 'newer activity makes it live again')
   assert.equal(isMarkedDone('not a time', minutesAgo(5)), false)
+  assert.equal(isMarkedDone(minutesAgo(5), ''), true, 'a chat without an activity time keeps its mark')
 })
 
 test('a finished chat is ready for review for two days unless marked done, then it is Earlier', () => {

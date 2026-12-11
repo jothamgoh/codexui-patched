@@ -46,7 +46,6 @@ const {
   chatHeaderStatus,
   claudeLimitWindowMinutes,
   composerActions,
-  isChatDone,
   usageWarning,
   composerPlaceholder,
   displayFolderPath,
@@ -95,14 +94,6 @@ test('a finished chat is ready for review until it is marked done', () => {
   assert.deepEqual(chatHeaderStatus({ needsInput: false, inProgress: false, done: false }), { label: 'Ready for review', tone: 'ready' })
   assert.deepEqual(chatHeaderStatus({ needsInput: false, inProgress: false, done: true }), { label: 'Done', tone: 'done' })
   assert.deepEqual(chatHeaderStatus({ needsInput: false, inProgress: true, done: true }), { label: 'Working', tone: 'working' }, 'a running chat is working whatever its mark says')
-})
-
-test('new activity after a chat was marked done makes it live again', () => {
-  assert.equal(isChatDone(undefined, '2026-12-12T02:00:00.000Z'), false)
-  assert.equal(isChatDone('2026-12-12T02:00:00.000Z', '2026-12-12T01:59:00.000Z'), true)
-  assert.equal(isChatDone('2026-12-12T02:00:00.000Z', '2026-12-12T02:00:00.000Z'), true)
-  assert.equal(isChatDone('2026-12-12T02:00:00.000Z', '2026-12-12T02:05:00.000Z'), false)
-  assert.equal(isChatDone('2026-12-12T02:00:00.000Z', ''), true, 'a chat without a time keeps its mark')
 })
 
 test('the usage line names the most used limit once it passes 80%', () => {

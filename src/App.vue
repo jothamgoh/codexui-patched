@@ -570,10 +570,10 @@ import ChatDoneButton from './components/content/chrome/ChatDoneButton.vue'
 import ChatHeaderSubtitle from './components/content/chrome/ChatHeaderSubtitle.vue'
 import UsageLimitBanner from './components/content/chrome/UsageLimitBanner.vue'
 import HeaderRoundButton from './components/content/chrome/HeaderRoundButton.vue'
-import { useChatDoneState } from './components/content/chrome/chatDoneState'
+import { useThreadDone } from './composables/useThreadDone'
 import BottomSheet from './components/ui/sheet/BottomSheet.vue'
 import { useChatDetailsSheet } from './composables/useChatDetailsSheet'
-import { chatHeaderStatus, isChatDone } from './utils/phoneChrome'
+import { chatHeaderStatus } from './utils/phoneChrome'
 import ThreadConversation from './components/content/ThreadConversation.vue'
 import ThreadComposer, { type SubmitPayload } from './components/content/ThreadComposer.vue'
 import TrackFeatureDialog from './components/content/TrackFeatureDialog.vue'
@@ -1083,10 +1083,10 @@ const phoneHeaderOverlay = computed(() => isMobile.value && route.name === 'thre
 const phoneHeaderBackThreadId = computed(() => route.name === 'thread' ? selectedHelperParentId.value : '')
 const isChatRoute = computed(() => route.name === 'thread' && Boolean(selectedThreadId.value))
 const { openChatDetails } = useChatDetailsSheet()
-const { doneAtByThreadId } = useChatDoneState()
+const threadDone = useThreadDone()
 const isSelectedChatDone = computed(() => {
   const thread = selectedThread.value
-  return Boolean(thread && isChatDone(doneAtByThreadId.value?.[thread.id], thread.updatedAtIso))
+  return Boolean(thread && threadDone.isDone(thread.id, thread.updatedAtIso))
 })
 const chatStatus = computed(() => {
   const thread = selectedThread.value
@@ -1096,7 +1096,7 @@ const chatStatus = computed(() => {
     inProgress: thread.inProgress,
     hasBackgroundTasks: thread.hasBackgroundTasks,
     // Unknown until the server answers; the header then keeps saying "Done" for a finished chat.
-    done: doneAtByThreadId.value ? isSelectedChatDone.value : undefined,
+    done: threadDone.loaded.value ? isSelectedChatDone.value : undefined,
   })
 })
 const workspaceSummaryRef = ref<InstanceType<typeof WorkspaceSummaryButton> | null>(null)

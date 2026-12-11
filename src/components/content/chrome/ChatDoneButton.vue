@@ -16,7 +16,7 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { Check } from '@lucide/vue'
-import { useChatDoneState } from './chatDoneState'
+import { useThreadDone } from '../../../composables/useThreadDone'
 
 /**
  * Claude Duet's round ✓ in a chat's header: marks the chat done, and fills in once it is. A
@@ -27,7 +27,7 @@ const props = defineProps<{
   done: boolean
 }>()
 
-const { markDone } = useChatDoneState()
+const { setDone } = useThreadDone()
 const busy = ref(false)
 const error = ref('')
 
@@ -36,7 +36,7 @@ async function toggle(): Promise<void> {
   busy.value = true
   error.value = ''
   try {
-    await markDone(props.threadId, !props.done)
+    await setDone(props.threadId, !props.done)
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : 'Could not mark the chat done'
   } finally {

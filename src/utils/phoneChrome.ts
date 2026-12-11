@@ -70,17 +70,6 @@ export function chatHeaderStatus(chat: {
   return { label: 'Done', tone: 'done' }
 }
 
-/**
- * Whether a chat counts as done: it was marked done, and nothing happened in it since.
- * New activity after the mark makes it live again.
- */
-export function isChatDone(doneAtIso: string | undefined, updatedAtIso: string): boolean {
-  if (!doneAtIso) return false
-  const doneAt = Date.parse(doneAtIso)
-  const updatedAt = Date.parse(updatedAtIso)
-  if (!Number.isFinite(doneAt)) return false
-  return !Number.isFinite(updatedAt) || updatedAt <= doneAt
-}
 
 /** A skill's own name, without the plugin it came from: "app-1f2e:activities-search" reads "activities-search". */
 export function skillDisplayName(name: string): string {

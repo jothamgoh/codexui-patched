@@ -180,7 +180,23 @@ test('saved outcomes without a body or time are dropped', async (t) => {
   assert.deepEqual((await open().history()).latestByThreadId, { good: { body: 'Kept', completedAt: at(1) } })
 })
 
-// --- Scheduled pushes ---------------------------------------------------------------------------
+// --- Quiet hours and scheduled pushes ---------------------------------------------------------
+
+test('a silent completion goes into the inbox unread, alerts no device, and says what it recorded', async (t) => {
+  const { open } = await setUp(t)
+  const { notifier, settle } = open()
+
+  const recorded = notifier.handleNotification(completed('night-chat', 1, reply('Done overnight')), { silent: true })
+  assert.deepEqual(recorded, { id: 'night-chat:turn-1', threadId: 'night-chat', status: 'completed', title: 'Agents', url: '/#/thread/night-chat', completedAt: at(1) })
+  const data = await settle((current) => current.items.length === 1)
+  assert.deepEqual({ body: data.items[0].body, readAt: data.items[0].readAt }, { body: 'Done overnight', readAt: null })
+  assert.equal(notifier.handleNotification(completed('night-chat', 1, reply('Done overnight'))), null, 'the same turn again records nothing')
+
+  await notifier.handleProjectBoardNotification({ id: 'board-done', kind: 'completed', boardId: 'board', featureId: 'feature', cardId: 'feature', occurredAt: at(2) }, { silent: true })
+  await settle((current) => current.items.length === 2)
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  assert.deepEqual(globalThis.__recordedPushes, [], 'no device was alerted')
+})
 
 test('a scheduled push reaches each device in its own alert mode and stays out of the inbox', async (t) => {
   const device = (name, mode) => ({ subscription: { endpoint: `https://push.example.test/${name}`, keys: { p256dh: 'test', auth: 'test' } }, mode })

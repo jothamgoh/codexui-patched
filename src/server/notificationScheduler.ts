@@ -6,33 +6,36 @@ import { homedir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import type { ThreadDoneState, TodoItem } from '../api/chatTasks'
 import { NOTIFICATION_SCHEDULE_PATH, type NotificationSchedule } from '../api/notificationSettings'
-import { buildInbox, type InboxSectionId } from '../utils/notificationActivity'
-import { composeMorningBrief, type BriefInputs } from './notificationDigests'
-import { applySchedulePatch, briefDue, readStoredSchedule, ScheduleInputError, zonedClock } from './notificationSchedule'
-import { selectSnapshotActivity, type VoiceSourceSnapshot } from './voice/voiceContext'
+import { activityThreadTitle, buildInbox, type InboxSectionId } from '../utils/notificationActivity'
+import { composeAwaySummary, composeMorningBrief, isCoveredByBrief, type BriefInputs, type HeldPush } from './notificationDigests'
+import { applySchedulePatch, briefDue, isQuietAt, readStoredSchedule, ScheduleInputError, zonedClock } from './notificationSchedule'
+import { flagThreads, selectSnapshotActivity, type VoiceSourceSnapshot } from './voice/voiceContext'
 import { collectVoiceSnapshot, type VoiceBridgeSources, type VoicePushSink } from './voice/voiceRoutes'
 import type { CustomNotification } from './webPushTurnNotifier'
 
 /**
- * Sends the morning brief. A timer checks the wall clock at the start of every minute; the
- * settings and the last brief's date live in one state file next to the other CodexUI state, so
- * a restart never repeats a brief.
+ * Sends the morning brief and runs quiet hours. A timer checks the wall clock at the start of
+ * every minute; the settings, the last brief's date and the held pushes live in one state file
+ * next to the other CodexUI state, so a restart neither repeats a brief nor loses a held push.
  */
 
 const STATE_FILE_NAME = 'codexui-notification-schedule.json'
 const STATE_VERSION = 1
+const MAX_HELD_PUSHES = 200
 const MAX_BODY_BYTES = 16 * 1024
 const MINUTE_MS = 60_000
 /** Checks land just after each minute starts, so 08:00 is seen at 08:00:00. */
 const MINUTE_SLACK_MS = 50
 /** The first check waits for the chat backends to start, so the brief counts their chats. */
 const DEFAULT_START_DELAY_MS = 30_000
+const HELD_KINDS: ReadonlySet<string> = new Set<HeldPush['kind']>(['finished', 'failed', 'board', 'alert'])
 const CALENDAR_DATE = /^\d{4}-\d{2}-\d{2}$/u
 
 type ScheduleState = {
   schedule: NotificationSchedule
   /** The date, in the schedule's zone, of the last morning brief: sent, or with nothing to say. */
   lastBriefDate: string | null
+  held: HeldPush[]
 }
 
 type Timers = { setTimeout: (callback: () => void, delayMs: number) => { unref?: () => unknown }; clearTimeout: (timer: never) => void }
@@ -40,6 +43,8 @@ type Timers = { setTimeout: (callback: () => void, delayMs: number) => { unref?:
 export type NotificationSchedulerOptions = {
   stateFilePath: string
   readBriefInputs: () => Promise<BriefInputs>
+  /** The chats' current titles by thread id, to name held chats in the summary. */
+  readChatTitles: () => Promise<Record<string, string>>
   /** Delivers a push through every channel a finished chat uses, with their own settings. */
   send: (push: CustomNotification) => Promise<void>
   now?: () => number
@@ -49,6 +54,10 @@ export type NotificationSchedulerOptions = {
 }
 
 export type NotificationScheduler = {
+  /** True while quiet hours hold back pushes that ask nothing of the user. */
+  isQuiet: () => boolean
+  /** Keeps a push quiet hours held back, for the one summary when they end. */
+  hold: (push: HeldPush) => void
   /** GET and PUT /codex-api/notifications/schedule. */
   handleRequest: (req: IncomingMessage, res: ServerResponse, next: () => void) => void
   /** One check of the clock; the timer runs it every minute. */
@@ -64,6 +73,21 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
+function readHeldPush(value: unknown): HeldPush | null {
+  const record = asRecord(value)
+  const text = (field: string) => (typeof record?.[field] === 'string' ? (record[field] as string).trim() : '')
+  const url = text('url')
+  if (!text('id') || !HELD_KINDS.has(text('kind')) || !url.startsWith('/#/') || !text('atIso')) return null
+  return {
+    id: text('id'),
+    kind: text('kind') as HeldPush['kind'],
+    title: text('title'),
+    url,
+    atIso: text('atIso'),
+    ...(text('threadId') ? { threadId: text('threadId') } : {}),
+  }
+}
+
 /** The saved state, or the defaults when there is none; a damaged file is replaced on the next save. */
 function readState(path: string, log: (line: string) => void): ScheduleState {
   let raw: string
@@ -71,7 +95,7 @@ function readState(path: string, log: (line: string) => void): ScheduleState {
     raw = readFileSync(path, 'utf8')
   } catch (error) {
     if (asRecord(error)?.code !== 'ENOENT') log(`[notification-schedule] Could not read ${basename(path)}, so the defaults apply: ${errorMessage(error)}`)
-    return { schedule: readStoredSchedule(null), lastBriefDate: null }
+    return { schedule: readStoredSchedule(null), lastBriefDate: null, held: [] }
   }
   let record: Record<string, unknown> | null = null
   try {
@@ -84,6 +108,9 @@ function readState(path: string, log: (line: string) => void): ScheduleState {
   return {
     schedule: readStoredSchedule(record?.schedule),
     lastBriefDate: typeof lastBriefDate === 'string' && CALENDAR_DATE.test(lastBriefDate) ? lastBriefDate : null,
+    held: Array.isArray(record?.held)
+      ? record.held.flatMap((value) => readHeldPush(value) ?? []).slice(-MAX_HELD_PUSHES)
+      : [],
   }
 }
 
@@ -144,13 +171,35 @@ export function createNotificationScheduler(options: NotificationSchedulerOption
     // Saved before anything is sent, so a restart cannot send a second brief the same day.
     state.lastBriefDate = date
     await persist()
+    // What it stands for is fixed before it counts; a push held while it does waits for the summary.
+    const covered = new Set(state.held.filter(isCoveredByBrief).map((push) => push.id))
     const brief = composeMorningBrief({ ...(await options.readBriefInputs()), now: at, timeZone: state.schedule.timeZone })
     if (!brief) {
       log('[morning-brief] Nothing to say this morning, so no brief.')
       return
     }
+    if (covered.size > 0) {
+      state.held = state.held.filter((push) => !covered.has(push.id))
+      void persist().catch((error: unknown) => log(`[quiet-hours] Could not save the held pushes: ${errorMessage(error)}`))
+    }
     await options.send(brief)
     log('[morning-brief] Sent.')
+  }
+
+  const sendAwaySummary = async (): Promise<void> => {
+    const held = state.held
+    state.held = []
+    try {
+      await persist()
+    } catch (error) {
+      // Kept for the next check, so the summary goes out once it can be saved as sent.
+      state.held = [...held, ...state.held].slice(-MAX_HELD_PUSHES)
+      throw error
+    }
+    const titles = await options.readChatTitles().catch(() => ({}))
+    const summary = composeAwaySummary(held, titles)
+    if (summary) await options.send(summary)
+    log(`[quiet-hours] Sent one summary for ${held.length.toString()} held push${held.length === 1 ? '' : 'es'}.`)
   }
 
   const runCheck = async (): Promise<void> => {
@@ -160,8 +209,12 @@ export function createNotificationScheduler(options: NotificationSchedulerOption
     const clock = zonedClock(at, schedule.timeZone)
     const previous = previousCheckAt === null ? null : zonedClock(previousCheckAt, schedule.timeZone)
     previousCheckAt = at
+    // The brief first: it stands for the chats quiet hours held, so a summary at the same time has less to say.
     if (briefDue({ schedule, lastBriefDate: state.lastBriefDate, now: clock, previous })) {
       await sendBrief(at, clock.date).catch((error: unknown) => log(`[morning-brief] Failed: ${errorMessage(error)}`))
+    }
+    if (state.held.length > 0 && !isQuietAt(clock.minutes, schedule.quietHours)) {
+      await sendAwaySummary().catch((error: unknown) => log(`[quiet-hours] Could not send the summary: ${errorMessage(error)}`))
     }
   }
 
@@ -177,6 +230,14 @@ export function createNotificationScheduler(options: NotificationSchedulerOption
       void check().then(() => arm(MINUTE_MS - (now() % MINUTE_MS) + MINUTE_SLACK_MS))
     }, delayMs)
     timer.unref?.()
+  }
+
+  const isQuiet = (): boolean => isQuietAt(zonedClock(now(), state.schedule.timeZone).minutes, state.schedule.quietHours)
+
+  const hold = (push: HeldPush): void => {
+    if (disposed || state.held.some((item) => item.id === push.id)) return
+    state.held = [...state.held, push].slice(-MAX_HELD_PUSHES)
+    void persist().catch((error: unknown) => log(`[quiet-hours] Could not save a held push: ${errorMessage(error)}`))
   }
 
   const handleRequest = (req: IncomingMessage, res: ServerResponse, next: () => void): void => {
@@ -207,6 +268,8 @@ export function createNotificationScheduler(options: NotificationSchedulerOption
   arm(options.startDelayMs ?? DEFAULT_START_DELAY_MS)
 
   return {
+    isQuiet,
+    hold,
     handleRequest,
     check,
     dispose: () => {
@@ -261,6 +324,10 @@ export function createServerNotificationScheduler({ bridge, webPush, telegram }:
         bridge.readThreadDone().catch((): ThreadDoneState => ({ doneAtByThreadId: {} })),
       ])
       return { todos, ...inboxCounts(snapshot, done.doneAtByThreadId) }
+    },
+    readChatTitles: async () => {
+      const snapshot = await collectVoiceSnapshot(bridge.voice, webPush)
+      return Object.fromEntries(flagThreads(snapshot).map((thread) => [thread.id, activityThreadTitle(thread)]))
     },
     send: async (push) => {
       await Promise.all([

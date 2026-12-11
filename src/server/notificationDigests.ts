@@ -4,7 +4,8 @@ import { zonedClock } from './notificationSchedule'
 import type { CustomNotification } from './webPushTurnNotifier'
 
 /**
- * What the morning brief says: a title and segments joined by " · ", which fit the push body
+ * What the scheduled pushes say: the morning brief, and the one summary that quiet hours fold
+ * their held pushes into. Both are a title and segments joined by " · ", which fit the push body
  * (webPushTurnNotifier cuts it at 180 characters) by naming fewer things, never by losing a count.
  */
 
@@ -13,9 +14,23 @@ const MAX_NAME_LENGTH = 48
 const SEPARATOR = ' · '
 
 export const MORNING_BRIEF_TAG = 'codexui-morning-brief'
+export const AWAY_SUMMARY_TAG = 'codexui-away-summary'
 
 /** What the brief counts: open to-dos, and the inbox's Needs you and unread totals. */
 export type BriefInputs = { todos: TodoItem[]; needsYou: number; unread: number }
+
+/** A push quiet hours held back, kept for the summary when they end. */
+export type HeldPush = {
+  /** Keeps each push once: "<threadId>:<turnId>", a board event's id, or an alert's tag. */
+  id: string
+  kind: 'finished' | 'failed' | 'board' | 'alert'
+  /** The push's title: the chat's, the board event's, or the alert's. */
+  title: string
+  url: string
+  atIso: string
+  /** The chat it is about, so the summary can use the chat's current title. */
+  threadId?: string
+}
 
 /** A count that may name what it counts: "2 to-dos due today: A, B". */
 type Segment = { lead: string; names?: string[] }
@@ -85,5 +100,45 @@ export function composeMorningBrief(input: BriefInputs & { now: number; timeZone
     // The inbox, on its To do group when to-dos lead the brief.
     url: todoLead ? '/#/?activity=todos' : '/#/?activity=all',
     tag: MORNING_BRIEF_TAG,
+  }
+}
+
+/** The held pushes the morning brief stands for: its unread count covers chats and board updates. */
+export function isCoveredByBrief(push: HeldPush): boolean {
+  return push.kind !== 'alert'
+}
+
+/**
+ * "While you were away · 3 chats finished: A, B, C · 1 chat failed: D · 2 board updates · Claude
+ * sign-in expired" for everything quiet hours held back, or null when nothing was. A chat counts
+ * once, by its newest outcome; `titles` gives chats their current names. One held push opens
+ * where it would have; more open the inbox.
+ */
+export function composeAwaySummary(held: HeldPush[], titles: Record<string, string> = {}): CustomNotification | null {
+  const newestFirst = [...held].sort((left, right) => (Date.parse(right.atIso) || 0) - (Date.parse(left.atIso) || 0))
+  const byChat = new Map<string, HeldPush>()
+  for (const push of newestFirst) {
+    const key = push.threadId ? `chat:${push.threadId}` : push.id
+    if (!byChat.has(key)) byChat.set(key, push)
+  }
+  const pushes = [...byChat.values()]
+  if (pushes.length === 0) return null
+
+  const nameOf = (push: HeldPush) => (push.threadId ? titles[push.threadId] : '') || push.title
+  const ofKind = (kind: HeldPush['kind']) => pushes.filter((push) => push.kind === kind)
+  const finished = ofKind('finished')
+  const failed = ofKind('failed')
+  const board = ofKind('board')
+  const segments: Segment[] = []
+  if (finished.length > 0) segments.push({ lead: `${count(finished.length, 'chat')} finished`, names: finished.map(nameOf) })
+  if (failed.length > 0) segments.push({ lead: `${count(failed.length, 'chat')} failed`, names: failed.map(nameOf) })
+  if (board.length > 0) segments.push({ lead: count(board.length, 'board update') })
+  for (const alert of ofKind('alert')) segments.push({ lead: alert.title })
+
+  return {
+    title: 'While you were away',
+    body: bodyOf(segments),
+    url: pushes.length === 1 ? pushes[0].url : '/#/?activity=all',
+    tag: AWAY_SUMMARY_TAG,
   }
 }

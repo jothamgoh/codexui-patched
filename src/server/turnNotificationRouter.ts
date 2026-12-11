@@ -6,12 +6,19 @@ import {
   type CodexThreadAudience,
 } from '../utils/codexThreadSource.js'
 import type { ProjectBoardSnapshot } from '../types/projectBoards'
-import { isProjectBoardNotification, projectBoardNativeRequestNotification, type ProjectBoardNotification } from '../utils/projectBoardNotifications'
+import {
+  isProjectBoardNotification,
+  projectBoardNativeRequestNotification,
+  projectBoardNotificationCopy,
+  projectBoardNotificationDeepLink,
+  type ProjectBoardNotification,
+} from '../utils/projectBoardNotifications'
 import { collectProjectBoardNotifications, projectBoardThreadIds } from './projectBoardNotificationEvents.js'
 import { readInputRequestNotification, type InputRequestNotification } from '../utils/inputRequestNotifications'
 import { readTurnContinuation, type TurnContinuation } from '../utils/turnContinuation'
 import { CLAUDE_SIGN_IN_EXPIRED_METHOD, claudeSignInExpiredPush, type ClaudeSignInExpired } from './claudeSignInAlert.js'
-import type { CustomNotification } from './webPushTurnNotifier.js'
+import type { HeldPush } from './notificationDigests.js'
+import type { CustomNotification, RecordedTurn, RecordOptions } from './webPushTurnNotifier.js'
 
 type BridgeNotification = {
   method: string
@@ -35,11 +42,20 @@ type TurnNotificationSink = {
   handleInputRequest?: (event: InputRequestNotification, threadTitle: string) => void | Promise<unknown>
 }
 
-type WebPushNotificationSink = TurnNotificationSink & {
+type WebPushNotificationSink = Omit<TurnNotificationSink, 'handleNotification' | 'handleProjectBoardNotification'> & {
+  /** With `silent`, records without alerting; returns what it recorded, if anything. */
+  handleNotification: (notification: BridgeNotification, options?: RecordOptions) => RecordedTurn | null | void
+  handleProjectBoardNotification?: (event: ProjectBoardNotification, options?: RecordOptions) => void | Promise<unknown>
   removeThreadHistory: (threadIds: Iterable<string>) => Promise<void>
   resolveProjectBoardQuestions?: (questionIds: string[], atIso: string) => Promise<void>
   syncProjectBoardNativeRequests?: (pendingEventIds: string[], atIso: string) => Promise<void>
   sendCustomNotification?: (notification: CustomNotification) => Promise<unknown>
+}
+
+/** Quiet hours as notificationScheduler.ts runs them. */
+type QuietHours = {
+  isQuiet: () => boolean
+  hold: (push: HeldPush) => void
 }
 
 export type TurnNotificationRouter = {
@@ -50,6 +66,11 @@ type TurnNotificationRouterOptions = {
   bridge: NotificationBridge
   telegramTurnNotifier: TurnNotificationSink
   webPushTurnNotifier: WebPushNotificationSink
+  /**
+   * While quiet, finished chats, board updates and alerts go to the inbox without a push and wait
+   * for one summary; questions and approvals still alert.
+   */
+  quietHours?: QuietHours
   threadLookupTimeoutMs?: number
   backfillRequestTimeoutMs?: number
   /** How long a held completion waits for its chat to start the next reply before it alerts anyway. */
@@ -69,6 +90,8 @@ const DEFAULT_CONTINUATION_SETTLE_MS = 30_000
 const MAX_REMEMBERED_INPUT_REQUESTS = 200
 const MAX_REMEMBERED_REPLIES = 200
 const MAX_REMEMBERED_REPLY_LENGTH = 2_000
+/** Board events that ask something; like approvals and questions, they alert during quiet hours. */
+const BOARD_KINDS_THAT_ASK: ReadonlySet<ProjectBoardNotification['kind']> = new Set(['question', 'native_request'])
 
 function asRecord(value: unknown): Record<string, unknown> | null {
   return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null
@@ -148,13 +171,26 @@ export function createTurnNotificationRouter(
     return lookup
   }
 
+  const quietNow = (): boolean => options.quietHours?.isQuiet() === true
+
   const deliverBoardEvent = (event: ProjectBoardNotification): void => {
     boardDeliveryQueue = boardDeliveryQueue.then(async () => {
       if (disposed) return
+      const held = !event.quiet && !BOARD_KINDS_THAT_ASK.has(event.kind) && quietNow()
       // The existing push history is also the durable inbox and dedupe source.
-      const recorded = await options.webPushTurnNotifier.handleProjectBoardNotification?.(event)
+      const recorded = await options.webPushTurnNotifier.handleProjectBoardNotification?.(event, { silent: held })
       if (recorded === false) return
       options.bridge.publishLocalNotification?.('codexui/projectBoards/notification', event)
+      if (held) {
+        options.quietHours?.hold({
+          id: event.id,
+          kind: 'board',
+          title: projectBoardNotificationCopy(event).title,
+          url: `/${projectBoardNotificationDeepLink(event)}`,
+          atIso: event.occurredAt,
+        })
+        return
+      }
       if (!event.quiet) await options.telegramTurnNotifier.handleProjectBoardNotification?.(event)
     }).catch((error: unknown) => {
       const message = error instanceof Error ? error.message : String(error)
@@ -283,6 +319,21 @@ export function createTurnNotificationRouter(
   }
 
   const sendCompletion = (notification: BridgeNotification): void => {
+    if (quietNow()) {
+      // In the inbox now; the alert waits for the summary when quiet hours end.
+      const recorded = options.webPushTurnNotifier.handleNotification(withLastReply(notification), { silent: true })
+      if (recorded) {
+        options.quietHours?.hold({
+          id: recorded.id,
+          kind: recorded.status === 'failed' ? 'failed' : 'finished',
+          title: recorded.title,
+          url: recorded.url,
+          atIso: recorded.completedAt,
+          threadId: recorded.threadId,
+        })
+      }
+      return
+    }
     options.telegramTurnNotifier.handleNotification(notification)
     options.webPushTurnNotifier.handleNotification(withLastReply(notification))
   }
@@ -377,7 +428,9 @@ export function createTurnNotificationRouter(
     }
     if (notification.method === CLAUDE_SIGN_IN_EXPIRED_METHOD) {
       const push = claudeSignInExpiredPush(notification.params as ClaudeSignInExpired)
-      if (push) {
+      if (push && quietNow()) {
+        options.quietHours?.hold({ id: push.tag, kind: 'alert', title: push.title, url: push.url, atIso: notification.atIso || new Date().toISOString() })
+      } else if (push) {
         void options.webPushTurnNotifier.sendCustomNotification?.(push).catch((error: unknown) => {
           console.warn('[web-push] Failed to send the Claude sign-in alert:', error instanceof Error ? error.message : error)
         })

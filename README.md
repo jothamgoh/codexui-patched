@@ -55,7 +55,9 @@ of your computer to this repository.
 - **Schedule work.** Create one-time or repeating tasks, pause them, run them
   now, and review their history.
 - **Get notified.** Use the Activity Center, browser push notifications, or
-  optional Telegram alerts when work finishes.
+  optional Telegram alerts when work finishes. A morning brief lists the
+  to-dos due and what needs you, and quiet hours hold alerts overnight for one
+  summary while questions and approvals still come through.
 - **Use voice and attachments.** Dictate a prompt or attach local files and
   images.
 - **Keep a draft in each chat.** Switch between chats without losing unsent

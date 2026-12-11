@@ -65,6 +65,7 @@ function createHarness({
   takeProjectBoardRecoveryBaseline,
   listPendingServerRequests,
   continuationSettleMs,
+  quiet,
 }) {
   let listener = null
   const telegram = []
@@ -77,6 +78,8 @@ function createHarness({
   const nativeHistorySyncs = []
   const inputPush = []
   const inputTelegram = []
+  const silentPush = []
+  const held = []
   const bridge = {
     listThreads,
     readThread,
@@ -97,10 +100,18 @@ function createHarness({
       handleInputRequest(event, threadTitle) { inputTelegram.push({ event, threadTitle }) },
     },
     webPushTurnNotifier: {
-      handleNotification(notification) { webPush.push(notification) },
-      async handleProjectBoardNotification(event) {
+      handleNotification(notification, options) {
+        if (!options?.silent) {
+          webPush.push(notification)
+          return null
+        }
+        silentPush.push(notification)
+        const { threadId, turn } = notification.params
+        return { id: `${threadId}:${turn.id}`, threadId, status: turn.status, title: 'Agents', url: `/#/thread/${threadId}`, completedAt: notification.atIso }
+      },
+      async handleProjectBoardNotification(event, options) {
         if (boardPush.some((item) => item.id === event.id)) return false
-        boardPush.push(event)
+        boardPush.push(options?.silent ? { ...event, recordedSilently: true } : event)
         return true
       },
       async syncProjectBoardNativeRequests(ids, atIso) { nativeHistorySyncs.push({ ids, atIso }) },
@@ -113,6 +124,7 @@ function createHarness({
     threadLookupTimeoutMs,
     backfillRequestTimeoutMs,
     continuationSettleMs,
+    ...(quiet ? { quietHours: { isQuiet: () => quiet.on, hold: (push) => held.push(push) } } : {}),
   })
 
   return {
@@ -128,6 +140,8 @@ function createHarness({
     nativeHistorySyncs,
     inputPush,
     inputTelegram,
+    silentPush,
+    held,
   }
 }
 
@@ -541,5 +555,77 @@ test("web push gets each chat's last streamed reply with its completion; Telegra
   assert.equal(sent.chat.params.codexuiLastReply, 'Final answer')
   assert.deepEqual(sent['quiet-chat'], completedNotification('quiet-chat'), 'a chat with no streamed reply passes through unchanged')
   assert.deepEqual(harness.telegram.map((notification) => notification.params.codexuiLastReply), [undefined, undefined])
+  harness.router.dispose()
+})
+
+// --- Quiet hours ---------------------------------------------------------------------------------
+
+test('in quiet hours a finished chat goes to the inbox without an alert and waits for the summary', async () => {
+  const quiet = { on: true }
+  const harness = createHarness({ readThread: async (threadId) => ({ thread: { id: threadId, source: 'cli' } }), quiet })
+  harness.emit(completedNotification('chat'))
+  harness.emit({ ...completedNotification('broken', 'turn-2'), params: { threadId: 'broken', turn: { id: 'turn-2', status: 'failed' } } })
+  await delay(15)
+  assert.equal(harness.webPush.length, 0)
+  assert.equal(harness.telegram.length, 0, 'Telegram waits for the summary too')
+  assert.deepEqual(harness.silentPush.map((notification) => notification.params.threadId), ['chat', 'broken'], 'both are in the inbox history')
+  assert.deepEqual(harness.held.map(({ id, kind, threadId, url }) => ({ id, kind, threadId, url })), [
+    { id: 'chat:turn-1', kind: 'finished', threadId: 'chat', url: '/#/thread/chat' },
+    { id: 'broken:turn-2', kind: 'failed', threadId: 'broken', url: '/#/thread/broken' },
+  ])
+
+  quiet.on = false
+  harness.emit(completedNotification('morning', 'turn-3'))
+  await delay(15)
+  assert.equal(harness.webPush.length, 1, 'after quiet hours a finished chat alerts again')
+  assert.equal(harness.telegram.length, 1)
+  assert.equal(harness.held.length, 2)
+  harness.router.dispose()
+})
+
+test('in quiet hours questions and approvals still alert at once', async () => {
+  const approval = { id: 6, method: 'item/commandExecution/requestApproval', params: { threadId: 'codex-chat', turnId: 'turn', reason: 'Needs network access' }, receivedAtIso: '2026-12-12T18:00:00.000Z' }
+  const harness = createHarness({
+    readThread: async (threadId) => ({ thread: { id: threadId, name: 'Deploy' } }),
+    listPendingServerRequests: () => [approval],
+    quiet: { on: true },
+  })
+  harness.emit({ method: 'server/request', params: approval, atIso: approval.receivedAtIso })
+  await delay(15)
+  assert.equal(harness.inputPush.length, 1)
+  assert.equal(harness.inputTelegram.length, 1)
+  assert.deepEqual(harness.held, [])
+  harness.router.dispose()
+})
+
+test('in quiet hours a board question alerts, while board outcomes are recorded and held', async () => {
+  const baseline = {
+    version: 1,
+    boards: [{ id: 'board', planningThreadId: 'planner' }],
+    cards: [{ id: 'feature', type: 'feature', boardId: 'board', status: 'working', threadId: 'lead' }],
+    runs: [], questions: [], updatedAtIso: '2026-12-12T17:00:00Z',
+  }
+  const harness = createHarness({ readThread: async () => ({}), readProjectBoards: async () => baseline, quiet: { on: true } })
+  const asked = { ...baseline, version: 2, questions: [{ id: 'q', cardId: 'feature', boardId: 'board', status: 'open', createdAtIso: baseline.updatedAtIso }] }
+  harness.emit({ method: 'codexui/projectBoards/updated', params: asked })
+  const batch = { id: 'project-board-batch:queue:completed', kind: 'batch_completed', boardId: 'board', featureId: '', cardId: '', queueId: 'queue', occurredAt: '2026-12-12T18:00:00Z' }
+  harness.emit({ method: 'codexui/projectBoards/batchCompleted', params: batch })
+  await delay(15)
+  assert.deepEqual(harness.boardPush.map(({ kind, recordedSilently }) => ({ kind, recordedSilently })), [
+    { kind: 'question', recordedSilently: undefined },
+    { kind: 'batch_completed', recordedSilently: true },
+  ])
+  assert.deepEqual(harness.boardTelegram.map((event) => event.kind), ['question'])
+  assert.deepEqual(harness.boardPublished.map(({ params }) => params.kind), ['question', 'batch_completed'], 'open pages still hear of both')
+  assert.deepEqual(harness.held, [{ id: batch.id, kind: 'board', title: 'Selected features complete', url: '/#/board/board', atIso: batch.occurredAt }])
+  harness.router.dispose()
+})
+
+test('in quiet hours an expired Claude sign-in waits for the summary', async () => {
+  const harness = createHarness({ readThread: async () => ({}), quiet: { on: true } })
+  harness.emit({ method: 'codexui/claudeAccounts/signInExpired', params: { accounts: [{ email: 'a@example.test', active: true }] }, atIso: '2026-12-12T19:00:00.000Z' })
+  await delay(5)
+  assert.equal(harness.customPush.length, 0)
+  assert.deepEqual(harness.held, [{ id: 'codexui-claude-sign-in', kind: 'alert', title: 'Claude sign-in expired', url: '/#/', atIso: '2026-12-12T19:00:00.000Z' }])
   harness.router.dispose()
 })

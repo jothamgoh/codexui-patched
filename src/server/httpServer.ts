@@ -60,6 +60,7 @@ export function createServer(options: ServerOptions = {}): ServerInstance {
     bridge,
     telegramTurnNotifier,
     webPushTurnNotifier,
+    quietHours: notificationScheduler,
   })
   const authSession = options.password ? createAuthSession(options.password) : null
 

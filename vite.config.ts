@@ -88,6 +88,7 @@ export default defineConfig({
           bridge,
           telegramTurnNotifier,
           webPushTurnNotifier,
+          quietHours: notificationScheduler,
         });
         server.middlewares.use((req, res, next) => {
           if (!req.url || (req.method !== "GET" && req.method !== "HEAD")) return next();

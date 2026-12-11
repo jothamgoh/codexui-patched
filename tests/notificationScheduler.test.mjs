@@ -58,7 +58,7 @@ function manualTimers() {
  * Schedulers on one state file in a temporary folder, with a settable clock, recorded sends and
  * timers that never fire on their own. `open()` again is a server restart.
  */
-async function setUp(t, { inputs = { todos: [], needsYou: 0, unread: 3 }, state } = {}) {
+async function setUp(t, { inputs = { todos: [], needsYou: 0, unread: 3 }, titles = {}, state } = {}) {
   const directory = await mkdtemp(join(tmpdir(), 'codexui-schedule-'))
   const stateFilePath = join(directory, 'codexui-notification-schedule.json')
   if (state) await writeFile(stateFilePath, JSON.stringify(state))
@@ -81,6 +81,7 @@ async function setUp(t, { inputs = { todos: [], needsYou: 0, unread: 3 }, state 
           harness.onReadInputs()
           return harness.inputs
         },
+        readChatTitles: async () => titles,
         send: async (push) => { harness.sent.push(push) },
         now: () => harness.now,
         timers: harness.timers,
@@ -104,6 +105,13 @@ async function setUp(t, { inputs = { todos: [], needsYou: 0, unread: 3 }, state 
   })
   return harness
 }
+
+const chatPush = (threadId, kind = 'finished', atIso = '2026-12-12T17:00:00Z') =>
+  ({ id: `${threadId}:turn`, kind, title: `Chat ${threadId}`, url: `/#/thread/${threadId}`, atIso, threadId })
+const alertPush = { id: 'codexui-claude-sign-in', kind: 'alert', title: 'Claude sign-in expired', url: '/#/', atIso: '2026-12-12T18:00:00Z' }
+const quietState = (briefEnabled = true) => ({
+  schedule: { timeZone: 'Asia/Singapore', morningBrief: { enabled: briefEnabled, time: '08:00' }, quietHours: { enabled: true, from: '23:00', to: '08:00' } },
+})
 
 // --- The morning brief -----------------------------------------------------------------------
 
@@ -162,6 +170,78 @@ test('the timer first checks after the start delay, then at the start of every m
   assert.equal(harness.timers.armed[2].cleared, true, 'disposing stops the timer')
 })
 
+// --- Quiet hours ---------------------------------------------------------------------------------
+
+test('quiet hours hold pushes and end with one summary of them', async (t) => {
+  const harness = await setUp(t, { state: quietState(false), titles: { b: 'Fix the login bug' } })
+  harness.now = sgt('22:59', '2026-12-12')
+  assert.equal(harness.scheduler.isQuiet(), false)
+  harness.now = sgt('23:30', '2026-12-12')
+  assert.equal(harness.scheduler.isQuiet(), true)
+  harness.scheduler.hold(chatPush('a'))
+  harness.scheduler.hold(chatPush('a'))
+  harness.scheduler.hold(chatPush('b', 'finished', '2026-12-12T18:00:00Z'))
+  harness.scheduler.hold({ id: 'board-1', kind: 'board', title: 'Feature complete', url: '/#/board/x', atIso: '2026-12-12T19:00:00Z' })
+  await harness.checkAt(sgt('03:00'))
+  await harness.checkAt(sgt('07:59'))
+  assert.equal(harness.sent.length, 0)
+  await harness.checkAt(sgt('08:00'))
+  await harness.checkAt(sgt('08:01'))
+  assert.deepEqual(harness.sent, [{
+    title: 'While you were away',
+    body: '2 chats finished: Fix the login bug, Chat a · 1 board update',
+    url: '/#/?activity=all',
+    tag: 'codexui-away-summary',
+  }])
+  assert.deepEqual((await harness.saved()).held, [])
+})
+
+test('a brief due when quiet hours end stands for the held chats; only alerts still get a summary', async (t) => {
+  const harness = await setUp(t, { state: quietState(true) })
+  harness.now = sgt('01:00')
+  harness.scheduler.hold(chatPush('a'))
+  harness.scheduler.hold(alertPush)
+  await harness.checkAt(sgt('08:00'))
+  assert.deepEqual(harness.sent.map((push) => `${push.title} · ${push.body}`), [
+    'Good morning · 3 unread',
+    'While you were away · Claude sign-in expired',
+  ], 'the brief first, then the alert it does not cover')
+})
+
+test('a push held while the brief is put together waits for the summary', async (t) => {
+  const harness = await setUp(t, { state: { schedule: { ...quietState(true).schedule, morningBrief: { enabled: true, time: '07:30' } } } })
+  harness.now = sgt('01:00')
+  harness.scheduler.hold(chatPush('before'))
+  harness.onReadInputs = () => harness.scheduler.hold(chatPush('during', 'finished', '2026-12-12T23:30:00Z'))
+  await harness.checkAt(sgt('07:30'))
+  assert.deepEqual(harness.sent.map((push) => push.title), ['Good morning'], 'the brief goes out during quiet hours')
+  await harness.checkAt(sgt('08:00'))
+  assert.deepEqual(harness.sent.map((push) => push.body), ['3 unread', '1 chat finished: Chat during'])
+  assert.equal(harness.sent[1].url, '/#/thread/during', 'one held chat opens that chat')
+})
+
+test('held pushes survive a restart and go out when the server starts after quiet hours', async (t) => {
+  const harness = await setUp(t, { state: quietState(false) })
+  harness.now = sgt('01:00')
+  harness.scheduler.hold(chatPush('a'))
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  assert.equal((await harness.saved()).held.length, 1, 'saved as soon as it is held')
+  harness.open()
+  await harness.checkAt(sgt('09:30'))
+  assert.deepEqual(harness.sent.map((push) => push.body), ['1 chat finished: Chat a'])
+})
+
+test('turning quiet hours off sends what they held at the next check', async (t) => {
+  const harness = await setUp(t, { state: quietState(false) })
+  harness.now = sgt('01:00')
+  harness.scheduler.hold(chatPush('a'))
+  const server = await serve(t, harness.scheduler)
+  assert.equal((await server.put({ quietHours: { enabled: false } })).status, 200)
+  assert.equal(harness.scheduler.isQuiet(), false)
+  await harness.checkAt(sgt('01:01'))
+  assert.equal(harness.sent.length, 1)
+})
+
 // --- The settings endpoints -------------------------------------------------------------------------
 
 /** The scheduler's routes on a loopback port; anything they leave alone answers 404 `{ unhandled: true }`. */
@@ -196,10 +276,10 @@ test('GET answers the defaults; PUT changes only what it names, is saved, and a 
   const server = await serve(t, harness.scheduler)
   assert.deepEqual(await server.get(), {
     status: 200,
-    body: { data: { timeZone: 'Asia/Singapore', morningBrief: { enabled: true, time: '08:00' } } },
+    body: { data: { timeZone: 'Asia/Singapore', morningBrief: { enabled: true, time: '08:00' }, quietHours: { enabled: false, from: '23:00', to: '08:00' } } },
   })
-  const changed = await server.put({ morningBrief: { time: '07:15' } })
-  const expected = { timeZone: 'Asia/Singapore', morningBrief: { enabled: true, time: '07:15' } }
+  const changed = await server.put({ morningBrief: { time: '07:15' }, quietHours: { enabled: true, from: '22:30' } })
+  const expected = { timeZone: 'Asia/Singapore', morningBrief: { enabled: true, time: '07:15' }, quietHours: { enabled: true, from: '22:30', to: '08:00' } }
   assert.deepEqual(changed, { status: 200, body: { data: expected } })
   assert.deepEqual((await server.get()).body.data, expected)
   assert.deepEqual((await harness.saved()).schedule, expected)
@@ -214,6 +294,7 @@ test('PUT refuses bad input with 400 and keeps the settings; other methods and p
   const before = (await server.get()).body.data
   for (const [body, message] of [
     [{ morningBrief: { time: '8 o\'clock' } }, /morningBrief\.time must be a time/u],
+    [{ quietHours: { from: '08:00' } }, /different start and end/u],
     [{ timeZone: 'Nowhere/Town' }, /IANA time zone/u],
     ['{not json', /JSON object/u],
   ]) {
@@ -269,10 +350,11 @@ test('Telegram sends a scheduled message with its link only while its alerts are
   assert.equal(requests.length, 1, 'Telegram alerts turned off send nothing')
 })
 
-test('the production and Vite dev servers both run the scheduler and serve its settings', async () => {
+test('the production and Vite dev servers both run the scheduler, serve its settings and hand it to the router', async () => {
   for (const path of ['../src/server/httpServer.ts', '../vite.config.ts']) {
     const source = await readFile(new URL(path, import.meta.url), 'utf8')
     assert.match(source, /createServerNotificationScheduler\(\{ bridge, webPush: webPushTurnNotifier, telegram: telegramTurnNotifier \}\)/u, path)
+    assert.match(source, /quietHours: notificationScheduler,/u, path)
     assert.match(source, /\.use\(notificationScheduler\.handleRequest\)/u, path)
     assert.match(source, /notificationScheduler\.dispose\(\)/u, path)
   }

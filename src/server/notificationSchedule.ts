@@ -2,14 +2,15 @@ import type { NotificationSchedule } from '../api/notificationSettings'
 import { DEFAULT_AUTOMATION_TIME_ZONE } from '../types/automations'
 
 /**
- * When the server speaks up on its own: the morning brief. Every rule reads the wall clock in
- * the schedule's time zone as it is now, so a daylight-saving change, a sleep or a late timer
- * can only delay a check, never move a time.
+ * When the server speaks up on its own: the morning brief and quiet hours. Every rule reads the
+ * wall clock in the schedule's time zone as it is now, so a daylight-saving change, a sleep or a
+ * late timer can only delay a check, never move a time.
  */
 
 export const DEFAULT_NOTIFICATION_SCHEDULE: NotificationSchedule = {
   timeZone: DEFAULT_AUTOMATION_TIME_ZONE,
   morningBrief: { enabled: true, time: '08:00' },
+  quietHours: { enabled: false, from: '23:00', to: '08:00' },
 }
 
 /** A brief the server was down or asleep for still goes out this late: until noon for 08:00. */
@@ -54,12 +55,18 @@ export function canonicalTimeZone(value: unknown): string | null {
 export function readStoredSchedule(value: unknown): NotificationSchedule {
   const record = asRecord(value)
   const brief = asRecord(record?.morningBrief)
+  const quiet = asRecord(record?.quietHours)
   const defaults = DEFAULT_NOTIFICATION_SCHEDULE
   return {
     timeZone: canonicalTimeZone(record?.timeZone) ?? defaults.timeZone,
     morningBrief: {
       enabled: typeof brief?.enabled === 'boolean' ? brief.enabled : defaults.morningBrief.enabled,
       time: normalizeClockTime(brief?.time) ?? defaults.morningBrief.time,
+    },
+    quietHours: {
+      enabled: typeof quiet?.enabled === 'boolean' ? quiet.enabled : defaults.quietHours.enabled,
+      from: normalizeClockTime(quiet?.from) ?? defaults.quietHours.from,
+      to: normalizeClockTime(quiet?.to) ?? defaults.quietHours.to,
     },
   }
 }
@@ -95,12 +102,21 @@ export function applySchedulePatch(current: NotificationSchedule, body: unknown)
     timeZone = zone
   }
   const brief = readSection(patch, 'morningBrief')
+  const quiet = readSection(patch, 'quietHours')
   const next: NotificationSchedule = {
     timeZone,
     morningBrief: brief
       ? { enabled: readEnabled(brief, 'morningBrief', current.morningBrief.enabled), time: readTime(brief, 'morningBrief', 'time', current.morningBrief.time) }
       : { ...current.morningBrief },
+    quietHours: quiet
+      ? {
+        enabled: readEnabled(quiet, 'quietHours', current.quietHours.enabled),
+        from: readTime(quiet, 'quietHours', 'from', current.quietHours.from),
+        to: readTime(quiet, 'quietHours', 'to', current.quietHours.to),
+      }
+      : { ...current.quietHours },
   }
+  if (next.quietHours.from === next.quietHours.to) throw new ScheduleInputError('Quiet hours need different start and end times.')
   return next
 }
 
@@ -143,4 +159,12 @@ export function briefDue(input: {
   if (input.now.minutes < start || input.now.minutes >= Math.min(start + BRIEF_CATCH_UP_MINUTES, DAY_MINUTES)) return false
   const { previous } = input
   return !previous || previous.date !== input.now.date || previous.minutes < start
+}
+
+/** Whether quiet hours hold pushes at this minute of the day. 23:00 to 08:00 spans midnight. */
+export function isQuietAt(minutes: number, quiet: NotificationSchedule['quietHours']): boolean {
+  const from = parseClockTime(quiet.from)
+  const to = parseClockTime(quiet.to)
+  if (!quiet.enabled || from === null || to === null || from === to) return false
+  return from < to ? minutes >= from && minutes < to : minutes >= from || minutes < to
 }

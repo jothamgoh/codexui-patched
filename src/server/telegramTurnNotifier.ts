@@ -313,7 +313,7 @@ export function createTelegramTurnNotifier(): TelegramTurnNotifier {
     })
   }
 
-  // The morning brief.
+  // The morning brief and the quiet-hours summary.
   const sendScheduledMessage = async (text: string, path: string): Promise<void> => {
     if (!enabled) return
     await sendNotification({

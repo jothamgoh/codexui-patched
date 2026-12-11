@@ -49,12 +49,15 @@ export type NotificationSchedule = {
   timeZone: string
   /** One push a day with the to-dos due, the chats that need you and what is unread. */
   morningBrief: { enabled: boolean; time: string }
+  /** Chat alerts wait from `from` to `to` and arrive as one summary; questions and approvals still come through. */
+  quietHours: { enabled: boolean; from: string; to: string }
 }
 
 /** The fields to change; the rest stay as they are. */
 export type NotificationSchedulePatch = {
   timeZone?: string
   morningBrief?: Partial<NotificationSchedule['morningBrief']>
+  quietHours?: Partial<NotificationSchedule['quietHours']>
 }
 
 export const NOTIFICATION_SCHEDULE_PATH = '/codex-api/notifications/schedule'

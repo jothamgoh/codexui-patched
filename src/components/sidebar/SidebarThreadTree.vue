@@ -21,8 +21,7 @@
           >
             <template #left>
               <span class="thread-left-stack">
-                <BackgroundWorkMark v-if="getThreadState(thread) === 'background'" class="thread-status-indicator" data-state="background" />
-                <span v-else-if="thread.inProgress || thread.unread" class="thread-status-indicator" :data-state="getThreadState(thread)" />
+                <SidebarStatusGlyph v-if="getThreadGlyph(thread)" :state="getThreadGlyph(thread)!" class="thread-status-indicator" />
                 <button class="thread-pin-button" type="button" title="pin" @click="togglePin(thread.id)">
                   <IconTablerPin class="thread-icon" />
                 </button>
@@ -52,10 +51,11 @@
               <kbd v-if="showShortcutHints && getShortcutLabel(thread.id)" class="thread-shortcut-hint">
                 {{ getShortcutLabel(thread.id) }}
               </kbd>
-              <span v-else-if="getThreadStatusLabel(thread)" class="thread-status-label" :data-state="getThreadStatusState(thread)">
-                {{ getThreadStatusLabel(thread) }}
+              <span v-else-if="getThreadStatusWord(thread)" class="thread-status-label" :data-state="getThreadStatusState(thread)">{{ getThreadStatusWord(thread) }}</span>
+              <span v-else class="thread-row-meta">
+                <span v-if="thread.unread" class="thread-unread-dot" aria-label="Unread" />
+                <span class="thread-row-time">{{ formatRelative(thread.updatedAtIso || thread.createdAtIso) }}</span>
               </span>
-              <span v-else class="thread-row-time">{{ formatRelative(thread.updatedAtIso || thread.createdAtIso) }}</span>
             </template>
             <template #right-hover>
               <span class="thread-row-actions">
@@ -160,12 +160,7 @@
         >
           <template #left>
             <span class="thread-left-stack">
-              <BackgroundWorkMark v-if="getThreadState(thread) === 'background'" class="thread-status-indicator" data-state="background" />
-              <span
-                v-else-if="thread.inProgress || thread.unread"
-                class="thread-status-indicator"
-                :data-state="getThreadState(thread)"
-              />
+              <SidebarStatusGlyph v-if="getThreadGlyph(thread)" :state="getThreadGlyph(thread)!" class="thread-status-indicator" />
               <button class="thread-pin-button" type="button" title="pin" @click="togglePin(thread.id)">
                 <IconTablerPin class="thread-icon" />
               </button>
@@ -195,10 +190,11 @@
             <kbd v-if="showShortcutHints && getShortcutLabel(thread.id)" class="thread-shortcut-hint">
               {{ getShortcutLabel(thread.id) }}
             </kbd>
-            <span v-else-if="getThreadStatusLabel(thread)" class="thread-status-label" :data-state="getThreadStatusState(thread)">
-              {{ getThreadStatusLabel(thread) }}
-            </span>
-            <span v-else class="thread-row-time">{{ formatRelative(thread.updatedAtIso || thread.createdAtIso) }}</span>
+            <span v-else-if="getThreadStatusWord(thread)" class="thread-status-label" :data-state="getThreadStatusState(thread)">{{ getThreadStatusWord(thread) }}</span>
+              <span v-else class="thread-row-meta">
+                <span v-if="thread.unread" class="thread-unread-dot" aria-label="Unread" />
+                <span class="thread-row-time">{{ formatRelative(thread.updatedAtIso || thread.createdAtIso) }}</span>
+              </span>
           </template>
           <template #right-hover>
             <span class="thread-row-actions">
@@ -330,12 +326,7 @@
               >
                 <template #left>
                   <span class="thread-left-stack">
-                    <BackgroundWorkMark v-if="getThreadState(thread) === 'background'" class="thread-status-indicator" data-state="background" />
-                    <span
-                      v-else-if="thread.inProgress || thread.unread"
-                      class="thread-status-indicator"
-                      :data-state="getThreadState(thread)"
-                    />
+                    <SidebarStatusGlyph v-if="getThreadGlyph(thread)" :state="getThreadGlyph(thread)!" class="thread-status-indicator" />
                     <button class="thread-pin-button" type="button" title="pin" @click="togglePin(thread.id)">
                       <IconTablerPin class="thread-icon" />
                     </button>
@@ -365,10 +356,11 @@
                   <kbd v-if="showShortcutHints && getShortcutLabel(thread.id)" class="thread-shortcut-hint">
                     {{ getShortcutLabel(thread.id) }}
                   </kbd>
-                  <span v-else-if="getThreadStatusLabel(thread)" class="thread-status-label" :data-state="getThreadStatusState(thread)">
-                    {{ getThreadStatusLabel(thread) }}
-                  </span>
-                  <span v-else class="thread-row-time">{{ formatRelative(thread.updatedAtIso || thread.createdAtIso) }}</span>
+                  <span v-else-if="getThreadStatusWord(thread)" class="thread-status-label" :data-state="getThreadStatusState(thread)">{{ getThreadStatusWord(thread) }}</span>
+              <span v-else class="thread-row-meta">
+                <span v-if="thread.unread" class="thread-unread-dot" aria-label="Unread" />
+                <span class="thread-row-time">{{ formatRelative(thread.updatedAtIso || thread.createdAtIso) }}</span>
+              </span>
                 </template>
                 <template #right-hover>
                   <span class="thread-row-actions">
@@ -437,7 +429,7 @@ import IconTablerFolderOpen from '../icons/IconTablerFolderOpen.vue'
 import IconTablerGitFork from '../icons/IconTablerGitFork.vue'
 import IconTablerPin from '../icons/IconTablerPin.vue'
 import SidebarMenuRow from './SidebarMenuRow.vue'
-import BackgroundWorkMark from '../content/BackgroundWorkMark.vue'
+import SidebarStatusGlyph, { type SidebarThreadGlyph } from './SidebarStatusGlyph.vue'
 import { isThreadInBackground, isThreadRunning } from '../../utils/notificationActivity'
 import { isClaudeThreadId } from '../../utils/chatProvider'
 
@@ -849,6 +841,19 @@ function getThreadStatusLabel(thread: UiThread): string {
   if (status) return { backlog: 'Backlog', working: 'Paused', review: 'Review', blocked: 'Blocked', done: 'Done' }[status]
   if (thread.unread) return 'Unread'
   return ''
+}
+
+/** The row's leading mark, matching the inbox: amber when the chat needs you, a green ring while it works. */
+function getThreadGlyph(thread: UiThread): SidebarThreadGlyph | null {
+  if (getThreadStatusState(thread) === 'needs_input') return 'needs_you'
+  if (thread.inProgress) return 'working'
+  return isThreadInBackground(thread) ? 'background' : null
+}
+
+/** The word in place of the time: only what the leading mark and the unread dot don't already say. */
+function getThreadStatusWord(thread: UiThread): string {
+  const label = getThreadStatusLabel(thread)
+  return label === 'Running' || label === 'Background' || label === 'Unread' ? '' : label
 }
 
 function getThreadStatusState(thread: UiThread): string {
@@ -1711,6 +1716,11 @@ onBeforeUnmount(() => {
 <style scoped>
 @reference "tailwindcss";
 
+/*
+ * The chat list in Claude Duet's style: a warm surface, rounded rows with a soft pill for the
+ * open chat, quiet labels, and the inbox's status marks. The phone drawer enlarges the rows
+ * (DesktopLayout.vue).
+ */
 .thread-tree-root {
   @apply flex flex-col;
 }
@@ -1719,31 +1729,33 @@ onBeforeUnmount(() => {
   @apply mb-1 pb-1;
 }
 
+.pinned-section-label,
+.thread-tree-header {
+  @apply block select-none text-[13px] font-medium normal-case leading-5 tracking-normal;
+  color: var(--text-tertiary);
+}
+
 .pinned-section-label {
-  @apply block px-2.5 py-2 text-sm font-normal normal-case tracking-normal text-zinc-500 select-none;
+  @apply px-2.5 pt-3 pb-1.5;
 }
 
 .thread-tree-header-row {
-  @apply cursor-default border-t border-zinc-200 pt-3 mt-2;
+  @apply cursor-default mt-3 pt-1;
 }
 
 .thread-tree-header-row--after-pinned {
-  @apply mt-1;
-}
-
-.thread-tree-header {
-  @apply text-sm font-normal normal-case tracking-normal text-zinc-500 select-none;
+  @apply mt-2;
 }
 
 .thread-status-filters {
-  @apply mb-2 mt-1 grid grid-cols-3 gap-1 px-2.5;
+  @apply mb-2 mt-1.5 grid grid-cols-3 gap-1.5 px-1.5;
 }
 
 .thread-status-filter {
-  @apply flex min-w-0 items-center justify-center gap-1 rounded-md border px-1.5 py-1 text-[11px] font-medium leading-4;
-  background: var(--surface-muted);
-  border-color: var(--border-soft);
-  color: var(--text-tertiary);
+  @apply flex min-h-8 min-w-0 items-center justify-center gap-1 rounded-full border-0 px-2 text-[12.5px] font-medium leading-4;
+  background: var(--surface-card);
+  box-shadow: 0 0 0 1px var(--border-subtle);
+  color: var(--text-secondary);
 }
 
 .thread-status-filter:hover {
@@ -1752,9 +1764,9 @@ onBeforeUnmount(() => {
 }
 
 .thread-status-filter[data-active='true'] {
-  background: var(--accent-soft);
-  border-color: var(--accent);
-  color: var(--accent-strong);
+  background: var(--text-primary);
+  box-shadow: none;
+  color: var(--content-bg);
 }
 
 .thread-status-filter-count {
@@ -1765,36 +1777,73 @@ onBeforeUnmount(() => {
   @apply relative;
 }
 
-.organize-menu-trigger {
-  @apply h-5 w-5 rounded-md text-zinc-500 flex items-center justify-center transition hover:bg-zinc-200/80 hover:text-zinc-700;
+.organize-menu-trigger,
+.thread-start-button,
+.project-menu-trigger {
+  @apply flex h-7 w-7 items-center justify-center rounded-full p-0 transition;
+  color: var(--text-tertiary);
 }
 
-.organize-menu-panel {
-  @apply absolute right-0 top-full mt-1 z-30 min-w-44 rounded-xl border border-zinc-200 bg-white/95 p-1.5 shadow-lg backdrop-blur-sm;
+.organize-menu-trigger:hover,
+.thread-start-button:hover,
+.project-menu-trigger:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
 }
 
-.organize-menu-title {
-  @apply px-2 py-1 text-xs text-zinc-500;
+/* Menus float as small cards, like the composer's popovers. */
+.organize-menu-panel,
+.project-menu-panel {
+  @apply absolute right-0 top-full z-30 mt-1 flex min-w-44 flex-col gap-0.5 p-1.5;
+  border-radius: 14px;
+  background: var(--surface-card);
+  box-shadow: var(--shadow-popover);
+  color: var(--text-primary);
 }
 
-.organize-menu-item {
-  @apply w-full rounded-md px-2 py-1.5 text-sm leading-6 text-zinc-700 flex items-center justify-between hover:bg-zinc-100;
+.organize-menu-title,
+.project-menu-label {
+  @apply px-2.5 pt-1 pb-0.5 text-xs;
+  color: var(--text-tertiary);
+}
+
+.organize-menu-item,
+.project-menu-item {
+  @apply flex w-full items-center justify-between rounded-[10px] px-2.5 py-1.5 text-left text-sm leading-6;
+  color: var(--text-primary);
+}
+
+.organize-menu-item:hover,
+.project-menu-item:hover {
+  background: var(--surface-hover);
 }
 
 .organize-menu-item[data-active='true'] {
-  @apply bg-zinc-100 text-zinc-900;
+  background: var(--surface-active);
 }
 
-.thread-start-button {
-  @apply h-5 w-5 rounded-md text-zinc-500 flex items-center justify-center transition hover:bg-zinc-200/80 hover:text-zinc-700;
+.project-menu-item-danger {
+  color: var(--status-danger);
 }
 
-.thread-tree-loading {
-  @apply px-2.5 py-2 text-sm leading-6 text-zinc-500;
+.project-menu-item-danger:hover {
+  background: color-mix(in srgb, var(--status-danger) 10%, transparent);
 }
 
+.project-menu-input {
+  @apply mx-1 mb-1 rounded-[10px] border-0 px-2.5 py-1.5 text-sm leading-6 outline-none;
+  background: var(--surface-muted);
+  color: var(--text-primary);
+}
+
+.project-menu-input:focus {
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.thread-tree-loading,
 .thread-tree-no-results {
-  @apply px-2.5 py-2 text-sm leading-6 text-zinc-400;
+  @apply px-2.5 py-2 text-sm leading-6;
+  color: var(--text-tertiary);
 }
 
 .thread-tree-groups {
@@ -1806,11 +1855,24 @@ onBeforeUnmount(() => {
 }
 
 .project-group[data-dragging='true'] {
-  @apply shadow-lg;
+  border-radius: 14px;
+  background: var(--sidebar-bg);
+  box-shadow: var(--shadow-float);
 }
 
 .project-header-row {
-  @apply hover:bg-zinc-200/80 cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-zinc-400;
+  @apply mt-1 cursor-pointer;
+  min-height: 2.125rem;
+  border-radius: 12px;
+}
+
+.project-header-row:hover {
+  background: var(--sidebar-row-hover);
+}
+
+.project-header-row:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
 }
 
 .project-main-button {
@@ -1823,7 +1885,8 @@ onBeforeUnmount(() => {
 }
 
 .project-icon-stack {
-  @apply relative w-4 h-4 flex items-center justify-center text-zinc-500;
+  @apply relative w-4 h-4 flex items-center justify-center;
+  color: var(--text-tertiary);
 }
 
 .project-icon-folder {
@@ -1835,7 +1898,8 @@ onBeforeUnmount(() => {
 }
 
 .project-title {
-  @apply text-sm leading-6 font-medium text-zinc-700 truncate select-none;
+  @apply truncate select-none text-[13.5px] font-semibold leading-6;
+  color: var(--text-secondary);
 }
 
 .project-menu-wrap {
@@ -1843,31 +1907,14 @@ onBeforeUnmount(() => {
 }
 
 .project-hover-controls {
-  @apply flex items-center gap-1;
+  @apply flex items-center gap-0.5;
 }
 
-.project-menu-trigger {
-  @apply h-5 w-5 rounded-md p-0 text-zinc-500 flex items-center justify-center hover:bg-zinc-200/80 hover:text-zinc-700;
-}
-
-.project-menu-panel {
-  @apply absolute right-0 top-full mt-1 z-20 min-w-36 rounded-lg border border-zinc-200 bg-white p-1 shadow-md flex flex-col gap-0.5;
-}
-
-.project-menu-item {
-  @apply rounded-md px-2 py-1.5 text-left text-sm leading-6 text-zinc-700 hover:bg-zinc-100;
-}
-
-.project-menu-item-danger {
-  @apply text-rose-700 hover:bg-rose-50;
-}
-
-.project-menu-label {
-  @apply px-2 pt-1 text-xs text-zinc-500;
-}
-
-.project-menu-input {
-  @apply px-2 py-1 text-sm leading-6 text-zinc-800 bg-transparent border-none outline-none;
+/* With a mouse, a project's menu and new-chat buttons wait for the pointer. */
+@media (hover: hover) and (pointer: fine) {
+  .project-header-row:not(:hover):not(:focus-within):not(:has(.project-menu-panel)) .project-hover-controls {
+    opacity: 0;
+  }
 }
 
 .project-empty-row {
@@ -1879,11 +1926,12 @@ onBeforeUnmount(() => {
 }
 
 .project-empty {
-  @apply text-sm leading-6 text-zinc-400;
+  @apply text-sm leading-6;
+  color: var(--text-faint);
 }
 
 .thread-list {
-  @apply list-none m-0 p-0 flex flex-col gap-1;
+  @apply list-none m-0 p-0 flex flex-col gap-0.5;
 }
 
 .thread-list-global {
@@ -1891,7 +1939,7 @@ onBeforeUnmount(() => {
 }
 
 .project-group > .thread-list {
-  @apply mt-1;
+  @apply mt-0.5;
 }
 
 .thread-row-item {
@@ -1899,7 +1947,12 @@ onBeforeUnmount(() => {
 }
 
 .thread-row {
-  @apply hover:bg-zinc-200/80;
+  min-height: 2.25rem;
+  border-radius: 12px;
+}
+
+.thread-row:hover {
+  background: var(--sidebar-row-hover);
 }
 
 .thread-row[draggable='true'] {
@@ -1911,11 +1964,11 @@ onBeforeUnmount(() => {
 }
 
 .thread-row[data-thread-drop-position='before'] {
-  box-shadow: inset 0 2px 0 rgb(59 130 246 / 0.75);
+  box-shadow: inset 0 2px 0 var(--accent);
 }
 
 .thread-row[data-thread-drop-position='after'] {
-  box-shadow: inset 0 -2px 0 rgb(59 130 246 / 0.75);
+  box-shadow: inset 0 -2px 0 var(--accent);
 }
 
 .thread-left-stack {
@@ -1923,7 +1976,12 @@ onBeforeUnmount(() => {
 }
 
 .thread-pin-button {
-  @apply absolute inset-0 w-4 h-4 rounded text-zinc-500 opacity-0 pointer-events-none transition flex items-center justify-center;
+  @apply absolute inset-0 w-4 h-4 rounded opacity-0 pointer-events-none transition flex items-center justify-center;
+  color: var(--text-tertiary);
+}
+
+.thread-pin-button:hover {
+  color: var(--text-primary);
 }
 
 .thread-main-button {
@@ -1931,78 +1989,59 @@ onBeforeUnmount(() => {
 }
 
 .thread-rename-input {
-  @apply min-w-0 w-full rounded-md border px-1.5 py-0.5 text-sm leading-5 outline-none;
-  background: var(--surface-elevated);
+  @apply min-w-0 w-full rounded-lg border px-2 py-0.5 text-sm leading-5 outline-none;
+  background: var(--surface-card);
   border-color: var(--accent);
   color: var(--text-primary);
-  box-shadow: 0 0 0 1px var(--accent-soft);
+  box-shadow: 0 0 0 2px var(--accent-soft);
 }
 
 .thread-row-title-wrap {
-  @apply min-w-0 inline-flex items-center gap-1;
+  @apply min-w-0 inline-flex items-center gap-1.5;
 }
 
 .thread-row-title {
-  @apply block text-sm leading-6 font-normal text-zinc-700 truncate whitespace-nowrap;
-}
-
-.thread-shortcut-hint {
-  @apply inline-flex h-5 w-8 shrink-0 items-center justify-center rounded-md border px-1 font-sans text-[10px] font-medium leading-none;
-  background: var(--surface-muted);
-  border-color: var(--border-subtle);
-  color: var(--text-tertiary);
-}
-
-.thread-status-label {
-  @apply inline-flex h-4 w-14 shrink-0 items-center justify-center rounded-full border px-1 text-[9px] font-semibold uppercase leading-none tracking-wide;
-}
-
-.thread-status-label[data-state='working'] {
-  background: rgb(16 185 129 / 0.12);
-  border-color: rgb(16 185 129 / 0.35);
-  color: rgb(5 150 105);
-}
-
-.thread-status-label[data-state='background'] {
-  @apply w-auto px-1 tracking-normal;
-  background: var(--surface-muted);
-  border-color: var(--border-subtle);
-  color: var(--text-secondary);
-}
-
-.thread-status-label[data-state='unread'] {
-  background: var(--accent-soft);
-  border-color: color-mix(in srgb, var(--accent) 40%, transparent);
-  color: var(--accent-strong);
-}
-
-.thread-status-label[data-state='needs_input'],
-.thread-status-label[data-state='review'] {
-  background: var(--accent-soft);
-  border-color: color-mix(in srgb, var(--accent) 40%, transparent);
-  color: var(--accent-strong);
-}
-
-.thread-status-label[data-state='needs_input'] {
-  @apply w-auto whitespace-nowrap px-1 tracking-normal;
-}
-
-.thread-status-label[data-state='blocked'],
-.thread-status-label[data-state='paused'] {
-  background: var(--surface-muted);
-  border-color: var(--border-strong);
+  @apply block text-sm leading-6 font-normal truncate whitespace-nowrap;
   color: var(--text-primary);
 }
 
-.thread-status-label[data-state='done'],
-.thread-status-label[data-state='backlog'] {
-  border-color: var(--border-subtle);
-  color: var(--text-secondary);
+.thread-shortcut-hint {
+  @apply inline-flex h-5 min-w-8 shrink-0 items-center justify-center rounded-md border-0 px-1 font-sans text-[10.5px] font-medium leading-none;
+  background: var(--surface-hover);
+  color: var(--text-tertiary);
+}
+
+/* The state in words, only when the leading mark and the unread dot don't already say it. */
+.thread-status-label {
+  @apply inline-flex shrink-0 items-center whitespace-nowrap text-xs font-medium leading-6;
+  color: var(--text-tertiary);
+}
+
+.thread-status-label[data-state='needs_input'] {
+  color: var(--status-attention);
+  font-weight: 600;
+}
+
+.thread-status-label[data-state='review'] {
+  color: var(--status-ready);
+}
+
+.thread-status-label[data-state='blocked'] {
+  color: var(--status-danger);
+}
+
+.thread-row-meta {
+  @apply inline-flex items-center gap-1.5;
+}
+
+.thread-unread-dot {
+  @apply inline-block size-2 shrink-0 rounded-full;
+  background: var(--status-unread);
 }
 
 .thread-row-board-icon {
   @apply size-3 shrink-0;
-  color: var(--text-secondary);
+  color: var(--text-tertiary);
 }
 
 .thread-board-mobile-status {
@@ -2011,30 +2050,32 @@ onBeforeUnmount(() => {
 }
 
 .thread-row-worktree-icon {
-  @apply w-3 h-3 text-zinc-500 shrink-0;
+  @apply w-3 h-3 shrink-0;
+  color: var(--text-tertiary);
 }
 
 .thread-row-provider {
-  @apply shrink-0 rounded px-1 text-[9px] leading-[14px] font-medium uppercase tracking-wide;
-  color: var(--text-muted);
-  border: 1px solid var(--border-subtle);
+  @apply shrink-0 text-[9px] font-medium uppercase leading-[14px] tracking-wide;
+  color: var(--text-faint);
 }
 
 .thread-status-indicator {
-  @apply w-2.5 h-2.5 rounded-full;
+  @apply shrink-0;
 }
 
 .thread-row-time {
-  @apply block text-xs leading-6 font-normal text-zinc-500 tabular-nums;
+  @apply block text-xs leading-6 font-normal tabular-nums;
+  color: var(--text-tertiary);
 }
 
 .thread-row-actions {
-  @apply flex items-center gap-1;
+  @apply flex items-center gap-0.5;
 }
 
 .thread-rename-button,
 .thread-archive-button {
-  @apply h-4 w-4 rounded p-0 text-xs text-zinc-600 flex items-center justify-center;
+  @apply flex h-6 w-6 items-center justify-center rounded-full p-0 text-xs;
+  color: var(--text-tertiary);
 }
 
 .thread-rename-button:hover,
@@ -2043,12 +2084,15 @@ onBeforeUnmount(() => {
   color: var(--text-primary);
 }
 
-.thread-archive-button {
-  @apply h-4 w-4;
+.thread-rename-button .thread-icon,
+.thread-archive-button .thread-icon {
+  @apply h-3.5 w-3.5;
 }
 
 .thread-archive-button[data-confirm='true'] {
-  @apply h-5 w-auto px-1.5;
+  @apply h-6 w-auto px-2 font-medium;
+  background: color-mix(in srgb, var(--status-danger) 12%, transparent);
+  color: var(--status-danger);
 }
 
 @media (max-width: 767px), (pointer: coarse) {
@@ -2102,7 +2146,7 @@ onBeforeUnmount(() => {
 }
 
 .thread-show-more-row {
-  @apply mt-1;
+  @apply mt-0.5;
 }
 
 .thread-show-more-spacer {
@@ -2110,11 +2154,17 @@ onBeforeUnmount(() => {
 }
 
 .thread-show-more-actions {
-  @apply flex items-center justify-center gap-1;
+  @apply flex items-center gap-1;
 }
 
 .thread-show-more-button {
-  @apply block mx-auto rounded-md px-2 py-1 text-sm leading-6 font-normal text-zinc-600 transition hover:text-zinc-800 hover:bg-zinc-200/80;
+  @apply block rounded-full px-2 py-0.5 text-[13px] leading-6 font-normal transition;
+  color: var(--text-tertiary);
+}
+
+.thread-show-more-button:hover {
+  background: var(--sidebar-row-hover);
+  color: var(--text-primary);
 }
 
 .project-header-row:hover .project-icon-folder {
@@ -2126,7 +2176,8 @@ onBeforeUnmount(() => {
 }
 
 .thread-row[data-active='true'] {
-  @apply bg-zinc-200/90;
+  background: var(--sidebar-row-active);
+  box-shadow: var(--sidebar-row-active-shadow);
 }
 
 .thread-row[data-active='true'] .thread-row-title {
@@ -2138,26 +2189,8 @@ onBeforeUnmount(() => {
   @apply opacity-100 pointer-events-auto;
 }
 
-.thread-status-indicator[data-state='unread'] {
-  width: 6.6667px;
-  height: 6.6667px;
-  @apply bg-blue-600;
-}
-
-.thread-status-indicator[data-state='working'] {
-  @apply border-2 border-zinc-500 border-t-transparent bg-transparent animate-spin;
-}
-
-.thread-status-indicator[data-state='background'] {
-  @apply text-zinc-500;
-}
-
-.thread-row:hover .thread-status-indicator[data-state='unread'],
-.thread-row:hover .thread-status-indicator[data-state='working'],
-.thread-row:hover .thread-status-indicator[data-state='background'],
-.thread-row:focus-within .thread-status-indicator[data-state='unread'],
-.thread-row:focus-within .thread-status-indicator[data-state='working'],
-.thread-row:focus-within .thread-status-indicator[data-state='background'] {
+.thread-row:hover .thread-status-indicator,
+.thread-row:focus-within .thread-status-indicator {
   @apply opacity-0;
 }
 </style>

@@ -244,9 +244,9 @@ function formatResetDate(resetDate: Date): string {
 @reference "tailwindcss";
 
 .rate-limits {
-  @apply rounded-lg border p-2;
-  background: var(--surface-soft);
-  border-color: var(--border-subtle);
+  @apply rounded-2xl p-3;
+  background: var(--surface-card);
+  box-shadow: 0 0 0 1px var(--border-subtle);
   color: var(--text-primary);
 }
 
@@ -255,18 +255,18 @@ function formatResetDate(resetDate: Date): string {
 }
 
 .rate-limits-eyebrow {
-  @apply m-0 text-[11px] leading-4 font-medium uppercase tracking-normal;
-  color: var(--text-primary);
+  @apply m-0 text-[12.5px] leading-5 font-medium;
+  color: var(--text-tertiary);
 }
 
 .rate-limits-meta {
-  @apply mt-0.5 text-[10px] leading-4;
-  color: var(--text-muted);
+  @apply mt-0.5 text-[11px] leading-4;
+  color: var(--text-tertiary);
 }
 
 .rate-limits-refresh {
-  @apply inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md border border-transparent transition disabled:cursor-not-allowed disabled:opacity-50;
-  color: var(--text-muted);
+  @apply inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full border-0 transition disabled:cursor-not-allowed disabled:opacity-50;
+  color: var(--text-tertiary);
 }
 
 .rate-limits-refresh:hover {
@@ -283,9 +283,8 @@ function formatResetDate(resetDate: Date): string {
 }
 
 .rate-limit-resets {
-  @apply mb-2 flex items-center justify-between gap-2 rounded-md border px-2 py-1.5;
-  background: var(--surface-primary);
-  border-color: var(--border-soft);
+  @apply mb-2 flex items-center justify-between gap-2 rounded-xl px-2.5 py-2;
+  background: var(--surface-muted);
 }
 
 .rate-limit-resets-copy {
@@ -302,14 +301,13 @@ function formatResetDate(resetDate: Date): string {
 }
 
 .rate-limit-resets-expiry {
-  @apply text-[10px];
-  color: var(--text-muted);
+  @apply text-[11px];
+  color: var(--text-tertiary);
 }
 
 .rate-limit-reset-button {
-  @apply inline-flex h-6 shrink-0 items-center gap-1 rounded-md border px-2 text-[11px] leading-4 font-medium transition disabled:cursor-not-allowed disabled:opacity-50;
-  background: var(--surface-soft);
-  border-color: var(--border-subtle);
+  @apply inline-flex h-7 shrink-0 items-center gap-1 rounded-full border-0 px-2.5 text-[11.5px] leading-4 font-medium transition disabled:cursor-not-allowed disabled:opacity-50;
+  background: var(--surface-active);
   color: var(--text-primary);
 }
 
@@ -318,7 +316,8 @@ function formatResetDate(resetDate: Date): string {
 }
 
 .rate-limit-reset-button[data-confirm='true'] {
-  border-color: var(--border-strong);
+  background: var(--text-primary);
+  color: var(--content-bg);
 }
 
 .rate-limit-reset-button-icon {
@@ -336,17 +335,16 @@ function formatResetDate(resetDate: Date): string {
 }
 
 .rate-limits-group + .rate-limits-group {
-  @apply mt-1.5 border-t pt-1.5;
-  border-color: var(--border-soft);
+  @apply mt-2.5;
 }
 
 .rate-limits-group-header {
-  @apply mb-1 text-[10px] font-medium uppercase tracking-normal;
-  color: var(--text-faint);
+  @apply mb-1 text-[11px] font-medium;
+  color: var(--text-tertiary);
 }
 
 .rate-limits-row + .rate-limits-row {
-  @apply mt-1.5;
+  @apply mt-2.5;
 }
 
 .rate-limits-row-copy {
@@ -354,13 +352,13 @@ function formatResetDate(resetDate: Date): string {
 }
 
 .rate-limits-row-label {
-  @apply shrink-0 text-[11px] leading-4 font-medium;
+  @apply shrink-0 text-[12.5px] leading-5 font-medium;
   color: var(--text-primary);
 }
 
 .rate-limits-row-description {
-  @apply flex min-w-0 flex-col items-end gap-0.5 text-right text-[10px] leading-4;
-  color: var(--text-muted);
+  @apply flex min-w-0 flex-col items-end gap-0.5 text-right text-[11px] leading-4;
+  color: var(--text-tertiary);
 }
 
 .rate-limits-row-progress {
@@ -368,12 +366,12 @@ function formatResetDate(resetDate: Date): string {
 }
 
 .rate-limits-progress {
-  @apply h-1.5 w-full overflow-hidden rounded-full;
+  @apply block h-1 w-full overflow-hidden rounded-full border-0;
 }
 
 .rate-limits-progress::-webkit-progress-bar {
   border-radius: 9999px;
-  background: var(--surface-muted);
+  background: var(--surface-active);
 }
 
 .rate-limits-progress::-webkit-progress-value {
@@ -388,6 +386,6 @@ function formatResetDate(resetDate: Date): string {
 
 .rate-limits-empty {
   @apply m-0 text-[11px] leading-4;
-  color: var(--text-muted);
+  color: var(--text-tertiary);
 }
 </style>

@@ -2365,7 +2365,8 @@ async function submitFirstMessageForNewThread(
 @reference "tailwindcss";
 
 .sidebar-root {
-  @apply min-h-full py-4 px-3 flex flex-col gap-3 select-none;
+  @apply min-h-full flex flex-col gap-2 select-none;
+  padding: 12px 10px 14px;
 }
 
 .sidebar-root input,
@@ -2398,31 +2399,41 @@ async function submitFirstMessageForNewThread(
 }
 
 .sidebar-primary-link {
-  @apply flex h-9 w-full items-center gap-3 rounded-lg border-0 bg-transparent px-2.5 text-left text-[15px] leading-6 font-normal text-zinc-600 transition hover:bg-zinc-200/70 hover:text-zinc-900;
+  @apply flex h-[38px] w-full items-center gap-2.5 border-0 bg-transparent px-2.5 text-left text-sm leading-6 font-normal transition;
+  border-radius: 12px;
+  color: var(--text-primary);
+}
+
+.sidebar-primary-link:hover {
+  background: var(--sidebar-row-hover);
 }
 
 .sidebar-primary-link.is-active {
-  @apply bg-zinc-200/80 text-zinc-900;
+  background: var(--sidebar-row-active);
+  box-shadow: var(--sidebar-row-active-shadow);
 }
 
 .sidebar-primary-link-icon {
-  @apply h-5 w-5 shrink-0 text-zinc-500;
+  @apply h-[18px] w-[18px] shrink-0;
+  color: var(--text-secondary);
 }
 
 .sidebar-primary-shortcut {
-  @apply ml-auto rounded border px-1.5 py-0.5 text-[10px] leading-none;
-  border-color: var(--border-strong);
-  color: var(--text-muted);
+  @apply ml-auto rounded-md px-1.5 py-0.5 text-[10.5px] leading-none;
+  background: var(--surface-hover);
+  color: var(--text-tertiary);
 }
 
+/* Unread scheduled runs read in Claude's orange; boards that need you in amber. */
 .sidebar-primary-count {
-  @apply ml-auto min-w-5 rounded-full px-1.5 py-0.5 text-center text-[10px] font-semibold leading-none;
-  background: var(--accent-blue-soft, #dbeafe);
-  color: var(--accent-blue, #2563eb);
+  @apply ml-auto min-w-5 rounded-full px-1.5 py-0.5 text-center text-[10.5px] font-semibold leading-none tabular-nums;
+  background: var(--accent-soft);
+  color: var(--accent-strong);
 }
 
 .sidebar-primary-count.is-attention {
-  @apply bg-amber-100 text-amber-800;
+  background: color-mix(in srgb, var(--status-attention) 16%, transparent);
+  color: var(--status-attention);
 }
 
 .sidebar-bottom-stack {
@@ -2434,11 +2445,18 @@ async function submitFirstMessageForNewThread(
 }
 
 .sidebar-tools-toggle {
-  @apply flex h-8 w-full items-center justify-between rounded-lg border-0 bg-transparent px-2.5 text-left text-sm leading-6 font-normal text-zinc-500 transition hover:bg-zinc-200/70 hover:text-zinc-800;
+  @apply flex h-8 w-full items-center justify-between border-0 bg-transparent px-2.5 text-left text-[13px] leading-6 font-medium transition;
+  border-radius: 12px;
+  color: var(--text-tertiary);
+}
+
+.sidebar-tools-toggle:hover {
+  background: var(--sidebar-row-hover);
+  color: var(--text-primary);
 }
 
 .sidebar-tools-toggle-icon {
-  @apply h-4 w-4 shrink-0 transition-transform text-zinc-500;
+  @apply h-4 w-4 shrink-0 transition-transform;
 }
 
 .sidebar-tools-toggle-icon[data-open='true'] {
@@ -2450,21 +2468,12 @@ async function submitFirstMessageForNewThread(
 }
 
 .sidebar-tools-settings {
-  @apply mt-1 flex flex-col gap-1 border-t pt-2;
-  border-color: var(--border-soft);
+  @apply mt-2 flex flex-col gap-1;
 }
 
 .sidebar-tools-settings-label {
-  @apply px-2.5 text-[11px] font-medium uppercase tracking-wide;
-  color: var(--text-muted);
-}
-
-.sidebar-skills-link {
-  @apply mx-1.5 flex h-7 items-center rounded-md border-0 bg-transparent px-2.5 text-[13px] leading-5 text-zinc-600 transition hover:bg-zinc-200/80 hover:text-zinc-900 cursor-pointer;
-}
-
-.sidebar-skills-link.is-active {
-  @apply bg-zinc-200 text-zinc-900 font-medium;
+  @apply px-2.5 pb-0.5 text-[13px] font-medium leading-5;
+  color: var(--text-tertiary);
 }
 
 .sidebar-rate-limits {
@@ -2473,8 +2482,6 @@ async function submitFirstMessageForNewThread(
 
 .sidebar-thread-controls-header-host {
   @apply ml-1;
-}
-
 .content-project-label {
   @apply mt-0.5 inline-flex max-w-full items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-medium leading-4;
   background: var(--surface-muted);

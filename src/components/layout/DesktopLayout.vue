@@ -61,6 +61,7 @@ function clampSidebarWidth(value: number): number {
 function loadSidebarWidth(): number {
   if (typeof window === 'undefined') return DEFAULT_SIDEBAR_WIDTH
   const raw = window.localStorage.getItem(SIDEBAR_WIDTH_KEY)
+  if (raw === null) return DEFAULT_SIDEBAR_WIDTH
   const parsed = Number(raw)
   if (!Number.isFinite(parsed)) return DEFAULT_SIDEBAR_WIDTH
   return clampSidebarWidth(parsed)
@@ -295,6 +296,7 @@ function onResizeHandleMouseDown(event: MouseEvent): void {
   border: 0;
   border-radius: var(--radius-pill);
   background: var(--surface-card);
+  box-shadow: none;
   color: var(--text-secondary);
   font-size: 13px;
 }
@@ -315,6 +317,7 @@ function onResizeHandleMouseDown(event: MouseEvent): void {
 
 .mobile-drawer :deep(.thread-row[data-active='true']) {
   background: var(--surface-card);
+  box-shadow: none;
 }
 
 .mobile-drawer :deep(.thread-row-title) {

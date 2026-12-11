@@ -31,11 +31,12 @@ function changeSetting(event: Event): void {
 <style scoped>
 @reference "../../style.css";
 .question-setting { @apply w-full; }
-.question-setting-row { @apply flex min-h-12 cursor-pointer items-center gap-3 rounded-lg px-2.5 py-1.5 text-muted-foreground hover:bg-muted hover:text-foreground; }
-.question-setting-icon { @apply size-5 shrink-0; }
+.question-setting-row { @apply flex min-h-11 cursor-pointer items-center gap-2.5 px-2.5 py-1.5; border-radius: 12px; color: var(--text-primary); }
+.question-setting-row:hover { background: var(--sidebar-row-hover); }
+.question-setting-icon { @apply size-[18px] shrink-0; color: var(--text-secondary); }
 .question-setting-copy { @apply flex min-w-0 flex-1 flex-col; }
-.question-setting-title { @apply text-[15px] leading-5; }
-.question-setting-description { @apply text-[11px] leading-4; }
+.question-setting-title { @apply text-sm leading-5; }
+.question-setting-description { @apply text-[11px] leading-4; color: var(--text-tertiary); }
 .question-setting-row input { @apply h-5 w-9 shrink-0 cursor-pointer appearance-none rounded-full bg-muted-foreground/35 p-0.5 transition-colors checked:bg-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring; }
 .question-setting-row input::before { content: ''; @apply block size-4 rounded-full bg-background shadow-sm transition-transform; }
 .question-setting-row input:checked::before { transform: translateX(16px); }

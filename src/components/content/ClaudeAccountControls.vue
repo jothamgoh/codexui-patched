@@ -82,36 +82,36 @@ const thresholds = computed(() => [...new Set([75, 80, 90, 95, 99, props.pool?.t
 
 <style scoped>
 @reference "tailwindcss";
-.claude-accounts { @apply rounded-lg border p-2; background: var(--surface-soft); border-color: var(--border-subtle); color: var(--text-primary); }
-header { @apply mb-2 flex justify-between gap-2 text-[11px] font-medium uppercase; }
-header span { @apply text-[10px] font-normal normal-case; color: var(--text-muted); }
-.account-label { @apply mb-1 block text-[10px]; }
-select { @apply min-w-0 rounded-md border px-1.5 py-1.5 text-[11px] disabled:opacity-50; max-width: 100%; background: var(--surface-primary); border-color: var(--border-subtle); }
+.claude-accounts { @apply rounded-2xl p-3 text-[12px]; background: var(--surface-card); box-shadow: 0 0 0 1px var(--border-subtle); color: var(--text-primary); }
+header { @apply mb-2 flex justify-between gap-2 text-[12.5px] leading-5 font-medium; color: var(--text-tertiary); }
+header span { @apply text-[11px] font-normal; color: var(--text-tertiary); }
+.account-label { @apply mb-1 block text-[11px]; color: var(--text-secondary); }
+select { @apply min-w-0 rounded-[10px] border-0 px-2 py-1.5 text-[12px] disabled:opacity-50; max-width: 100%; background: var(--surface-muted); color: var(--text-primary); }
 #claude-active-account { @apply w-full; }
-.auto-row { @apply my-2 flex items-center gap-1.5 text-[10px]; }
+.auto-row { @apply my-2 flex items-center gap-1.5 text-[11.5px]; color: var(--text-secondary); }
 .auto-row select { @apply ml-auto; }
-input { @apply shrink-0; }
-p { @apply m-0 text-[10px] leading-4; color: var(--text-muted); }
+input { @apply shrink-0; accent-color: var(--text-primary); }
+p { @apply m-0 text-[11px] leading-4; color: var(--text-tertiary); }
 .account-actions { @apply my-2 flex flex-wrap gap-1.5; }
-button { @apply rounded-md border px-2 py-1.5 text-[10px] font-medium disabled:opacity-50; background: var(--surface-primary); border-color: var(--border-subtle); }
+button { @apply rounded-full border-0 px-2.5 py-1 text-[11.5px] font-medium disabled:opacity-50; background: var(--surface-active); color: var(--text-primary); }
 button:hover { background: var(--surface-hover); }
 .account-notice { @apply mt-1; }
-.account-usage { @apply mt-2 text-[10px]; }
+.account-usage { @apply mt-2 text-[11.5px]; color: var(--text-secondary); }
 summary { @apply cursor-pointer; }
-.saved-account { @apply mt-2 border-t pt-2; border-color: var(--border-soft); }
-.saved-account strong { @apply block break-all font-medium; }
+.saved-account { @apply mt-2.5 pt-1; }
+.saved-account strong { @apply block break-all font-medium; color: var(--text-primary); }
 .saved-account-header { @apply flex flex-wrap items-center justify-between gap-1; }
 .saved-account-header strong { @apply min-w-0 flex-1; }
 .saved-account-header button { @apply shrink-0; }
 .saved-account-header.is-confirming { @apply justify-start; }
 .saved-account-header.is-confirming strong { @apply basis-full; }
-.saved-account > span { @apply block; color: var(--text-muted); }
-.saved-account > span.needs-sign-in, summary .needs-sign-in { color: var(--destructive); }
+.saved-account > span { @apply block; color: var(--text-tertiary); }
+.saved-account > span.needs-sign-in, summary .needs-sign-in { color: var(--status-danger); }
 .sign-in-again { @apply mt-1; }
 .limit { @apply mt-1; }
-.limit span { color: var(--text-muted); }
-progress { @apply block h-1.5 w-full overflow-hidden rounded-full; }
-progress::-webkit-progress-bar { background: var(--surface-muted); }
-progress::-webkit-progress-value { background: var(--text-secondary); }
-progress::-moz-progress-bar { background: var(--text-secondary); }
+.limit span { color: var(--text-tertiary); }
+progress { @apply mt-0.5 block h-1 w-full overflow-hidden rounded-full border-0; }
+progress::-webkit-progress-bar { background: var(--surface-active); border-radius: 9999px; }
+progress::-webkit-progress-value { background: var(--text-secondary); border-radius: 9999px; }
+progress::-moz-progress-bar { background: var(--text-secondary); border-radius: 9999px; }
 </style>

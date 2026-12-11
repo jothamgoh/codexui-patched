@@ -344,49 +344,51 @@ function resetLabel(value: string): string {
 <style scoped>
 @reference "tailwindcss";
 
+/* The sidebar's account and usage cards, after Claude Duet: soft rounded cards, no hairlines. */
 .provider-status-stack { @apply flex flex-col gap-2; }
 .provider-accounts,
-.claude-usage { @apply rounded-lg border p-2; background: var(--surface-soft); border-color: var(--border-subtle); color: var(--text-primary); }
+.claude-usage { @apply rounded-2xl p-3; background: var(--surface-card); box-shadow: 0 0 0 1px var(--border-subtle); color: var(--text-primary); }
 .provider-accounts-header,
-.claude-usage-header { @apply mb-1.5 flex items-start justify-between gap-2; }
+.claude-usage-header { @apply mb-1 flex items-start justify-between gap-2; }
 .provider-accounts-header p,
-.claude-usage-header p { @apply m-0 text-[11px] leading-4 font-medium uppercase; }
+.claude-usage-header p { @apply m-0 text-[12.5px] leading-5 font-medium; color: var(--text-tertiary); }
 .provider-accounts-header button,
-.claude-usage-header button { @apply inline-flex h-5 w-5 items-center justify-center rounded-md disabled:opacity-50; color: var(--text-muted); }
+.claude-usage-header button { @apply inline-flex h-6 w-6 items-center justify-center rounded-full disabled:opacity-50; color: var(--text-tertiary); }
 .provider-accounts-header button:hover,
 .claude-usage-header button:hover { background: var(--surface-hover); color: var(--text-primary); }
 .provider-accounts-header svg,
 .claude-usage-header svg { @apply h-3.5 w-3.5; }
 .is-spinning { animation: provider-spin 800ms linear infinite; }
 @keyframes provider-spin { to { transform: rotate(360deg); } }
-.provider-row { @apply flex items-center gap-2 border-t py-1.5 first:border-t-0; border-color: var(--border-soft); }
+.provider-row { @apply flex items-center gap-2.5 py-1.5; }
 .provider-dot { @apply h-2 w-2 shrink-0 rounded-full; background: var(--text-faint); }
-.provider-dot.is-connected { background: #22c55e; }
+.provider-dot.is-connected { background: var(--status-ready); }
 .provider-copy { @apply flex min-w-0 flex-1 flex-col; }
-.provider-copy strong { @apply text-[11px] leading-4 font-medium; }
-.provider-copy span { @apply truncate text-[10px] leading-4; color: var(--text-muted); }
+.provider-copy strong { @apply text-[13px] leading-5 font-medium; }
+.provider-copy span { @apply truncate text-[11px] leading-4; color: var(--text-tertiary); }
 .provider-action,
-.claude-login button { @apply shrink-0 rounded-md border px-2 py-1 text-[10px] font-medium disabled:opacity-50; border-color: var(--border-subtle); background: var(--surface-primary); }
+.claude-login button { @apply shrink-0 rounded-full border-0 px-2.5 py-1 text-[11.5px] font-medium disabled:opacity-50; background: var(--surface-active); color: var(--text-primary); }
 .provider-action:hover,
 .claude-login button:hover { background: var(--surface-hover); }
-.claude-login { @apply mt-1.5 border-t pt-2; border-color: var(--border-soft); }
-.claude-login > strong { @apply block text-[11px] leading-4 font-medium; }
+.claude-login { @apply mt-2 pt-1; }
+.claude-login > strong { @apply block text-[12.5px] leading-5 font-medium; }
 .claude-login p,
 .provider-error,
-.provider-note { @apply m-0 text-[10px] leading-4; color: var(--text-muted); }
+.provider-note { @apply m-0 text-[11px] leading-4; color: var(--text-tertiary); }
 .claude-login p { @apply mt-1; }
-.claude-login label { @apply mt-2 block text-[10px] font-medium; }
-.claude-login input { @apply mt-1.5 w-full rounded-md border px-2 py-1.5 text-[11px] outline-none; border-color: var(--border-subtle); background: var(--surface-primary); }
-.claude-login-actions { @apply mt-1.5 flex flex-wrap items-center gap-1.5; }
-.claude-login-actions a { @apply mr-auto text-[10px] underline; color: var(--text-secondary); }
-.provider-error { @apply mt-1.5; color: var(--destructive); }
-.claude-usage-header span { @apply text-[10px]; color: var(--text-muted); }
-.claude-limit-row + .claude-limit-row { @apply mt-1.5 border-t pt-1.5; border-color: var(--border-soft); }
+.claude-login label { @apply mt-2 block text-[11px] font-medium; }
+.claude-login input { @apply mt-1.5 w-full rounded-[10px] border-0 px-2.5 py-1.5 text-[12px] outline-none; background: var(--surface-muted); color: var(--text-primary); }
+.claude-login input:focus { box-shadow: 0 0 0 2px var(--accent-soft); }
+.claude-login-actions { @apply mt-2 flex flex-wrap items-center gap-1.5; }
+.claude-login-actions a { @apply mr-auto text-[11px] underline; color: var(--text-secondary); }
+.provider-error { @apply mt-1.5; color: var(--status-danger); }
+.claude-usage-header span { @apply text-[11px]; color: var(--text-tertiary); }
+.claude-limit-row + .claude-limit-row { @apply mt-2.5; }
 .claude-limit-copy { @apply flex items-start justify-between gap-2; }
-.claude-limit-copy strong { @apply text-[11px] leading-4 font-medium; }
-.claude-limit-copy span { @apply text-right text-[10px] leading-4; color: var(--text-muted); }
-.claude-limit-row progress { @apply mt-1 h-1.5 w-full overflow-hidden rounded-full; }
-.claude-limit-row progress::-webkit-progress-bar { background: var(--surface-muted); }
-.claude-limit-row progress::-webkit-progress-value { background: var(--text-secondary); }
-.claude-limit-row progress::-moz-progress-bar { background: var(--text-secondary); }
+.claude-limit-copy strong { @apply text-[12.5px] leading-5 font-medium; }
+.claude-limit-copy span { @apply text-right text-[11px] leading-5; color: var(--text-tertiary); }
+.claude-limit-row progress { @apply mt-1 block h-1 w-full overflow-hidden rounded-full border-0; }
+.claude-limit-row progress::-webkit-progress-bar { background: var(--surface-active); border-radius: 9999px; }
+.claude-limit-row progress::-webkit-progress-value { background: var(--text-secondary); border-radius: 9999px; }
+.claude-limit-row progress::-moz-progress-bar { background: var(--text-secondary); border-radius: 9999px; }
 </style>

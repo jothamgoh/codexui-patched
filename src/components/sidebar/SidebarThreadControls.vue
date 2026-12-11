@@ -49,11 +49,18 @@ defineEmits<{
   @apply flex flex-row flex-nowrap items-center gap-1;
 }
 
+/* Round icon buttons, as in the Duet header. */
 .sidebar-thread-controls-button {
-  @apply h-7 w-7 rounded-lg border border-transparent bg-transparent text-zinc-500 flex items-center justify-center transition hover:bg-zinc-200/80 hover:text-zinc-800;
+  @apply flex h-9 w-9 items-center justify-center rounded-full border-0 bg-transparent transition;
+  color: var(--text-secondary);
+}
+
+.sidebar-thread-controls-button:hover {
+  background: var(--sidebar-row-hover);
+  color: var(--text-primary);
 }
 
 .sidebar-thread-controls-icon {
-  @apply w-4 h-4;
+  @apply w-[18px] h-[18px];
 }
 </style>

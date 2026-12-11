@@ -202,30 +202,12 @@ html[data-theme='dark'] .mcp-card-title,
 html[data-theme='dark'] .skill-card-name,
 html[data-theme='dark'] .sdm-title,
 html[data-theme='dark'] .api-panel-title,
-html[data-theme='dark'] .rate-limits-eyebrow,
-html[data-theme='dark'] .thread-row-title,
-html[data-theme='dark'] .project-title,
 html[data-theme='dark'] .message-text,
 html[data-theme='dark'] .message-markdown-content,
 html[data-theme='dark'] .worked-separator-text {
   color: var(--text-primary);
 }
 
-html[data-theme='dark'] .sidebar-skills-link,
-html[data-theme='dark'] .sidebar-primary-link,
-html[data-theme='dark'] .sidebar-primary-link-icon,
-html[data-theme='dark'] .sidebar-tools-toggle,
-html[data-theme='dark'] .sidebar-tools-toggle-icon,
-html[data-theme='dark'] .sidebar-search-toggle,
-html[data-theme='dark'] .sidebar-thread-controls-button,
-html[data-theme='dark'] .sidebar-search-bar-icon,
-html[data-theme='dark'] .sidebar-search-clear,
-html[data-theme='dark'] .sidebar-search-input,
-html[data-theme='dark'] .sidebar-thread-controls,
-html[data-theme='dark'] .rate-limits-trigger-label,
-html[data-theme='dark'] .thread-row-time,
-html[data-theme='dark'] .thread-row-worktree-icon,
-html[data-theme='dark'] .thread-show-more-button,
 html[data-theme='dark'] .message-file-chip,
 html[data-theme='dark'] .message-tool-summary,
 html[data-theme='dark'] .tool-call-detail,
@@ -242,8 +224,6 @@ html[data-theme='dark'] .mcp-card-meta-row dd,
 html[data-theme='dark'] .sdm-desc,
 html[data-theme='dark'] .sdm-owner,
 html[data-theme='dark'] .sdm-readme,
-html[data-theme='dark'] .rate-limits-meta,
-html[data-theme='dark'] .rate-limits-row-description,
 html[data-theme='dark'] .api-panel-count,
 html[data-theme='dark'] .api-panel-loading {
   color: var(--text-secondary);
@@ -253,13 +233,6 @@ html[data-theme='dark'] .message-file-chip-name {
   color: var(--text-primary);
 }
 
-html[data-theme='dark'] .pinned-section-label,
-html[data-theme='dark'] .thread-tree-header,
-html[data-theme='dark'] .organize-menu-title,
-html[data-theme='dark'] .project-menu-label,
-html[data-theme='dark'] .thread-tree-loading,
-html[data-theme='dark'] .thread-tree-no-results,
-html[data-theme='dark'] .project-empty,
 html[data-theme='dark'] .live-overlay-reasoning-summary,
 html[data-theme='dark'] .live-overlay-reasoning,
 html[data-theme='dark'] .conversation-loading,
@@ -269,7 +242,6 @@ html[data-theme='dark'] .skills-hub-loading,
 html[data-theme='dark'] .skills-hub-empty,
 html[data-theme='dark'] .mcp-hub-stat-label,
 html[data-theme='dark'] .mcp-card-meta-row dt,
-html[data-theme='dark'] .rate-limits-group-header,
 html[data-theme='dark'] .skill-card-date,
 html[data-theme='dark'] .message-file-chip-icon {
   color: var(--text-muted);
@@ -279,31 +251,21 @@ html[data-theme='dark'] .live-overlay-reasoning-title {
   color: var(--text-faint);
 }
 
-html[data-theme='dark'] .pinned-section,
-html[data-theme='dark'] .thread-tree-header-row,
 html[data-theme='dark'] .message-raw-details,
-html[data-theme='dark'] .rate-limits-group + .rate-limits-group,
-html[data-theme='dark'] .rate-limits-group + .rate-limits-group,
 html[data-theme='dark'] .api-panel-header,
 html[data-theme='dark'] .sdm-footer {
   border-color: var(--border-soft);
 }
 
-html[data-theme='dark'] .sidebar-search-bar,
 html[data-theme='dark'] .thread-type-menu-trigger,
 html[data-theme='dark'] .thread-type-menu-panel,
 html[data-theme='dark'] .thread-type-menu-actions,
-html[data-theme='dark'] .organize-menu-panel,
-html[data-theme='dark'] .project-menu-panel,
 html[data-theme='dark'] .message-image-button,
 html[data-theme='dark'] .message-file-chip,
 html[data-theme='dark'] .request-select,
 html[data-theme='dark'] .request-input,
 html[data-theme='dark'] .scroll-bottom-button,
 html[data-theme='dark'] .rollback-button,
-html[data-theme='dark'] .rate-limits,
-html[data-theme='dark'] .rate-limits-trigger,
-html[data-theme='dark'] .rate-limits-popover,
 html[data-theme='dark'] .skills-hub-search-wrap,
 html[data-theme='dark'] .skills-hub-sort,
 html[data-theme='dark'] .skill-card,
@@ -319,47 +281,19 @@ html[data-theme='dark'] .api-panel-root {
   color: var(--text-primary);
 }
 
-html[data-theme='dark'] .rate-limits {
-  background: var(--surface-soft);
-  border-color: var(--border-subtle);
-}
-
-html[data-theme='dark'] .thread-row:hover,
-html[data-theme='dark'] .project-header-row:hover,
-html[data-theme='dark'] .sidebar-skills-link:hover,
-html[data-theme='dark'] .sidebar-primary-link:hover,
-html[data-theme='dark'] .sidebar-tools-toggle:hover,
-html[data-theme='dark'] .thread-show-more-button:hover,
-html[data-theme='dark'] .sidebar-search-toggle:hover,
-html[data-theme='dark'] .sidebar-thread-controls-button:hover,
-html[data-theme='dark'] .organize-menu-trigger:hover,
-html[data-theme='dark'] .thread-start-button:hover,
-html[data-theme='dark'] .thread-pin-button:hover,
 html[data-theme='dark'] .thread-type-menu-action-button:hover,
 html[data-theme='dark'] .thread-type-menu-option:hover,
 html[data-theme='dark'] .scroll-bottom-button:hover,
 html[data-theme='dark'] .rollback-button:hover,
 html[data-theme='dark'] .sdm-close:hover,
-html[data-theme='dark'] .rate-limits-close:hover,
-html[data-theme='dark'] .rate-limits-refresh:hover,
 html[data-theme='dark'] .skills-hub-sort:hover {
   background: var(--surface-hover);
-  color: var(--text-primary);
-}
-
-html[data-theme='dark'] .sidebar-skills-link.is-active,
-html[data-theme='dark'] .sidebar-primary-link.is-active,
-html[data-theme='dark'] .thread-row[data-active='true'],
-html[data-theme='dark'] .sidebar-search-toggle[aria-pressed='true'],
-html[data-theme='dark'] .organize-menu-item[data-active='true'] {
-  background: var(--surface-active);
   color: var(--text-primary);
 }
 
 html[data-theme='dark'] .mcp-card-path-muted,
 html[data-theme='dark'] .mcp-card-badge.is-disabled,
 html[data-theme='dark'] .message-file-chip,
-html[data-theme='dark'] .rate-limits-trigger,
 html[data-theme='dark'] .request-select,
 html[data-theme='dark'] .request-input,
 html[data-theme='dark'] .skills-hub-search-wrap,
@@ -370,7 +304,6 @@ html[data-theme='dark'] .api-method-code {
   color: var(--text-secondary);
 }
 
-html[data-theme='dark'] .sidebar-search-bar:focus-within,
 html[data-theme='dark'] .skills-hub-search-wrap:focus-within,
 html[data-theme='dark'] .request-select:focus,
 html[data-theme='dark'] .request-input:focus {
@@ -378,15 +311,12 @@ html[data-theme='dark'] .request-input:focus {
   box-shadow: 0 0 0 1px var(--accent-soft);
 }
 
-html[data-theme='dark'] .sidebar-search-input,
 html[data-theme='dark'] .skills-hub-search,
-html[data-theme='dark'] .project-menu-input,
 html[data-theme='dark'] .request-select,
 html[data-theme='dark'] .request-input {
   color: var(--text-primary);
 }
 
-html[data-theme='dark'] .sidebar-search-input::placeholder,
 html[data-theme='dark'] .skills-hub-search::placeholder,
 html[data-theme='dark'] .request-input::placeholder {
   color: var(--text-muted);
@@ -469,15 +399,6 @@ html[data-theme='dark'] .tool-call-row--failed {
   background: color-mix(in srgb, var(--status-danger) 14%, transparent);
   border-color: color-mix(in srgb, var(--status-danger) 40%, transparent);
   color: var(--status-danger);
-}
-
-html[data-theme='dark'] .rate-limits-progress::-webkit-progress-bar {
-  background: var(--surface-muted);
-}
-
-html[data-theme='dark'] .rate-limits-progress::-webkit-progress-value,
-html[data-theme='dark'] .rate-limits-progress::-moz-progress-bar {
-  background: var(--accent);
 }
 
 html[data-theme='dark'] .mcp-switch-ui {

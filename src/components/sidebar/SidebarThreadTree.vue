@@ -445,7 +445,7 @@ import type { ComponentPublicInstance } from 'vue'
 import { FolderKanban } from '@lucide/vue'
 import { useMobile } from '../../composables/useMobile'
 import { useRelativeTimeClock } from '../../composables/useRelativeTimeClock'
-import { getThreadSummary } from '../../api/codexGateway'
+import { readThreadSummaryOnce } from '../../api/threadSummaryCache'
 import type { SetThreadPinnedIntent } from '../../utils/pinnedThreads'
 import type { UiProjectGroup, UiThread } from '../../types/codex'
 import type { ProjectBoardStatus } from '../../types/projectBoards'
@@ -931,7 +931,7 @@ async function hydratePinnedThreadSummaries(): Promise<void> {
   if (missingThreadIds.length === 0) return
 
   const summaries = await Promise.all(
-    missingThreadIds.map((threadId) => getThreadSummary(threadId).catch(() => null)),
+    missingThreadIds.map((threadId) => readThreadSummaryOnce(threadId)),
   )
   if (token !== pinnedThreadsHydrateToken) return
 

@@ -73,3 +73,50 @@ test('reordering accepts only the existing pinned membership', () => {
     false,
   )
 })
+
+// Pinned chats missing from the loaded list are looked up by the sidebar and the inbox. Each used to
+// ask again on every list update, which queued dozens of slow reads in front of the chat being opened.
+async function loadThreadSummaryCache() {
+  const { build } = await import('esbuild')
+  const { fileURLToPath } = await import('node:url')
+  const { outputFiles } = await build({
+    entryPoints: [fileURLToPath(new URL('../src/api/threadSummaryCache.ts', import.meta.url))],
+    bundle: true,
+    write: false,
+    format: 'esm',
+    platform: 'node',
+    logLevel: 'silent',
+  })
+  return import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].contents).toString('base64')}`)
+}
+
+test('a pinned chat is read once at a time, however many callers ask', async () => {
+  const { createThreadSummaryCache } = await loadThreadSummaryCache()
+  let reads = 0
+  let finish
+  const read = (threadId) => {
+    reads += 1
+    return new Promise((resolve) => { finish = () => resolve({ id: threadId }) })
+  }
+  const readOnce = createThreadSummaryCache(read)
+  const callers = [readOnce('a'), readOnce('a'), readOnce('a')]
+  assert.equal(reads, 1, 'concurrent callers share one read')
+  finish()
+  const results = await Promise.all(callers)
+  assert.deepEqual(results.map((thread) => thread.id), ['a', 'a', 'a'])
+  readOnce('a')
+  assert.equal(reads, 2, 'a finished read is not kept: callers keep their own copies')
+})
+
+test('a chat that cannot be read is left alone for a few minutes', async () => {
+  const { createThreadSummaryCache } = await loadThreadSummaryCache()
+  let reads = 0
+  let clock = 0
+  const readOnce = createThreadSummaryCache(() => { reads += 1; return Promise.reject(new Error('gone')) }, () => clock)
+  assert.equal(await readOnce('gone'), null)
+  assert.equal(await readOnce('gone'), null)
+  assert.equal(reads, 1, 'a failure is not retried at once')
+  clock += 5 * 60_000
+  assert.equal(await readOnce('gone'), null)
+  assert.equal(reads, 2, 'it is tried again after five minutes')
+})

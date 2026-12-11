@@ -121,7 +121,8 @@ import {
   type WebPushHistoryItem,
   type WebPushLatestReply,
 } from '../../api/webPush'
-import { getThreadSummary, updateSharedThreadReadState } from '../../api/codexGateway'
+import { updateSharedThreadReadState } from '../../api/codexGateway'
+import { readThreadSummaryOnce } from '../../api/threadSummaryCache'
 import { subscribeInPageRpcNotifications } from '../../api/codexRpcClient'
 import { useProviderHealth } from '../../composables/useProviderHealth'
 import { useThreadDone } from '../../composables/useThreadDone'
@@ -636,7 +637,7 @@ async function fetchMissingPinnedThreads(): Promise<void> {
   const missing = (props.pinnedThreadIds ?? []).filter((threadId) =>
     !props.threads.some((thread) => thread.id === threadId) && !fetchedPinnedThreadById.value[threadId])
   if (missing.length === 0) return
-  const summaries = await Promise.all(missing.map((threadId) => getThreadSummary(threadId).catch(() => null)))
+  const summaries = await Promise.all(missing.map((threadId) => readThreadSummaryOnce(threadId)))
   const next = { ...fetchedPinnedThreadById.value }
   for (const summary of summaries) if (summary) next[summary.id] = summary
   fetchedPinnedThreadById.value = next

@@ -25,6 +25,8 @@ export function useRowGestures(options: {
   let sliding: 'left' | 'right' | null = null
   let pressTimer: ReturnType<typeof setTimeout> | null = null
   let ignoreClickUntil = 0
+  /** The long press fired during this touch, so lifting the finger must not click. */
+  let pressed = false
 
   function clearPress(): void {
     if (pressTimer) clearTimeout(pressTimer)
@@ -42,6 +44,7 @@ export function useRowGestures(options: {
     const touch = event.touches[0]
     if (!touch) return
     reset()
+    pressed = false
     tracking = true
     startX = touch.clientX
     startY = touch.clientY
@@ -49,6 +52,7 @@ export function useRowGestures(options: {
       pressTimer = setTimeout(() => {
         ignoreClickUntil = Date.now() + 650
         reset()
+        pressed = true
         options.onLongPress()
       }, LONG_PRESS_MS)
     }
@@ -74,7 +78,13 @@ export function useRowGestures(options: {
     offset.value = sliding === 'left' ? Math.min(0, Math.max(-MAX_PULL, deltaX)) : Math.max(0, Math.min(MAX_PULL, deltaX))
   }
 
-  function onTouchEnd(): void {
+  function onTouchEnd(event: TouchEvent): void {
+    // The actions sheet opens under the finger; the click a release makes would land on it.
+    if (pressed) {
+      pressed = false
+      if (event.cancelable) event.preventDefault()
+      return
+    }
     const direction = sliding && Math.abs(offset.value) >= SWIPE_AT ? sliding : null
     reset()
     if (direction) options.onSwipe(direction)

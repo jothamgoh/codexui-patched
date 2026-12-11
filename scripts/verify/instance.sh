@@ -52,8 +52,13 @@ start() {
     shasum -a 256 "$DIR/codex-home/auth.json" | cut -d' ' -f1 > "$DIR/auth.sha"
   fi
   cd "$REPO"
+  # A shell inside a CodexUI chat inherits production settings, such as the Claude host socket and
+  # Telegram alerts. Drop every inherited CODEXUI_* variable so the scratch instance cannot reach them.
+  local inherited=()
+  while IFS= read -r name; do inherited+=(-u "$name"); done < <(env | sed -n 's/^\(CODEXUI_[A-Z0-9_]*\)=.*/\1/p')
   set -m
-  CODEX_HOME="$DIR/codex-home" CLAUDE_CONFIG_DIR="$DIR/claude-config" CODEXUI_ENV_FILE="$DIR/empty.env" \
+  env ${inherited[@]+"${inherited[@]}"} \
+    CODEX_HOME="$DIR/codex-home" CLAUDE_CONFIG_DIR="$DIR/claude-config" CODEXUI_ENV_FILE="$DIR/empty.env" \
     nohup node node_modules/vite/bin/vite.js --host 127.0.0.1 --port "$PORT" --strictPort >"$LOG" 2>&1 &
   echo $! > "$PIDFILE"
   set +m

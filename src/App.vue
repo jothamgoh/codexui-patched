@@ -158,12 +158,21 @@
         :class="{
           'has-workspace-review': workspaceReviewOpen,
           'has-board-detail': isBoardsRoute && Boolean(activeProjectBoardFeature),
+          'has-floating-header': phoneHeaderOverlay,
         }"
       >
-        <ContentHeader :title="contentTitle">
+        <ContentHeader :title="contentTitle" :overlay="phoneHeaderOverlay" :hide-title="isHomeRoute">
           <template #leading>
+            <template v-if="isMobile">
+              <HeaderRoundButton v-if="phoneHeaderBackThreadId" class="phone-header-back" aria-label="Back to the parent chat" title="Back to the parent chat" @click="onSelectThread(phoneHeaderBackThreadId)">
+                <ArrowLeft :stroke-width="1.75" aria-hidden="true" />
+              </HeaderRoundButton>
+              <HeaderRoundButton v-else class="phone-header-menu" aria-label="Open sidebar" title="Open sidebar" @click="setSidebarCollapsed(false)">
+                <Menu :stroke-width="1.75" aria-hidden="true" />
+              </HeaderRoundButton>
+            </template>
             <SidebarThreadControls
-              v-if="isSidebarCollapsed || isMobile"
+              v-else-if="isSidebarCollapsed"
               class="sidebar-thread-controls-header-host"
               :is-sidebar-collapsed="isSidebarCollapsed"
               :show-new-thread-button="true"
@@ -171,26 +180,37 @@
               @start-new-thread="onStartNewThreadFromToolbar"
             />
           </template>
-          <template v-if="contentProjectLabel" #meta>
-            <span class="content-project-label" :title="contentProjectPath || contentProjectLabel">
+          <template v-if="isMobile ? Boolean(contentProjectLabel || phoneHeaderStatus) : Boolean(contentProjectLabel)" #meta>
+            <ChatHeaderSubtitle v-if="isMobile" :folder="contentProjectLabel" :status="phoneHeaderStatus" />
+            <span v-else class="content-project-label" :title="contentProjectPath || contentProjectLabel">
               <IconTablerFolder class="content-project-label-icon" />
               <span class="content-project-label-text">{{ contentProjectLabel }}</span>
             </span>
           </template>
           <template #actions>
-            <Popover v-if="route.name === 'thread' && selectedThreadId" v-model:open="chatBoardMenuOpen">
-              <PopoverTrigger as-child><Button type="button" variant="ghost" size="icon-sm" title="Project board" aria-label="Project board actions"><SquareKanban /></Button></PopoverTrigger>
-              <PopoverContent class="chat-board-menu" align="end" aria-label="Project board actions" @close-auto-focus="trackFeatureOpen && $event.preventDefault()">
-                <p>Project board</p>
-                <template v-if="sourceChatBoards.length">
-                  <Button v-for="board in sourceChatBoards" :key="board.id" type="button" variant="ghost" @click="chatBoardMenuOpen = false; openProjectBoard(board.id)">Review {{ board.name }}</Button>
-                </template>
-                <Button v-if="selectedChatBoard || !sourceChatBoards.length" type="button" variant="ghost" @click="openChatProjectBoard">Open project board</Button>
-                <Button v-if="selectedChatFeature" type="button" variant="ghost" @click="chatBoardMenuOpen = false; openLinkedFeature()">Open feature</Button>
-                <Button v-else-if="!selectedChatBoard" type="button" variant="ghost" @click="openTrackFeature">Track on board</Button>
-                <Button v-if="selectedChatBoard && (selectedChatFeature?.sourceThreadId || selectedChatBoard.sourceThreadId)" type="button" variant="ghost" @click="chatBoardMenuOpen = false; onSelectThread(selectedChatFeature?.sourceThreadId || selectedChatBoard.sourceThreadId)">Original chat</Button>
-              </PopoverContent>
-            </Popover>
+            <div class="content-header-tools" :class="{ 'is-phone': isMobile }">
+            <template v-if="route.name === 'thread' && selectedThreadId">
+              <template v-if="isMobile">
+                <HeaderRoundButton title="Project board" aria-label="Project board actions" @click="chatBoardMenuOpen = true">
+                  <SquareKanban :stroke-width="1.75" aria-hidden="true" />
+                </HeaderRoundButton>
+                <BottomSheet v-model:open="chatBoardMenuOpen" title="Project board">
+                  <div class="phone-sheet-rows">
+                    <button v-for="action in chatBoardActions" :key="action.key" type="button" class="phone-sheet-row" @click="action.run">
+                      <span>{{ action.label }}</span>
+                      <ChevronRight class="phone-sheet-row-chevron" aria-hidden="true" />
+                    </button>
+                  </div>
+                </BottomSheet>
+              </template>
+              <Popover v-else v-model:open="chatBoardMenuOpen">
+                <PopoverTrigger as-child><Button type="button" variant="ghost" size="icon-sm" title="Project board" aria-label="Project board actions"><SquareKanban /></Button></PopoverTrigger>
+                <PopoverContent class="chat-board-menu" align="end" aria-label="Project board actions" @close-auto-focus="trackFeatureOpen && $event.preventDefault()">
+                  <p>Project board</p>
+                  <Button v-for="action in chatBoardActions" :key="action.key" type="button" variant="ghost" @click="action.run">{{ action.label }}</Button>
+                </PopoverContent>
+              </Popover>
+            </template>
             <WorkspaceSummaryButton
               v-if="showWorkspaceSummary"
               :thread-id="selectedThreadId"
@@ -199,6 +219,7 @@
               :last-turn-changes="latestTurnReviewChanges"
               @review-open-change="workspaceReviewOpen = $event"
             />
+            </div>
             <NotificationSettingsButton
               ref="notificationSettingsRef"
               :threads="notificationThreads"
@@ -513,11 +534,15 @@
 
 <script setup lang="ts">
 import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
-import { Blocks, CalendarClock, SquareKanban } from '@lucide/vue'
+import { ArrowLeft, Blocks, CalendarClock, ChevronRight, Menu, SquareKanban } from '@lucide/vue'
 import { useRoute, useRouter } from 'vue-router'
 import DesktopLayout from './components/layout/DesktopLayout.vue'
 import SidebarThreadTree from './components/sidebar/SidebarThreadTree.vue'
 import ContentHeader from './components/content/ContentHeader.vue'
+import ChatHeaderSubtitle from './components/content/chrome/ChatHeaderSubtitle.vue'
+import HeaderRoundButton from './components/content/chrome/HeaderRoundButton.vue'
+import BottomSheet from './components/ui/sheet/BottomSheet.vue'
+import { chatHeaderStatus } from './utils/phoneChrome'
 import ThreadConversation from './components/content/ThreadConversation.vue'
 import ThreadComposer, { type SubmitPayload } from './components/content/ThreadComposer.vue'
 import TrackFeatureDialog from './components/content/TrackFeatureDialog.vue'
@@ -825,6 +850,19 @@ const boardChatSendDisabled = computed(() => Boolean(selectedChatQuestion.value 
     selectedChatFeature.value.status !== 'done' && boardReplyMode.value === 'execute' && chatLeadNeedsWrite.value && !boardReplyWrite.value))))
 const trackFeatureOpen = ref(false)
 const chatBoardMenuOpen = ref(false)
+/** The chat header's project board menu: a popover on desktop, a sheet on phones. */
+const chatBoardActions = computed(() => {
+  const closeThen = (run: () => void) => () => { chatBoardMenuOpen.value = false; run() }
+  const actions: Array<{ key: string; label: string; run: () => void }> = sourceChatBoards.value.map((board) => ({
+    key: `review:${board.id}`, label: `Review ${board.name}`, run: closeThen(() => openProjectBoard(board.id)),
+  }))
+  if (selectedChatBoard.value || !sourceChatBoards.value.length) actions.push({ key: 'open', label: 'Open project board', run: openChatProjectBoard })
+  if (selectedChatFeature.value) actions.push({ key: 'feature', label: 'Open feature', run: closeThen(openLinkedFeature) })
+  else if (!selectedChatBoard.value) actions.push({ key: 'track', label: 'Track on board', run: openTrackFeature })
+  const originalThreadId = selectedChatBoard.value ? selectedChatFeature.value?.sourceThreadId || selectedChatBoard.value.sourceThreadId : ''
+  if (originalThreadId) actions.push({ key: 'original', label: 'Original chat', run: closeThen(() => onSelectThread(originalThreadId)) })
+  return actions
+})
 const trackSourceThreadId = ref('')
 const trackProjectPath = ref('')
 const trackInitialBrief = ref('')
@@ -1009,6 +1047,19 @@ const contentTitle = computed(() => {
   if (isHomeRoute.value) return 'New thread'
   if (isVoiceRoute.value) return 'Voice'
   return selectedChatFeature.value?.title || (selectedChatBoard.value ? `${selectedChatBoard.value.name} · Planning` : selectedThread.value?.title) || 'Choose a thread'
+})
+// Phones: the chat scrolls under a floating header, unless board or helper notes sit above it.
+const phoneHeaderOverlay = computed(() => isMobile.value && route.name === 'thread'
+  && !selectedHelperParentId.value && !selectedChatBoard.value && !sourceChatBoard.value)
+const phoneHeaderBackThreadId = computed(() => route.name === 'thread' ? selectedHelperParentId.value : '')
+const phoneHeaderStatus = computed(() => {
+  const thread = selectedThread.value
+  if (route.name !== 'thread' || !thread) return null
+  return chatHeaderStatus({
+    needsInput: selectedThreadServerRequests.value.length > 0 || Boolean(selectedChatQuestion.value),
+    inProgress: thread.inProgress,
+    hasBackgroundTasks: thread.hasBackgroundTasks,
+  })
 })
 const filteredMessages = computed(() => {
   const recoveredConnectionFailureIds = findRecoveredConnectionFailureIds(messages.value)
@@ -2507,6 +2558,108 @@ async function submitFirstMessageForNewThread(
 
 .new-thread-hero {
   @apply m-0 text-2xl sm:text-[2.5rem] font-normal leading-[1.05] text-zinc-900;
+}
+
+/* Phones, after Claude Duet: the page uses the warm palette and the chat scrolls under a floating header. */
+@media (max-width: 767px) {
+  .content-root {
+    background: var(--content-bg);
+  }
+
+  .content-root.has-floating-header {
+    position: relative;
+    --phone-header-space: calc(max(8px, env(safe-area-inset-top, 0px)) + 60px);
+  }
+
+  .content-root.has-floating-header .content-body {
+    padding-top: 0;
+  }
+
+  .content-root.has-floating-header .content-thread :deep(.conversation-list) {
+    padding-top: var(--phone-header-space);
+    scroll-padding-top: var(--phone-header-space);
+  }
+
+  .content-root.has-floating-header .content-thread :deep(.conversation-history-control) {
+    top: var(--phone-header-space);
+  }
+
+  .content-root.has-floating-header .content-thread :deep(.conversation-loading),
+  .content-root.has-floating-header .content-thread :deep(.conversation-empty) {
+    padding-top: calc(var(--phone-header-space) + 1.5rem);
+  }
+}
+
+/* The chat's own header tools. Desktop lays them out as before; phones float them in one pill. */
+.content-header-tools {
+  display: contents;
+}
+
+.content-header-tools.is-phone {
+  display: flex;
+  height: 44px;
+  align-items: center;
+  padding: 0 2px;
+  border-radius: var(--radius-pill);
+  background: var(--float-bg);
+  box-shadow: 0 0 0 1px var(--float-border), var(--shadow-float);
+  -webkit-backdrop-filter: blur(16px);
+  backdrop-filter: blur(16px);
+}
+
+.content-header-tools.is-phone:empty {
+  display: none;
+}
+
+.content-header-tools.is-phone :deep(.header-round-button),
+.content-header-tools.is-phone :deep(.workspace-summary-trigger) {
+  width: 40px;
+  height: 44px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-primary);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+.content-header-tools.is-phone :deep(svg) {
+  width: 21px;
+  height: 21px;
+  stroke-width: 1.75;
+}
+
+.phone-sheet-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  overflow: hidden;
+  border-radius: 20px;
+}
+
+.phone-sheet-row {
+  display: flex;
+  min-height: 56px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 16px;
+  background: var(--surface-card);
+  color: var(--text-primary);
+  font-size: 16px;
+  text-align: left;
+}
+
+.phone-sheet-row:active {
+  background: var(--surface-hover);
+}
+
+.phone-sheet-row-chevron {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  color: var(--text-tertiary);
 }
 
 .new-thread-project-status,

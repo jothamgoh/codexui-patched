@@ -1,25 +1,40 @@
 <template>
-  <template v-if="isMobile">
-    <div class="new-thread-where-card">
-      <button
-        class="new-thread-where-row"
-        type="button"
-        :disabled="disabled"
-        aria-label="Choose workspace folder"
-        @click="isOpen = true"
-      >
-        <IconTablerFolder class="new-thread-where-icon" aria-hidden="true" />
-        <span class="new-thread-where-label">Where</span>
-        <span class="new-thread-where-value">
-          <span class="new-thread-where-name">{{ selectedLabel }}</span>
-          <span v-if="selectedPath" class="new-thread-where-path">{{ selectedPath }}</span>
-        </span>
-        <ChevronRight class="new-thread-where-chevron" aria-hidden="true" />
-      </button>
-    </div>
-    <BottomSheet v-model:open="isOpen" title="Where to start">
+  <!--
+    Claude Duet's session card, with the folder as its "Where" row: a sheet of folders on phones,
+    a popover under the card on wide screens.
+  -->
+  <Popover v-model:open="isOpen">
+    <PopoverAnchor as-child>
+      <div class="new-thread-where-card">
+        <PopoverTrigger as-child>
+          <button
+            class="new-thread-where-row"
+            type="button"
+            :disabled="disabled"
+            aria-label="Choose workspace folder"
+          >
+            <IconTablerFolder class="new-thread-where-icon" aria-hidden="true" />
+            <span class="new-thread-where-label">Where</span>
+            <span class="new-thread-where-value">
+              <span class="new-thread-where-name">{{ selectedLabel }}</span>
+              <span v-if="selectedPath" class="new-thread-where-path">{{ selectedPath }}</span>
+            </span>
+            <ChevronRight class="new-thread-where-chevron" aria-hidden="true" />
+          </button>
+        </PopoverTrigger>
+      </div>
+    </PopoverAnchor>
+    <PopoverContent
+      v-if="!isMobile"
+      class="new-thread-folder-popover"
+      align="end"
+      side="bottom"
+      :side-offset="8"
+      :collision-padding="12"
+      @open-auto-focus="onOpenAutoFocus"
+    >
       <FolderPickerPanel
-        sheet
+        ref="panelRef"
         :model-value="modelValue"
         :options="options"
         :default-add-value="defaultAddValue"
@@ -29,54 +44,31 @@
         @browse="startBrowsing"
         @close="isOpen = false"
       />
-    </BottomSheet>
-  </template>
-  <Popover v-else v-model:open="isOpen">
-    <PopoverTrigger as-child>
-      <Button
-        class="new-thread-folder-trigger"
-        variant="ghost"
-        type="button"
-        :disabled="disabled"
-        aria-label="Choose workspace folder"
-      >
-        <span class="new-thread-folder-trigger-label">{{ selectedLabel }}</span>
-        <IconTablerChevronDown class="new-thread-folder-trigger-chevron" />
-      </Button>
-    </PopoverTrigger>
-
-    <PopoverContent
-      class="new-thread-folder-popover"
-      align="center"
-      side="bottom"
-      :side-offset="10"
-      :collision-padding="12"
-      @open-auto-focus="onOpenAutoFocus"
-    >
-      <FolderPickerPanel
-        ref="panelRef"
-        :model-value="modelValue"
-        :options="options"
-        :default-add-value="defaultAddValue"
-        @select="selectOption"
-        @add="confirmAdd"
-        @browse="startBrowsing"
-        @close="isOpen = false"
-      />
     </PopoverContent>
   </Popover>
+  <BottomSheet v-if="isMobile" v-model:open="isOpen" title="Where to start">
+    <FolderPickerPanel
+      sheet
+      :model-value="modelValue"
+      :options="options"
+      :default-add-value="defaultAddValue"
+      :home-directory="homeDirectory"
+      @select="selectOption"
+      @add="confirmAdd"
+      @browse="startBrowsing"
+      @close="isOpen = false"
+    />
+  </BottomSheet>
   <HostFolderPicker v-model:open="browserOpen" :initial-path="modelValue" :roots="options.map(option => ({ path: option.value, name: option.label }))" @select="emit('add', $event)" />
 </template>
 
 <script setup lang="ts">
 import { ChevronRight } from '@lucide/vue'
 import { computed, nextTick, ref } from 'vue'
-import { Button } from '@/components/ui/button'
-import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
+import { Popover, PopoverAnchor, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
 import BottomSheet from '@/components/ui/sheet/BottomSheet.vue'
 import { useMobile } from '../../composables/useMobile'
 import { displayFolderPath } from '../../utils/phoneChrome'
-import IconTablerChevronDown from '../icons/IconTablerChevronDown.vue'
 import IconTablerFolder from '../icons/IconTablerFolder.vue'
 import FolderPickerPanel from './chrome/FolderPickerPanel.vue'
 import HostFolderPicker from './HostFolderPicker.vue'
@@ -145,43 +137,19 @@ defineExpose({ open: () => { isOpen.value = true } })
 <style scoped>
 @reference "tailwindcss";
 
-.new-thread-folder-trigger {
-  @apply h-auto max-w-[min(88vw,40rem)] gap-1.5 rounded-xl px-2 py-1 text-2xl font-normal leading-[1.05] sm:text-[2.5rem];
-  color: var(--text-tertiary) !important;
-}
-
-.new-thread-folder-trigger:hover,
-.new-thread-folder-trigger[aria-expanded='true'] {
-  background: var(--surface-hover) !important;
-  color: var(--text-primary) !important;
-}
-
-.new-thread-folder-trigger-label {
-  @apply min-w-0 truncate;
-}
-
-.new-thread-folder-trigger-chevron {
-  @apply mt-0 h-4 w-4 shrink-0 sm:h-5 sm:w-5;
-}
-
 :global(.new-thread-folder-popover) {
-  width: min(24rem, calc(100vw - 1.5rem));
+  width: min(26rem, calc(100vw - 1.5rem)) !important;
   max-height: min(32rem, calc(var(--reka-popover-content-available-height) - 0.5rem));
   overflow: hidden;
-  padding: 0.5rem;
-  border-color: var(--border-strong);
-  background: var(--surface-elevated);
-  color: var(--text-primary);
-  box-shadow: 0 18px 55px color-mix(in srgb, var(--overlay) 70%, transparent);
+  padding: 0.5rem !important;
+  border-radius: var(--radius-popover) !important;
+  background: var(--surface-card) !important;
+  color: var(--text-primary) !important;
+  box-shadow: var(--shadow-popover) !important;
+  --tw-ring-shadow: 0 0 #0000 !important;
 }
 
-@media (max-width: 639px) {
-  :global(.new-thread-folder-popover) {
-    max-height: min(28rem, calc(var(--reka-popover-content-available-height) - 0.25rem));
-  }
-}
-
-/* Phones: Claude Duet's session card, with the folder as its "Where" row. */
+/* Claude Duet's session card, with the folder as its "Where" row. */
 .new-thread-where-card {
   overflow: hidden;
   border-radius: var(--radius-card);
@@ -200,8 +168,15 @@ defineExpose({ open: () => { isOpen.value = true } })
   text-align: left;
 }
 
-.new-thread-where-row:active:not(:disabled) {
+.new-thread-where-row:active:not(:disabled),
+.new-thread-where-row[aria-expanded='true'] {
   background: var(--surface-hover);
+}
+
+@media (hover: hover) {
+  .new-thread-where-row:hover:not(:disabled) {
+    background: var(--surface-hover);
+  }
 }
 
 .new-thread-where-row:disabled {

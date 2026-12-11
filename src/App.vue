@@ -348,8 +348,7 @@
           <template v-else-if="isHomeRoute">
             <div class="content-grid">
               <div class="new-thread-empty">
-                <h2 v-if="isMobile" class="new-thread-heading">What should we work on?</h2>
-                <p v-else class="new-thread-hero">Let's build</p>
+                <h2 class="new-thread-heading">What should we work on?</h2>
                 <NewThreadFolderPicker ref="newThreadFolderPickerRef" :model-value="newThreadCwd"
                   :options="newThreadFolderOptions" placeholder="Choose folder"
                   :default-add-value="defaultNewProjectName" :home-directory="homeDirectory"
@@ -2587,12 +2586,25 @@ async function submitFirstMessageForNewThread(
   -webkit-overflow-scrolling: touch;
 }
 
+/* The new-chat screen, after Claude Duet: a serif question over the "Where" card, in the column the composer uses. */
 .new-thread-empty {
-  @apply flex-1 min-h-0 flex flex-col items-center justify-center gap-0.5 px-3 sm:px-6;
+  @apply flex-1 min-h-0 flex flex-col justify-center;
+  align-items: stretch;
+  gap: 22px;
+  width: 100%;
+  max-width: calc(var(--chat-column-width) + 2.5rem);
+  margin: 0 auto;
+  padding: 0 1.25rem 6vh;
 }
 
-.new-thread-hero {
-  @apply m-0 text-2xl sm:text-[2.5rem] font-normal leading-[1.05] text-zinc-900;
+.new-thread-heading {
+  margin: 0;
+  font-family: var(--font-serif);
+  font-size: 2.375rem;
+  font-weight: 500;
+  line-height: 1.12;
+  letter-spacing: -0.01em;
+  color: var(--text-primary);
 }
 
 /* Phones, after Claude Duet: the page uses the warm palette and the chat scrolls under a floating header. */
@@ -2625,28 +2637,21 @@ async function submitFirstMessageForNewThread(
   }
 
   .new-thread-empty {
-    align-items: stretch;
     gap: 20px;
     padding: 0 16px 8vh;
   }
 
   .new-thread-heading {
-    margin: 0;
-    font-family: var(--font-serif);
     font-size: 30px;
-    font-weight: 500;
     line-height: 1.15;
-    letter-spacing: -0.01em;
-    color: var(--text-primary);
   }
 
-  .new-thread-project-status,
-  .new-thread-project-error {
-    margin-top: 0;
-  }
 }
 
+/*
  * The chat's own header tools: round icon buttons on wide screens; on phones, one floating pill
+ * with "⋯" (board and summary) and the ✓.
+ */
 .content-header-tools {
   display: flex;
   align-items: center;
@@ -2812,10 +2817,10 @@ async function submitFirstMessageForNewThread(
 }
 
 .new-thread-project-status,
-.new-thread-project-error { @apply mt-3 max-w-full text-center text-sm; }
+.new-thread-project-error { @apply m-0 max-w-full text-sm; }
 .new-thread-project-status,
 .new-thread-project-path { color: var(--text-secondary); }
-.new-thread-project-error { @apply flex w-full max-w-lg flex-col items-center gap-2; color: var(--color-red-500, #ef4444); }
+.new-thread-project-error { @apply flex w-full flex-col items-start gap-2; color: var(--status-danger); }
 .new-thread-project-error p { @apply m-0 max-w-full; }
 .new-thread-project-path { @apply break-all text-xs; }
 .new-thread-project-error button { min-height: 44px; }

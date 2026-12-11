@@ -384,6 +384,7 @@
                 @edit-first="onVoiceEditFirst"
                 @other-project="openNewThreadFolderPicker"
               />
+              <UsageLimitBanner :provider="composerProvider" :codex-rate-limits="accountRateLimits" @see-usage="showUsage" />
               <ThreadComposer ref="threadComposerRef" :active-thread-id="composerThreadContextId"
                 :phone="isMobile"
                 :cwd="composerCwd"
@@ -502,6 +503,7 @@
                   :note="visibleVoiceBanner.note"
                   @dismiss="voiceBanner = null"
                 />
+                <UsageLimitBanner :provider="composerProvider" :codex-rate-limits="accountRateLimits" @see-usage="showUsage" />
                 <ThreadComposer ref="threadComposerRef" :active-thread-id="composerThreadContextId"
                   :phone="isMobile"
                   :submit-message="selectedChatBoard ? onSubmitBoardChatMessage : undefined"
@@ -566,6 +568,7 @@ import SidebarThreadTree from './components/sidebar/SidebarThreadTree.vue'
 import ContentHeader from './components/content/ContentHeader.vue'
 import ChatDoneButton from './components/content/chrome/ChatDoneButton.vue'
 import ChatHeaderSubtitle from './components/content/chrome/ChatHeaderSubtitle.vue'
+import UsageLimitBanner from './components/content/chrome/UsageLimitBanner.vue'
 import HeaderRoundButton from './components/content/chrome/HeaderRoundButton.vue'
 import { useChatDoneState } from './components/content/chrome/chatDoneState'
 import BottomSheet from './components/ui/sheet/BottomSheet.vue'
@@ -1098,6 +1101,22 @@ const chatStatus = computed(() => {
   })
 })
 const workspaceSummaryRef = ref<InstanceType<typeof WorkspaceSummaryButton> | null>(null)
+/** "See usage": the sidebar's usage section, opened and scrolled into view with a brief highlight. */
+function showUsage(): void {
+  setSidebarCollapsed(false)
+  const selector = composerProvider.value === 'anthropic' ? '.claude-usage' : '.provider-status-stack .rate-limits'
+  // The phone drawer slides in first.
+  window.setTimeout(() => {
+    const section = document.querySelector<HTMLElement>(selector) ?? document.querySelector<HTMLElement>('.provider-status-stack')
+    if (!section) return
+    section.scrollIntoView({ block: 'center', behavior: 'smooth' })
+    section.animate?.(
+      [{ boxShadow: '0 0 0 2px var(--accent)' }, { boxShadow: '0 0 0 2px transparent' }],
+      { duration: 1800, easing: 'ease-out', delay: 250 },
+    )
+  }, isMobile.value ? 260 : 60)
+}
+
 // Phones reach the workspace summary from the chat's "⋯" sheet.
 function openPhoneWorkspaceSummary(): void {
   chatBoardMenuOpen.value = false

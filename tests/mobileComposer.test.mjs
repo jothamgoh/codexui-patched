@@ -44,8 +44,10 @@ const { createScreenWakeLockController } = wakeLockModule
 const { createVisibilityAwareInterval } = visibilityIntervalModule
 const {
   chatHeaderStatus,
+  claudeLimitWindowMinutes,
   composerActions,
   isChatDone,
+  usageWarning,
   composerPlaceholder,
   displayFolderPath,
   shortModelLabel,
@@ -101,6 +103,21 @@ test('new activity after a chat was marked done makes it live again', () => {
   assert.equal(isChatDone('2026-12-12T02:00:00.000Z', '2026-12-12T02:00:00.000Z'), true)
   assert.equal(isChatDone('2026-12-12T02:00:00.000Z', '2026-12-12T02:05:00.000Z'), false)
   assert.equal(isChatDone('2026-12-12T02:00:00.000Z', ''), true, 'a chat without a time keeps its mark')
+})
+
+test('the usage line names the most used limit once it passes 80%', () => {
+  assert.equal(usageWarning([]), null, 'no data, no line')
+  assert.equal(usageWarning([{ windowMinutes: 300, usedPercent: 79.4 }]), null)
+  assert.deepEqual(usageWarning([{ windowMinutes: 300, usedPercent: 90.2 }, { windowMinutes: 10080, usedPercent: 40 }]), { percent: 90, window: '5-hour' })
+  assert.deepEqual(usageWarning([{ windowMinutes: 300, usedPercent: 85 }, { windowMinutes: 10080, usedPercent: 97 }]), { percent: 97, window: 'weekly' })
+  assert.deepEqual(usageWarning([{ windowMinutes: null, usedPercent: 120 }]), { percent: 100, window: '' })
+  assert.deepEqual(usageWarning([{ windowMinutes: 1440, usedPercent: 80 }]), { percent: 80, window: 'daily' })
+})
+
+test('Claude usage windows read as minutes', () => {
+  assert.equal(claudeLimitWindowMinutes('5 hours'), 300)
+  assert.equal(claudeLimitWindowMinutes('7 days'), 10080)
+  assert.equal(claudeLimitWindowMinutes('Opus'), null)
 })
 
 test('the phone skill list names a plugin skill without its plugin prefix', () => {

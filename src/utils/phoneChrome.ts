@@ -95,3 +95,43 @@ export function displayFolderPath(path: string, homeDirectory = ''): string {
   if (trimmed === home) return '~'
   return trimmed.startsWith(`${home}/`) ? `~${trimmed.slice(home.length)}` : trimmed
 }
+
+export type UsageLimit = {
+  /** How long the limit's window is, in minutes, when known. */
+  windowMinutes: number | null
+  usedPercent: number
+}
+
+export type UsageWarning = { percent: number; window: string }
+
+/** "5-hour", "weekly", "daily": a limit's window as Claude Duet's usage line names it. */
+export function usageWindowName(windowMinutes: number | null): string {
+  if (!windowMinutes || windowMinutes <= 0) return ''
+  if (windowMinutes === 10080) return 'weekly'
+  if (windowMinutes === 1440) return 'daily'
+  if (windowMinutes % 1440 === 0) return `${windowMinutes / 1440}-day`
+  if (windowMinutes % 60 === 0) return `${windowMinutes / 60}-hour`
+  return `${windowMinutes}-minute`
+}
+
+/**
+ * The usage line above the composer: the most used limit once it passes the threshold, as in
+ * Duet's "You've used 90% of your 5-hour limit". Nothing below it, or without data.
+ */
+export function usageWarning(limits: UsageLimit[], threshold = 80): UsageWarning | null {
+  let worst: UsageLimit | null = null
+  for (const limit of limits) {
+    if (!Number.isFinite(limit.usedPercent) || limit.usedPercent < threshold) continue
+    if (!worst || limit.usedPercent > worst.usedPercent) worst = limit
+  }
+  if (!worst) return null
+  return { percent: Math.min(100, Math.round(worst.usedPercent)), window: usageWindowName(worst.windowMinutes) }
+}
+
+/** Claude's usage API names its windows "5 hours" and "7 days". */
+export function claudeLimitWindowMinutes(label: string): number | null {
+  const match = /^(\d+)\s*(hour|day)s?$/iu.exec(label.trim())
+  if (!match) return null
+  const count = Number(match[1])
+  return match[2].toLowerCase() === 'hour' ? count * 60 : count * 1440
+}

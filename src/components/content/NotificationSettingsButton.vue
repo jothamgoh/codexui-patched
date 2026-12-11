@@ -489,10 +489,12 @@ import type { ThreadSourceMap } from '../../utils/threadHelpers'
 import {
   activityThreadTitle,
   boardQuestionShortcutKey,
+  isAttentionStatus,
   isThreadInBackground,
   isThreadRunning,
   MAX_RECENT_ACTIVITY_ITEMS,
   selectNotificationActivity,
+  selectPinnedActivity,
   shortcutTargets,
   type RecentActivityItem,
   type RunningActivityItem,
@@ -626,7 +628,6 @@ const boardWorkActivity = computed(() => activity.value.boardWorkActivity)
 const runningThreads = computed(() => activity.value.runningThreads)
 const runningActivity = computed(() => activity.value.runningActivity)
 const unreadThreads = computed(() => activity.value.unreadThreads)
-const visibleHistory = computed(() => activity.value.visibleHistory)
 const allRecentHistory = computed(() => activity.value.allRecentHistory)
 const unreadActivity = computed(() => activity.value.unreadActivity)
 const pinnedThreadIdSet = computed(() => new Set(props.pinnedThreadIds ?? []))
@@ -636,26 +637,15 @@ const pinnedThreads = computed(() => (props.pinnedThreadIds ?? []).flatMap((thre
 }))
 const listedRunningThreads = computed(() => runningThreads.value.filter((thread) => !pinnedThreadIdSet.value.has(thread.id)))
 const listedUnreadThreads = computed(() => unreadThreads.value.filter((thread) => !pinnedThreadIdSet.value.has(thread.id)))
-const pinnedRows = computed<PinnedRow[]>(() => {
-  const unreadIds = new Set(unreadActivity.value.map((item) => item.threadId))
-  return pinnedThreads.value.map((thread) => {
-    const latest = visibleHistory.value.reduce<WebPushHistoryItem | undefined>((best, item) =>
-      item.threadId === thread.id && (!best || Date.parse(item.completedAt) > Date.parse(best.completedAt)) ? item : best, undefined)
-    const isUnread = unreadIds.has(thread.id) || isThreadUnread(thread)
-    const activityAt = thread.updatedAtIso || thread.createdAtIso
-    const row = { threadId: thread.id, title: threadTitle(thread), activityAt, pill: isUnread ? 'Unread' : '' }
-    if (waitingThreadIds.value.has(thread.id)) return { ...row, tone: 'failed', statusLabel: 'Waiting for you', pill: 'Needs you' }
-    if (isThreadRunning(thread) || hasWorkingHelpers(thread.id)) {
-      return runningTone(thread) === 'background'
-        ? { ...row, tone: 'background', statusLabel: 'Reply finished · background task running', pill: '' }
-        : { ...row, tone: 'running', statusLabel: 'In progress', pill: '' }
-    }
-    if (latest && isAttentionStatus(latest.status)) {
-      return { ...row, tone: 'failed', activityAt: latest.completedAt, statusLabel: activityStatusLabel({ status: latest.status, projectBoard: latest.projectBoard }) }
-    }
-    return { ...row, tone: isUnread ? 'unread' : 'pinned', statusLabel: isUnread ? 'Completed — not opened' : 'Pinned' }
-  })
-})
+const pinnedActivity = computed(() => selectPinnedActivity(activity.value, pinnedThreads.value, isThreadUnread))
+const pinnedRows = computed<PinnedRow[]>(() => pinnedActivity.value.map(({ thread, kind, isUnread, activityAt, latest }) => {
+  const row = { threadId: thread.id, title: threadTitle(thread), activityAt, pill: isUnread ? 'Unread' : '' }
+  if (kind === 'waiting') return { ...row, tone: 'failed', statusLabel: 'Waiting for you', pill: 'Needs you' }
+  if (kind === 'background') return { ...row, tone: 'background', statusLabel: 'Reply finished · background task running', pill: '' }
+  if (kind === 'running') return { ...row, tone: 'running', statusLabel: 'In progress', pill: '' }
+  if (kind === 'attention' && latest) return { ...row, tone: 'failed', statusLabel: activityStatusLabel({ status: latest.status, projectBoard: latest.projectBoard }) }
+  return { ...row, tone: isUnread ? 'unread' : 'pinned', statusLabel: isUnread ? 'Completed — not opened' : 'Pinned' }
+}))
 const recentHistory = computed(() => allRecentHistory.value.slice(0, recentLimit.value))
 const visibleRecentHistory = computed(() =>
   activityFilter.value === 'unread' ? unreadActivity.value : recentHistory.value,
@@ -949,10 +939,6 @@ function openRecentItem(item: RecentActivityItem): void {
     return
   }
   openThread(item.threadId)
-}
-
-function isAttentionStatus(status: string): boolean {
-  return status === 'failed' || status === 'question' || status === 'native_request'
 }
 
 function activityStatusLabel(item: Pick<RecentActivityItem, 'status' | 'projectBoard'>): string {

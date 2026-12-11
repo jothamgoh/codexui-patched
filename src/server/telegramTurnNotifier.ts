@@ -36,6 +36,8 @@ export type TelegramTurnNotifier = {
   handleNotification: (notification: BridgeNotification) => void
   handleProjectBoardNotification: (event: ProjectBoardNotification) => void
   handleInputRequest: (event: InputRequestNotification, threadTitle: string) => void
+  /** Sends a line and a link to `path` (such as /#/?activity=all), as chat alerts go, while they are on. */
+  sendScheduledMessage: (text: string, path: string) => Promise<void>
   handleRequest: (req: IncomingMessage, res: ServerResponse, next: () => void) => void
 }
 
@@ -311,6 +313,21 @@ export function createTelegramTurnNotifier(): TelegramTurnNotifier {
     })
   }
 
+  // The morning brief and the quiet-hours summary.
+  const sendScheduledMessage = async (text: string, path: string): Promise<void> => {
+    if (!enabled) return
+    await sendNotification({
+      threadId: '',
+      turnId: '',
+      status: 'scheduled',
+      threadTitle: '',
+      threadUrl: normalizedPublicBaseUrl ? `${normalizedPublicBaseUrl}${path}` : '',
+      errorMessage: '',
+      durationMs: null,
+      message: text,
+    })
+  }
+
   const handleRequest = (req: IncomingMessage, res: ServerResponse, next: () => void): void => {
     if (!req.url) {
       next()
@@ -373,6 +390,7 @@ export function createTelegramTurnNotifier(): TelegramTurnNotifier {
     handleNotification,
     handleProjectBoardNotification,
     handleInputRequest,
+    sendScheduledMessage,
     handleRequest,
   }
 }

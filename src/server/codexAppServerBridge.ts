@@ -53,7 +53,7 @@ import { ClaudeBackend, isClaudeModelId, isClaudeThreadId } from './claudeBacken
 import { createClaudeAutomationTool } from './claudeAutomationTool'
 import { createClaudeTodoTool } from './claudeTodoTool'
 import { createTodoTool, TODO_DYNAMIC_TOOL_SPEC, TODO_TOOL_INSTRUCTIONS } from './todoTool'
-import { TODO_TOOL_NAME, TODOS_UPDATED_METHOD } from '../api/chatTasks'
+import { TODO_TOOL_NAME, TODOS_UPDATED_METHOD, type ThreadDoneState, type TodoItem } from '../api/chatTasks'
 import { readReviewClientScope, reviewScopeMatches } from './reviewScope'
 import { ActiveTurnTracker, continueInterruptedTurns, recordInterruptedTurns, takeInterruptedTurns } from './restartResume'
 import {
@@ -1650,6 +1650,9 @@ type CodexBridgeMiddleware = ((req: IncomingMessage, res: ServerResponse, next: 
   takeProjectBoardRecoveryBaseline: () => Promise<ProjectBoardSnapshot> | null
   publishLocalNotification: (method: string, params: unknown) => void
   subscribeNotifications: (listener: (value: { method: string; params: unknown; atIso: string }) => void) => () => void
+  /** The to-dos and done chats, for the morning brief. */
+  listTodos: () => Promise<TodoItem[]>
+  readThreadDone: () => Promise<ThreadDoneState>
   voice: VoiceBridgeSources
   watch: WatchBridgeSources
 }
@@ -2984,6 +2987,8 @@ export function createCodexBridgeMiddleware(): CodexBridgeMiddleware {
     return baseline
   }
   middleware.publishLocalNotification = (method: string, params: unknown) => appServer.publishLocalNotification(method, params)
+  middleware.listTodos = () => todoStore.list()
+  middleware.readThreadDone = () => threadDoneStore.read()
   middleware.voice = {
     listThreads: async () => {
       const payload = asRecord(await appServer.rpc('thread/list', {

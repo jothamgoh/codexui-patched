@@ -105,12 +105,26 @@ type PushSendResult =
   | { status: 'expired' }
   | { status: 'failed'; message: string }
 
+/** Records in the inbox history without alerting a device; quiet hours use it to hold pushes back. */
+export type RecordOptions = { silent?: boolean }
+
+/** A completion the history recorded: what its push says and where it leads. */
+export type RecordedTurn = {
+  id: string
+  threadId: string
+  status: string
+  title: string
+  url: string
+  completedAt: string
+}
+
 export type WebPushTurnNotifier = {
   enabled: boolean
   statusMessage: string
-  handleNotification: (notification: BridgeNotification) => void
+  /** Records a chat's completion and alerts every device; null when it is not one to record, or already was. */
+  handleNotification: (notification: BridgeNotification, options?: RecordOptions) => RecordedTurn | null
   syncProjectBoardNativeRequests: (pendingEventIds: string[], atIso: string) => Promise<void>
-  handleProjectBoardNotification: (event: ProjectBoardNotification) => Promise<boolean>
+  handleProjectBoardNotification: (event: ProjectBoardNotification, options?: RecordOptions) => Promise<boolean>
   /** Alerts every device that a chat is waiting for an answer or an approval. */
   handleInputRequest: (event: InputRequestNotification, threadTitle: string) => Promise<void>
   resolveProjectBoardQuestions: (questionIds: string[], atIso: string) => Promise<void>
@@ -118,6 +132,11 @@ export type WebPushTurnNotifier = {
   removeThreadHistory: (threadIds: Iterable<string>) => Promise<void>
   /** Shows a notification on every subscribed device, even one with the app open. */
   sendCustomNotification: (notification: CustomNotification) => Promise<{ sent: number; failed: number }>
+  /**
+   * Alerts every device the way it takes chat alerts ("Only when unfocused" stays quiet in front
+   * of an open app), without an inbox entry: the morning brief and the quiet-hours summary.
+   */
+  sendScheduledNotification: (notification: CustomNotification) => Promise<void>
   readHistory: () => Promise<{ items: StoredNotificationHistoryItem[]; dismissals: StoredNotificationDismissal[] }>
   markHistoryRead: (selection: HistoryReadSelection) => Promise<StoredNotificationHistoryItem[]>
 }
@@ -655,7 +674,7 @@ export function createWebPushTurnNotifier(): WebPushTurnNotifier {
     })
   }
 
-  const handleProjectBoardNotification = async (event: ProjectBoardNotification): Promise<boolean> => {
+  const handleProjectBoardNotification = async (event: ProjectBoardNotification, options: RecordOptions = {}): Promise<boolean> => {
     const copy = projectBoardNotificationCopy(event)
     const turn: CompletedTurn = {
       threadId: projectBoardNotificationScope(event),
@@ -669,7 +688,7 @@ export function createWebPushTurnNotifier(): WebPushTurnNotifier {
     const recorded = await recordCompletedTurn(turn)
     if (!recorded) return false
     // Record first so Activity works without any enrolled delivery device.
-    if (!event.quiet) void sendCompletedTurn(turn).catch((error: unknown) => {
+    if (!event.quiet && !options.silent) void sendCompletedTurn(turn).catch((error: unknown) => {
       const message = error instanceof Error ? error.message : String(error)
       console.warn(`[web-push] Failed to send board notification: ${message}`)
     })
@@ -707,12 +726,12 @@ export function createWebPushTurnNotifier(): WebPushTurnNotifier {
     await sendCompletedTurn(turn)
   }
 
-  const handleNotification = (notification: BridgeNotification): void => {
+  const handleNotification = (notification: BridgeNotification, options: RecordOptions = {}): RecordedTurn | null => {
     const completedTurn = readCompletedTurn(notification)
-    if (!completedTurn) return
+    if (!completedTurn) return null
 
     const turnKey = `${completedTurn.threadId}:${completedTurn.turnId}`
-    if (seenTurnKeys.has(turnKey)) return
+    if (seenTurnKeys.has(turnKey)) return null
     seenTurnKeys.add(turnKey)
     seenTurnOrder.push(turnKey)
     while (seenTurnOrder.length > MAX_SEEN_TURNS) {
@@ -720,10 +739,19 @@ export function createWebPushTurnNotifier(): WebPushTurnNotifier {
       if (oldest) seenTurnKeys.delete(oldest)
     }
 
-    void processCompletedTurn(completedTurn).catch((error: unknown) => {
+    void (options.silent ? recordCompletedTurn(completedTurn) : processCompletedTurn(completedTurn)).catch((error: unknown) => {
       const message = error instanceof Error ? error.message : String(error)
       console.warn(`[web-push] Failed to process turn notification: ${message}`)
     })
+    const payload = buildPayload(completedTurn, 'always')
+    return {
+      id: turnKey,
+      threadId: completedTurn.threadId,
+      status: completedTurn.status,
+      title: payload.title,
+      url: payload.url,
+      completedAt: completedTurn.completedAt,
+    }
   }
 
   const removeThreadHistory = async (threadIds: Iterable<string>): Promise<void> => {
@@ -756,6 +784,9 @@ export function createWebPushTurnNotifier(): WebPushTurnNotifier {
     await removeSubscriptions(expiredEndpoints)
     return { sent, failed }
   }
+
+  const sendScheduledNotification = (notification: CustomNotification): Promise<void> =>
+    sendToSubscriptions((mode) => ({ ...buildCustomPayload(notification), mode }))
 
   const readHistory = async () => {
     const state = await statePromise
@@ -1030,6 +1061,7 @@ export function createWebPushTurnNotifier(): WebPushTurnNotifier {
     handleRequest,
     removeThreadHistory,
     sendCustomNotification,
+    sendScheduledNotification,
     readHistory,
     markHistoryRead,
   }

@@ -3,16 +3,11 @@ import { computed, ref, watch } from 'vue'
 export type ThemePreference = 'light' | 'dark'
 
 const THEME_STORAGE_KEY = 'codex-web-local.theme.v1'
+// The page background of each theme in style.css, so the browser chrome matches it.
 const THEME_COLORS: Record<ThemePreference, string> = {
-  light: '#ffffff',
-  dark: '#181820',
-}
-// Phones use the warmer palette in style.css; keep the browser chrome the same colour.
-const PHONE_THEME_COLORS: Record<ThemePreference, string> = {
   light: '#faf9f5',
   dark: '#0b0b0b',
 }
-const PHONE_QUERY = '(max-width: 767px)'
 
 function isThemePreference(value: string | null): value is ThemePreference {
   return value === 'light' || value === 'dark'
@@ -33,8 +28,7 @@ function applyTheme(theme: ThemePreference): void {
   if (typeof document === 'undefined') return
   document.documentElement.dataset.theme = theme
   document.documentElement.style.colorScheme = theme
-  const isPhone = typeof window !== 'undefined' && window.matchMedia(PHONE_QUERY).matches
-  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', (isPhone ? PHONE_THEME_COLORS : THEME_COLORS)[theme])
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', THEME_COLORS[theme])
 }
 
 export function initializeTheme(): void {

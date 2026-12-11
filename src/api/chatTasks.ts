@@ -24,6 +24,8 @@ export type TodoItem = {
   threadId: string | null
   /** The folder its chat should start in, if one was picked. */
   cwd: string | null
+  /** When it's due (ISO date-time), if a date was given. */
+  dueAtIso: string | null
 }
 
 export type TodoPatch = {
@@ -31,7 +33,11 @@ export type TodoPatch = {
   completed?: boolean
   threadId?: string | null
   cwd?: string | null
+  dueAtIso?: string | null
 }
+
+/** The tool Codex and Claude chats get for Jo's to-dos, like automation_update for scheduled tasks. */
+export const TODO_TOOL_NAME = 'todo_update'
 
 export const THREAD_DONE_UPDATED_METHOD = 'codexui/threadDone/updated'
 export const TODOS_UPDATED_METHOD = 'codexui/todos/updated'
@@ -67,8 +73,8 @@ export async function listTodos(): Promise<TodoItem[]> {
   return (await readData<{ todos: TodoItem[] }>(await fetch('/codex-api/todos'), 'load to-dos')).todos
 }
 
-/** POST /codex-api/todos { text, cwd? } → { data: { todo, todos } } */
-export async function createTodo(input: { text: string; cwd?: string | null }): Promise<{ todo: TodoItem; todos: TodoItem[] }> {
+/** POST /codex-api/todos { text, cwd?, dueAtIso? } → { data: { todo, todos } } */
+export async function createTodo(input: { text: string; cwd?: string | null; dueAtIso?: string | null }): Promise<{ todo: TodoItem; todos: TodoItem[] }> {
   return readData(await fetch('/codex-api/todos', jsonRequest('POST', input)), 'add the to-do')
 }
 

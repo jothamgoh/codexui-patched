@@ -388,6 +388,8 @@ export function buildFoldedConversation(input: FoldedConversationInput): FoldedC
   }
 
   for (const message of messages) {
+    // Plan updates show as the plan pill and in the chat details, not as steps.
+    if (message.planUpdate || (message.toolCall && toolCategory(message) === 'plan')) continue
     if (message.messageType === 'worked') {
       if (message.turnId) durationByTurn.set(message.turnId, message.text.trim())
       continue

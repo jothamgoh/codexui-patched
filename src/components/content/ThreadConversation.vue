@@ -296,6 +296,13 @@
           <div class="message-stack" data-role="assistant">
             <article class="live-overlay-inline" aria-live="polite">
               <ActivityPill :label="activityPillLabel" :background="liveOverlay.background" />
+              <PlanPill
+                v-if="planPill"
+                :label="planPill.label"
+                :done="planPill.done"
+                :total="planPill.total"
+                @open="openChatDetails(activeThreadId)"
+              />
               <details
                 v-if="liveOverlay.reasoningText"
                 class="live-overlay-reasoning-details"
@@ -416,7 +423,17 @@
     </ul>
     <Transition name="scroll-bottom-button">
       <button
-        v-if="showScrollToBottom && (messages.length > 0 || pendingRequests.length > 0 || automationProposals.length > 0 || !!liveOverlay)"
+        v-if="unseenReplyId"
+        class="replied-pill"
+        type="button"
+        data-replied-pill
+        @click="jumpToUnseenReply"
+      >
+        <span class="replied-pill-dot" aria-hidden="true" />
+        <span>{{ agentName }} replied</span>
+      </button>
+      <button
+        v-else-if="showScrollToBottom && (messages.length > 0 || pendingRequests.length > 0 || automationProposals.length > 0 || !!liveOverlay)"
         class="scroll-bottom-button"
         type="button"
         aria-label="Scroll to bottom"
@@ -837,7 +854,10 @@ import { replyQuote, useMessageMenu } from './chat/useMessageMenu'
 import MessageActionsButton from './chat/MessageActionsButton.vue'
 import TaskNotificationNote from './chat/TaskNotificationNote.vue'
 import StreamMark from './chat/StreamMark.vue'
+import PlanPill from './chat/PlanPill.vue'
 import { firstNewRowId, timeLabelsByRowId, turnTimesFrom } from './chat/streamMarks'
+import { claudePlanFromMessages, codexPlan, isPlanCurrent, planPillLabel, planProgress } from './chat/plan'
+import { useChatDetailsSheet } from '../../composables/useChatDetailsSheet'
 import WorkLogSheet, { type WorkLogSheetView } from './chat/WorkLogSheet.vue'
 import {
   WORK_LOG_MESSAGE_TYPE, buildFoldedConversation, liveActivityLabel,
@@ -1373,6 +1393,8 @@ const streamMessages = computed(() => foldedConversation.value.rows)
 /** The open chat's thread, read state at the start of this visit, plan and session, from the app state. */
 const openChatContext = inject(OPEN_CHAT_CONTEXT_KEY, null)
 const openChat = computed(() => openChatContext?.value.thread?.id === props.activeThreadId ? openChatContext.value : null)
+const { openChatDetails } = useChatDetailsSheet()
+const agentName = computed(() => isClaudeThreadId(props.activeThreadId) ? 'Claude' : 'Codex')
 
 const turnTimes = computed(() => turnTimesFrom(sourceMessages.value))
 const timeLabels = computed(() => timeLabelsByRowId(streamMessages.value, turnTimes.value))
@@ -1382,6 +1404,43 @@ const newDividerRowId = computed(() => {
   if (!unread || unread.threadId !== props.activeThreadId) return null
   return firstNewRowId(streamMessages.value, turnTimes.value, unread.readAtIso)
 })
+
+const liveTurnId = computed(() => props.isTurnInProgress
+  ? [...sourceMessages.value].reverse().find((message) => message.turnId)?.turnId ?? null
+  : null)
+/** Claude's latest TodoWrite list, or Codex's latest plan update. */
+const chatPlan = computed(() => claudePlanFromMessages(sourceMessages.value) ?? codexPlan(openChat.value?.codexPlan ?? null))
+const planPill = computed(() => {
+  const plan = chatPlan.value
+  if (!props.isTurnInProgress || !isPlanCurrent(plan, liveTurnId.value)) return null
+  const progress = planProgress(plan)
+  return { label: planPillLabel(plan), done: progress.done, total: progress.total }
+})
+
+/** The newest reply; when one lands while Jo reads further up, a pill offers to jump to it. */
+const latestReplyId = computed(() => [...streamMessages.value].reverse()
+  .find((row) => row.role === 'assistant' && row.messageType !== WORK_LOG_MESSAGE_TYPE)?.id ?? null)
+const unseenReplyId = ref<string | null>(null)
+watch(() => [props.activeThreadId, latestReplyId.value] as const, ([threadId, replyId], previous) => {
+  const [previousThreadId, previousReplyId] = previous ?? []
+  if (threadId !== previousThreadId) {
+    unseenReplyId.value = null
+    return
+  }
+  if (replyId && previousReplyId && replyId !== previousReplyId && userHasScrolledAwayFromBottom.value) unseenReplyId.value = replyId
+})
+
+function jumpToUnseenReply(): void {
+  const list = conversationListRef.value
+  const row = unseenReplyId.value ? list?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(unseenReplyId.value)}"]`) : null
+  unseenReplyId.value = null
+  if (!list || !row) {
+    onScrollToBottomClick()
+    return
+  }
+  list.scrollTop += row.getBoundingClientRect().top - list.getBoundingClientRect().top - 16
+  emitScrollState(list)
+}
 
 /** Opening a chat with something new lands on the "New" line instead of the bottom. */
 let newDividerScrollUntil = 0
@@ -2558,6 +2617,7 @@ watch(
     responseAnnotationAnchors.clear()
     responseAnnotationMarkers.value = []
     showScrollToBottom.value = false
+    unseenReplyId.value = null
     newDividerScrollUntil = Date.now() + 8000
     cancelBottomLock()
     lastScrollMetrics = null
@@ -2584,6 +2644,7 @@ function onConversationScroll(): void {
   }
   if (distanceFromBottom(container) <= BOTTOM_RESET_THRESHOLD_PX) {
     userHasScrolledAwayFromBottom.value = false
+    unseenReplyId.value = null
   }
   emitScrollState(container)
   scheduleResponseAnnotationMarkerUpdate()
@@ -3869,6 +3930,33 @@ onBeforeUnmount(() => {
 .scroll-bottom-button-icon {
   width: 20px;
   height: 20px;
+}
+
+.replied-pill {
+  position: absolute;
+  z-index: 30;
+  left: 50%;
+  bottom: 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 16px 0 13px;
+  border-radius: var(--radius-pill);
+  background: var(--float-bg);
+  box-shadow: var(--shadow-float);
+  color: var(--text-primary);
+  font-size: 0.875rem;
+  font-weight: 500;
+  backdrop-filter: blur(16px);
+  transform: translateX(-50%);
+}
+
+.replied-pill-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--status-unread, var(--brand));
 }
 
 /* Phones only: touch gestures and screen-edge placement. */

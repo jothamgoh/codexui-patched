@@ -4,9 +4,12 @@
       class="composer-dropdown-trigger"
       type="button"
       :disabled="disabled"
+      :aria-expanded="isOpen"
+      aria-haspopup="listbox"
+      :title="triggerLabel && selectedLabel !== triggerLabel ? selectedLabel : undefined"
       @click="onToggle"
     >
-      <span class="composer-dropdown-value">{{ selectedLabel }}</span>
+      <span class="composer-dropdown-value">{{ triggerLabel || selectedLabel }}</span>
       <IconTablerChevronDown class="composer-dropdown-chevron" />
     </button>
 
@@ -31,14 +34,26 @@
         </div>
 
         <ul class="composer-dropdown-options" role="listbox">
-          <li v-for="option in filteredOptions" :key="option.value">
+          <li v-for="(option, index) in filteredOptions" :key="option.value">
+            <p
+              v-if="option.group && option.group !== filteredOptions[index - 1]?.group"
+              class="composer-dropdown-group"
+            >
+              {{ option.group }}
+            </p>
             <button
               class="composer-dropdown-option"
               :class="{ 'is-selected': option.value === modelValue }"
               type="button"
+              role="option"
+              :aria-selected="option.value === modelValue"
               @click="onSelect(option.value)"
             >
-              {{ option.label }}
+              <span class="composer-dropdown-option-copy">
+                <span class="composer-dropdown-option-label">{{ option.label }}</span>
+                <span v-if="option.description" class="composer-dropdown-option-description">{{ option.description }}</span>
+              </span>
+              <Check v-if="option.value === modelValue" class="composer-dropdown-check" aria-hidden="true" />
             </button>
           </li>
           <li v-if="filteredOptions.length === 0" class="composer-dropdown-empty">
@@ -78,16 +93,23 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { Check } from '@lucide/vue'
 import IconTablerChevronDown from '../icons/IconTablerChevronDown.vue'
 
 type DropdownOption = {
   value: string
   label: string
+  /** A line under the label, as on the phone's option sheets. */
+  description?: string
+  /** Options sharing a group are listed under its name; keep each group's options together. */
+  group?: string
 }
 
 const props = defineProps<{
   modelValue: string
   options: DropdownOption[]
+  /** A shorter name for the chip than the selected option's own label, e.g. "Opus 5.5". */
+  triggerLabel?: string
   placeholder?: string
   disabled?: boolean
   openDirection?: 'up' | 'down'
@@ -213,12 +235,26 @@ onBeforeUnmount(() => {
   @apply relative inline-flex min-w-0;
 }
 
+/* A setting chip in the composer's bottom row: "Opus 5.5 ⌄". */
 .composer-dropdown-trigger {
-  @apply inline-flex h-7 items-center gap-1 border-0 bg-transparent p-0 text-sm leading-none text-zinc-700 outline-none transition;
+  @apply inline-flex h-8 max-w-full items-center gap-1 rounded-full border-0 bg-transparent pl-3 pr-2 text-sm font-medium leading-none outline-none transition;
+  color: var(--text-secondary);
+}
+
+.composer-dropdown-trigger:hover:not(:disabled),
+.composer-dropdown-trigger[aria-expanded='true'] {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.composer-dropdown-trigger:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
 }
 
 .composer-dropdown-trigger:disabled {
-  @apply cursor-not-allowed text-zinc-400;
+  @apply cursor-not-allowed;
+  color: var(--text-faint);
 }
 
 .composer-dropdown-value {
@@ -226,7 +262,8 @@ onBeforeUnmount(() => {
 }
 
 .composer-dropdown-chevron {
-  @apply mt-px h-3.5 w-3.5 shrink-0 text-zinc-500;
+  @apply h-3.5 w-3.5 shrink-0;
+  color: var(--text-tertiary);
 }
 
 .composer-dropdown-menu-wrap {
@@ -238,47 +275,98 @@ onBeforeUnmount(() => {
 }
 
 .composer-dropdown-menu-wrap-up {
-  @apply bottom-[calc(100%+8px)];
+  @apply bottom-[calc(100%+10px)];
 }
 
+/* The menu: a card lifted off the page, rows with a line of description, the current one ticked. */
 .composer-dropdown-menu {
-  @apply m-0 min-w-56 rounded-xl border border-zinc-200 bg-white p-1 shadow-lg;
+  @apply m-0 min-w-60 max-w-80 p-1.5;
+  border-radius: var(--radius-popover);
+  background: var(--surface-card);
+  box-shadow: var(--shadow-popover);
+  color: var(--text-primary);
 }
 
 .composer-dropdown-search-wrap {
-  @apply px-1 pb-1;
+  @apply px-0.5 pb-1.5;
 }
 
-.composer-dropdown-search-input {
-  @apply w-full rounded-md border border-zinc-200 bg-white px-2 py-1 text-xs text-zinc-800 outline-none transition focus:border-zinc-400;
+.composer-dropdown-search-input,
+.composer-dropdown-add-input {
+  @apply w-full border-0 px-2.5 py-1.5 text-sm outline-none transition;
+  border-radius: 10px;
+  background: var(--surface-muted);
+  color: var(--text-primary);
+}
+
+.composer-dropdown-search-input::placeholder,
+.composer-dropdown-add-input::placeholder {
+  color: var(--text-tertiary);
+}
+
+.composer-dropdown-search-input:focus,
+.composer-dropdown-add-input:focus {
+  box-shadow: 0 0 0 2px var(--accent-soft);
 }
 
 .composer-dropdown-options {
-  @apply m-0 max-h-56 list-none overflow-y-auto p-0;
+  @apply m-0 max-h-80 list-none overflow-y-auto p-0;
+}
+
+.composer-dropdown-group {
+  @apply m-0 px-2.5 pt-2 pb-1 text-xs font-medium;
+  color: var(--text-tertiary);
 }
 
 .composer-dropdown-option {
-  @apply flex w-full items-center rounded-lg border-0 bg-transparent px-2 py-1.5 text-left text-sm text-zinc-700 transition hover:bg-zinc-100;
+  @apply flex w-full items-center gap-3 border-0 bg-transparent px-2.5 py-2 text-left transition;
+  border-radius: 10px;
+  color: var(--text-primary);
 }
 
-.composer-dropdown-option.is-selected {
-  @apply bg-zinc-100;
+.composer-dropdown-option:hover {
+  background: var(--surface-hover);
+}
+
+.composer-dropdown-option-copy {
+  @apply flex min-w-0 flex-1 flex-col gap-0.5;
+}
+
+.composer-dropdown-option-label {
+  @apply text-sm font-medium leading-5;
+}
+
+.composer-dropdown-option-description {
+  @apply text-xs leading-4;
+  color: var(--text-tertiary);
+}
+
+.composer-dropdown-option.is-selected .composer-dropdown-option-label {
+  color: var(--accent);
+}
+
+.composer-dropdown-check {
+  @apply h-4 w-4 shrink-0;
+  color: var(--accent);
 }
 
 .composer-dropdown-empty {
-  @apply px-2 py-1.5 text-xs text-zinc-500;
+  @apply px-2.5 py-2 text-xs;
+  color: var(--text-tertiary);
 }
 
 .composer-dropdown-add {
-  @apply mt-1 flex w-full items-center rounded-lg border-0 border-t border-zinc-200 bg-transparent px-2 py-2 text-left text-sm font-medium text-zinc-800 transition hover:bg-zinc-100;
+  @apply mt-1 flex w-full items-center border-0 bg-transparent px-2.5 py-2 text-left text-sm font-medium transition;
+  border-radius: 10px;
+  color: var(--text-primary);
+}
+
+.composer-dropdown-add:hover {
+  background: var(--surface-hover);
 }
 
 .composer-dropdown-add-wrap {
-  @apply mt-1 border-t border-zinc-200 pt-1;
-}
-
-.composer-dropdown-add-input {
-  @apply w-full rounded-md border border-zinc-200 bg-white px-2 py-1 text-xs text-zinc-800 outline-none transition focus:border-zinc-400;
+  @apply mt-1 pt-1;
 }
 
 .composer-dropdown-add-actions {
@@ -286,6 +374,12 @@ onBeforeUnmount(() => {
 }
 
 .composer-dropdown-add-btn {
-  @apply rounded-md border border-zinc-200 bg-white px-2 py-0.5 text-xs text-zinc-700 transition hover:bg-zinc-100;
+  @apply rounded-full border-0 px-3 py-1 text-xs font-medium transition;
+  background: var(--surface-active);
+  color: var(--text-primary);
+}
+
+.composer-dropdown-add-btn:hover {
+  background: var(--surface-hover);
 }
 </style>

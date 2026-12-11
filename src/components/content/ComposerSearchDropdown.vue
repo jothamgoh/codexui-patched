@@ -4,6 +4,8 @@
       class="search-dropdown-trigger"
       type="button"
       :disabled="disabled"
+      :aria-expanded="isOpen"
+      aria-haspopup="listbox"
       @click="onToggle"
     >
       <span class="search-dropdown-value">{{ displayLabel }}</span>
@@ -43,9 +45,11 @@
             @click="onSelect(opt)"
             @pointerenter="highlightIdx = idx"
           >
-            <span class="search-dropdown-option-label">{{ opt.label }}</span>
-            <span v-if="opt.description" class="search-dropdown-option-desc">{{ opt.description }}</span>
-            <span v-if="selected.has(opt.value)" class="search-dropdown-option-check" aria-hidden="true">✓</span>
+            <span class="search-dropdown-option-copy">
+              <span class="search-dropdown-option-label">{{ opt.label }}</span>
+              <span v-if="opt.description" class="search-dropdown-option-desc">{{ opt.description }}</span>
+            </span>
+            <Check v-if="selected.has(opt.value)" class="search-dropdown-option-check" aria-hidden="true" />
           </button>
         </li>
       </ul>
@@ -56,6 +60,7 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { Check } from '@lucide/vue'
 import IconTablerChevronDown from '../icons/IconTablerChevronDown.vue'
 
 export type SearchDropdownOption = {
@@ -152,12 +157,26 @@ onBeforeUnmount(() => window.removeEventListener('pointerdown', onDocumentPointe
   @apply relative inline-flex min-w-0;
 }
 
+/* A setting chip in the composer's bottom row, like the model and effort chips. */
 .search-dropdown-trigger {
-  @apply inline-flex h-7 items-center gap-1 border-0 bg-transparent p-0 text-sm leading-none text-zinc-700 outline-none transition;
+  @apply inline-flex h-8 items-center gap-1 rounded-full border-0 bg-transparent pl-3 pr-2 text-sm font-medium leading-none outline-none transition;
+  color: var(--text-secondary);
+}
+
+.search-dropdown-trigger:hover:not(:disabled),
+.search-dropdown-trigger[aria-expanded='true'] {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.search-dropdown-trigger:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
 }
 
 .search-dropdown-trigger:disabled {
-  @apply cursor-not-allowed text-zinc-400;
+  @apply cursor-not-allowed;
+  color: var(--text-faint);
 }
 
 .search-dropdown-value {
@@ -165,11 +184,16 @@ onBeforeUnmount(() => window.removeEventListener('pointerdown', onDocumentPointe
 }
 
 .search-dropdown-chevron {
-  @apply mt-px h-3.5 w-3.5 shrink-0 text-zinc-500;
+  @apply h-3.5 w-3.5 shrink-0;
+  color: var(--text-tertiary);
 }
 
 .search-dropdown-menu-wrap {
-  @apply absolute left-0 z-30 w-64 max-sm:w-56 max-sm:left-auto max-sm:right-0;
+  @apply absolute left-0 z-30 w-80 max-sm:w-64 max-sm:left-auto max-sm:right-0 p-1.5;
+  border-radius: var(--radius-popover);
+  background: var(--surface-card);
+  box-shadow: var(--shadow-popover);
+  color: var(--text-primary);
 }
 
 .search-dropdown-menu-wrap-down {
@@ -177,51 +201,67 @@ onBeforeUnmount(() => window.removeEventListener('pointerdown', onDocumentPointe
 }
 
 .search-dropdown-menu-wrap-up {
-  @apply bottom-[calc(100%+8px)];
+  @apply bottom-[calc(100%+10px)];
 }
 
 .search-dropdown-search-wrap {
-  @apply p-1.5 border-b border-zinc-100;
+  @apply px-0.5 pb-1.5;
 }
 
 .search-dropdown-search {
-  @apply w-full rounded-lg border border-zinc-200 bg-zinc-50 px-2 py-1 text-sm text-zinc-800 outline-none placeholder-zinc-400 transition focus:border-zinc-300 focus:bg-white;
+  @apply w-full border-0 px-2.5 py-1.5 text-sm outline-none transition;
+  border-radius: 10px;
+  background: var(--surface-muted);
+  color: var(--text-primary);
+}
+
+.search-dropdown-search::placeholder {
+  color: var(--text-tertiary);
+}
+
+.search-dropdown-search:focus {
+  box-shadow: 0 0 0 2px var(--accent-soft);
 }
 
 .search-dropdown-list {
-  @apply m-0 max-h-48 list-none overflow-y-auto p-1;
+  @apply m-0 max-h-72 list-none overflow-y-auto p-0;
 }
 
 .search-dropdown-option {
-  @apply flex w-full items-start gap-1.5 rounded-lg border-0 bg-transparent px-2 py-1.5 text-left text-sm text-zinc-700 transition hover:bg-zinc-100;
+  @apply flex w-full items-center gap-3 border-0 bg-transparent px-2.5 py-2 text-left transition;
+  border-radius: 10px;
+  color: var(--text-primary);
 }
 
 .search-dropdown-option.is-highlighted {
-  @apply bg-zinc-100;
+  background: var(--surface-hover);
 }
 
-.search-dropdown-option.is-selected {
-  @apply text-zinc-900;
-}
-
-.search-dropdown-option-check {
-  @apply ml-auto shrink-0 text-xs leading-5 text-emerald-600;
+.search-dropdown-option-copy {
+  @apply flex min-w-0 flex-1 flex-col gap-0.5;
 }
 
 .search-dropdown-option-label {
-  @apply flex-1 min-w-0 truncate;
+  @apply truncate font-mono text-[13px] leading-5;
+  color: var(--accent);
+}
+
+.search-dropdown-option-label::before {
+  content: '/';
 }
 
 .search-dropdown-option-desc {
-  @apply text-xs text-zinc-400 truncate max-w-32;
+  @apply truncate text-xs leading-4;
+  color: var(--text-tertiary);
+}
+
+.search-dropdown-option-check {
+  @apply h-4 w-4 shrink-0;
+  color: var(--accent);
 }
 
 .search-dropdown-empty {
-  @apply p-3 text-center text-sm text-zinc-400;
-}
-
-.search-dropdown-menu-wrap-up,
-.search-dropdown-menu-wrap-down {
-  @apply rounded-xl border border-zinc-200 bg-white shadow-lg;
+  @apply p-3 text-center text-sm;
+  color: var(--text-tertiary);
 }
 </style>

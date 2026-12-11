@@ -1,19 +1,22 @@
 <template>
-  <form class="thread-composer" :class="{ 'is-duet': isPhone }" @submit.prevent>
+  <form class="thread-composer" ref="composerRootRef" :class="{ 'is-duet': isPhone, 'is-card': !isPhone }" @submit.prevent>
     <ComposerSettingsChips
-      v-if="isPhone && (phoneModelOptions.length > 0 || phoneEffortOptions.length > 0 || phoneContextUsage)"
-      :model-options="phoneModelOptions"
+      v-if="isPhone && (modelChoiceOptions.length > 0 || effortChoiceOptions.length > 0 || contextUsageChip)"
+      :model-options="modelChoiceOptions"
       :selected-model="selectedModel"
       :model-disabled="disabled || !activeThreadId || models.length === 0 || isTurnInProgress"
-      :effort-options="phoneEffortOptions"
+      :effort-options="effortChoiceOptions"
       :selected-effort="selectedReasoningEffort"
       :effort-title="reasoningPlaceholder"
       :effort-disabled="disabled || !activeThreadId || isTurnInProgress"
-      :context="phoneContextUsage"
+      :context="contextUsageChip"
       @update:model="onModelSelect"
       @update:effort="onReasoningEffortSelect"
     />
-    <div class="thread-composer-shell" :class="{ 'thread-composer-shell--no-top-radius': hasQueueAbove, 'is-duet': isPhone }">
+    <div
+      class="thread-composer-shell"
+      :class="{ 'is-duet': isPhone, 'is-pill': isPhone && !isStacked, 'is-stacked': isStacked, 'is-card': !isPhone }"
+    >
       <div v-if="responseTextAnnotations.length > 0" class="thread-composer-response-annotations">
         <Popover @update:open="(open: boolean) => { if (!open) cancelAnnotationEdit() }">
           <PopoverTrigger as-child>
@@ -363,11 +366,11 @@
               class="thread-composer-attach-trigger"
               type="button"
               :aria-label="isPhone ? 'Add to chat' : 'Add photos & files'"
+              :title="isPhone ? undefined : 'Add photos & files'"
               :disabled="isInteractionDisabled"
               @click="toggleAttachMenu"
             >
-              <Plus v-if="isPhone" class="thread-composer-attach-icon" aria-hidden="true" />
-              <template v-else>+</template>
+              <Plus class="thread-composer-attach-icon" aria-hidden="true" />
             </button>
 
             <div
@@ -397,7 +400,8 @@
             v-if="!hideModelSettings && !isPhone"
             class="thread-composer-control thread-composer-control--model"
             :model-value="selectedModel"
-            :options="composerModelOptions"
+            :options="modelChoiceOptions"
+            :trigger-label="selectedModelChipLabel"
             placeholder="Model"
             open-direction="up"
             :disabled="disabled || !activeThreadId || models.length === 0 || isTurnInProgress"
@@ -420,7 +424,7 @@
             v-if="!hideModelSettings && reasoningOptions.length > 0 && !isPhone"
             class="thread-composer-control thread-composer-control--reasoning"
             :model-value="selectedReasoningEffort"
-            :options="reasoningOptions"
+            :options="effortChoiceOptions"
             :placeholder="reasoningPlaceholder"
             open-direction="up"
             :disabled="disabled || !activeThreadId || isTurnInProgress"
@@ -429,8 +433,9 @@
         </div>
 
         <div
-          v-if="shouldShowContextUsageIndicator && !isPhone"
+          v-if="contextUsageChip && !isPhone"
           class="thread-composer-context-usage"
+          role="img"
           :aria-label="contextUsageAriaLabel"
           :title="contextUsageTooltip"
         >
@@ -442,9 +447,8 @@
           >
             <span class="thread-composer-context-usage-ring-core" />
           </span>
+          <span v-if="contextUsageChip.percentText" class="thread-composer-context-usage-text" aria-hidden="true">{{ contextUsageChip.percentText }}</span>
         </div>
-
-        <span class="thread-composer-separator" />
 
         <div class="thread-composer-actions">
           <button
@@ -474,8 +478,9 @@
           </button>
 
           <button
-            v-if="isTurnInProgress"
+            v-if="composerButtons.stop"
             class="thread-composer-stop"
+            :class="{ 'is-quiet': composerButtons.quietStop }"
             type="button"
             aria-label="Stop"
             title="Stop"
@@ -486,7 +491,7 @@
           </button>
 
           <button
-            v-if="!isPhone || phoneActions.send"
+            v-if="composerButtons.send"
             class="thread-composer-submit"
             type="button"
             :aria-label="sendButtonLabel"
@@ -587,7 +592,7 @@ import type {
 } from '../../types/codex'
 import { useDictation } from '../../composables/useDictation'
 import { useComposerDraftStore } from '../../stores/composerDrafts'
-import { composerPhoneActions, composerPlaceholder } from '../../utils/phoneChrome'
+import { composerActions, composerPlaceholder, shortModelLabel } from '../../utils/phoneChrome'
 import { shouldSubmitComposerWithCommandEnter } from '../../utils/composerKeyboard'
 import { settleComposerFocusAfterSubmit } from '../../utils/mobileComposerFocus'
 import { createVisibilityAwareInterval } from '../../utils/visibilityAwareInterval'
@@ -646,7 +651,6 @@ const props = defineProps<{
   isInterruptingTurn?: boolean
   turnActivityLabel?: string
   disabled?: boolean
-  hasQueueAbove?: boolean
   submitMessage?: (payload: SubmitPayload) => Promise<void>
   sendDisabled?: boolean
   hideModelSettings?: boolean
@@ -777,12 +781,6 @@ const allReasoningOptions: Array<{ value: ReasoningEffort; label: string }> = [
 const selectedModelMetadata = computed(() =>
   props.modelOptions?.find((model) => model.id === props.selectedModel) ?? null,
 )
-const composerModelOptions = computed(() =>
-  props.models.map((modelId) => {
-    const metadata = props.modelOptions?.find((model) => model.id === modelId)
-    return { value: modelId, label: metadata?.label || modelId }
-  }),
-)
 const reasoningOptions = computed(() => {
   const model = selectedModelMetadata.value
   if (!model || (model.provider === 'openai' && model.reasoningEfforts.length === 0)) return allReasoningOptions
@@ -801,8 +799,8 @@ const REASONING_DESCRIPTIONS: Record<ReasoningEffort, string> = {
   max: 'Thinks as long as it needs',
   ultra: 'The most thinking there is',
 }
-// Phones: the same pickers as sheet rows, with a line of description each.
-const phoneModelOptions = computed(() => {
+// The model and effort pickers, with a line of description each: sheet rows on phones, menu rows on wide screens.
+const modelChoiceOptions = computed(() => {
   if (props.hideModelSettings) return []
   const rows = props.models.map((modelId) => {
     const metadata = props.modelOptions?.find((model) => model.id === modelId)
@@ -812,7 +810,7 @@ const phoneModelOptions = computed(() => {
   const mixed = new Set(rows.map((row) => row.provider)).size > 1
   return rows.map(({ provider, ...row }) => ({ ...row, group: mixed ? (provider === 'anthropic' ? 'Claude' : 'Codex') : '' }))
 })
-const phoneEffortOptions = computed(() => props.hideModelSettings ? [] : reasoningOptions.value.map((option) => ({
+const effortChoiceOptions = computed(() => props.hideModelSettings ? [] : reasoningOptions.value.map((option) => ({
   ...option,
   description: REASONING_DESCRIPTIONS[option.value],
 })))
@@ -880,11 +878,31 @@ const canSend = computed(() => {
   if (isInteractionDisabled.value || props.sendDisabled || isStartingDictation.value || pendingDictationSend.value) return false
   return dictationState.value === 'idle' ? canSubmit.value : dictationDraftThreadId === props.activeThreadId
 })
-const phoneActions = computed(() => composerPhoneActions({
+const composerButtons = computed(() => composerActions({
   hasContent: hasDraftContent.value || isSubmitting.value,
   isDictating: dictationState.value !== 'idle' || isStartingDictation.value || pendingDictationSend.value !== null,
   isTurnInProgress: props.isTurnInProgress === true,
-}))
+}, { keepSend: !isPhone.value }))
+/**
+ * Phones: Claude Duet's one-line pill until the message needs a second line or carries
+ * attachments or chips; then the field takes the full width above a row of buttons. Wide screens
+ * always use that stacked card.
+ */
+const draftNeedsLines = ref(false)
+const hasInlineItems = computed(() => responseTextAnnotations.value.length > 0
+  || selectedImages.value.length > 0
+  || detachedFileAttachments.value.length > 0
+  || selectedSkills.value.length > 0
+  || selectedPlugins.value.length > 0
+  || selectedThreads.value.length > 0
+  || (!props.submitMessage && (Boolean(props.goal) || isGoalEditorOpen.value)))
+const isStacked = computed(() => !isPhone.value || hasInlineItems.value || draftNeedsLines.value)
+/** The field's text width in the pill, measured while it shows, for deciding when the text fits it again. */
+let pillFieldWidth = 0
+let measureContext: CanvasRenderingContext2D | null = null
+/** "Opus 5.5" for the model chip; the menu keeps each model's full name. */
+const selectedModelChipLabel = computed(() =>
+  shortModelLabel(modelChoiceOptions.value.find((option) => option.value === props.selectedModel)?.label || 'Model'))
 const sendButtonLabel = computed(() => pendingDictationSend.value ? 'Transcribing and sending…'
   : dictationState.value !== 'idle' ? 'Transcribe and send'
   : props.isTurnInProgress ? 'Send steering message' : 'Send message')
@@ -899,11 +917,39 @@ function readComposerInputMaxHeight(input: HTMLTextAreaElement): number {
   return Number.isFinite(maxHeight) && maxHeight > 0 ? maxHeight : COMPOSER_INPUT_FALLBACK_MAX_HEIGHT
 }
 
+function measureTextWidth(text: string, style: CSSStyleDeclaration): number {
+  measureContext ??= document.createElement('canvas').getContext('2d')
+  if (!measureContext) return Number.POSITIVE_INFINITY
+  measureContext.font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`
+  return measureContext.measureText(text).width
+}
+
+/** Phones: switch to the stacked layout once the draft wraps in the pill, and back once it fits again. */
+function syncPhoneLines(input: HTMLTextAreaElement): void {
+  const text = draft.value
+  if (!isPhone.value || !text) {
+    draftNeedsLines.value = false
+    return
+  }
+  const style = window.getComputedStyle(input)
+  if (!isStacked.value) {
+    pillFieldWidth = input.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)
+    const lineHeight = parseFloat(style.lineHeight) || 24
+    const textHeight = input.scrollHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom)
+    if (text.includes('\n') || textHeight > lineHeight * 1.5) draftNeedsLines.value = true
+    return
+  }
+  // Some slack keeps a draft right at the pill's edge from flipping between the two layouts.
+  if (draftNeedsLines.value && !text.includes('\n') && pillFieldWidth > 0
+    && measureTextWidth(text, style) < pillFieldWidth - 24) draftNeedsLines.value = false
+}
+
 function syncComposerInputHeight(): void {
   const input = inputRef.value
   if (!input) return
 
   input.style.height = 'auto'
+  syncPhoneLines(input)
   const maxHeight = readComposerInputMaxHeight(input)
   const nextHeight = Math.min(input.scrollHeight, maxHeight)
   input.style.height = `${nextHeight}px`
@@ -949,9 +995,15 @@ const goalProgressSummary = computed(() => {
 
 const shouldShowGoalExpand = computed(() => (props.goal?.objective.trim().length ?? 0) > 180)
 
+// A wide card adds the hint for "@" and "/" that phones leave to the "+" sheet; a narrow one,
+// beside an open review panel, keeps to one line.
+const composerRootRef = ref<HTMLFormElement | null>(null)
+const composerWidth = ref(0)
+let composerResizeObserver: ResizeObserver | null = null
 const placeholderText = computed(() => {
   if (!props.activeThreadId) return 'Select a thread to send a message'
-  return isPhone.value ? composerPlaceholder(props.provider) : 'Type a message... (@ for plugins, chats & files, / for commands)'
+  const name = composerPlaceholder(props.provider)
+  return !isPhone.value && composerWidth.value >= 560 ? `${name} · @ to mention, / for commands` : name
 })
 
 const contextUsage = computed(() => {
@@ -1011,8 +1063,8 @@ const contextUsageToneClass = computed(() => {
   return 'is-normal'
 })
 
-// Phones show the ring in the chip row, with its percentage, since there is no hover tooltip.
-const phoneContextUsage = computed<ComposerContextUsage | null>(() => {
+// The context ring with its percentage: in the phone chip row, and in the wide composer's bottom row.
+const contextUsageChip = computed<ComposerContextUsage | null>(() => {
   if (!shouldShowContextUsageIndicator.value) return null
   return {
     angle: contextUsageAngle.value,
@@ -1733,6 +1785,10 @@ function onDocumentClick(event: MouseEvent): void {
 }
 
 onMounted(() => {
+  if (typeof ResizeObserver !== 'undefined' && composerRootRef.value) {
+    composerResizeObserver = new ResizeObserver(([entry]) => { composerWidth.value = entry?.contentRect.width ?? 0 })
+    composerResizeObserver.observe(composerRootRef.value)
+  }
   document.addEventListener('click', onDocumentClick)
   syncGoalProgressTimer()
   syncComposerInputHeight()
@@ -1740,6 +1796,7 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  composerResizeObserver?.disconnect()
   pendingDictationSend.value = null
   document.removeEventListener('click', onDocumentClick)
   pluginLoadToken += 1
@@ -1769,6 +1826,7 @@ watch(
 )
 
 watch(draft, () => nextTick(syncComposerInputHeight))
+watch(isStacked, () => nextTick(syncComposerInputHeight))
 
 watch(
   () => props.cwd,
@@ -1803,7 +1861,10 @@ watch(
 @reference "tailwindcss";
 
 .thread-composer {
-  @apply w-full max-w-[44rem] mx-auto px-3 pb-2.5 sm:px-5 sm:pb-0;
+  @apply w-full mx-auto px-3 pb-2.5 sm:px-5 sm:pb-0;
+  /* As wide as the conversation column above it. */
+  max-width: calc(var(--chat-column-width) + 2.5rem);
+  container-type: inline-size;
   padding-bottom: max(var(--thread-composer-bottom-clearance, 0.875rem), env(safe-area-inset-bottom));
 }
 
@@ -1819,12 +1880,18 @@ watch(
   --duet-composer-bottom: 8px;
 }
 
+/* Claude Duet's composer card: the field on top, a row of round buttons and setting chips below. */
 .thread-composer-shell {
-  @apply relative rounded-2xl border border-zinc-300 bg-white p-1.5 shadow-sm sm:p-3;
+  @apply relative;
+  padding: 8px;
+  border-radius: var(--radius-card);
+  background: var(--surface-card);
+  box-shadow: 0 0 0 1px var(--border-soft), 0 6px 24px rgba(20, 20, 19, 0.06);
+  transition: box-shadow 160ms ease;
 }
 
-.thread-composer-shell--no-top-radius {
-  @apply rounded-t-none border-t-0;
+.thread-composer-shell:focus-within {
+  box-shadow: 0 0 0 1px var(--border-strong), 0 8px 28px rgba(20, 20, 19, 0.08);
 }
 
 .thread-composer-response-annotations {
@@ -1832,19 +1899,17 @@ watch(
 }
 
 .thread-composer-response-annotations-trigger {
-  @apply inline-flex h-7 items-center gap-1.5 rounded-lg border border-zinc-200 bg-zinc-50 px-2.5 text-xs font-medium text-zinc-700 transition hover:border-zinc-300 hover:bg-zinc-100;
-  border-color: var(--border-soft);
-  background: var(--surface-muted);
-  color: var(--text-secondary);
+  @apply inline-flex h-8 items-center gap-1.5 rounded-full border-0 px-3 text-[13px] font-medium transition;
+  background: var(--surface-active);
+  color: var(--text-primary);
 }
 
 .thread-composer-response-annotations-trigger:hover {
-  border-color: var(--border-strong);
   background: var(--surface-hover);
 }
 
 .thread-composer-response-annotations-trigger-icon {
-  @apply h-3.5 w-3.5 shrink-0 text-zinc-500;
+  @apply h-3.5 w-3.5 shrink-0;
   color: var(--text-tertiary);
 }
 
@@ -1854,10 +1919,11 @@ watch(
   gap: 0 !important;
   overflow: hidden;
   padding: 0 !important;
-  border: 1px solid var(--border-soft);
-  background: var(--surface-elevated) !important;
+  border: 0;
+  border-radius: var(--radius-popover) !important;
+  background: var(--surface-card) !important;
   color: var(--text-primary) !important;
-  box-shadow: 0 16px 38px rgba(15, 23, 42, 0.18) !important;
+  box-shadow: var(--shadow-popover) !important;
 }
 
 :global(.thread-composer-response-annotations-header) {
@@ -1961,7 +2027,9 @@ watch(
 }
 
 .thread-composer-attachment {
-  @apply relative h-14 w-14 overflow-hidden rounded-lg border border-zinc-200 bg-zinc-50;
+  @apply relative h-16 w-16 overflow-hidden;
+  border-radius: 14px;
+  background: var(--surface-muted);
 }
 
 .thread-composer-attachment-image {
@@ -1969,7 +2037,9 @@ watch(
 }
 
 .thread-composer-attachment-remove {
-  @apply absolute right-0.5 top-0.5 inline-flex h-4 w-4 items-center justify-center rounded-full border-0 bg-black/70 text-xs leading-none text-white;
+  @apply absolute right-1 top-1 inline-flex h-[22px] w-[22px] items-center justify-center rounded-full border-0 text-xs leading-none;
+  background: rgba(20, 20, 19, 0.72);
+  color: #ffffff;
 }
 
 .thread-composer-file-chips {
@@ -1977,11 +2047,15 @@ watch(
 }
 
 .thread-composer-file-chip {
-  @apply inline-flex items-center gap-1 rounded-md border border-zinc-200 bg-zinc-50 px-2 py-0.5 text-xs text-zinc-700;
+  @apply inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-xs;
+  border-color: var(--border-soft);
+  background: var(--surface-muted);
+  color: var(--text-secondary);
 }
 
 .thread-composer-file-chip-icon {
-  @apply h-3.5 w-3.5 text-zinc-400 shrink-0;
+  @apply h-3.5 w-3.5 shrink-0;
+  color: var(--text-tertiary);
 }
 
 .thread-composer-file-chip-name {
@@ -1989,7 +2063,13 @@ watch(
 }
 
 .thread-composer-file-chip-remove {
-  @apply ml-0.5 inline-flex h-3.5 w-3.5 items-center justify-center rounded-full border-0 bg-transparent text-zinc-400 transition hover:bg-zinc-200 hover:text-zinc-700 text-xs leading-none p-0;
+  @apply ml-0.5 inline-flex h-3.5 w-3.5 items-center justify-center rounded-full border-0 bg-transparent text-xs leading-none p-0 transition;
+  color: var(--text-tertiary);
+}
+
+.thread-composer-file-chip-remove:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
 }
 
 .thread-composer-skill-chips {
@@ -1997,7 +2077,10 @@ watch(
 }
 
 .thread-composer-skill-chip {
-  @apply inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-xs text-emerald-700;
+  @apply inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-xs;
+  border-color: var(--border-soft);
+  background: var(--surface-muted);
+  color: var(--text-primary);
 }
 
 .thread-composer-skill-chip-name {
@@ -2005,7 +2088,13 @@ watch(
 }
 
 .thread-composer-skill-chip-remove {
-  @apply ml-0.5 inline-flex h-3.5 w-3.5 items-center justify-center rounded-full border-0 bg-transparent text-emerald-500 transition hover:bg-emerald-200 hover:text-emerald-700 text-xs leading-none p-0;
+  @apply ml-0.5 inline-flex h-3.5 w-3.5 items-center justify-center rounded-full border-0 bg-transparent text-xs leading-none p-0 transition;
+  color: var(--text-tertiary);
+}
+
+.thread-composer-skill-chip-remove:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
 }
 
 .thread-composer-plugin-chips {
@@ -2116,8 +2205,8 @@ watch(
 }
 
 .thread-composer-goal-action--danger {
-  border-color: rgba(220, 38, 38, 0.35);
-  color: #dc2626;
+  border-color: color-mix(in srgb, var(--status-danger) 35%, transparent);
+  color: var(--status-danger);
 }
 
 .thread-composer-goal-objective {
@@ -2179,13 +2268,15 @@ watch(
 }
 
 .thread-composer-goal-modal-backdrop {
-  @apply fixed inset-0 z-50 flex items-end justify-center bg-black/40 p-4 sm:items-center;
+  @apply fixed inset-0 z-50 flex items-end justify-center p-4 sm:items-center;
+  background: var(--overlay);
 }
 
 .thread-composer-goal-modal {
-  @apply w-full max-w-md rounded-2xl border p-4 shadow-xl;
-  background: var(--surface-elevated);
-  border-color: var(--border-strong);
+  @apply w-full max-w-md p-5;
+  border-radius: var(--radius-card);
+  background: var(--surface-sheet);
+  box-shadow: var(--shadow-float);
   color: var(--text-primary);
 }
 
@@ -2240,9 +2331,10 @@ watch(
 }
 
 .thread-composer-file-mentions {
-  @apply absolute left-0 right-0 bottom-[calc(100%+8px)] z-40 max-h-52 overflow-y-auto rounded-xl border border-zinc-200 bg-white p-1 shadow-lg;
-  border-color: var(--border-soft);
-  background: var(--surface-elevated);
+  @apply absolute left-0 right-0 bottom-[calc(100%+12px)] z-40 max-h-64 overflow-y-auto p-1.5;
+  border-radius: var(--radius-popover);
+  background: var(--surface-card);
+  box-shadow: var(--shadow-popover);
   color: var(--text-primary);
 }
 
@@ -2252,7 +2344,8 @@ watch(
 }
 
 .thread-composer-file-mention-row {
-  @apply flex w-full items-center gap-2 rounded-md border-0 bg-transparent px-2 py-1.5 text-left text-xs text-zinc-700 transition hover:bg-zinc-100;
+  @apply flex w-full items-center gap-2.5 border-0 bg-transparent px-2.5 py-2 text-left text-sm transition;
+  border-radius: 10px;
   color: var(--text-secondary);
 }
 
@@ -2276,25 +2369,20 @@ watch(
   @apply inline-flex h-5 min-w-5 items-center justify-center rounded px-1 text-[9px] font-semibold leading-none;
 }
 
-.thread-composer-file-mention-icon-badge.is-ts {
-  @apply bg-zinc-700 text-white;
-}
-
-.thread-composer-file-mention-icon-badge.is-js {
-  @apply bg-zinc-600 text-white;
-}
-
+.thread-composer-file-mention-icon-badge.is-ts,
+.thread-composer-file-mention-icon-badge.is-js,
 .thread-composer-file-mention-icon-badge.is-json {
-  @apply bg-zinc-600 text-white;
+  background: var(--surface-active);
+  color: var(--text-secondary);
 }
 
 .thread-composer-file-mention-icon-markdown {
-  @apply inline-flex h-5 min-w-5 items-center justify-center text-sm leading-none text-zinc-700;
+  @apply inline-flex h-5 min-w-5 items-center justify-center text-sm leading-none;
   color: var(--text-secondary);
 }
 
 .thread-composer-file-mention-icon-file {
-  @apply h-4 w-4 text-zinc-600;
+  @apply h-4 w-4;
   color: var(--text-tertiary);
 }
 
@@ -2303,24 +2391,33 @@ watch(
 }
 
 .thread-composer-file-mention-name {
-  @apply truncate text-zinc-900;
+  @apply truncate;
   color: var(--text-primary);
 }
 
 .thread-composer-file-mention-dir {
-  @apply truncate text-zinc-400;
-  color: var(--text-muted);
+  @apply truncate;
+  color: var(--text-tertiary);
 }
 
 .thread-composer-file-mention-empty {
-  @apply px-2 py-1.5 text-xs text-zinc-500;
-  color: var(--text-muted);
+  @apply px-2.5 py-2 text-sm;
+  color: var(--text-tertiary);
 }
 
 .thread-composer-input {
-  @apply block w-full min-w-0 min-h-9 sm:min-h-11 rounded-xl border-0 bg-transparent px-1 py-1.5 text-base leading-6 sm:py-2 sm:text-sm sm:leading-5 text-zinc-900 outline-none transition resize-none;
-  max-height: min(9rem, 34dvh);
+  @apply block w-full min-w-0 border-0 bg-transparent outline-none transition resize-none;
+  min-height: 2.75rem;
+  max-height: min(16rem, 40dvh);
+  padding: 8px 10px 6px;
+  color: var(--text-primary);
+  font-size: 0.9375rem;
+  line-height: 1.5rem;
   scrollbar-gutter: stable;
+}
+
+.thread-composer-input::placeholder {
+  color: var(--text-tertiary);
 }
 
 .thread-composer-input:focus {
@@ -2328,7 +2425,9 @@ watch(
 }
 
 .thread-composer-input:disabled {
-  @apply bg-zinc-100 text-zinc-500 cursor-not-allowed;
+  @apply cursor-not-allowed;
+  background: transparent;
+  color: var(--text-tertiary);
 }
 
 .thread-composer-dictation-status {
@@ -2337,11 +2436,11 @@ watch(
 }
 
 .thread-composer-controls {
-  @apply mt-1.5 flex min-w-0 flex-nowrap items-center gap-1 sm:mt-3 sm:gap-4;
+  @apply mt-1 flex min-w-0 flex-nowrap items-center gap-1.5;
 }
 
 .thread-composer-option-strip {
-  @apply flex min-w-0 flex-1 basis-auto items-center gap-1 overflow-visible sm:gap-4;
+  @apply flex min-w-0 flex-1 basis-auto items-center gap-1 overflow-visible;
 }
 
 .thread-composer-attach {
@@ -2349,13 +2448,33 @@ watch(
 }
 
 .thread-composer-attach-trigger {
-  @apply inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border-0 bg-transparent text-xl leading-none text-zinc-700 transition hover:bg-zinc-100 hover:text-zinc-900 disabled:cursor-not-allowed disabled:text-zinc-400 sm:h-9 sm:w-9;
+  @apply inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full border-0 bg-transparent transition disabled:cursor-not-allowed;
+  color: var(--text-secondary);
 }
 
+.thread-composer-attach-trigger:disabled {
+  color: var(--text-faint);
+}
+
+@media (hover: hover) {
+  .thread-composer-attach-trigger:hover:not(:disabled) {
+    background: var(--surface-hover);
+    color: var(--text-primary);
+  }
+}
+
+.thread-composer-attach-icon {
+  width: 20px;
+  height: 20px;
+  stroke-width: 1.75;
+}
+
+/* Wide screens keep the "+" menu as a popover card. */
 .thread-composer-attach-menu {
-  @apply absolute bottom-11 left-0 z-20 min-w-44 max-sm:min-w-40 rounded-xl border border-zinc-200 bg-white p-1 shadow-lg;
-  border-color: var(--border-soft);
-  background: var(--surface-elevated);
+  @apply absolute bottom-12 left-0 z-20 min-w-48 p-1.5;
+  border-radius: var(--radius-popover);
+  background: var(--surface-card);
+  box-shadow: var(--shadow-popover);
   color: var(--text-primary);
 }
 
@@ -2365,8 +2484,17 @@ watch(
 }
 
 .thread-composer-attach-item {
-  @apply block w-full rounded-lg border-0 bg-transparent px-3 py-2 text-left text-sm text-zinc-800 transition hover:bg-zinc-100 disabled:cursor-not-allowed disabled:text-zinc-400;
+  @apply block w-full border-0 bg-transparent px-3 py-2 text-left text-sm transition disabled:cursor-not-allowed;
+  border-radius: 10px;
   color: var(--text-primary);
+}
+
+.thread-composer-attach-item:hover:not(:disabled) {
+  background: var(--surface-hover);
+}
+
+.thread-composer-attach-item:disabled {
+  color: var(--text-faint);
 }
 
 .thread-composer-attach-item--plugins {
@@ -2476,23 +2604,20 @@ watch(
 }
 
 .thread-composer-plugin-menu-message.is-error {
-  color: rgb(220 38 38);
+  color: var(--status-danger);
 }
 
 .thread-composer-control {
   @apply min-w-0 shrink;
 }
 
-.thread-composer-control--skills {
-  @apply hidden sm:inline-flex;
-}
-
 .thread-composer-control--model {
-  @apply flex-none max-w-[6.75rem] sm:max-w-none;
+  @apply flex-none;
+  max-width: 12rem;
 }
 
 .thread-composer-control--reasoning {
-  @apply flex-none max-w-[5.75rem] sm:max-w-none;
+  @apply flex-none;
 }
 
 .thread-composer-control :deep(.composer-dropdown-trigger),
@@ -2505,26 +2630,21 @@ watch(
   @apply min-w-0 truncate;
 }
 
-.thread-composer-separator {
-  @apply hidden sm:block border-l border-zinc-200 h-5 mx-1 shrink-0;
-}
-
+/* The context ring and its percentage, as in the phone's chip row. */
 .thread-composer-context-usage {
-  @apply order-2 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-full sm:order-none sm:h-8 sm:w-8;
-  background: var(--surface-elevated);
-  border: 1px solid var(--border-soft);
-  color: var(--text-secondary);
+  @apply inline-flex shrink-0 items-center gap-1.5 px-1.5 text-xs tabular-nums;
+  color: var(--text-tertiary);
 }
 
 .thread-composer-context-usage-ring {
-  @apply relative block h-3 w-3 rounded-full sm:h-3.5 sm:w-3.5;
+  @apply relative block h-4 w-4 rounded-full;
   background:
     conic-gradient(var(--context-usage-color, currentColor) 0deg var(--context-usage-angle), var(--surface-active) var(--context-usage-angle) 360deg);
 }
 
 .thread-composer-context-usage-ring-core {
   @apply absolute inset-[3px] rounded-full;
-  background: var(--surface-elevated);
+  background: var(--surface-card);
 }
 
 .thread-composer-context-usage-ring.is-normal {
@@ -2537,39 +2657,50 @@ watch(
 }
 
 .thread-composer-context-usage-ring.is-warning {
-  --context-usage-color: rgb(217 119 6);
+  --context-usage-color: var(--status-attention);
 }
 
 .thread-composer-context-usage-ring.is-critical {
-  --context-usage-color: rgb(220 38 38);
+  --context-usage-color: var(--status-danger);
 }
 
 .thread-composer-actions {
-  @apply order-3 ml-auto flex shrink-0 items-center gap-2 sm:order-none sm:gap-2.5;
+  @apply ml-auto flex shrink-0 items-center gap-1;
 }
 
-.thread-composer-mic {
-  @apply inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-sky-200 bg-sky-50 text-sky-700 shadow-sm transition hover:border-sky-300 hover:bg-sky-100 hover:text-sky-800 disabled:cursor-not-allowed disabled:border-zinc-200 disabled:bg-zinc-100 disabled:text-zinc-400 sm:h-9 sm:w-9;
-}
-
+/* The mic and dictation's cancel: quiet round buttons. */
+.thread-composer-mic,
 .thread-composer-dictation-cancel {
-  @apply inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full sm:h-9 sm:w-9;
+  @apply relative inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full border-0 bg-transparent transition disabled:cursor-not-allowed;
   color: var(--text-secondary);
 }
 
-.thread-composer-dictation-cancel:hover { background: var(--surface-hover); }
-
-@media (max-width: 640px), (pointer: coarse) {
-  .thread-composer-mic, .thread-composer-dictation-cancel { min-width: 44px; min-height: 44px; }
+.thread-composer-mic:disabled {
+  color: var(--text-faint);
 }
 
-.thread-composer-mic--recording {
-  @apply border-red-600 bg-red-600 text-white shadow-sm shadow-red-200 hover:border-red-700 hover:bg-red-700 hover:text-white;
+@media (hover: hover) {
+  .thread-composer-mic:hover:not(:disabled),
+  .thread-composer-dictation-cancel:hover {
+    background: var(--surface-hover);
+    color: var(--text-primary);
+  }
+}
+
+.thread-composer-mic.thread-composer-mic--recording,
+.thread-composer-mic.thread-composer-mic--recording:hover {
+  padding: 3px;
+  background-color: var(--status-danger);
+  background-clip: content-box;
+  color: #ffffff;
   animation: thread-composer-mic-pulse 1.35s ease-in-out infinite;
 }
 
-.thread-composer-mic--transcribing {
-  @apply border-amber-200 bg-amber-100 text-amber-700 hover:border-amber-200 hover:bg-amber-100 hover:text-amber-700 disabled:border-amber-200 disabled:bg-amber-100 disabled:text-amber-700;
+.thread-composer-mic.thread-composer-mic--transcribing,
+.thread-composer-mic.thread-composer-mic--transcribing:hover,
+.thread-composer-mic.thread-composer-mic--transcribing:disabled {
+  background-color: transparent;
+  color: var(--status-attention);
 }
 
 .thread-composer-mic-icon {
@@ -2583,10 +2714,10 @@ watch(
 
 @keyframes thread-composer-mic-pulse {
   0%, 100% {
-    box-shadow: 0 0 0 0 rgb(220 38 38 / 0.32);
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--status-danger) 32%, transparent);
   }
   50% {
-    box-shadow: 0 0 0 5px rgb(220 38 38 / 0);
+    box-shadow: 0 0 0 5px transparent;
   }
 }
 
@@ -2596,22 +2727,82 @@ watch(
   }
 }
 
-.thread-composer-submit {
-  @apply inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border-0 bg-zinc-900 text-white transition hover:bg-black disabled:cursor-not-allowed disabled:bg-zinc-200 disabled:text-zinc-500 sm:h-9 sm:w-9;
+/*
+ * Send and Stop: a filled circle, white with a dark glyph in dark mode and near-black in light
+ * mode. While a steering message is ready, Send is the filled one and Stop steps back to a quiet
+ * round button beside it.
+ */
+.thread-composer-submit,
+.thread-composer-stop {
+  @apply inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full border-0 transition disabled:cursor-not-allowed;
+  background-color: var(--text-primary);
+  background-clip: content-box;
+  color: var(--content-bg);
 }
 
-.thread-composer-submit:disabled { opacity: 0.45; }
+.thread-composer-submit:disabled,
+.thread-composer-stop:disabled {
+  opacity: 0.35;
+}
+
+@media (hover: hover) {
+  .thread-composer-submit:hover:not(:disabled),
+  .thread-composer-stop:hover:not(:disabled) {
+    opacity: 0.86;
+  }
+}
+
+.thread-composer-stop.is-quiet {
+  padding: 3px;
+  background-color: var(--surface-active);
+  color: var(--text-primary);
+}
 
 .thread-composer-submit-icon {
-  @apply h-4.5 w-4.5 sm:h-5 sm:w-5;
-}
-
-.thread-composer-stop {
-  @apply inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full border-0 bg-red-600 text-white transition hover:bg-red-700 disabled:cursor-not-allowed disabled:bg-zinc-200 disabled:text-zinc-500 sm:h-9 sm:w-9;
+  @apply h-[18px] w-[18px];
 }
 
 .thread-composer-stop-icon {
-  @apply h-5 w-5;
+  @apply h-3.5 w-3.5;
+}
+
+.thread-composer-stop.is-quiet .thread-composer-stop-icon {
+  @apply h-3 w-3;
+}
+
+/* A narrow card, beside an open review panel: the setting chips tighten, then wrap. */
+@container (max-width: 560px) {
+  .thread-composer-shell.is-card .thread-composer-context-usage-text {
+    display: none;
+  }
+
+  .thread-composer-shell.is-card .thread-composer-option-strip {
+    gap: 0;
+  }
+
+  .thread-composer-shell.is-card .thread-composer-control :deep(.composer-dropdown-trigger),
+  .thread-composer-shell.is-card .thread-composer-control :deep(.search-dropdown-trigger) {
+    padding-left: 0.5rem;
+    padding-right: 0.375rem;
+  }
+}
+
+@container (max-width: 440px) {
+  .thread-composer-shell.is-card .thread-composer-option-strip {
+    flex-wrap: wrap;
+  }
+}
+
+/* Touch screens wide enough for the card still get finger-sized buttons. */
+@media (pointer: coarse) {
+  .thread-composer-shell.is-card :is(.thread-composer-attach-trigger, .thread-composer-mic, .thread-composer-dictation-cancel, .thread-composer-submit, .thread-composer-stop) {
+    width: 44px;
+    height: 44px;
+  }
+
+  .thread-composer-shell.is-card :is(.thread-composer-submit, .thread-composer-stop) {
+    padding: 4px;
+  }
 }
 
 .thread-composer-hidden-input {
@@ -2619,46 +2810,10 @@ watch(
 }
 
 /*
- * Phones, after Claude Duet: one pill row of "+", the field, the mic and a round Send or Stop,
- * with the model chips above it. Attachments and chips stay inside the pill, above the field.
- * The desktop controls row becomes `display: contents`, so its "+" and buttons join the field's
- * row. Selectors chain the form's and shell's classes to outrank the global phone and dark rules.
+ * Inside the card or the phone pill, what goes with the message rides above the field as small
+ * rounded tokens.
  */
-.thread-composer.is-duet {
-  padding-right: 16px;
-  padding-bottom: var(--duet-composer-bottom, max(10px, env(safe-area-inset-bottom, 0px)));
-  padding-left: 16px;
-}
-
-.thread-composer.is-duet > .thread-composer-shell.is-duet {
-  display: flex;
-  min-height: 52px;
-  flex-wrap: wrap;
-  align-items: flex-end;
-  gap: 0 2px;
-  margin: 0;
-  padding: 4px;
-  border: 0;
-  border-radius: 28px;
-  background: var(--surface-card);
-  box-shadow: 0 0 0 1px var(--border-subtle), 0 4px 16px rgba(20, 20, 19, 0.05);
-}
-
-.thread-composer-shell.is-duet > * {
-  min-width: 0;
-  flex: 0 0 100%;
-}
-
-.thread-composer-shell.is-duet > .thread-composer-controls,
-.thread-composer-shell.is-duet .thread-composer-option-strip {
-  display: contents;
-}
-
-.thread-composer-shell.is-duet .thread-composer-separator {
-  display: none;
-}
-
-.thread-composer-shell.is-duet > :is(
+.thread-composer-shell:is(.is-duet, .is-card) > :is(
   .thread-composer-response-annotations,
   .thread-composer-attachments,
   .thread-composer-file-chips,
@@ -2667,12 +2822,10 @@ watch(
   .thread-composer-thread-chips,
   .thread-composer-goal-card
 ) {
-  flex-basis: calc(100% - 20px);
-  margin: 8px 10px 2px;
+  margin: 4px 4px 6px;
 }
 
-/* What goes with the message rides inside the pill as small rounded tokens. */
-.thread-composer-shell.is-duet :is(
+.thread-composer-shell:is(.is-duet, .is-card) :is(
   .thread-composer-file-chip,
   .thread-composer-skill-chip,
   .thread-composer-plugin-chip,
@@ -2688,17 +2841,17 @@ watch(
   font-size: 13px;
 }
 
-.thread-composer-shell.is-duet .thread-composer-skill-chip-name {
+.thread-composer-shell:is(.is-duet, .is-card) .thread-composer-skill-chip-name {
   color: var(--accent);
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-weight: 400;
 }
 
-.thread-composer-shell.is-duet .thread-composer-skill-chip-name::before {
+.thread-composer-shell:is(.is-duet, .is-card) .thread-composer-skill-chip-name::before {
   content: '/';
 }
 
-.thread-composer-shell.is-duet :is(
+.thread-composer-shell:is(.is-duet, .is-card) :is(
   .thread-composer-file-chip-remove,
   .thread-composer-skill-chip-remove,
   .thread-composer-plugin-chip-remove,
@@ -2712,91 +2865,115 @@ watch(
   font-size: 16px;
 }
 
-.thread-composer-shell.is-duet .thread-composer-attachment {
-  width: 64px;
-  height: 64px;
+/*
+ * Phones, after Claude Duet. The composer is a single-line pill of "+", the field, the mic and a
+ * round Send or Stop while the message fits one line. Once it needs a second line, or carries
+ * attachments or chips, it stacks: the field takes the full width above a slim row of buttons.
+ * The model chips sit above it. Selectors chain the form's and shell's classes to outrank the
+ * global phone rules in style.css.
+ */
+.thread-composer.is-duet {
+  padding-right: 16px;
+  padding-bottom: var(--duet-composer-bottom, max(10px, env(safe-area-inset-bottom, 0px)));
+  padding-left: 16px;
+}
+
+.thread-composer.is-duet > .thread-composer-shell.is-duet {
+  margin: 0;
+  padding: 4px;
   border: 0;
-  border-radius: 14px;
+  background: var(--surface-card);
+  box-shadow: 0 0 0 1px var(--border-subtle), 0 4px 16px rgba(20, 20, 19, 0.05);
 }
 
-.thread-composer-shell.is-duet .thread-composer-attachment-remove {
-  top: 4px;
-  right: 4px;
-  width: 22px;
-  height: 22px;
-  font-size: 13px;
+.thread-composer.is-duet > .thread-composer-shell.is-pill {
+  display: flex;
+  min-height: 48px;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 2px;
+  border-radius: 26px;
 }
 
-.thread-composer-shell.is-duet .thread-composer-attach {
+.thread-composer.is-duet > .thread-composer-shell.is-duet.is-stacked {
+  border-radius: var(--radius-card);
+}
+
+.thread-composer-shell.is-pill > * {
+  min-width: 0;
+  flex: 0 0 100%;
+}
+
+.thread-composer-shell.is-pill > .thread-composer-controls,
+.thread-composer-shell.is-pill .thread-composer-option-strip {
+  display: contents;
+}
+
+.thread-composer-shell.is-pill .thread-composer-attach {
   order: 1;
   flex: none;
 }
 
-.thread-composer-shell.is-duet > .thread-composer-input-wrap {
+.thread-composer-shell.is-pill > .thread-composer-input-wrap {
   position: static;
   order: 2;
   flex: 1 1 0;
 }
 
-.thread-composer-shell.is-duet .thread-composer-actions {
+.thread-composer-shell.is-pill .thread-composer-actions {
   order: 3;
   flex: none;
   gap: 0;
   margin-left: 0;
 }
 
-.thread-composer-shell.is-duet > p {
+.thread-composer-shell.is-pill > p {
   order: 4;
   padding: 0 14px 8px;
 }
 
-.thread-composer-shell.is-duet .thread-composer-attach-trigger {
-  width: 44px;
-  height: 44px;
-  border: 0;
-  background-color: transparent;
-  color: var(--text-primary);
+/* Stacked: the field on top, then "+" on the left and the mic, Stop and Send on the right. */
+.thread-composer-shell.is-duet.is-stacked > .thread-composer-input-wrap {
+  position: static;
 }
 
-.thread-composer-shell.is-duet .thread-composer-attach-trigger:active:not(:disabled) {
-  background-color: var(--surface-hover);
+.thread-composer-shell.is-duet.is-stacked > p {
+  padding: 0 12px 4px;
 }
 
-.thread-composer-attach-icon {
-  width: 24px;
-  height: 24px;
-  stroke-width: 1.6;
+.thread-composer-shell.is-duet.is-stacked > .thread-composer-controls {
+  min-height: 40px;
+  margin-top: 0;
+  gap: 2px;
 }
 
-.thread-composer.is-duet .thread-composer-shell.is-duet .thread-composer-input {
-  min-height: 44px;
-  padding: 10px 6px;
-  border-radius: 0;
-  background-color: transparent;
-  color: var(--text-primary);
-  font-size: max(16px, 1.0625rem);
-  line-height: 24px;
+.thread-composer-shell.is-duet.is-stacked .thread-composer-actions {
+  gap: 2px;
 }
 
-.thread-composer-shell.is-duet .thread-composer-input::placeholder {
-  color: var(--text-tertiary);
-}
-
-.thread-composer-shell.is-duet .thread-composer-input:disabled {
-  background-color: transparent;
-  color: var(--text-tertiary);
-}
-
-.thread-composer-shell.is-duet .thread-composer-mic,
-.thread-composer-shell.is-duet .thread-composer-dictation-cancel {
-  width: 44px;
-  height: 44px;
-  min-width: 44px;
-  min-height: 44px;
+.thread-composer-shell.is-duet :is(.thread-composer-attach-trigger, .thread-composer-mic, .thread-composer-dictation-cancel) {
+  width: 40px;
+  height: 40px;
+  min-width: 40px;
+  min-height: 40px;
   border: 0;
   background-color: transparent;
   box-shadow: none;
   color: var(--text-secondary);
+}
+
+.thread-composer-shell.is-duet .thread-composer-attach-trigger {
+  color: var(--text-primary);
+}
+
+.thread-composer-shell.is-duet :is(.thread-composer-attach-trigger, .thread-composer-mic):active:not(:disabled) {
+  background-color: var(--surface-hover);
+}
+
+.thread-composer-shell.is-duet .thread-composer-attach-icon {
+  width: 24px;
+  height: 24px;
+  stroke-width: 1.6;
 }
 
 .thread-composer-shell.is-duet .thread-composer-mic-icon {
@@ -2805,9 +2982,8 @@ watch(
 }
 
 .thread-composer-shell.is-duet .thread-composer-mic.thread-composer-mic--recording {
-  padding: 4px;
+  padding: 3px;
   background-color: var(--status-danger);
-  background-clip: content-box;
   color: #ffffff;
 }
 
@@ -2816,24 +2992,14 @@ watch(
   color: var(--status-attention);
 }
 
-/* Send and Stop: a white circle with a dark glyph in dark mode, near-black in light mode. */
-.thread-composer-shell.is-duet .thread-composer-submit,
-.thread-composer-shell.is-duet .thread-composer-stop {
-  width: 44px;
-  height: 44px;
-  padding: 4px;
-  border: 0;
-  border-radius: var(--radius-pill);
-  background-color: var(--text-primary);
-  background-clip: content-box;
-  color: var(--content-bg);
+.thread-composer-shell.is-duet :is(.thread-composer-submit, .thread-composer-stop) {
+  width: 40px;
+  height: 40px;
+  padding: 2px;
 }
 
-.thread-composer-shell.is-duet .thread-composer-submit:disabled,
-.thread-composer-shell.is-duet .thread-composer-stop:disabled {
-  background-color: var(--text-primary);
-  color: var(--content-bg);
-  opacity: 0.35;
+.thread-composer-shell.is-duet .thread-composer-stop.is-quiet {
+  padding: 5px;
 }
 
 .thread-composer-shell.is-duet .thread-composer-submit-icon {
@@ -2841,9 +3007,37 @@ watch(
   height: 20px;
 }
 
-.thread-composer-shell.is-duet .thread-composer-stop-icon {
-  width: 14px;
-  height: 14px;
+.thread-composer.is-duet .thread-composer-shell.is-duet .thread-composer-input {
+  min-height: 40px;
+  padding: 8px 6px;
+  border-radius: 0;
+  background-color: transparent;
+  color: var(--text-primary);
+  font-size: max(16px, 1.0625rem);
+  line-height: 24px;
+}
+
+/* Grows to about 40% of what the keyboard leaves visible, then scrolls inside. */
+.thread-composer.is-duet .thread-composer-shell.is-duet.is-stacked .thread-composer-input {
+  max-height: calc(var(--layout-viewport-height, 100dvh) * 0.4);
+  padding: 10px 12px 4px;
+}
+
+.thread-composer-shell.is-duet .thread-composer-input:disabled {
+  background-color: transparent;
+  color: var(--text-tertiary);
+}
+
+.thread-composer-shell.is-duet > :is(
+  .thread-composer-response-annotations,
+  .thread-composer-attachments,
+  .thread-composer-file-chips,
+  .thread-composer-skill-chips,
+  .thread-composer-plugin-chips,
+  .thread-composer-thread-chips,
+  .thread-composer-goal-card
+) {
+  margin: 8px 8px 2px;
 }
 
 /* "@" suggestions float over the conversation, as wide as the pill. */
@@ -2851,9 +3045,7 @@ watch(
   bottom: calc(100% + 8px);
   max-height: min(18rem, 40dvh);
   padding: 6px;
-  border: 0;
   border-radius: 20px;
-  background: var(--surface-card);
   box-shadow: 0 0 0 1px var(--border-subtle), var(--shadow-float);
 }
 

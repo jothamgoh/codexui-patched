@@ -29,16 +29,27 @@ export type ComposerActionState = {
   isTurnInProgress: boolean
 }
 
-/**
- * The round buttons the phone composer shows beside the mic. Send appears once there is
- * something to send, so an empty composer is just the field and the mic. Stop shows while a
- * turn runs, next to Send when a steering message is ready.
- */
-export function composerPhoneActions(state: ComposerActionState): { send: boolean; stop: boolean } {
-  return { send: state.hasContent || state.isDictating, stop: state.isTurnInProgress }
+export type ComposerActions = {
+  send: boolean
+  stop: boolean
+  /** Stop shrinks to a quiet icon button while Send, the filled circle, carries a steering message. */
+  quietStop: boolean
 }
 
 export type ChatStatusTone = 'working' | 'attention' | 'done'
+
+/**
+ * The round buttons beside the composer's mic. On a phone Send appears once there is something to
+ * send, so an empty composer is just the field and the mic; a wide window keeps Send in place,
+ * dimmed until there is something to send. Stop takes Send's place while a turn runs, and steps
+ * back to a quiet button when a steering message is ready.
+ */
+export function composerActions(state: ComposerActionState, options: { keepSend?: boolean } = {}): ComposerActions {
+  const ready = state.hasContent || state.isDictating
+  const send = ready || (options.keepSend === true && !state.isTurnInProgress)
+  const stop = state.isTurnInProgress
+  return { send, stop, quietStop: stop && send }
+}
 
 export type ChatHeaderStatus = { label: 'Working' | 'Needs you' | 'Done'; tone: ChatStatusTone }
 

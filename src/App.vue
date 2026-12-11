@@ -498,7 +498,6 @@
                   :goal="selectedThreadGoal"
                   :turn-activity-label="composerTurnActivityLabel"
                   :is-turn-in-progress="isSelectedThreadInProgress" :is-interrupting-turn="isInterruptingTurn || Boolean(selectedChatFeature && isMutatingProjectBoards)"
-                  :has-queue-above="selectedThreadQueuedMessages.length > 0 || composerBackgroundTasks.length > 0"
                   new-chat-available
                   @new-chat="onStartNewThreadFromToolbar"
                   @submit="onSubmitThreadMessage" @update:selected-model="onSelectModel"

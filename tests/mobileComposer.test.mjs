@@ -44,7 +44,7 @@ const { createScreenWakeLockController } = wakeLockModule
 const { createVisibilityAwareInterval } = visibilityIntervalModule
 const {
   chatHeaderStatus,
-  composerPhoneActions,
+  composerActions,
   composerPlaceholder,
   displayFolderPath,
   shortModelLabel,
@@ -66,11 +66,19 @@ test('the phone placeholder names the agent of the chosen model', () => {
 
 test('the phone composer shows Send only with something to send, and Stop while a turn runs', () => {
   const state = (overrides = {}) => ({ hasContent: false, isDictating: false, isTurnInProgress: false, ...overrides })
-  assert.deepEqual(composerPhoneActions(state()), { send: false, stop: false }, 'an empty idle composer is the field and the mic')
-  assert.deepEqual(composerPhoneActions(state({ hasContent: true })), { send: true, stop: false })
-  assert.deepEqual(composerPhoneActions(state({ isTurnInProgress: true })), { send: false, stop: true }, 'Send turns into Stop')
-  assert.deepEqual(composerPhoneActions(state({ isTurnInProgress: true, hasContent: true })), { send: true, stop: true }, 'a steering message keeps Stop in reach')
-  assert.deepEqual(composerPhoneActions(state({ isDictating: true })), { send: true, stop: false }, 'Send transcribes a recording')
+  assert.deepEqual(composerActions(state()), { send: false, stop: false, quietStop: false }, 'an empty idle composer is the field and the mic')
+  assert.deepEqual(composerActions(state({ hasContent: true })), { send: true, stop: false, quietStop: false })
+  assert.deepEqual(composerActions(state({ isTurnInProgress: true })), { send: false, stop: true, quietStop: false }, 'Send turns into Stop')
+  assert.deepEqual(composerActions(state({ isTurnInProgress: true, hasContent: true })), { send: true, stop: true, quietStop: true }, 'a steering message makes Send the filled button and keeps Stop in reach')
+  assert.deepEqual(composerActions(state({ isDictating: true })), { send: true, stop: false, quietStop: false }, 'Send transcribes a recording')
+})
+
+test('a wide composer keeps Send in place until a turn runs with nothing to steer', () => {
+  const state = (overrides = {}) => ({ hasContent: false, isDictating: false, isTurnInProgress: false, ...overrides })
+  const wide = { keepSend: true }
+  assert.deepEqual(composerActions(state(), wide), { send: true, stop: false, quietStop: false }, 'an empty idle composer shows a dimmed Send')
+  assert.deepEqual(composerActions(state({ isTurnInProgress: true }), wide), { send: false, stop: true, quietStop: false }, 'Send turns into Stop')
+  assert.deepEqual(composerActions(state({ isTurnInProgress: true, hasContent: true }), wide), { send: true, stop: true, quietStop: true })
 })
 
 test('the phone chat header puts a chat waiting on the person before its running turn', () => {

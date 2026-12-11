@@ -110,63 +110,65 @@ watch([query, () => props.filter], () => {
 <style scoped>
 @reference "tailwindcss";
 
+/* The "/" menu: a card above the composer, each skill as "/name" with a line of description. */
 .skill-picker {
-  @apply absolute z-40 w-72 max-sm:w-[calc(100vw-2rem)] max-h-64 rounded-xl border shadow-lg flex flex-col overflow-hidden;
-  background: var(--surface-elevated);
-  border-color: var(--border-strong);
+  @apply absolute z-40 w-80 max-sm:w-[calc(100vw-2rem)] max-h-72 flex flex-col overflow-hidden;
+  border-radius: var(--radius-popover);
+  background: var(--surface-card);
+  box-shadow: var(--shadow-popover);
   color: var(--text-primary);
 }
 
 .skill-picker-header {
-  @apply p-2 border-b;
-  border-color: var(--border-soft);
+  @apply px-1.5 pt-1.5;
 }
 
 .skill-picker-search {
-  @apply w-full rounded-lg border px-2.5 py-1.5 text-base sm:text-sm outline-none transition;
+  @apply w-full border-0 px-2.5 py-1.5 text-base sm:text-sm outline-none transition;
+  border-radius: 10px;
   background: var(--surface-muted);
-  border-color: var(--border-soft);
   color: var(--text-primary);
 }
 
 .skill-picker-search::placeholder {
-  color: var(--text-muted);
+  color: var(--text-tertiary);
 }
 
 .skill-picker-search:focus {
-  background: var(--surface-elevated);
-  border-color: var(--border-strong);
+  box-shadow: 0 0 0 2px var(--accent-soft);
 }
 
 .skill-picker-list {
-  @apply m-0 list-none p-1 overflow-y-auto flex-1;
+  @apply m-0 list-none p-1.5 overflow-y-auto flex-1;
 }
 
 .skill-picker-item {
-  @apply flex w-full flex-col items-start gap-0.5 rounded-lg border-0 bg-transparent px-2.5 py-1.5 text-left transition;
+  @apply flex w-full flex-col items-start gap-0.5 border-0 bg-transparent px-2.5 py-2 text-left transition;
+  border-radius: 10px;
 }
 
-.skill-picker-item:hover {
+.skill-picker-item:hover,
+.skill-picker-item.is-highlighted {
   background: var(--surface-hover);
 }
 
-.skill-picker-item.is-highlighted {
-  background: var(--surface-active);
+.skill-picker-name {
+  @apply max-w-full truncate font-mono text-[13px] leading-5;
+  color: var(--accent);
 }
 
-.skill-picker-name {
-  @apply text-sm font-medium;
-  color: var(--text-primary);
+.skill-picker-name::before {
+  content: '/';
 }
 
 .skill-picker-desc {
-  @apply text-xs line-clamp-1;
-  color: var(--text-muted);
+  @apply max-w-full text-xs leading-4 line-clamp-1;
+  color: var(--text-tertiary);
 }
 
 .skill-picker-empty {
   @apply p-3 text-center text-sm;
-  color: var(--text-muted);
+  color: var(--text-tertiary);
 }
 
 /* Phones, after Claude Duet: a card above the composer, filtered by what follows the "/". */

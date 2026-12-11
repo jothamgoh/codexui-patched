@@ -1,6 +1,19 @@
 <template>
-  <form class="thread-composer" @submit.prevent>
-    <div class="thread-composer-shell" :class="{ 'thread-composer-shell--no-top-radius': hasQueueAbove }">
+  <form class="thread-composer" :class="{ 'is-duet': isPhone }" @submit.prevent>
+    <ComposerSettingsChips
+      v-if="isPhone && (phoneModelOptions.length > 0 || phoneEffortOptions.length > 0 || phoneContextUsage)"
+      :model-options="phoneModelOptions"
+      :selected-model="selectedModel"
+      :model-disabled="disabled || !activeThreadId || models.length === 0 || isTurnInProgress"
+      :effort-options="phoneEffortOptions"
+      :selected-effort="selectedReasoningEffort"
+      :effort-title="reasoningPlaceholder"
+      :effort-disabled="disabled || !activeThreadId || isTurnInProgress"
+      :context="phoneContextUsage"
+      @update:model="onModelSelect"
+      @update:effort="onReasoningEffortSelect"
+    />
+    <div class="thread-composer-shell" :class="{ 'thread-composer-shell--no-top-radius': hasQueueAbove, 'is-duet': isPhone }">
       <div v-if="responseTextAnnotations.length > 0" class="thread-composer-response-annotations">
         <Popover @update:open="(open: boolean) => { if (!open) cancelAnnotationEdit() }">
           <PopoverTrigger as-child>
@@ -330,8 +343,9 @@
         <ComposerSkillPicker
           :skills="skillOptions"
           :visible="isSlashMenuOpen"
-          :anchor-bottom="44"
+          :anchor-bottom="isPhone ? undefined : 44"
           :anchor-left="0"
+          :filter="draft.startsWith('/') ? draft.slice(1) : ''"
           @select="onSlashSkillSelect"
           @close="closeSlashMenu"
         />
@@ -348,15 +362,16 @@
             <button
               class="thread-composer-attach-trigger"
               type="button"
-              aria-label="Add photos & files"
+              :aria-label="isPhone ? 'Add to chat' : 'Add photos & files'"
               :disabled="isInteractionDisabled"
               @click="toggleAttachMenu"
             >
-              +
+              <Plus v-if="isPhone" class="thread-composer-attach-icon" aria-hidden="true" />
+              <template v-else>+</template>
             </button>
 
             <div
-              v-if="isAttachMenuOpen"
+              v-if="isAttachMenuOpen && !isPhone"
               class="thread-composer-attach-menu"
             >
               <button
@@ -379,7 +394,7 @@
           </div>
 
           <ComposerDropdown
-            v-if="!hideModelSettings"
+            v-if="!hideModelSettings && !isPhone"
             class="thread-composer-control thread-composer-control--model"
             :model-value="selectedModel"
             :options="composerModelOptions"
@@ -390,6 +405,7 @@
           />
 
           <ComposerSearchDropdown
+            v-if="!isPhone"
             class="thread-composer-control thread-composer-control--skills"
             :options="skillDropdownOptions"
             :selected-values="selectedSkillPaths"
@@ -401,7 +417,7 @@
           />
 
           <ComposerDropdown
-            v-if="!hideModelSettings && reasoningOptions.length > 0"
+            v-if="!hideModelSettings && reasoningOptions.length > 0 && !isPhone"
             class="thread-composer-control thread-composer-control--reasoning"
             :model-value="selectedReasoningEffort"
             :options="reasoningOptions"
@@ -413,7 +429,7 @@
         </div>
 
         <div
-          v-if="shouldShowContextUsageIndicator"
+          v-if="shouldShowContextUsageIndicator && !isPhone"
           class="thread-composer-context-usage"
           :aria-label="contextUsageAriaLabel"
           :title="contextUsageTooltip"
@@ -470,6 +486,7 @@
           </button>
 
           <button
+            v-if="!isPhone || phoneActions.send"
             class="thread-composer-submit"
             type="button"
             :aria-label="sendButtonLabel"
@@ -501,6 +518,35 @@
       :disabled="isInteractionDisabled"
       @change="onCameraCaptureChange"
     />
+    <template v-if="isPhone">
+      <input
+        ref="photoPickerInputRef"
+        class="thread-composer-hidden-input"
+        type="file"
+        accept="image/*"
+        multiple
+        :disabled="isInteractionDisabled"
+        @change="onPhotoLibraryChange"
+      />
+      <ComposerAddSheet
+        v-model:open="isAddSheetOpen"
+        :skill-count="skills?.length ?? 0"
+        :selected-skill-count="selectedSkills.length"
+        :new-chat="newChatAvailable"
+        @camera="pickFromSheet(cameraCaptureInputRef)"
+        @photos="pickFromSheet(photoPickerInputRef)"
+        @files="pickFromSheet(photoLibraryInputRef)"
+        @skills="openSkillsSheet"
+        @mention="void startMentionFromSheet()"
+        @new-chat="isAddSheetOpen = false; emit('new-chat')"
+      />
+      <ComposerSkillsSheet
+        v-model:open="isSkillsSheetOpen"
+        :skills="skills ?? []"
+        :selected-paths="selectedSkillPaths"
+        @toggle="onSheetSkillToggle"
+      />
+    </template>
     <Teleport to="body">
       <div
         v-if="!submitMessage && pendingGoalReplacementObjective.length > 0"
@@ -531,7 +577,7 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
-import { Blocks, Check, MessageSquare, MessageSquareQuote, X } from '@lucide/vue'
+import { Blocks, Check, MessageSquare, MessageSquareQuote, Plus, X } from '@lucide/vue'
 import type {
   ReasoningEffort,
   ResponseTextAnnotation,
@@ -541,6 +587,7 @@ import type {
 } from '../../types/codex'
 import { useDictation } from '../../composables/useDictation'
 import { useComposerDraftStore } from '../../stores/composerDrafts'
+import { composerPhoneActions, composerPlaceholder } from '../../utils/phoneChrome'
 import { shouldSubmitComposerWithCommandEnter } from '../../utils/composerKeyboard'
 import { settleComposerFocusAfterSubmit } from '../../utils/mobileComposerFocus'
 import { createVisibilityAwareInterval } from '../../utils/visibilityAwareInterval'
@@ -569,6 +616,9 @@ import ComposerDropdown from './ComposerDropdown.vue'
 import ComposerSearchDropdown from './ComposerSearchDropdown.vue'
 import ComposerSkillPicker from './ComposerSkillPicker.vue'
 import DictationField from './DictationField.vue'
+import ComposerAddSheet from './chrome/ComposerAddSheet.vue'
+import ComposerSettingsChips, { type ComposerContextUsage } from './chrome/ComposerSettingsChips.vue'
+import ComposerSkillsSheet from './chrome/ComposerSkillsSheet.vue'
 
 type SkillItem = ComposerSelectedSkill
 const GOAL_SLASH_COMMAND_PATH = '__codex-command:goal'
@@ -600,6 +650,10 @@ const props = defineProps<{
   submitMessage?: (payload: SubmitPayload) => Promise<void>
   sendDisabled?: boolean
   hideModelSettings?: boolean
+  /** Lay out for a phone: Claude Duet's pill, settings chips above it, and sheets for menus. */
+  phone?: boolean
+  /** Phones: offer "New chat" in the "+" sheet. */
+  newChatAvailable?: boolean
 }>()
 
 export type FileAttachment = FileAttachmentParam
@@ -623,8 +677,10 @@ const emit = defineEmits<{
   'update-goal-status': [payload: { status: ThreadGoalStatus }]
   'update:selected-model': [modelId: string]
   'update:selected-reasoning-effort': [effort: ReasoningEffort | '']
+  'new-chat': []
 }>()
 
+const isPhone = computed(() => props.phone === true)
 const submittingThreadIds = reactive(new Set<string>())
 const isSubmitting = computed(() => submittingThreadIds.has(props.activeThreadId))
 const submitError = ref('')
@@ -684,9 +740,12 @@ function cancelRecording(): void {
 const attachMenuRootRef = ref<HTMLElement | null>(null)
 const photoLibraryInputRef = ref<HTMLInputElement | null>(null)
 const cameraCaptureInputRef = ref<HTMLInputElement | null>(null)
+const photoPickerInputRef = ref<HTMLInputElement | null>(null)
 const inputRef = ref<HTMLTextAreaElement | null>(null)
 const goalInputRef = ref<HTMLTextAreaElement | null>(null)
 const isAttachMenuOpen = ref(false)
+const isAddSheetOpen = ref(false)
+const isSkillsSheetOpen = ref(false)
 const isLoadingPlugins = ref(false)
 const pluginLoadError = ref('')
 const isSlashMenuOpen = ref(false)
@@ -732,6 +791,31 @@ const reasoningOptions = computed(() => {
 const reasoningPlaceholder = computed(() =>
   selectedModelMetadata.value?.provider === 'anthropic' ? 'Effort' : 'Thinking',
 )
+const REASONING_DESCRIPTIONS: Record<ReasoningEffort, string> = {
+  none: 'Answers without thinking first',
+  minimal: 'Barely thinks before answering',
+  low: 'Quick answers with light thinking',
+  medium: 'Balances speed and depth',
+  high: 'Thinks longer on hard problems',
+  xhigh: 'Thinks deeper, and takes longer',
+  max: 'Thinks as long as it needs',
+  ultra: 'The most thinking there is',
+}
+// Phones: the same pickers as sheet rows, with a line of description each.
+const phoneModelOptions = computed(() => {
+  if (props.hideModelSettings) return []
+  const rows = props.models.map((modelId) => {
+    const metadata = props.modelOptions?.find((model) => model.id === modelId)
+    const provider = metadata?.provider ?? (modelId.startsWith('claude-') ? 'anthropic' : 'openai')
+    return { value: modelId, label: metadata?.label || modelId, description: metadata?.description ?? '', provider }
+  })
+  const mixed = new Set(rows.map((row) => row.provider)).size > 1
+  return rows.map(({ provider, ...row }) => ({ ...row, group: mixed ? (provider === 'anthropic' ? 'Claude' : 'Codex') : '' }))
+})
+const phoneEffortOptions = computed(() => props.hideModelSettings ? [] : reasoningOptions.value.map((option) => ({
+  ...option,
+  description: REASONING_DESCRIPTIONS[option.value],
+})))
 
 const goalSlashCommand = computed<SkillItem>(() => ({
   name: 'Goal',
@@ -782,19 +866,25 @@ const composerMentionSuggestions = computed<ComposerMentionSuggestion[]>(() => [
   ...threadMentionSuggestions.value.map((thread) => ({ kind: 'thread' as const, thread })),
   ...fileMentionSuggestions.value.map((file) => ({ kind: 'file' as const, file })),
 ])
+const hasDraftContent = computed(() => draft.value.trim().length > 0
+  || selectedImages.value.length > 0
+  || fileAttachments.value.length > 0
+  || responseTextAnnotations.value.length > 0)
 const canSubmit = computed(() => {
   if (props.disabled || props.sendDisabled || isSubmitting.value) return false
   if (!props.activeThreadId) return false
-  return draft.value.trim().length > 0
-    || selectedImages.value.length > 0
-    || fileAttachments.value.length > 0
-    || responseTextAnnotations.value.length > 0
+  return hasDraftContent.value
 })
 const isInteractionDisabled = computed(() => props.disabled || isSubmitting.value || !props.activeThreadId)
 const canSend = computed(() => {
   if (isInteractionDisabled.value || props.sendDisabled || isStartingDictation.value || pendingDictationSend.value) return false
   return dictationState.value === 'idle' ? canSubmit.value : dictationDraftThreadId === props.activeThreadId
 })
+const phoneActions = computed(() => composerPhoneActions({
+  hasContent: hasDraftContent.value || isSubmitting.value,
+  isDictating: dictationState.value !== 'idle' || isStartingDictation.value || pendingDictationSend.value !== null,
+  isTurnInProgress: props.isTurnInProgress === true,
+}))
 const sendButtonLabel = computed(() => pendingDictationSend.value ? 'Transcribing and sending…'
   : dictationState.value !== 'idle' ? 'Transcribe and send'
   : props.isTurnInProgress ? 'Send steering message' : 'Send message')
@@ -859,9 +949,10 @@ const goalProgressSummary = computed(() => {
 
 const shouldShowGoalExpand = computed(() => (props.goal?.objective.trim().length ?? 0) > 180)
 
-const placeholderText = computed(() =>
-  props.activeThreadId ? 'Type a message... (@ for plugins, chats & files, / for commands)' : 'Select a thread to send a message',
-)
+const placeholderText = computed(() => {
+  if (!props.activeThreadId) return 'Select a thread to send a message'
+  return isPhone.value ? composerPlaceholder(props.provider) : 'Type a message... (@ for plugins, chats & files, / for commands)'
+})
 
 const contextUsage = computed(() => {
   const usage = props.threadTokenUsage
@@ -918,6 +1009,18 @@ const contextUsageToneClass = computed(() => {
   if (usage.roundedPercent >= 95) return 'is-critical'
   if (usage.roundedPercent >= 80) return 'is-warning'
   return 'is-normal'
+})
+
+// Phones show the ring in the chip row, with its percentage, since there is no hover tooltip.
+const phoneContextUsage = computed<ComposerContextUsage | null>(() => {
+  if (!shouldShowContextUsageIndicator.value) return null
+  return {
+    angle: contextUsageAngle.value,
+    tone: contextUsageToneClass.value.replace('is-', '') as ComposerContextUsage['tone'],
+    label: contextUsageAriaLabel.value,
+    detail: contextUsageTooltip.value,
+    percentText: contextUsage.value ? `${contextUsage.value.roundedPercent}%` : '',
+  }
 })
 
 async function onSubmit(mode: 'steer' | 'queue' = 'steer'): Promise<void> {
@@ -1152,7 +1255,45 @@ function onReasoningEffortSelect(value: string): void {
 
 function toggleAttachMenu(): void {
   if (isInteractionDisabled.value) return
+  if (isPhone.value) {
+    isAddSheetOpen.value = true
+    return
+  }
   isAttachMenuOpen.value = !isAttachMenuOpen.value
+}
+
+/** Opens a file picker from the "+" sheet. It has to happen inside the tap, or iOS ignores it. */
+function pickFromSheet(input: HTMLInputElement | null): void {
+  isAddSheetOpen.value = false
+  input?.click()
+}
+
+function openSkillsSheet(): void {
+  isAddSheetOpen.value = false
+  isSkillsSheetOpen.value = true
+}
+
+function onSheetSkillToggle(skill: SkillItem): void {
+  onSkillDropdownToggle(skill.path, !selectedSkillPaths.value.includes(skill.path))
+  isSkillsSheetOpen.value = false
+}
+
+/**
+ * "Mention a chat or file": types "@" and opens the same suggestions as typing it. Focus waits
+ * for the sheet to let go of it, and still lands within the tap, so a phone raises its keyboard.
+ */
+async function startMentionFromSheet(): Promise<void> {
+  isAddSheetOpen.value = false
+  await nextTick()
+  const input = inputRef.value
+  if (!input) return
+  const text = draft.value
+  draft.value = `${text}${text && !/\s$/u.test(text) ? ' ' : ''}@`
+  await nextTick()
+  input.focus({ preventScroll: true })
+  input.setSelectionRange(draft.value.length, draft.value.length)
+  syncComposerInputHeight()
+  updateFileMentionState()
 }
 
 function triggerPhotoLibrary(): void {
@@ -1616,6 +1757,8 @@ watch(
     isGoalObjectiveExpanded.value = false
     pendingGoalReplacementObjective.value = ''
     isAttachMenuOpen.value = false
+    isAddSheetOpen.value = false
+    isSkillsSheetOpen.value = false
     isSlashMenuOpen.value = false
     closeFileMention()
     nextTick(() => {
@@ -1672,6 +1815,8 @@ watch(
 
 :global(.desktop-layout.is-keyboard-open) {
   --thread-composer-bottom-clearance: 0.375rem;
+  /* The keyboard covers the home indicator, so the phone pill needs no inset under it. */
+  --duet-composer-bottom: 8px;
 }
 
 .thread-composer-shell {
@@ -2471,5 +2616,251 @@ watch(
 
 .thread-composer-hidden-input {
   @apply hidden;
+}
+
+/*
+ * Phones, after Claude Duet: one pill row of "+", the field, the mic and a round Send or Stop,
+ * with the model chips above it. Attachments and chips stay inside the pill, above the field.
+ * The desktop controls row becomes `display: contents`, so its "+" and buttons join the field's
+ * row. Selectors chain the form's and shell's classes to outrank the global phone and dark rules.
+ */
+.thread-composer.is-duet {
+  padding-right: 16px;
+  padding-bottom: var(--duet-composer-bottom, max(10px, env(safe-area-inset-bottom, 0px)));
+  padding-left: 16px;
+}
+
+.thread-composer.is-duet > .thread-composer-shell.is-duet {
+  display: flex;
+  min-height: 52px;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0 2px;
+  margin: 0;
+  padding: 4px;
+  border: 0;
+  border-radius: 28px;
+  background: var(--surface-card);
+  box-shadow: 0 0 0 1px var(--border-subtle), 0 4px 16px rgba(20, 20, 19, 0.05);
+}
+
+.thread-composer-shell.is-duet > * {
+  min-width: 0;
+  flex: 0 0 100%;
+}
+
+.thread-composer-shell.is-duet > .thread-composer-controls,
+.thread-composer-shell.is-duet .thread-composer-option-strip {
+  display: contents;
+}
+
+.thread-composer-shell.is-duet .thread-composer-separator {
+  display: none;
+}
+
+.thread-composer-shell.is-duet > :is(
+  .thread-composer-response-annotations,
+  .thread-composer-attachments,
+  .thread-composer-file-chips,
+  .thread-composer-skill-chips,
+  .thread-composer-plugin-chips,
+  .thread-composer-thread-chips,
+  .thread-composer-goal-card
+) {
+  flex-basis: calc(100% - 20px);
+  margin: 8px 10px 2px;
+}
+
+/* What goes with the message rides inside the pill as small rounded tokens. */
+.thread-composer-shell.is-duet :is(
+  .thread-composer-file-chip,
+  .thread-composer-skill-chip,
+  .thread-composer-plugin-chip,
+  .thread-composer-thread-chip
+) {
+  min-height: 30px;
+  gap: 6px;
+  padding: 0 2px 0 10px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: var(--surface-active);
+  color: var(--text-primary);
+  font-size: 13px;
+}
+
+.thread-composer-shell.is-duet .thread-composer-skill-chip-name {
+  color: var(--accent);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-weight: 400;
+}
+
+.thread-composer-shell.is-duet .thread-composer-skill-chip-name::before {
+  content: '/';
+}
+
+.thread-composer-shell.is-duet :is(
+  .thread-composer-file-chip-remove,
+  .thread-composer-skill-chip-remove,
+  .thread-composer-plugin-chip-remove,
+  .thread-composer-thread-chip-remove
+) {
+  width: 26px;
+  height: 26px;
+  margin: 0;
+  background: transparent;
+  color: var(--text-tertiary);
+  font-size: 16px;
+}
+
+.thread-composer-shell.is-duet .thread-composer-attachment {
+  width: 64px;
+  height: 64px;
+  border: 0;
+  border-radius: 14px;
+}
+
+.thread-composer-shell.is-duet .thread-composer-attachment-remove {
+  top: 4px;
+  right: 4px;
+  width: 22px;
+  height: 22px;
+  font-size: 13px;
+}
+
+.thread-composer-shell.is-duet .thread-composer-attach {
+  order: 1;
+  flex: none;
+}
+
+.thread-composer-shell.is-duet > .thread-composer-input-wrap {
+  position: static;
+  order: 2;
+  flex: 1 1 0;
+}
+
+.thread-composer-shell.is-duet .thread-composer-actions {
+  order: 3;
+  flex: none;
+  gap: 0;
+  margin-left: 0;
+}
+
+.thread-composer-shell.is-duet > p {
+  order: 4;
+  padding: 0 14px 8px;
+}
+
+.thread-composer-shell.is-duet .thread-composer-attach-trigger {
+  width: 44px;
+  height: 44px;
+  border: 0;
+  background-color: transparent;
+  color: var(--text-primary);
+}
+
+.thread-composer-shell.is-duet .thread-composer-attach-trigger:active:not(:disabled) {
+  background-color: var(--surface-hover);
+}
+
+.thread-composer-attach-icon {
+  width: 24px;
+  height: 24px;
+  stroke-width: 1.6;
+}
+
+.thread-composer.is-duet .thread-composer-shell.is-duet .thread-composer-input {
+  min-height: 44px;
+  padding: 10px 6px;
+  border-radius: 0;
+  background-color: transparent;
+  color: var(--text-primary);
+  font-size: max(16px, 1.0625rem);
+  line-height: 24px;
+}
+
+.thread-composer-shell.is-duet .thread-composer-input::placeholder {
+  color: var(--text-tertiary);
+}
+
+.thread-composer-shell.is-duet .thread-composer-input:disabled {
+  background-color: transparent;
+  color: var(--text-tertiary);
+}
+
+.thread-composer-shell.is-duet .thread-composer-mic,
+.thread-composer-shell.is-duet .thread-composer-dictation-cancel {
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+  border: 0;
+  background-color: transparent;
+  box-shadow: none;
+  color: var(--text-secondary);
+}
+
+.thread-composer-shell.is-duet .thread-composer-mic-icon {
+  width: 22px;
+  height: 22px;
+}
+
+.thread-composer-shell.is-duet .thread-composer-mic.thread-composer-mic--recording {
+  padding: 4px;
+  background-color: var(--status-danger);
+  background-clip: content-box;
+  color: #ffffff;
+}
+
+.thread-composer-shell.is-duet .thread-composer-mic.thread-composer-mic--transcribing {
+  background-color: transparent;
+  color: var(--status-attention);
+}
+
+/* Send and Stop: a white circle with a dark glyph in dark mode, near-black in light mode. */
+.thread-composer-shell.is-duet .thread-composer-submit,
+.thread-composer-shell.is-duet .thread-composer-stop {
+  width: 44px;
+  height: 44px;
+  padding: 4px;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background-color: var(--text-primary);
+  background-clip: content-box;
+  color: var(--content-bg);
+}
+
+.thread-composer-shell.is-duet .thread-composer-submit:disabled,
+.thread-composer-shell.is-duet .thread-composer-stop:disabled {
+  background-color: var(--text-primary);
+  color: var(--content-bg);
+  opacity: 0.35;
+}
+
+.thread-composer-shell.is-duet .thread-composer-submit-icon {
+  width: 20px;
+  height: 20px;
+}
+
+.thread-composer-shell.is-duet .thread-composer-stop-icon {
+  width: 14px;
+  height: 14px;
+}
+
+/* "@" suggestions float over the conversation, as wide as the pill. */
+.thread-composer-shell.is-duet .thread-composer-file-mentions {
+  bottom: calc(100% + 8px);
+  max-height: min(18rem, 40dvh);
+  padding: 6px;
+  border: 0;
+  border-radius: 20px;
+  background: var(--surface-card);
+  box-shadow: 0 0 0 1px var(--border-subtle), var(--shadow-float);
+}
+
+.thread-composer-shell.is-duet .thread-composer-file-mention-row {
+  min-height: 44px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  font-size: 15px;
 }
 </style>

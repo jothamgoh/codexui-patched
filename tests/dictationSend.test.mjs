@@ -16,7 +16,7 @@ const compiled = await build({
   external: ['vue', 'pinia'],
   plugins: [{ name: 'composer-fixture', setup(builder) {
     builder.onResolve({ filter: /\.vue$|^@\/components\/|^@lucide\/vue$/ }, args => ({ path: args.path, namespace: 'ui-stub' }))
-    builder.onLoad({ filter: /.*/, namespace: 'ui-stub' }, () => ({ contents: 'export default {}; export const Blocks={},Check={},MessageSquare={},MessageSquareQuote={},X={},Button={},Popover={},PopoverContent={},PopoverTrigger={};' }))
+    builder.onLoad({ filter: /.*/, namespace: 'ui-stub' }, () => ({ contents: 'export default {}; export const Blocks={},Check={},MessageSquare={},MessageSquareQuote={},Plus={},X={},Button={},Popover={},PopoverContent={},PopoverTrigger={};' }))
     builder.onResolve({ filter: /api\/codexGateway$/ }, () => ({ path: 'gateway', namespace: 'gateway-stub' }))
     builder.onLoad({ filter: /.*/, namespace: 'gateway-stub' }, () => ({ contents: 'export const getInstalledPlugins=async()=>[],searchComposerFiles=async()=>[],uploadFile=async()=>({});' }))
   } }],

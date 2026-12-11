@@ -94,7 +94,7 @@ test('folder paths under the home folder read from ~', () => {
 })
 
 test('the composer sends with Command+Enter while plain Enter remains a newline', () => {
-  assert.match(threadComposerSource, /<form class="thread-composer" @submit\.prevent>/)
+  assert.match(threadComposerSource, /<form class="thread-composer"[^>]*@submit\.prevent>/)
   assert.match(threadComposerSource, /class="thread-composer-submit"[\s\S]*?@click="onSubmit\('steer'\)"/)
   assert.match(threadComposerSource, /shouldSubmitComposerWithCommandEnter\(event\)[\s\S]*?onSubmit\('steer'\)/)
   assert.doesNotMatch(threadComposerSource, /event\.key === 'Enter' && !event\.shiftKey/)

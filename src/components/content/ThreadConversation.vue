@@ -73,6 +73,13 @@
               @open-question="openQuestionSheet"
             />
           </div>
+          <div v-else-if="message.todoTool" class="message-stack" data-role="system">
+            <TodoToolRow
+              :call="message.todoTool"
+              :known-text="todoById.get(message.todoTool.todoId)?.text ?? ''"
+              @open="openTodoList"
+            />
+          </div>
           <div v-else class="message-stack" :data-role="message.role">
             <TaskNotificationNote v-if="isTaskNotification(message)" :text="message.text" />
             <article
@@ -800,7 +807,7 @@
 
 <script setup lang="ts">
 import '@fontsource-variable/inter'
-import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, toRef, watch } from 'vue'
 import markdownit from 'markdown-it'
 import ConversationItem from './ConversationItem.vue'
 import SubAgentActivityCard from './SubAgentActivityCard.vue'
@@ -813,7 +820,7 @@ import {
 } from '../../api/requestUserInput'
 import type { RequestQuestionDraft } from '../../api/requestUserInput'
 import { MessageSquare, MessageSquarePlus, MessageSquareQuote } from '@lucide/vue'
-import { RouterLink } from 'vue-router'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
 import {
   DialogContent,
   DialogDescription,
@@ -874,6 +881,8 @@ import TaskNotificationNote from './chat/TaskNotificationNote.vue'
 import StreamMark from './chat/StreamMark.vue'
 import PlanPill from './chat/PlanPill.vue'
 import ChatDetailsSheet from './chat/ChatDetailsSheet.vue'
+import TodoToolRow from './chat/TodoToolRow.vue'
+import { useChatTodos } from './chat/useChatTodos'
 import type { ChangedFile } from './chat/chatDetails'
 import { firstNewRowId, timeLabelsByRowId, turnTimesFrom } from './chat/streamMarks'
 import { claudePlanFromMessages, codexPlan, isPlanCurrent, planPillLabel, planProgress } from './chat/plan'
@@ -1414,6 +1423,15 @@ const streamMessages = computed(() => foldedConversation.value.rows)
 const openChatContext = inject(OPEN_CHAT_CONTEXT_KEY, null)
 const openChat = computed(() => openChatContext?.value.thread?.id === props.activeThreadId ? openChatContext.value : null)
 const { detailsThreadId, openChatDetails, closeChatDetails } = useChatDetailsSheet()
+
+/** To-dos by id, for the rows of the to-do tool that name a to-do only by its id. */
+const { todoById } = useChatTodos(toRef(props, 'activeThreadId'))
+const router = useRouter()
+const route = useRoute()
+/** Opens the inbox on its To do group, through the same ?activity= link voice results use. */
+function openTodoList(): void {
+  void router.replace({ query: { ...route.query, activity: 'todos' } })
+}
 const detailsOpen = computed(() => Boolean(props.activeThreadId) && detailsThreadId.value === props.activeThreadId)
 
 /** Review cards by message id, so the details sheet's Changes list can open a file's review. */
@@ -1592,6 +1610,7 @@ function isMessagePinned(message: UiMessage): boolean {
 
 function estimateMessageHeight(message: UiMessage): number {
   if (message.messageType === 'worked') return 24
+  if (message.todoTool) return 44
   const run = workRunFor(message)
   if (run) return Math.max(44, run.parts.length * 46)
   if (message.subAgentActivity) return message.subAgentActivity.task ? 96 : 64

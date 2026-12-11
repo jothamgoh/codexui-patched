@@ -211,3 +211,13 @@ test('the details sheet reads decisions, the outcome, changes and a tool summary
   assert.equal(modelLabel('claude-opus-5-5'), 'Opus 5.5')
   assert.equal(modelLabel('gpt-5.2-codex'), 'gpt-5.2-codex')
 })
+
+test('to-do due dates read like Duet', async () => {
+  const { formatDue } = await loadModule('../src/components/content/chat/useChatTodos.ts')
+  const now = new Date(2026, 11, 12, 2, 0).getTime()
+  assert.equal(formatDue(new Date(2026, 11, 12, 9, 0).toISOString(), now), 'Today')
+  assert.equal(formatDue(new Date(2026, 11, 13, 9, 0).toISOString(), now), 'Tomorrow')
+  assert.equal(formatDue(new Date(2026, 11, 14, 9, 0).toISOString(), now), 'Mon 14 Dec')
+  assert.equal(formatDue(new Date(2027, 0, 4, 9, 0).toISOString(), now), '4 Jan 2027')
+  assert.equal(formatDue(null, now), '')
+})

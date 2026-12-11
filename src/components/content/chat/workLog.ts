@@ -70,7 +70,7 @@ export type WorkRun = {
 export const WORK_LOG_MESSAGE_TYPE = 'workLog'
 
 export type FoldedConversation = {
-  /** Standalone messages plus one placeholder message per work log, in order. */
+  /** Standalone messages plus one placeholder message per work log, in order. To-do tool calls follow their turn's reply. */
   rows: UiMessage[]
   runs: Map<string, WorkRun>
   /** Answered approvals no work log could place, shown after the conversation. */
@@ -387,7 +387,13 @@ export function buildFoldedConversation(input: FoldedConversationInput): FoldedC
     rows.push(message)
   }
 
+  const todoCalls: UiMessage[] = []
   for (const message of messages) {
+    // Chats manage Jo's to-dos through a tool; what it did shows as its own row after the reply.
+    if (message.todoTool) {
+      todoCalls.push(message)
+      continue
+    }
     // Plan updates show as the plan pill and in the chat details, not as steps.
     if (message.planUpdate || (message.toolCall && toolCategory(message) === 'plan')) continue
     if (message.messageType === 'worked') {
@@ -458,7 +464,22 @@ export function buildFoldedConversation(input: FoldedConversationInput): FoldedC
   }
 
   const unplacedApprovals = placeApprovals(runs, input.answeredApprovals)
-  return { rows, runs: new Map(runs.map((run) => [run.key, run])), unplacedApprovals }
+  return { rows: withTodoCalls(rows, todoCalls), runs: new Map(runs.map((run) => [run.key, run])), unplacedApprovals }
+}
+
+/** Puts each to-do tool call after its turn's last row (its reply), before the turn's changes card. */
+function withTodoCalls(rows: UiMessage[], calls: UiMessage[]): UiMessage[] {
+  if (calls.length === 0) return rows
+  const result = [...rows]
+  for (const call of calls) {
+    let index = -1
+    result.forEach((row, rowIndex) => {
+      if (row.turnId && row.turnId === call.turnId && row.messageType !== 'turnDiff') index = rowIndex
+    })
+    if (index < 0) result.push(call)
+    else result.splice(index + 1, 0, call)
+  }
+  return result
 }
 
 /** Running steps of the turn in progress, newest first. */

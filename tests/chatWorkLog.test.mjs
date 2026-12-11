@@ -209,3 +209,25 @@ test('offers quick-reply chips only for one question with a few short options', 
   assert.deepEqual(quickRepliesForAsync([{ id: 'a', title: 'Which window?', options: ['Tonight', 'Sunday'] }]).options.map((option) => option.value), ['Tonight', 'Sunday'])
   assert.equal(quickRepliesForAsync([{ id: 'a', title: 'Why?', options: [] }]), null)
 })
+
+test('to-do tool calls stay out of work logs and follow their turn\'s reply', () => {
+  const todo = (id, turnId, action) => ({ id, role: 'system', text: '', messageType: 'mcpToolCall', turnId, turnIndex: 0, todoTool: { action, text: 'Read the notes', dueAtIso: null, todoId: '', status: 'completed', count: null, resultText: '' } })
+  const result = conversation([
+    user('u1', 't1'),
+    command('c1', 't1'),
+    todo('td1', 't1', 'add'),
+    command('c2', 't1'),
+    say('a1', 't1', 'Both are on your list.', 'final_answer'),
+    { id: 't1:turn-diff', role: 'system', text: '', messageType: 'turnDiff', turnId: 't1', turnIndex: 0, reviewChanges: { files: [], additions: 0, deletions: 0 } },
+  ])
+  assert.deepEqual(result.rows.map((row) => row.id), ['u1', 'work:c1', 'a1', 'td1', 't1:turn-diff'])
+  const steps = result.runs.get('work:c1').parts.flatMap((part) => part.kind === 'segment' ? part.segment.entries : [])
+  assert.deepEqual(steps.flatMap((entry) => entry.kind === 'steps' ? entry.steps.map((step) => step.id) : []), ['c1', 'c2'])
+})
+
+test('plan updates do not show as work log steps', () => {
+  const plan = { ...tool('p1', 't1', { label: 'Update plan', detail: '2 of 5 done' }), planUpdate: { kind: 'replace', steps: [] } }
+  const result = conversation([user('u1', 't1'), command('c1', 't1'), plan, say('a1', 't1', 'Done.', 'final_answer')])
+  const steps = result.runs.get('work:c1').parts.flatMap((part) => part.kind === 'segment' ? part.segment.entries : [])
+  assert.deepEqual(steps.flatMap((entry) => entry.kind === 'steps' ? entry.steps.map((step) => step.id) : []), ['c1'])
+})

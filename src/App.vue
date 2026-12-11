@@ -326,10 +326,11 @@
           <template v-else-if="isHomeRoute">
             <div class="content-grid">
               <div class="new-thread-empty">
-                <p class="new-thread-hero">Let's build</p>
+                <h2 v-if="isMobile" class="new-thread-heading">What should we work on?</h2>
+                <p v-else class="new-thread-hero">Let's build</p>
                 <NewThreadFolderPicker ref="newThreadFolderPickerRef" :model-value="newThreadCwd"
                   :options="newThreadFolderOptions" placeholder="Choose folder"
-                  :default-add-value="defaultNewProjectName"
+                  :default-add-value="defaultNewProjectName" :home-directory="homeDirectory"
                   :disabled="projectRegistrationBusy" @update:model-value="onSelectNewThreadFolder"
                   @add="onAddNewProject" />
                 <p v-if="projectRegistrationBusy" class="new-thread-project-status" role="status">Opening project…</p>
@@ -2591,6 +2592,27 @@ async function submitFirstMessageForNewThread(
   .content-root.has-floating-header .content-thread :deep(.conversation-loading),
   .content-root.has-floating-header .content-thread :deep(.conversation-empty) {
     padding-top: calc(var(--phone-header-space) + 1.5rem);
+  }
+
+  .new-thread-empty {
+    align-items: stretch;
+    gap: 20px;
+    padding: 0 16px 8vh;
+  }
+
+  .new-thread-heading {
+    margin: 0;
+    font-family: var(--font-serif);
+    font-size: 30px;
+    font-weight: 500;
+    line-height: 1.15;
+    letter-spacing: -0.01em;
+    color: var(--text-primary);
+  }
+
+  .new-thread-project-status,
+  .new-thread-project-error {
+    margin-top: 0;
   }
 }
 

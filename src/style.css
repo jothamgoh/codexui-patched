@@ -194,7 +194,6 @@ html[data-theme='dark'] .image-modal-backdrop {
   background: var(--overlay);
 }
 
-html[data-theme='dark'] .content-title,
 html[data-theme='dark'] .new-thread-hero,
 html[data-theme='dark'] .skills-hub-title,
 html[data-theme='dark'] .mcp-hub-title,

@@ -12,7 +12,7 @@
 <script setup lang="ts">
 import type { ChatHeaderStatus } from '../../../utils/phoneChrome'
 
-/** "● codexui-patched · Working" under a chat's title on phones. The folder gives way first. */
+/** "● codexui-patched · Working" under a chat's title. The folder gives way first. */
 defineProps<{
   folder?: string
   status?: ChatHeaderStatus | null
@@ -43,7 +43,7 @@ defineProps<{
 }
 
 .chat-header-dot[data-tone='working'] {
-  background: var(--status-ready);
+  background: var(--status-working);
 }
 
 .chat-header-dot[data-tone='working']::after {
@@ -51,13 +51,17 @@ defineProps<{
   position: absolute;
   inset: -3px;
   border-radius: inherit;
-  border: 1.5px solid var(--status-ready);
+  border: 1.5px solid var(--status-working);
   opacity: 0;
   animation: chat-header-dot-pulse 2s ease-out infinite;
 }
 
 .chat-header-dot[data-tone='attention'] {
   background: var(--status-attention);
+}
+
+.chat-header-dot[data-tone='ready'] {
+  background: var(--status-ready);
 }
 
 .chat-header-folder {
@@ -72,6 +76,10 @@ defineProps<{
 }
 
 .chat-header-status[data-tone='working'] {
+  color: var(--status-working);
+}
+
+.chat-header-status[data-tone='ready'] {
   color: var(--status-ready);
 }
 

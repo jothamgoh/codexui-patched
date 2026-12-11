@@ -161,7 +161,14 @@
           'has-floating-header': phoneHeaderOverlay,
         }"
       >
-        <ContentHeader :title="contentTitle" :overlay="phoneHeaderOverlay" :hide-title="isHomeRoute">
+        <ContentHeader
+          :title="contentTitle"
+          :overlay="phoneHeaderOverlay"
+          :hide-title="isHomeRoute"
+          :title-clickable="isChatRoute"
+          title-hint="Chat details"
+          @title-click="openChatDetails(selectedThreadId)"
+        >
           <template #leading>
             <template v-if="isMobile">
               <HeaderRoundButton v-if="phoneHeaderBackThreadId" class="phone-header-back" aria-label="Back to the parent chat" title="Back to the parent chat" @click="onSelectThread(phoneHeaderBackThreadId)">
@@ -180,45 +187,60 @@
               @start-new-thread="onStartNewThreadFromToolbar"
             />
           </template>
-          <template v-if="isMobile ? Boolean(contentProjectLabel || phoneHeaderStatus) : Boolean(contentProjectLabel)" #meta>
-            <ChatHeaderSubtitle v-if="isMobile" :folder="contentProjectLabel" :status="phoneHeaderStatus" />
-            <span v-else class="content-project-label" :title="contentProjectPath || contentProjectLabel">
-              <IconTablerFolder class="content-project-label-icon" />
-              <span class="content-project-label-text">{{ contentProjectLabel }}</span>
-            </span>
+          <template v-if="Boolean(contentProjectLabel || chatStatus)" #meta>
+            <ChatHeaderSubtitle :folder="contentProjectLabel" :status="chatStatus" :title="contentProjectPath || undefined" />
           </template>
           <template #actions>
             <div class="content-header-tools" :class="{ 'is-phone': isMobile }">
-            <template v-if="route.name === 'thread' && selectedThreadId">
+            <template v-if="isChatRoute">
+              <!-- Phones fold the board and summary into one sheet, to leave the title room. -->
               <template v-if="isMobile">
-                <HeaderRoundButton title="Project board" aria-label="Project board actions" @click="chatBoardMenuOpen = true">
-                  <SquareKanban :stroke-width="1.75" aria-hidden="true" />
+                <HeaderRoundButton class="phone-header-more" title="More for this chat" aria-label="More for this chat" @click="chatBoardMenuOpen = true">
+                  <Ellipsis :stroke-width="1.75" aria-hidden="true" />
                 </HeaderRoundButton>
-                <BottomSheet v-model:open="chatBoardMenuOpen" title="Project board">
+                <BottomSheet v-model:open="chatBoardMenuOpen" title="This chat">
+                  <p class="phone-sheet-label">Project board</p>
                   <div class="phone-sheet-rows">
                     <button v-for="action in chatBoardActions" :key="action.key" type="button" class="phone-sheet-row" @click="action.run">
                       <span>{{ action.label }}</span>
                       <ChevronRight class="phone-sheet-row-chevron" aria-hidden="true" />
                     </button>
                   </div>
+                  <template v-if="showWorkspaceSummary">
+                    <p class="phone-sheet-label">Workspace</p>
+                    <div class="phone-sheet-rows">
+                      <button type="button" class="phone-sheet-row" @click="openPhoneWorkspaceSummary">
+                        <span class="phone-sheet-row-copy">
+                          <span>Summary</span>
+                          <span class="phone-sheet-row-note">Branch and uncommitted changes</span>
+                        </span>
+                        <ChevronRight class="phone-sheet-row-chevron" aria-hidden="true" />
+                      </button>
+                    </div>
+                  </template>
                 </BottomSheet>
               </template>
               <Popover v-else v-model:open="chatBoardMenuOpen">
-                <PopoverTrigger as-child><Button type="button" variant="ghost" size="icon-sm" title="Project board" aria-label="Project board actions"><SquareKanban /></Button></PopoverTrigger>
-                <PopoverContent class="chat-board-menu" align="end" aria-label="Project board actions" @close-auto-focus="trackFeatureOpen && $event.preventDefault()">
+                <PopoverTrigger as-child>
+                  <button type="button" class="header-icon-button" title="Project board" aria-label="Project board actions"><SquareKanban aria-hidden="true" /></button>
+                </PopoverTrigger>
+                <PopoverContent class="chat-board-menu" align="end" :side-offset="8" aria-label="Project board actions" @close-auto-focus="trackFeatureOpen && $event.preventDefault()">
                   <p>Project board</p>
-                  <Button v-for="action in chatBoardActions" :key="action.key" type="button" variant="ghost" @click="action.run">{{ action.label }}</Button>
+                  <button v-for="action in chatBoardActions" :key="action.key" type="button" class="chat-board-menu-item" @click="action.run">{{ action.label }}</button>
                 </PopoverContent>
               </Popover>
             </template>
             <WorkspaceSummaryButton
               v-if="showWorkspaceSummary"
+              ref="workspaceSummaryRef"
+              :as-sheet="isMobile"
               :thread-id="selectedThreadId"
               :cwd="selectedThread?.cwd ?? ''"
               :thread-in-progress="isSelectedThreadInProgress"
               :last-turn-changes="latestTurnReviewChanges"
               @review-open-change="workspaceReviewOpen = $event"
             />
+            <ChatDoneButton v-if="isChatRoute && selectedThread && !selectedThread.inProgress" :thread-id="selectedThreadId" :done="isSelectedChatDone" />
             </div>
             <NotificationSettingsButton
               ref="notificationSettingsRef"
@@ -538,15 +560,18 @@
 
 <script setup lang="ts">
 import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
-import { ArrowLeft, Blocks, CalendarClock, ChevronRight, Menu, SquareKanban } from '@lucide/vue'
+import { ArrowLeft, Blocks, CalendarClock, ChevronRight, Ellipsis, Menu, SquareKanban } from '@lucide/vue'
 import { useRoute, useRouter } from 'vue-router'
 import DesktopLayout from './components/layout/DesktopLayout.vue'
 import SidebarThreadTree from './components/sidebar/SidebarThreadTree.vue'
 import ContentHeader from './components/content/ContentHeader.vue'
+import ChatDoneButton from './components/content/chrome/ChatDoneButton.vue'
 import ChatHeaderSubtitle from './components/content/chrome/ChatHeaderSubtitle.vue'
 import HeaderRoundButton from './components/content/chrome/HeaderRoundButton.vue'
+import { useChatDoneState } from './components/content/chrome/chatDoneState'
 import BottomSheet from './components/ui/sheet/BottomSheet.vue'
-import { chatHeaderStatus } from './utils/phoneChrome'
+import { useChatDetailsSheet } from './composables/useChatDetailsSheet'
+import { chatHeaderStatus, isChatDone } from './utils/phoneChrome'
 import ThreadConversation from './components/content/ThreadConversation.vue'
 import ThreadComposer, { type SubmitPayload } from './components/content/ThreadComposer.vue'
 import TrackFeatureDialog from './components/content/TrackFeatureDialog.vue'
@@ -583,7 +608,6 @@ import WorkspaceSummaryButton from './components/content/WorkspaceSummaryButton.
 import SidebarThreadControls from './components/sidebar/SidebarThreadControls.vue'
 import IconTablerChevronDown from './components/icons/IconTablerChevronDown.vue'
 import IconTablerFilePencil from './components/icons/IconTablerFilePencil.vue'
-import IconTablerFolder from './components/icons/IconTablerFolder.vue'
 import IconTablerPlug from './components/icons/IconTablerPlug.vue'
 import IconTablerPuzzle from './components/icons/IconTablerPuzzle.vue'
 import IconTablerSearch from './components/icons/IconTablerSearch.vue'
@@ -1056,15 +1080,30 @@ const contentTitle = computed(() => {
 const phoneHeaderOverlay = computed(() => isMobile.value && route.name === 'thread'
   && !selectedHelperParentId.value && !selectedChatBoard.value && !sourceChatBoard.value)
 const phoneHeaderBackThreadId = computed(() => route.name === 'thread' ? selectedHelperParentId.value : '')
-const phoneHeaderStatus = computed(() => {
+const isChatRoute = computed(() => route.name === 'thread' && Boolean(selectedThreadId.value))
+const { openChatDetails } = useChatDetailsSheet()
+const { doneAtByThreadId } = useChatDoneState()
+const isSelectedChatDone = computed(() => {
+  const thread = selectedThread.value
+  return Boolean(thread && isChatDone(doneAtByThreadId.value?.[thread.id], thread.updatedAtIso))
+})
+const chatStatus = computed(() => {
   const thread = selectedThread.value
   if (route.name !== 'thread' || !thread) return null
   return chatHeaderStatus({
     needsInput: selectedThreadServerRequests.value.length > 0 || Boolean(selectedChatQuestion.value),
     inProgress: thread.inProgress,
     hasBackgroundTasks: thread.hasBackgroundTasks,
+    // Unknown until the server answers; the header then keeps saying "Done" for a finished chat.
+    done: doneAtByThreadId.value ? isSelectedChatDone.value : undefined,
   })
 })
+const workspaceSummaryRef = ref<InstanceType<typeof WorkspaceSummaryButton> | null>(null)
+// Phones reach the workspace summary from the chat's "⋯" sheet.
+function openPhoneWorkspaceSummary(): void {
+  chatBoardMenuOpen.value = false
+  void nextTick(() => workspaceSummaryRef.value?.openSummary())
+}
 const filteredMessages = computed(() => {
   const recoveredConnectionFailureIds = findRecoveredConnectionFailureIds(messages.value)
   return messages.value.filter((message) =>
@@ -2482,18 +2521,6 @@ async function submitFirstMessageForNewThread(
 
 .sidebar-thread-controls-header-host {
   @apply ml-1;
-.content-project-label {
-  @apply mt-0.5 inline-flex max-w-full items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-medium leading-4;
-  background: var(--surface-muted);
-  color: var(--text-tertiary);
-}
-
-.content-project-label-icon {
-  @apply h-3 w-3 shrink-0;
-}
-
-.content-project-label-text {
-  @apply truncate;
 }
 
 .content-body {
@@ -2511,10 +2538,6 @@ async function submitFirstMessageForNewThread(
 }
 
 .content-grid.voice-route { overflow-y: auto; }
-
-.chat-board-menu { background: var(--surface-elevated); color: var(--text-primary); }
-.chat-board-menu p { margin: 0; padding: 4px 8px; font-size: 12px; color: var(--text-secondary); }
-.chat-board-menu :deep(button) { justify-content: flex-start; min-height: 44px; }
 
 .board-chat-context { flex: 0 0 auto; margin: 0 12px; padding: 8px 10px; border: 1px solid var(--border-soft); border-radius: 10px; color: var(--text-secondary); font-size: 12px; }
 .helper-chat-context .board-chat-links > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
@@ -2623,15 +2646,50 @@ async function submitFirstMessageForNewThread(
   }
 }
 
-/* The chat's own header tools. Desktop lays them out as before; phones float them in one pill. */
+ * The chat's own header tools: round icon buttons on wide screens; on phones, one floating pill
 .content-header-tools {
-  display: contents;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.content-header-tools:empty {
+  display: none;
+}
+
+.header-icon-button,
+.content-header-tools :deep(.workspace-summary-trigger) {
+  display: inline-flex;
+  width: 36px;
+  height: 36px;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--text-secondary);
+  transition: background-color 160ms ease, color 160ms ease;
+}
+
+.header-icon-button:hover,
+.header-icon-button[aria-expanded='true'],
+.content-header-tools :deep(.workspace-summary-trigger:hover),
+.content-header-tools :deep(.workspace-summary-trigger[aria-expanded='true']) {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.header-icon-button :deep(svg),
+.content-header-tools :deep(.workspace-summary-trigger svg) {
+  width: 19px;
+  height: 19px;
+  stroke-width: 1.75;
 }
 
 .content-header-tools.is-phone {
-  display: flex;
-  height: 44px;
-  align-items: center;
+  height: 40px;
+  gap: 0;
   padding: 0 2px;
   border-radius: var(--radius-pill);
   background: var(--float-bg);
@@ -2640,27 +2698,85 @@ async function submitFirstMessageForNewThread(
   backdrop-filter: blur(16px);
 }
 
-.content-header-tools.is-phone:empty {
-  display: none;
-}
-
 .content-header-tools.is-phone :deep(.header-round-button),
-.content-header-tools.is-phone :deep(.workspace-summary-trigger) {
-  width: 40px;
-  height: 44px;
+.content-header-tools.is-phone :deep(.chat-done-button) {
+  width: 36px;
+  height: 40px;
   border: 0;
   border-radius: var(--radius-pill);
-  background: transparent;
+  background-color: transparent;
   box-shadow: none;
   color: var(--text-primary);
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
 }
 
+.content-header-tools.is-phone :deep(.chat-done-button.is-done) {
+  padding: 4px 2px;
+  background-color: var(--text-primary);
+  color: var(--content-bg);
+}
+
 .content-header-tools.is-phone :deep(svg) {
   width: 21px;
   height: 21px;
   stroke-width: 1.75;
+}
+
+:global(.chat-board-menu) {
+  gap: 2px !important;
+  padding: 6px !important;
+  border-radius: var(--radius-popover) !important;
+  background: var(--surface-card) !important;
+  color: var(--text-primary) !important;
+  box-shadow: var(--shadow-popover) !important;
+  --tw-ring-shadow: 0 0 #0000 !important;
+}
+
+:global(.chat-board-menu > p) {
+  margin: 0;
+  padding: 6px 10px 4px;
+  font-size: 12px;
+  color: var(--text-tertiary);
+}
+
+.chat-board-menu-item {
+  display: flex;
+  width: 100%;
+  min-height: 36px;
+  align-items: center;
+  padding: 0 10px;
+  border-radius: 10px;
+  color: var(--text-primary);
+  font-size: 14px;
+  text-align: left;
+}
+
+.chat-board-menu-item:hover {
+  background: var(--surface-hover);
+}
+
+.phone-sheet-label {
+  margin: 12px 4px 8px;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--text-tertiary);
+}
+
+.phone-sheet-label:first-child {
+  margin-top: 0;
+}
+
+.phone-sheet-row-copy {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.phone-sheet-row-note {
+  font-size: 13px;
+  color: var(--text-tertiary);
 }
 
 .phone-sheet-rows {

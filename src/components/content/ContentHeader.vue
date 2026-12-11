@@ -4,8 +4,19 @@
       <slot name="leading" />
     </div>
     <div class="content-title-group">
-      <div class="content-title-pill" :class="{ 'is-hidden': isMobile && hideTitle }">
-        <h1 class="content-title">{{ title }}</h1>
+      <div class="content-title-pill" :class="{ 'is-hidden': hideTitle, 'is-clickable': titleClickable }">
+        <h1 class="content-title">
+          <button
+            v-if="titleClickable"
+            type="button"
+            class="content-title-button"
+            aria-haspopup="dialog"
+            :title="titleHint || undefined"
+            @click="emit('title-click')"
+          >{{ title }}</button>
+          <template v-else>{{ title }}</template>
+        </h1>
+        <ChevronDown v-if="titleClickable && !isMobile" class="content-title-chevron" aria-hidden="true" />
         <div v-if="$slots.meta" class="content-meta">
           <slot name="meta" />
         </div>
@@ -18,18 +29,26 @@
 </template>
 
 <script setup lang="ts">
+import { ChevronDown } from '@lucide/vue'
 import { useMobile } from '../../composables/useMobile'
 
 withDefaults(defineProps<{
   title: string
   /** Phones: float over the content, which scrolls under a fade, instead of taking a row. */
   overlay?: boolean
-  /** Phones: keep the title for screen readers only, for a screen that shows its own heading. */
+  /** Keep the title for screen readers only, for a screen that shows its own heading. */
   hideTitle?: boolean
+  /** The title (and its pill) is a button, for a chat's details. */
+  titleClickable?: boolean
+  titleHint?: string
 }>(), {
   overlay: false,
   hideTitle: false,
+  titleClickable: false,
+  titleHint: '',
 })
+
+const emit = defineEmits<{ 'title-click': [] }>()
 
 const { isMobile } = useMobile()
 </script>
@@ -37,20 +56,95 @@ const { isMobile } = useMobile()
 <style scoped>
 @reference "tailwindcss";
 
+/*
+ * Wide screens, after Claude Duet: no bar or border. The title sits centred over the conversation
+ * with its "folder · status" line, between round buttons, and the page fades in under it.
+ */
 .content-header {
-  @apply relative z-10 w-full min-h-12 sm:min-h-14 flex items-center gap-2 sm:gap-3 px-2 sm:px-3 pt-3 sm:pt-4 pb-2 bg-white;
+  @apply relative z-10 w-full;
+  display: grid;
+  grid-template-columns: minmax(min-content, 1fr) minmax(0, auto) minmax(min-content, 1fr);
+  align-items: center;
+  gap: 12px;
+  min-height: 3.75rem;
+  padding: 10px 14px 6px;
+  background: var(--content-bg);
+}
+
+.content-header:not(.is-phone)::after {
+  content: '';
+  position: absolute;
+  top: 100%;
+  right: 0;
+  left: 0;
+  height: 16px;
+  background: linear-gradient(to bottom, var(--content-bg), transparent);
+  pointer-events: none;
 }
 
 .content-title-group {
-  @apply min-w-0 flex-1;
+  @apply min-w-0;
+  display: flex;
+  justify-content: center;
+}
+
+.content-title-pill {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, auto) auto;
+  align-items: center;
+  justify-items: center;
+  column-gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 4px 12px;
+  border-radius: 16px;
+  transition: background-color 160ms ease;
+}
+
+.content-title-pill.is-clickable:hover {
+  background: var(--surface-hover);
 }
 
 .content-title {
-  @apply m-0 truncate text-base font-semibold leading-6 text-slate-900 max-sm:text-xs max-sm:font-medium;
+  @apply m-0 min-w-0 max-w-full truncate text-[15px] font-semibold leading-5;
+  color: var(--text-primary);
+}
+
+/* The whole pill answers a click on the title. */
+.content-title-button {
+  font: inherit;
+  color: inherit;
+  text-align: inherit;
+}
+
+.content-title-button::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+}
+
+.content-title-button:focus-visible {
+  outline: none;
+}
+
+.content-title-pill:has(.content-title-button:focus-visible) {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.content-title-chevron {
+  width: 14px;
+  height: 14px;
+  color: var(--text-tertiary);
 }
 
 .content-meta {
-  @apply min-w-0;
+  @apply min-w-0 max-w-full;
+  display: flex;
+  grid-column: 1 / -1;
+  justify-content: center;
 }
 
 .content-actions {
@@ -67,9 +161,10 @@ const { isMobile } = useMobile()
  */
 .content-header.is-phone {
   z-index: 20;
+  display: flex;
   min-height: 0;
-  gap: 8px;
-  padding: max(8px, env(safe-area-inset-top, 0px)) 12px 8px;
+  gap: 6px;
+  padding: max(8px, env(safe-area-inset-top, 0px)) 10px 8px;
   background: transparent;
   pointer-events: none;
 }
@@ -98,20 +193,19 @@ const { isMobile } = useMobile()
 }
 
 .content-header.is-phone .content-title-group {
-  display: flex;
-  justify-content: center;
+  flex: 1 1 0;
 }
 
 .content-header.is-phone .content-title-pill {
   display: flex;
   min-width: 0;
   max-width: 100%;
-  min-height: 44px;
+  min-height: 40px;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  padding: 4px 14px;
-  border-radius: 22px;
+  padding: 3px 14px;
+  border-radius: 20px;
   background: var(--float-bg);
   box-shadow: 0 0 0 1px var(--float-border), var(--shadow-float);
   -webkit-backdrop-filter: blur(16px);
@@ -119,7 +213,11 @@ const { isMobile } = useMobile()
   pointer-events: auto;
 }
 
-.content-header.is-phone .content-title-pill.is-hidden {
+.content-header.is-phone .content-title-pill.is-clickable:active {
+  background: var(--surface-hover);
+}
+
+.content-title-pill.is-hidden {
   position: absolute;
   width: 1px;
   height: 1px;

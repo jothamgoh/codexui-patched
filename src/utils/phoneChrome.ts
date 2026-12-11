@@ -36,8 +36,6 @@ export type ComposerActions = {
   quietStop: boolean
 }
 
-export type ChatStatusTone = 'working' | 'attention' | 'done'
-
 /**
  * The round buttons beside the composer's mic. On a phone Send appears once there is something to
  * send, so an empty composer is just the field and the mic; a wide window keeps Send in place,
@@ -51,20 +49,37 @@ export function composerActions(state: ComposerActionState, options: { keepSend?
   return { send, stop, quietStop: stop && send }
 }
 
-export type ChatHeaderStatus = { label: 'Working' | 'Needs you' | 'Done'; tone: ChatStatusTone }
+export type ChatStatusTone = 'working' | 'attention' | 'ready' | 'done'
+
+export type ChatHeaderStatus = { label: 'Working' | 'Needs you' | 'Ready for review' | 'Done'; tone: ChatStatusTone }
 
 /**
- * What the phone chat header says under the title. A chat blocked on the person's answer or
- * approval is waiting on them, not working, even while its turn is still open.
+ * What the chat header says under the title. A chat blocked on the person's answer or approval
+ * is waiting on them, not working, even while its turn is still open. A finished chat is ready
+ * for review until it is marked done; `done` is left out while that isn't known yet.
  */
 export function chatHeaderStatus(chat: {
   needsInput: boolean
   inProgress: boolean
   hasBackgroundTasks?: boolean
+  done?: boolean
 }): ChatHeaderStatus {
   if (chat.needsInput) return { label: 'Needs you', tone: 'attention' }
   if (chat.inProgress || chat.hasBackgroundTasks) return { label: 'Working', tone: 'working' }
+  if (chat.done === false) return { label: 'Ready for review', tone: 'ready' }
   return { label: 'Done', tone: 'done' }
+}
+
+/**
+ * Whether a chat counts as done: it was marked done, and nothing happened in it since.
+ * New activity after the mark makes it live again.
+ */
+export function isChatDone(doneAtIso: string | undefined, updatedAtIso: string): boolean {
+  if (!doneAtIso) return false
+  const doneAt = Date.parse(doneAtIso)
+  const updatedAt = Date.parse(updatedAtIso)
+  if (!Number.isFinite(doneAt)) return false
+  return !Number.isFinite(updatedAt) || updatedAt <= doneAt
 }
 
 /** A skill's own name, without the plugin it came from: "app-1f2e:activities-search" reads "activities-search". */

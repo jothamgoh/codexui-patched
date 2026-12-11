@@ -45,6 +45,7 @@ const { createVisibilityAwareInterval } = visibilityIntervalModule
 const {
   chatHeaderStatus,
   composerActions,
+  isChatDone,
   composerPlaceholder,
   displayFolderPath,
   shortModelLabel,
@@ -81,11 +82,25 @@ test('a wide composer keeps Send in place until a turn runs with nothing to stee
   assert.deepEqual(composerActions(state({ isTurnInProgress: true, hasContent: true }), wide), { send: true, stop: true, quietStop: true })
 })
 
-test('the phone chat header puts a chat waiting on the person before its running turn', () => {
+test('the chat header puts a chat waiting on the person before its running turn', () => {
   assert.deepEqual(chatHeaderStatus({ needsInput: true, inProgress: true }), { label: 'Needs you', tone: 'attention' })
   assert.deepEqual(chatHeaderStatus({ needsInput: false, inProgress: true }), { label: 'Working', tone: 'working' })
   assert.deepEqual(chatHeaderStatus({ needsInput: false, inProgress: false, hasBackgroundTasks: true }), { label: 'Working', tone: 'working' })
-  assert.deepEqual(chatHeaderStatus({ needsInput: false, inProgress: false }), { label: 'Done', tone: 'done' })
+  assert.deepEqual(chatHeaderStatus({ needsInput: false, inProgress: false }), { label: 'Done', tone: 'done' }, 'without done state the header keeps saying Done')
+})
+
+test('a finished chat is ready for review until it is marked done', () => {
+  assert.deepEqual(chatHeaderStatus({ needsInput: false, inProgress: false, done: false }), { label: 'Ready for review', tone: 'ready' })
+  assert.deepEqual(chatHeaderStatus({ needsInput: false, inProgress: false, done: true }), { label: 'Done', tone: 'done' })
+  assert.deepEqual(chatHeaderStatus({ needsInput: false, inProgress: true, done: true }), { label: 'Working', tone: 'working' }, 'a running chat is working whatever its mark says')
+})
+
+test('new activity after a chat was marked done makes it live again', () => {
+  assert.equal(isChatDone(undefined, '2026-12-12T02:00:00.000Z'), false)
+  assert.equal(isChatDone('2026-12-12T02:00:00.000Z', '2026-12-12T01:59:00.000Z'), true)
+  assert.equal(isChatDone('2026-12-12T02:00:00.000Z', '2026-12-12T02:00:00.000Z'), true)
+  assert.equal(isChatDone('2026-12-12T02:00:00.000Z', '2026-12-12T02:05:00.000Z'), false)
+  assert.equal(isChatDone('2026-12-12T02:00:00.000Z', ''), true, 'a chat without a time keeps its mark')
 })
 
 test('the phone skill list names a plugin skill without its plugin prefix', () => {

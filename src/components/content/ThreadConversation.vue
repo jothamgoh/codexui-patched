@@ -71,7 +71,7 @@
               @toggle="toggleWorkSegment"
               @open-steps="workSheetView = { kind: 'steps', title: $event.title, steps: $event.steps }"
               @open-step="workSheetView = { kind: 'step', step: $event }"
-              @open-question="workSheetView = { kind: 'question', message: $event }"
+              @open-question="openQuestionSheet"
             />
           </div>
           <div v-else class="message-stack" :data-role="message.role">
@@ -413,7 +413,36 @@
       <li v-for="request in userInputRequests" :key="`question:${request.threadId}:${request.id}`" class="conversation-item conversation-item-request"
         :class="{ 'conversation-item-request-first': otherPendingRequests.length === 0 && request.id === userInputRequests[0]?.id }">
         <div class="message-row"><div class="message-stack">
-          <RequestUserInputCard :request="request" :draft="questionDraftFor(request)" @respond="emit('respondServerRequest', $event)" />
+          <QuickReplies
+            v-if="isMobile && requestQuickReplies(request)"
+            :question="requestQuickReplies(request)!.text"
+            :options="requestQuickReplies(request)!.options"
+            :allow-other="requestQuickReplies(request)!.allowOther"
+            :sending="request.replyState === 'sending'"
+            :error="request.replyError ?? ''"
+            :note="requestWaitNote(request)"
+            @answer="answerRequestQuickly(request, $event)"
+          />
+          <RequestUserInputCard v-else :request="request" :draft="questionDraftFor(request)" @respond="emit('respondServerRequest', $event)" />
+        </div></div>
+      </li>
+      <li v-for="message in pendingAsyncQuestionMessages" :key="`async-question:${message.id}`" class="conversation-item conversation-item-request">
+        <div class="message-row"><div class="message-stack">
+          <QuickReplies
+            v-if="asyncQuickReplies(message)"
+            :question="asyncQuickReplies(message)!.text"
+            :options="asyncQuickReplies(message)!.options"
+            :allow-other="true"
+            :sending="asyncQuestionDraftFor(message.asyncQuestions![0]!).sending"
+            :error="asyncQuestionDraftFor(message.asyncQuestions![0]!).error"
+            note="Codex can keep working while you decide."
+            @answer="answerAsyncQuestion(message.asyncQuestions![0]!, $event)"
+          />
+          <template v-else>
+            <AsyncQuestionCard v-for="question in message.asyncQuestions" :key="question.id"
+              :question="question" :draft="asyncQuestionDraftFor(question)" :answer="asyncQuestionAnswers.get(question.id)"
+              :thread-id="activeThreadId" :submit="submitQuestionAnswer" />
+          </template>
         </div></div>
       </li>
       <li ref="bottomAnchorRef" class="conversation-bottom-anchor" />
@@ -775,7 +804,10 @@ import RequestUserInputCard from './RequestUserInputCard.vue'
 import BackgroundWorkMark from './BackgroundWorkMark.vue'
 import AskedQuestionsCard from './AskedQuestionsCard.vue'
 import AsyncQuestionCard from './AsyncQuestionCard.vue'
-import { readAsyncQuestionReplies, type AsyncQuestion, type AsyncQuestionDraft } from '../../api/requestUserInput'
+import {
+  encodeAsyncQuestionReply, readAsyncQuestionReplies, readRequestDeadline, readRequestQuestions,
+  type AsyncQuestion, type AsyncQuestionDraft,
+} from '../../api/requestUserInput'
 import type { RequestQuestionDraft } from '../../api/requestUserInput'
 import { MessageSquare, MessageSquarePlus, MessageSquareQuote } from '@lucide/vue'
 import { RouterLink } from 'vue-router'
@@ -828,6 +860,8 @@ import ConfirmSheet from './chat/ConfirmSheet.vue'
 import WorkLog from './chat/WorkLog.vue'
 import ActivityPill from './chat/ActivityPill.vue'
 import ApprovalCard from './chat/ApprovalCard.vue'
+import QuickReplies from './chat/QuickReplies.vue'
+import { quickRepliesForAsync, quickRepliesForRequest } from './chat/quickReplies'
 import { isClaudeThreadId } from '../../utils/chatProvider'
 import MessageMenuSheet, { type MessageMenuAction } from './chat/MessageMenuSheet.vue'
 import TaskNotificationNote from './chat/TaskNotificationNote.vue'
@@ -1251,6 +1285,76 @@ const phoneSourceMessages = computed(() => {
   // Only trust the full list while it is the same chat as the messages given.
   return props.messages.every((message) => ids.has(message.id)) ? all : props.messages
 })
+function asyncQuestionSentAnswer(question: AsyncQuestion): string | undefined {
+  return asyncQuestionAnswers.value.get(question.id) ?? asyncQuestionDrafts.value.get(`${props.activeThreadId}:${question.id}`)?.sent
+}
+
+/**
+ * Codex questions on phones still waiting for an answer, shown after the
+ * conversation. A question goes out of date once the user writes another message.
+ */
+const pendingAsyncQuestionMessages = computed(() => {
+  if (!isMobile.value) return []
+  const messages = phoneSourceMessages.value
+  let lastUserIndex = messages.length - 1
+  while (lastUserIndex >= 0 && messages[lastUserIndex]!.role !== 'user') lastUserIndex -= 1
+  return messages.filter((message, index) => Boolean(message.asyncQuestions?.length)
+    && index > lastUserIndex
+    && message.asyncQuestions!.some((question) => asyncQuestionSentAnswer(question) === undefined))
+})
+
+function asyncQuickReplies(message: UiMessage) {
+  return quickRepliesForAsync(message.asyncQuestions ?? [])
+}
+
+async function answerAsyncQuestion(question: AsyncQuestion, answer: string): Promise<void> {
+  const draft = asyncQuestionDraftFor(question)
+  if (!props.submitQuestionAnswer || draft.sending || asyncQuestionSentAnswer(question) !== undefined) return
+  draft.sending = true
+  draft.error = ''
+  try {
+    await props.submitQuestionAnswer(props.activeThreadId, encodeAsyncQuestionReply(question, answer))
+    draft.sent = answer
+  } catch (error) {
+    draft.error = error instanceof Error ? error.message : 'Could not send your answer. Try again.'
+  } finally {
+    draft.sending = false
+  }
+}
+
+function requestQuickReplies(request: UiServerRequest) {
+  return quickRepliesForRequest(readRequestQuestions(request.params))
+}
+
+function requestWaitNote(request: UiServerRequest): string {
+  const agent = isClaudeThreadId(request.threadId) ? 'Claude' : 'Codex'
+  const deadline = readRequestDeadline(request.params)
+  if (!deadline) return `${agent} will continue after you answer.`
+  return `No answer by ${deadline.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}? ${agent} carries on with its best guess.`
+}
+
+function answerRequestQuickly(request: UiServerRequest, answer: string): void {
+  const question = requestQuickReplies(request)
+  if (!question || request.replyState === 'sending') return
+  emit('respondServerRequest', { id: request.id, result: { answers: { [question.questionId]: { answers: [answer] } } } })
+}
+
+function openQuestionSheet(message: UiMessage): void {
+  const asked = message.askedQuestions
+  const items = asked
+    ? asked.questions.map((question) => ({
+      header: question.header,
+      question: question.question,
+      answer: asked.status === 'answered' ? question.answer || 'No answer' : 'Not answered',
+    }))
+    : (message.asyncQuestions ?? []).map((question) => ({
+      header: '',
+      question: question.title,
+      answer: asyncQuestionSentAnswer(question) ?? 'Not answered',
+    }))
+  workSheetView.value = { kind: 'question', items }
+}
+
 /** Approvals answered in this page; the server forgets a request once it has its answer. */
 const answeredApprovalRecords = ref<AnsweredApproval[]>([])
 const answeredApprovals = computed(() => {
@@ -1265,7 +1369,7 @@ const phoneConversation = computed(() => {
     messages: phoneSourceMessages.value.filter((message) => !superseded.has(message.id)).map(withReadableQuestionReplies),
     shownIds: new Set(visibleMessages.value.map((message) => message.id)),
     isTurnInProgress: props.isTurnInProgress === true,
-    pendingQuestionMessageIds: new Set(),
+    pendingQuestionMessageIds: new Set(pendingAsyncQuestionMessages.value.map((message) => message.id)),
     answeredApprovals: answeredApprovals.value,
   })
 })

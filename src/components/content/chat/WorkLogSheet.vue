@@ -8,10 +8,12 @@ import type { UiMessage } from '../../../types/codex'
 import type { WorkStep, WorkStepCategory } from './workLog'
 import { copyText } from './clipboard'
 
+export type AskedQuestionItem = { header: string; question: string; answer: string }
+
 export type WorkLogSheetView =
   | { kind: 'steps'; title: string; steps: WorkStep[] }
   | { kind: 'step'; step: WorkStep }
-  | { kind: 'question'; message: UiMessage }
+  | { kind: 'question'; items: AskedQuestionItem[] }
 
 const props = defineProps<{ view: WorkLogSheetView | null }>()
 const emit = defineEmits<{ close: [] }>()
@@ -116,19 +118,7 @@ const sections = computed<Section[]>(() => {
   return list
 })
 
-const questions = computed(() => {
-  if (props.view?.kind !== 'question') return []
-  const message = props.view.message
-  if (message.askedQuestions) {
-    const answered = message.askedQuestions.status === 'answered'
-    return message.askedQuestions.questions.map((question) => ({
-      header: question.header,
-      question: question.question,
-      answer: answered ? question.answer || 'No answer' : 'Not answered',
-    }))
-  }
-  return (message.asyncQuestions ?? []).map((question) => ({ header: '', question: question.title, answer: '' }))
-})
+const questions = computed(() => props.view?.kind === 'question' ? props.view.items : [])
 
 async function copy(key: string, text: string): Promise<void> {
   await copyText(text)

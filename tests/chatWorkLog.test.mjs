@@ -182,3 +182,30 @@ test('describes read, search, web and plan steps by what they did', () => {
   assert.equal(workStepFor(command('c', 't', { status: 'completed', exitCode: 1 })).status, 'failed')
   assert.equal(workStepFor(command('c', 't', { status: 'declined', exitCode: null })).status, 'declined')
 })
+
+const { quickRepliesForRequest, quickRepliesForAsync } = await loadModule('../src/components/content/chat/quickReplies.ts')
+const question = (overrides = {}) => ({
+  id: 'q0', header: 'Group size', question: 'How many people are coming?', isOther: true, isSecret: false, multiSelect: false,
+  options: [{ label: '4 to 6 (Recommended)', description: '', preview: '' }, { label: '7 to 10', description: 'One long table', preview: '' }],
+  ...overrides,
+})
+
+test('offers quick-reply chips only for one question with a few short options', () => {
+  const chips = quickRepliesForRequest([question()])
+  assert.deepEqual(chips.options.map((option) => [option.label, option.value, option.detail]), [
+    ['4 to 6', '4 to 6 (Recommended)', ''],
+    ['7 to 10', '7 to 10', 'One long table'],
+  ])
+  assert.equal(chips.text, 'How many people are coming?')
+  assert.equal(chips.allowOther, true)
+  assert.equal(quickRepliesForRequest([question(), question({ id: 'q1' })]), null, 'two questions keep the card')
+  assert.equal(quickRepliesForRequest([question({ multiSelect: true })]), null)
+  assert.equal(quickRepliesForRequest([question({ isSecret: true })]), null)
+  assert.equal(quickRepliesForRequest([question({ options: [] })]), null, 'a free-text question keeps the card')
+  const five = Array.from({ length: 5 }, (_, index) => ({ label: `Option ${index}`, description: '', preview: '' }))
+  assert.equal(quickRepliesForRequest([question({ options: five })]), null)
+  assert.equal(quickRepliesForRequest([question({ options: [{ label: 'A much longer option label than a chip should hold', description: '', preview: '' }] })]), null)
+  assert.equal(quickRepliesForRequest([question({ options: [{ label: 'Plan A', description: '', preview: '<div>mockup</div>' }] })]), null, 'previews need the card')
+  assert.deepEqual(quickRepliesForAsync([{ id: 'a', title: 'Which window?', options: ['Tonight', 'Sunday'] }]).options.map((option) => option.value), ['Tonight', 'Sunday'])
+  assert.equal(quickRepliesForAsync([{ id: 'a', title: 'Why?', options: [] }]), null)
+})

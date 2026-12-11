@@ -98,3 +98,94 @@ export function compactNotificationText(
   if (resolved.length <= maxLength) return resolved
   return `${resolved.slice(0, Math.max(0, maxLength - 1)).trimEnd()}…`
 }
+
+/** The end of a sentence or of a lead-in such as "Here's what changed:". */
+const FINISHED_LINE = /[.!?…:]["'”’)\]]*$/u
+
+/** An inline token's text, line by line. */
+function inlineLines(token: Token): string[] {
+  const lines = ['']
+  for (const child of token.children ?? []) {
+    if (child.type === 'softbreak' || child.type === 'hardbreak') lines.push('')
+    else {
+      const fragments: string[] = []
+      appendTokenText(child, fragments)
+      lines[lines.length - 1] += fragments.join('')
+    }
+  }
+  return lines.map((line) => line.replace(/\s+/gu, ' ').trim()).filter(Boolean)
+}
+
+/**
+ * The lines of paragraphs and list items as plain text, in order; headings, code and tables are
+ * not prose. A line outside a list that does not finish like a sentence ("**What changed**") is a
+ * label for what follows.
+ */
+function proseLines(value: string): Array<{ text: string; label: boolean }> {
+  const lines: Array<{ text: string; label: boolean }> = []
+  let skipDepth = 0
+  let listDepth = 0
+  for (const token of markdown.parse(removeWritingBlockMarkers(value), {})) {
+    if (token.type === 'table_open' || token.type === 'heading_open') skipDepth += 1
+    else if (token.type === 'table_close' || token.type === 'heading_close') skipDepth -= 1
+    else if (token.type === 'bullet_list_open' || token.type === 'ordered_list_open') listDepth += 1
+    else if (token.type === 'bullet_list_close' || token.type === 'ordered_list_close') listDepth -= 1
+    else if (token.type === 'inline' && skipDepth === 0) {
+      for (const text of inlineLines(token)) lines.push({ text, label: listDepth === 0 && !FINISHED_LINE.test(text) })
+    }
+  }
+  return lines
+}
+
+/** Words a full stop follows mid-sentence. */
+const ABBREVIATIONS = new Set(['e.g', 'i.e', 'etc', 'vs', 'cf', 'approx', 'incl', 'mr', 'mrs', 'ms', 'dr', 'st', 'jr', 'sr', 'fig', 'vol'])
+
+/** A full stop, question or exclamation mark (and any closing quote) that a space and a new sentence follow. */
+const SENTENCE_END = /[.!?…]+["'”’)\]]*(?=\s+(\S))/gu
+
+function splitSentences(text: string): string[] {
+  const sentences: string[] = []
+  let start = 0
+  for (const match of text.matchAll(SENTENCE_END)) {
+    const end = (match.index ?? 0) + match[0].length
+    // "e.g. the", "vs. that": a sentence starts with a capital, a digit or a symbol, not lower case.
+    if (/^\p{Ll}/u.test(match[1] ?? '')) continue
+    const word = text.slice(start, match.index).split(/\s/u).at(-1)?.replace(/^[("'“‘[]+/u, '').toLowerCase() ?? ''
+    if (match[0].startsWith('.') && ABBREVIATIONS.has(word)) continue
+    // A number such as "1." leads its sentence rather than being one.
+    if (!/\p{L}/u.test(text.slice(start, end))) continue
+    sentences.push(text.slice(start, end).trim())
+    start = end
+  }
+  const rest = text.slice(start).trim()
+  if (rest) sentences.push(rest)
+  return sentences
+}
+
+/** Cut at the last whole word that fits, ending in an ellipsis. */
+function clipAtWord(text: string, maxLength: number): string {
+  if (text.length <= maxLength) return text
+  const cut = text.slice(0, Math.max(0, maxLength - 1))
+  const space = cut.lastIndexOf(' ')
+  const kept = space > maxLength * 0.6 ? cut.slice(0, space) : cut
+  return `${kept.replace(/[\s,;:–—-]+$/u, '')}…`
+}
+
+/**
+ * What a reply says happened, for an inbox row: its first sentence or two as plain text, at most
+ * `maxLength` characters. A lead-in such as "Here's what changed:" takes the sentence after it.
+ * Headings, labels, code and tables are skipped while there is other text; a reply with no
+ * prose at all is flattened whole.
+ */
+export function replySummary(value: string, maxLength = 200): string {
+  const lines = proseLines(value)
+  const prose = lines.some((line) => !line.label) ? lines.filter((line) => !line.label) : lines
+  const sentences = prose.flatMap((line) => splitSentences(line.text))
+  const first = sentences[0]
+  if (!first) return compactNotificationText(value, '', maxLength)
+  const second = sentences[1]
+  // After a lead-in anything follows; otherwise only a whole sentence that fits, not a list entry.
+  const joined = second && (first.endsWith(':')
+    || (/[.!?…]["'”’)\]]*$/u.test(second) && first.length + 1 + second.length <= maxLength))
+  return clipAtWord(joined ? `${first} ${second}` : first, maxLength)
+}

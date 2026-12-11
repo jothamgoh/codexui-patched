@@ -1622,6 +1622,14 @@ export class ClaudeBackend {
     return parsed
   }
 
+  /** A chat's transcript, and the entry its conversation ends at once rolled back; null without one. */
+  async locateTranscript(threadId: string): Promise<{ path: string; endUuid: string | null } | null> {
+    const sessionId = toSessionId(threadId)
+    const stored = await this.store.get(sessionId)
+    const path = await this.findTranscriptPath(sessionId, stored?.cwd ?? '')
+    return path ? { path, endUuid: stored?.rewindAt ?? null } : null
+  }
+
   private liveTurnFor(sessionId: string): LiveTurn | null {
     return this.runners.get(sessionId)?.activeTurn ?? null
   }

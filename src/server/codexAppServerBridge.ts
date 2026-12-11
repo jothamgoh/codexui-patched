@@ -13,6 +13,7 @@ import { PinnedThreadsStore, type PinnedThreadsOrderResult } from './pinnedThrea
 import { ThreadDoneStore } from './threadDoneStore'
 import { TodoStore } from './todoStore'
 import { createChatTaskRoutes } from './chatTaskRoutes'
+import { createThreadOutcomeReader, createThreadOutcomeRoute, type ThreadOutcomeReader } from './threadOutcomes'
 import {
   ThreadMetadataStore,
   type SharedThreadReadState,
@@ -1666,6 +1667,8 @@ type SharedBridgeState = {
   projectBoardService: ProjectBoardService
   projectBoardRecoveryBaseline: Promise<ProjectBoardSnapshot> | null
   activeTurns: ActiveTurnTracker
+  /** The inbox's lookup of last replies; its caches outlive a re-created middleware. */
+  threadOutcomes: ThreadOutcomeReader
   localPort?: number
 }
 
@@ -1802,6 +1805,10 @@ function getSharedBridgeState(): SharedBridgeState {
     projectBoardService,
     projectBoardRecoveryBaseline,
     activeTurns,
+    threadOutcomes: createThreadOutcomeReader({
+      locateClaudeTranscript: (threadId) => claude.locateTranscript(threadId),
+      codexRpc: (method, params) => appServer.rpc(method, params),
+    }),
   }
   globalScope[SHARED_BRIDGE_KEY] = created
   return created
@@ -1825,6 +1832,7 @@ export function createCodexBridgeMiddleware(): CodexBridgeMiddleware {
   }
 
   const handleChatTaskRoute = createChatTaskRoutes({ threadDone: threadDoneStore, todos: todoStore, emitLocalNotification })
+  const handleThreadOutcomeRoute = createThreadOutcomeRoute(shared.threadOutcomes)
 
   /** Project boards drive their own Lead chats, so the composer may not start turns in them. */
   const isBoardManagedChat = async (threadId: unknown): Promise<boolean> =>
@@ -2781,6 +2789,7 @@ export function createCodexBridgeMiddleware(): CodexBridgeMiddleware {
       }
 
       if (await handleChatTaskRoute(req, res, url)) return
+      if (await handleThreadOutcomeRoute(req, res, url)) return
 
       if (req.method === 'GET' && url.pathname === '/codex-api/skills-hub') {
         try {

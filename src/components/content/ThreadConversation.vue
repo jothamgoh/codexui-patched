@@ -319,7 +319,8 @@
         <div class="message-row" data-role="assistant">
           <div class="message-stack" data-role="assistant">
             <article class="live-overlay-inline" aria-live="polite">
-              <p class="live-overlay-label" :class="{ 'is-background': liveOverlay.background }">
+              <ActivityPill v-if="isMobile" :label="activityPillLabel" :background="liveOverlay.background" />
+              <p v-else class="live-overlay-label" :class="{ 'is-background': liveOverlay.background }">
                 <BackgroundWorkMark v-if="liveOverlay.background" />
                 <span v-else class="live-overlay-dots" aria-hidden="true">
                   <span class="live-overlay-dot" />
@@ -807,11 +808,12 @@ import McpAppResult from './McpAppResult.vue'
 import ReviewChangesCard from './ReviewChangesCard.vue'
 import ConfirmSheet from './chat/ConfirmSheet.vue'
 import WorkLog from './chat/WorkLog.vue'
+import ActivityPill from './chat/ActivityPill.vue'
 import MessageMenuSheet, { type MessageMenuAction } from './chat/MessageMenuSheet.vue'
 import TaskNotificationNote from './chat/TaskNotificationNote.vue'
 import { copyText } from './chat/clipboard'
 import WorkLogSheet, { type WorkLogSheetView } from './chat/WorkLogSheet.vue'
-import { WORK_LOG_MESSAGE_TYPE, buildPhoneConversation, type WorkRun } from './chat/workLog'
+import { WORK_LOG_MESSAGE_TYPE, buildPhoneConversation, liveActivityLabel, type WorkRun } from './chat/workLog'
 import { useMobile } from '../../composables/useMobile'
 import { THREAD_MESSAGES_KEY } from '../../utils/conversationMessages'
 
@@ -1241,6 +1243,17 @@ const phoneConversation = computed(() => {
 const streamMessages = computed(() => phoneConversation.value?.rows ?? visibleMessages.value)
 const expandedWorkKeys = ref<Set<string>>(new Set())
 const workSheetView = ref<WorkLogSheetView | null>(null)
+
+/** The pill under a working turn: what its newest running step is doing. */
+const activityPillLabel = computed(() => {
+  const overlay = props.liveOverlay
+  if (!overlay) return ''
+  if (overlay.background) return overlay.activityLabel
+  const messages = phoneSourceMessages.value
+  let start = messages.length
+  while (start > 0 && messages[start - 1]!.role !== 'user') start -= 1
+  return liveActivityLabel(messages.slice(start), overlay.activityLabel)
+})
 
 function workRunFor(message: UiMessage): WorkRun | null {
   if (message.messageType !== WORK_LOG_MESSAGE_TYPE) return null

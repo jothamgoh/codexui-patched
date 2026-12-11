@@ -58,6 +58,8 @@ try {
         ? { ...entry, sourceThreadId: sourceId, plan: 'Review the feature briefs, dependencies, and checks before starting work.' } : entry) }
     }
     const mutations = []
+    // Phones fold the board actions into the chat's "⋯" sheet; wide windows keep the board button.
+    const boardActionsButton = () => page.getByRole('button', { name: mobile ? 'More for this chat' : 'Project board actions', exact: true })
     let featureId = ''
     let runId = ''
     let pending = []
@@ -206,14 +208,14 @@ try {
       holdStartup = false
       releaseStartup()
       assert.equal(await page.getByRole('region', { name: 'Linked board', exact: true }).count(), 0, 'Ordinary chats do not opt into a board automatically')
-      await page.getByRole('button', { name: 'Project board actions', exact: true }).click()
+      await boardActionsButton().click()
       await page.getByRole('button', { name: 'Open project board', exact: true }).waitFor()
       await page.screenshot({ path: join(output, `board-menu-${label}.png`), fullPage: true })
       await page.getByRole('button', { name: 'Open project board', exact: true }).click()
       await page.waitForURL(`**/#/board/${board.id}`)
       assert.equal(mutations.length, 0, 'Opening the board must not create a feature')
       await page.goBack()
-      await page.getByRole('button', { name: 'Project board actions', exact: true }).click()
+      await boardActionsButton().click()
       await page.getByRole('button', { name: 'Track on board', exact: true }).click()
       const dialog = page.getByRole('dialog', { name: 'Track on board', exact: true })
       assert.equal(await dialog.getByLabel('Feature brief', { exact: true }).inputValue(), '', 'A casual last reply is not a feature brief')
@@ -231,7 +233,7 @@ try {
         draft.text = 'Please implement this.'
         draft.responseTextAnnotations.push({ id: 'selected-plan', text: 'Keep the last reply visible.', annotation: 'Include the phone keyboard.' })
       }, sourceId)
-      await page.getByRole('button', { name: 'Project board actions', exact: true }).click()
+      await boardActionsButton().click()
       await page.getByRole('button', { name: 'Track on board', exact: true }).click()
       assert.equal(await dialog.getByLabel('Feature brief', { exact: true }).inputValue(), 'Please implement this.\n\nKeep the last reply visible.\nInclude the phone keyboard.')
       await page.evaluate(async (id) => {
@@ -304,7 +306,7 @@ try {
       await page.goBack()
       await tracked.getByRole('button', { name: 'View board', exact: true }).waitFor()
       assert.equal(await page.getByRole('button', { name: 'Stop', exact: true }).isEnabled(), true)
-      await page.getByRole('button', { name: 'Project board actions', exact: true }).click()
+      await boardActionsButton().click()
       await page.getByRole('button', { name: 'Review Lead follow-up plan', exact: true }).waitFor()
       await page.getByRole('button', { name: 'Open feature', exact: true }).waitFor()
       await page.keyboard.press('Escape')
@@ -530,7 +532,7 @@ try {
       await publish()
       await notify('turn/completed', { threadId: leadId, turn: { id: `${leadId}-follow-up-turn`, status: 'completed', items: [] } })
       await openOriginal()
-      await page.getByRole('button', { name: 'Project board actions', exact: true }).click()
+      await boardActionsButton().click()
       await page.getByRole('button', { name: 'Track on board', exact: true }).click()
       await dialog.getByLabel('Feature brief', { exact: true }).fill('Add a compact status summary to the chat header.')
       await dialog.getByRole('button', { name: 'Create feature & plan', exact: true }).click()
@@ -601,7 +603,7 @@ try {
       await page.getByRole('button', { name: 'Board options', exact: true }).click()
       await page.getByRole('button', { name: 'Original chat', exact: true }).click()
       await page.waitForURL(`**/#/thread/${sourceId}`)
-      await page.getByRole('button', { name: 'Project board actions', exact: true }).click()
+      await boardActionsButton().click()
       await page.getByRole('button', { name: 'Review Next release', exact: true }).waitFor()
       await page.getByRole('button', { name: 'Review Product fixes', exact: true }).click()
       await page.waitForURL(`**/#/board/${board.id}`)

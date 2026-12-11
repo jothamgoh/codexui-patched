@@ -455,10 +455,10 @@ defineExpose({ openSummary })
 }
 
 .workspace-branch-dialog {
-  @apply fixed left-1/2 top-1/2 flex max-h-[min(42rem,calc(100dvh-2rem))] w-[min(30rem,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-2xl border shadow-2xl outline-none;
+  @apply fixed left-1/2 top-1/2 flex max-h-[min(42rem,calc(100dvh-2rem))] w-[min(30rem,calc(100vw-2rem))] -translate-x-1/2 -translate-y-1/2 flex-col overflow-hidden rounded-3xl outline-none;
   z-index: 171;
-  border-color: var(--border-strong);
-  background: var(--surface-elevated);
+  background: var(--surface-sheet);
+  box-shadow: var(--shadow-float);
   color: var(--text-primary);
   --workspace-summary-success: #116b36;
 }

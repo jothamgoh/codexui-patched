@@ -395,16 +395,16 @@ onBeforeUnmount(() => {
 }
 
 .chat-search-dialog {
-  @apply flex w-full max-w-[42rem] flex-col overflow-hidden rounded-2xl border shadow-2xl;
+  @apply flex w-full max-w-[42rem] flex-col overflow-hidden rounded-3xl;
   max-height: min(72dvh, 42rem);
-  border-color: var(--border-strong);
-  background: var(--surface-elevated);
+  background: var(--surface-sheet);
+  box-shadow: var(--shadow-float);
   color: var(--text-primary);
 }
 
 .chat-search-header {
   @apply flex min-h-14 items-center gap-3 border-b px-4;
-  border-color: var(--border-soft);
+  border-color: var(--border-subtle);
 }
 
 .chat-search-header-icon {

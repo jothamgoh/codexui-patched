@@ -90,16 +90,16 @@ async function submit() {
 
 <style scoped>
 @reference "tailwindcss";
-.track-overlay { @apply fixed inset-0 z-[65] bg-black/40; }
-.track-dialog { @apply fixed top-1/2 left-1/2 z-[70] max-h-[92dvh] w-[calc(100%_-_2rem)] max-w-xl -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-xl border shadow-2xl; background: var(--surface-elevated); border-color: var(--border-soft); color: var(--text-primary); }
-header { @apply flex items-start justify-between gap-3 border-b p-5; border-color: var(--border-soft); }
+.track-overlay { @apply fixed inset-0 z-[65]; background: var(--overlay); }
+.track-dialog { @apply fixed top-1/2 left-1/2 z-[70] max-h-[92dvh] w-[calc(100%_-_2rem)] max-w-xl -translate-x-1/2 -translate-y-1/2 overflow-y-auto rounded-3xl; background: var(--surface-sheet); box-shadow: var(--shadow-float); color: var(--text-primary); }
+header { @apply flex items-start justify-between gap-3 border-b p-5; border-color: var(--border-subtle); }
 header p, .track-help { @apply mt-2 mb-0 text-xs leading-5 break-words; color: var(--text-secondary); }
 form { @apply p-5; }
 .track-fields { @apply m-0 flex min-w-0 flex-col gap-4 border-0 p-0; }
 label { @apply flex min-w-0 flex-col gap-1.5 text-sm; }
 label > span, summary { @apply text-xs font-medium; color: var(--text-secondary); }
 small { @apply font-normal; color: var(--text-tertiary); }
-select { @apply h-10 w-full min-w-0 rounded-md border px-2; background: var(--surface-elevated); border-color: var(--border-strong); }
+select { @apply h-10 w-full min-w-0 rounded-xl border px-2; background: var(--surface-card); border-color: var(--border-soft); }
 details > label { @apply my-3; }
 summary { @apply cursor-pointer py-2; }
 .track-plan-link { @apply text-left text-xs underline; color: var(--text-secondary); }

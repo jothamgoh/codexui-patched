@@ -67,6 +67,8 @@ const DEFAULT_THREAD_LOOKUP_TIMEOUT_MS = 4_000
 const DEFAULT_BACKFILL_REQUEST_TIMEOUT_MS = 5_000
 const DEFAULT_CONTINUATION_SETTLE_MS = 30_000
 const MAX_REMEMBERED_INPUT_REQUESTS = 200
+const MAX_REMEMBERED_REPLIES = 200
+const MAX_REMEMBERED_REPLY_LENGTH = 2_000
 
 function asRecord(value: unknown): Record<string, unknown> | null {
   return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null
@@ -108,6 +110,8 @@ export function createTurnNotificationRouter(
   const heldCompletions = new Map<string, HeldCompletion>()
   const turnStartCounts = new Map<string, number>()
   const threadsWithBackgroundWork = new Set<string>()
+  /** Each chat's latest streamed reply, for completions that arrive without reply text. */
+  const lastReplyByThreadId = new Map<string, string>()
   let disposed = false
   let boardSnapshot: ProjectBoardSnapshot | null = null
   let boardThreadIds = new Set<string>()
@@ -260,9 +264,27 @@ export function createTurnNotificationRouter(
       })
     : Promise.resolve()
 
+  const rememberReply = (notification: BridgeNotification): void => {
+    const item = asRecord(asRecord(notification.params)?.item)
+    const threadId = readCodexNotificationThreadId(notification)
+    const text = typeof item?.text === 'string' ? item.text.trim() : ''
+    if (item?.type !== 'agentMessage' || !threadId || !text) return
+    lastReplyByThreadId.delete(threadId)
+    lastReplyByThreadId.set(threadId, text.slice(0, MAX_REMEMBERED_REPLY_LENGTH))
+    const oldest = lastReplyByThreadId.keys().next().value
+    if (lastReplyByThreadId.size > MAX_REMEMBERED_REPLIES && oldest !== undefined) lastReplyByThreadId.delete(oldest)
+  }
+
+  /** Web push stores the chat's last reply as the outcome when the completion has no text. */
+  const withLastReply = (notification: BridgeNotification): BridgeNotification => {
+    const threadId = readCodexNotificationThreadId(notification)
+    const lastReply = threadId ? lastReplyByThreadId.get(threadId) : undefined
+    return lastReply ? { ...notification, params: { ...asRecord(notification.params), codexuiLastReply: lastReply } } : notification
+  }
+
   const sendCompletion = (notification: BridgeNotification): void => {
     options.telegramTurnNotifier.handleNotification(notification)
-    options.webPushTurnNotifier.handleNotification(notification)
+    options.webPushTurnNotifier.handleNotification(withLastReply(notification))
   }
 
   const dropHeldCompletion = (threadId: string): void => {
@@ -378,6 +400,7 @@ export function createTurnNotificationRouter(
       }
       return
     }
+    if (notification.method === 'item/completed') rememberReply(notification)
     const observedAudience = tracker.observeNotification(notification)
     const observedThreadId = readCodexNotificationThreadId(notification)
     if (observedAudience === 'internalSubagent' && observedThreadId) {

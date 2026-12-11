@@ -1,0 +1,181 @@
+import assert from 'node:assert/strict'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { Readable } from 'node:stream'
+import { fileURLToPath } from 'node:url'
+import test from 'node:test'
+import { build } from 'esbuild'
+
+// The notifier with web-push replaced by a recorder, so no test sends a real push.
+const { outputFiles } = await build({
+  entryPoints: [fileURLToPath(new URL('../src/server/webPushTurnNotifier.ts', import.meta.url))],
+  bundle: true,
+  write: false,
+  format: 'esm',
+  platform: 'node',
+  logLevel: 'silent',
+  plugins: [{
+    name: 'recorded-web-push',
+    setup(builder) {
+      builder.onResolve({ filter: /^web-push$/ }, () => ({ path: 'web-push', namespace: 'recorded' }))
+      builder.onLoad({ filter: /.*/, namespace: 'recorded' }, () => ({
+        contents: `export default {
+          generateVAPIDKeys() { throw new Error('unexpected key generation') },
+          async sendNotification(subscription, payload) { globalThis.__recordedPushes.push(JSON.parse(payload)) },
+        }`,
+      }))
+    },
+  }],
+})
+const { createWebPushTurnNotifier } = await import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].contents).toString('base64')}`)
+
+const at = (minute) => new Date(Date.UTC(2026, 11, 12, 9, minute)).toISOString()
+const completed = (threadId, minute, turn = {}, params = {}) => ({
+  method: 'turn/completed',
+  params: { threadId, turn: { id: `turn-${minute}`, status: 'completed', items: [], ...turn }, ...params },
+  atIso: at(minute),
+})
+const reply = (text) => ({ items: [{ type: 'agentMessage', id: 'item', text }] })
+
+/** Completions are handled in the background; poll until `check` gives a value. */
+async function waitFor(check) {
+  for (let attempt = 0; attempt < 200; attempt += 1) {
+    const value = await check()
+    if (value) return value
+    await new Promise((resolve) => setTimeout(resolve, 5))
+  }
+  return assert.fail('the notifier never got there')
+}
+
+/** A notifier over a temporary state file with one recorded device; restores the environment after. */
+async function setUp(t, storedState = {}) {
+  const directory = await mkdtemp(join(tmpdir(), 'codexui-push-outcomes-'))
+  const stateFile = join(directory, 'codexui-web-push.json')
+  const envNames = ['CODEX_HOME', 'CODEXUI_WEB_PUSH_STATE_FILE', 'CODEXUI_WEB_PUSH_PUBLIC_KEY', 'CODEXUI_WEB_PUSH_PRIVATE_KEY']
+  const previousEnv = Object.fromEntries(envNames.map((name) => [name, process.env[name]]))
+  Object.assign(process.env, { CODEX_HOME: directory, CODEXUI_WEB_PUSH_STATE_FILE: stateFile, CODEXUI_WEB_PUSH_PUBLIC_KEY: '', CODEXUI_WEB_PUSH_PRIVATE_KEY: '' })
+  globalThis.__recordedPushes = []
+  t.after(async () => {
+    for (const name of envNames) {
+      if (previousEnv[name] === undefined) delete process.env[name]
+      else process.env[name] = previousEnv[name]
+    }
+    delete globalThis.__recordedPushes
+    await rm(directory, { recursive: true, force: true })
+  })
+  await writeFile(stateFile, JSON.stringify({
+    vapid: { publicKey: 'test-public', privateKey: 'test-private' },
+    subscriptions: [{ subscription: { endpoint: 'https://push.example.test/device', keys: { p256dh: 'test', auth: 'test' } }, mode: 'always' }],
+    history: [],
+    dismissals: [],
+    ...storedState,
+  }))
+
+  const open = () => {
+    const notifier = createWebPushTurnNotifier()
+    const call = (method, url, body) => new Promise((resolve) => {
+      const req = Object.assign(Readable.from(body === undefined ? [] : [Buffer.from(JSON.stringify(body))]), { method, url, headers: { 'content-type': 'application/json' } })
+      const res = { statusCode: 200, setHeader() {}, end(text) { resolve({ status: this.statusCode, body: JSON.parse(text) }) } }
+      notifier.handleRequest(req, res, () => resolve({ status: 'next' }))
+    })
+    const history = async () => (await call('GET', '/codex-api/push/history')).body.data
+    const settle = (ready) => waitFor(async () => {
+      const current = await history()
+      return ready(current) ? current : null
+    })
+    return { notifier, call, history, settle }
+  }
+  return { open, stateFile }
+}
+
+test("keeps every chat's newest outcome past the 30-item history, across a restart", async (t) => {
+  const { open, stateFile } = await setUp(t)
+  const { notifier, settle } = open()
+
+  for (let index = 0; index < 35; index += 1) notifier.handleNotification(completed(`chat-${index}`, index, reply(`Reply ${index}`)))
+  notifier.handleNotification(completed('chat-0', 40, reply('A later reply in the first chat')))
+  const data = await settle((current) => current.latestByThreadId?.['chat-0']?.completedAt === at(40))
+
+  assert.equal(data.items.length, 30)
+  assert.equal(Object.keys(data.latestByThreadId).length, 35)
+  assert.deepEqual(data.latestByThreadId['chat-1'], { body: 'Reply 1', completedAt: at(1) }, 'kept after its history item aged out')
+  assert.deepEqual(data.latestByThreadId['chat-0'], { body: 'A later reply in the first chat', completedAt: at(40) })
+  assert.equal(data.items.some((item) => item.threadId === 'chat-1'), false)
+
+  const persisted = await waitFor(async () => {
+    const saved = JSON.parse(await readFile(stateFile, 'utf8')).latestByThreadId
+    return saved?.['chat-0']?.completedAt === at(40) ? saved : null
+  })
+  assert.deepEqual(persisted, data.latestByThreadId)
+  assert.deepEqual((await open().history()).latestByThreadId, data.latestByThreadId, 'a restarted server reads them back')
+})
+
+test("a completion without text takes the chat's last reply, and only then", async (t) => {
+  const { open } = await setUp(t)
+  const { notifier, settle } = open()
+
+  notifier.handleNotification(completed('streamed', 1, {}, { codexuiLastReply: 'Fixed **the** login bug.\n\nAll tests pass.' }))
+  notifier.handleNotification(completed('own-text', 2, reply('Its own answer'), { codexuiLastReply: 'An older reply' }))
+  notifier.handleNotification(completed('silent', 3))
+  const data = await settle((current) => Object.keys(current.latestByThreadId ?? {}).length === 3)
+
+  assert.equal(data.latestByThreadId.streamed.body, 'Fixed the login bug. All tests pass.')
+  assert.equal(data.latestByThreadId['own-text'].body, 'Its own answer')
+  assert.equal(data.latestByThreadId.silent.body, 'Codex finished responding')
+  assert.deepEqual(data.items.map((item) => item.body).sort(), ['Codex finished responding', 'Fixed the login bug. All tests pass.', 'Its own answer'])
+  await waitFor(() => globalThis.__recordedPushes.length === 3)
+  assert.deepEqual(globalThis.__recordedPushes.map((push) => push.body).sort(), data.items.map((item) => item.body).sort(), 'the device alert says the same')
+})
+
+test('board events, interrupted turns and older completions leave the outcomes alone', async (t) => {
+  const { open } = await setUp(t)
+  const { notifier, settle } = open()
+
+  notifier.handleNotification(completed('chat-a', 5, reply('Newest')))
+  await settle((current) => current.latestByThreadId?.['chat-a'])
+  notifier.handleNotification(completed('chat-a', 1, reply('Older, delivered late')))
+  notifier.handleNotification(completed('chat-b', 6, { status: 'interrupted' }))
+  await notifier.handleProjectBoardNotification({ id: 'board-event', kind: 'completed', boardId: 'board', featureId: 'feature', cardId: 'feature', threadId: 'chat-a', occurredAt: at(7) })
+  const data = await settle((current) => current.items.length === 3)
+
+  assert.deepEqual(data.latestByThreadId, { 'chat-a': { body: 'Newest', completedAt: at(5) } })
+})
+
+test('removing a chat removes its outcome, and read, unread and dismiss answer with the outcomes', async (t) => {
+  const { open } = await setUp(t)
+  const { notifier, call, settle } = open()
+  notifier.handleNotification(completed('chat-a', 1, reply('First')))
+  notifier.handleNotification(completed('helper', 2, reply('Internal')))
+  await settle((current) => Object.keys(current.latestByThreadId ?? {}).length === 2)
+
+  await notifier.removeThreadHistory(['helper'])
+  const expected = { 'chat-a': { body: 'First', completedAt: at(1) } }
+  for (const [path, body] of [
+    ['/codex-api/push/history/read', { threadId: 'chat-a' }],
+    ['/codex-api/push/history/unread', { threadId: 'chat-a', activityAt: at(1) }],
+    ['/codex-api/push/history/dismiss', { threadId: 'chat-a', activityAt: at(1) }],
+  ]) {
+    const response = await call('POST', path, body)
+    assert.equal(response.status, 200, path)
+    assert.deepEqual(response.body.data.latestByThreadId, expected, path)
+    assert.equal(response.body.data.items.length, 1, path)
+  }
+})
+
+test('state saved before outcomes were kept starts from the chats in its history', async (t) => {
+  const item = (threadId, minute, extra = {}) => ({ id: `${threadId}:${minute}`, threadId, turnId: `turn-${minute}`, status: 'completed', title: 'Chat', body: `Body ${minute}`, completedAt: at(minute), readAt: null, ...extra })
+  const board = { id: 'board-event', kind: 'completed', boardId: 'board', featureId: 'feature', cardId: 'feature', occurredAt: at(9) }
+  const { open } = await setUp(t, { history: [item('board:board', 9, { projectBoard: board }), item('chat-a', 8), item('chat-b', 7), item('chat-a', 6)] })
+
+  assert.deepEqual((await open().history()).latestByThreadId, {
+    'chat-a': { body: 'Body 8', completedAt: at(8) },
+    'chat-b': { body: 'Body 7', completedAt: at(7) },
+  })
+})
+
+test('saved outcomes without a body or time are dropped', async (t) => {
+  const { open } = await setUp(t, { latestByThreadId: { good: { body: 'Kept', completedAt: at(1) }, noBody: { body: ' ', completedAt: at(2) }, noTime: { body: 'x' }, wrong: 'text' } })
+
+  assert.deepEqual((await open().history()).latestByThreadId, { good: { body: 'Kept', completedAt: at(1) } })
+})

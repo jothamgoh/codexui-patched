@@ -56,12 +56,6 @@
           :data-role="message.role"
           :data-message-type="message.messageType || ''"
           :data-message-id="message.id"
-          @pointerdown="messageMenu.onPointerDown($event, message)"
-          @pointermove="messageMenu.onPointerMove"
-          @pointerup="messageMenu.cancelLongPress"
-          @pointercancel="messageMenu.cancelLongPress"
-          @contextmenu="messageMenu.onContextMenu($event, message)"
-          @click.capture="messageMenu.onClickCapture"
         >
           <div v-if="workRunFor(message)" class="message-stack" data-role="system">
             <WorkLog
@@ -255,6 +249,17 @@
               <span>Press and hold the text to select it.</span>
               <button type="button" class="message-select-done" @click="messageMenu.selectableMessageId.value = null">Done</button>
             </p>
+
+            <button
+              v-if="isMobile && messageMenu.canOpen(message)"
+              type="button"
+              class="message-more-button"
+              :data-role="message.role"
+              aria-label="Message actions"
+              @click="messageMenu.open(message)"
+            >
+              <IconTablerDots class="message-more-icon" />
+            </button>
 
             <div v-if="!isMobile && (canForkMessage(message) || canRollbackMessage(message))" class="message-actions">
               <Button
@@ -856,6 +861,7 @@ import IconTablerChevronDown from '../icons/IconTablerChevronDown.vue'
 import IconTablerArrowBackUp from '../icons/IconTablerArrowBackUp.vue'
 import IconTablerMicrophone from '../icons/IconTablerMicrophone.vue'
 import IconTablerGitFork from '../icons/IconTablerGitFork.vue'
+import IconTablerDots from '../icons/IconTablerDots.vue'
 import AutomationProposalCard from './AutomationProposalCard.vue'
 import McpAppResult from './McpAppResult.vue'
 import ReviewChangesCard from './ReviewChangesCard.vue'
@@ -3851,18 +3857,30 @@ onBeforeUnmount(() => {
     padding-right: 16px;
   }
 
-  /* A long press opens the message menu, so it must not start a text selection. */
-  .message-row[data-role='user'] .message-body,
-  .message-row[data-role='assistant'] .message-body {
-    -webkit-user-select: none;
-    user-select: none;
-    -webkit-touch-callout: none;
+  /* Text stays selectable: a long press selects text so Jo can comment on it. The menu is the ⋯ button. */
+  .message-more-button {
+    align-self: flex-start;
+    width: 32px;
+    height: 28px;
+    margin-top: 2px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: var(--radius-pill);
+    color: var(--text-faint);
   }
 
-  .message-row .message-body[data-selectable='true'] {
-    -webkit-user-select: text;
-    user-select: text;
-    -webkit-touch-callout: default;
+  .message-more-button[data-role='user'] {
+    align-self: flex-end;
+  }
+
+  .message-more-button:active {
+    background: var(--surface-hover);
+  }
+
+  .message-more-icon {
+    width: 18px;
+    height: 18px;
   }
 
   .message-card[data-role='user'] {

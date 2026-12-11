@@ -7,9 +7,9 @@ const LONG_PRESS_MS = 450
 const LONG_PRESS_SLOP_PX = 10
 
 /**
- * Phones keep Copy, Select text, Fork and Roll back in a menu opened by a long
- * press on a message, instead of icons under every message. A long press must
- * not also select text, so messages only become selectable through Select text.
+ * Phones keep Copy, Fork and Roll back in a menu opened by the ⋯ button under a
+ * message, instead of icons under every message. A long press is left to the
+ * browser so it selects text, which Jo uses to comment on replies.
  */
 export function useMessageMenu(options: {
   enabled: Ref<boolean>
@@ -33,7 +33,6 @@ export function useMessageMenu(options: {
     const hasText = message.text.trim().length > 0
     const list: MessageMenuAction[] = []
     if (hasText) list.push('copy')
-    if (hasText && message.role === 'assistant') list.push('select')
     if (options.canFork(message)) list.push('fork')
     if (options.canRollback(message)) list.push('rollback')
     return list
@@ -130,7 +129,7 @@ export function useMessageMenu(options: {
   }
 
   return {
-    menuMessage, selectableMessageId, copyNotice, actions, preview,
+    menuMessage, selectableMessageId, copyNotice, actions, preview, canOpen, open,
     onPointerDown, onPointerMove, cancelLongPress, onContextMenu, onClickCapture, onAction, onDocumentPointerDown, reset, dispose,
   }
 }

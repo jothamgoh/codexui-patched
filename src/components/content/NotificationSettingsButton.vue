@@ -638,6 +638,13 @@ const actionRow = ref<InboxRow | null>(null)
 const earlierExpanded = ref(false)
 /** What each running reply is doing now, from live notifications. */
 const liveSteps = ref<Record<string, string>>({})
+
+// A chat opened another way (a push notification, a link) must not stay hidden behind the phone inbox.
+// Links that open the inbox on purpose carry ?activity= and are left alone.
+watch(() => route.fullPath, (next, previous) => {
+  if (!isMobile.value || !isOpen.value || next === previous || route.query.activity !== undefined) return
+  isOpen.value = false
+})
 const inboxScreenRef = ref<{ scrollContainer: HTMLElement | null } | null>(null)
 const activeView = ref<'activity' | 'settings'>('activity')
 const activityFilter = ref<ActivityFilter>('all')

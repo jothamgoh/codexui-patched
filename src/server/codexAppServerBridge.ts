@@ -51,6 +51,9 @@ import { ReviewMutationConflictError, ReviewMutationGate } from './reviewMutatio
 import { BackendRouter } from './backendRouter'
 import { ClaudeBackend, isClaudeModelId, isClaudeThreadId } from './claudeBackend'
 import { createClaudeAutomationTool } from './claudeAutomationTool'
+import { createClaudeTodoTool } from './claudeTodoTool'
+import { createTodoTool, TODO_DYNAMIC_TOOL_SPEC, TODO_TOOL_INSTRUCTIONS } from './todoTool'
+import { TODO_TOOL_NAME, TODOS_UPDATED_METHOD } from '../api/chatTasks'
 import { readReviewClientScope, reviewScopeMatches } from './reviewScope'
 import { ActiveTurnTracker, continueInterruptedTurns, recordInterruptedTurns, takeInterruptedTurns } from './restartResume'
 import {
@@ -1680,6 +1683,14 @@ function getSharedBridgeState(): SharedBridgeState {
 
   const appServer = new AppServerProcess()
   let automationService: AutomationService | null = null
+  const todoTool = createTodoTool({
+    store: todoStore,
+    publish: (todos) => appServer.publishLocalNotification(TODOS_UPDATED_METHOD, { todos }),
+    readThreadCwd: async (threadId) => {
+      const thread = asRecord(asRecord(await chatBackends.rpc('thread/read', { threadId, includeTurns: false }))?.thread)
+      return typeof thread?.cwd === 'string' && thread.cwd.trim() ? thread.cwd : null
+    },
+  })
   const claude = new ClaudeBackend(join(getCodexHomeDir(), 'codexui-claude-threads.json'), {
     // A LaunchDaemon cannot read the login keychain where Claude keeps its
     // sign-in; a host in the login session starts Claude Code instead.
@@ -1687,8 +1698,9 @@ function getSharedBridgeState(): SharedBridgeState {
     tools: [createClaudeAutomationTool(() => (params) => {
       if (!automationService) throw new Error('Scheduled tasks are still starting.')
       return automationService.handleDynamicToolCall(params)
-    })],
+    }), createClaudeTodoTool(todoTool)],
   })
+  const chatBackends = new BackendRouter(appServer, claude)
   const automationStore = new AutomationStore({
     stateFilePath: join(getCodexHomeDir(), 'codexui-automations.json'),
     sessionsDirectoryPath: join(getCodexHomeDir(), 'sessions'),
@@ -1699,6 +1711,7 @@ function getSharedBridgeState(): SharedBridgeState {
     appServer: new BackendRouter(appServer, claude),
     createWorktree: createManagedWorktree,
     dynamicToolSpec: AUTOMATION_DYNAMIC_TOOL_SPEC,
+    extraDynamicTools: [{ spec: TODO_DYNAMIC_TOOL_SPEC, instructions: TODO_TOOL_INSTRUCTIONS }],
   })
   const projectBoardStore = new ProjectBoardStore({
     stateFilePath: join(getCodexHomeDir(), 'codexui-project-boards.json'),
@@ -1736,6 +1749,7 @@ function getSharedBridgeState(): SharedBridgeState {
     'project_board_update',
     (params) => projectBoardService.handleDynamicToolCall(params),
   )
+  appServer.registerDynamicToolHandler(TODO_TOOL_NAME, (params) => todoTool.handleDynamicToolCall(params))
   const scheduledTasks = automationService
   // Registered before any browser listener so run metadata is attached first.
   claude.onNotification((notification) => {

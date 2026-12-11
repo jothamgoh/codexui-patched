@@ -2,6 +2,7 @@ import { computed, ref } from 'vue'
 import {
   getThreadDoneState,
   setThreadDone,
+  setThreadsDone,
   THREAD_DONE_UPDATED_METHOD,
   type ThreadDoneState,
 } from '../api/chatTasks'
@@ -50,28 +51,48 @@ function start(): void {
   void refreshThreadDone()
 }
 
-/** Marks a chat done (or not) at once, then settles on the server's answer; rejects if it failed. */
-async function setDone(threadId: string, done: boolean): Promise<void> {
-  const id = threadId.trim()
-  if (!id) return
-  const before = doneAtByThreadId.value[id]
+/**
+ * Shows the chats done (or not) at once, then settles on the server's answer when no other change
+ * is in flight. If saving fails, only these chats go back to how they were; rejects.
+ */
+async function changeDone(ids: string[], done: boolean, save: () => Promise<ThreadDoneState>): Promise<void> {
+  const before = new Map(ids.map((id) => [id, doneAtByThreadId.value[id]]))
   const next = { ...doneAtByThreadId.value }
-  if (done) next[id] = new Date().toISOString()
-  else delete next[id]
+  const doneAt = new Date().toISOString()
+  for (const id of ids) {
+    if (done) next[id] = doneAt
+    else delete next[id]
+  }
   doneAtByThreadId.value = next
   pendingChanges += 1
   try {
-    const state = readDoneState(await setThreadDone(id, done))
+    const state = readDoneState(await save())
     if (state && pendingChanges === 1) doneAtByThreadId.value = state.doneAtByThreadId
   } catch (error) {
     const restored = { ...doneAtByThreadId.value }
-    if (before) restored[id] = before
-    else delete restored[id]
+    for (const [id, at] of before) {
+      if (at) restored[id] = at
+      else delete restored[id]
+    }
     doneAtByThreadId.value = restored
     throw error
   } finally {
     pendingChanges -= 1
   }
+}
+
+/** Marks a chat done (or not) at once, then settles on the server's answer; rejects if it failed. */
+async function setDone(threadId: string, done: boolean): Promise<void> {
+  const id = threadId.trim()
+  if (!id) return
+  await changeDone([id], done, () => setThreadDone(id, done))
+}
+
+/** setDone for many chats in one request (at most MAX_THREAD_DONE_BATCH): "Mark all done" and its undo. */
+async function setManyDone(threadIds: readonly string[], done: boolean): Promise<void> {
+  const ids = [...new Set(threadIds.map((id) => id.trim()).filter(Boolean))]
+  if (ids.length === 0) return
+  await changeDone(ids, done, () => setThreadsDone(ids, done))
 }
 
 export function useThreadDone() {
@@ -83,6 +104,7 @@ export function useThreadDone() {
     /** Done, with no activity after `activityAtIso` (the chat's last reply or update). */
     isDone: (threadId: string, activityAtIso: string) => isMarkedDone(doneAtByThreadId.value[threadId], activityAtIso),
     setDone,
+    setManyDone,
     refresh: refreshThreadDone,
   }
 }

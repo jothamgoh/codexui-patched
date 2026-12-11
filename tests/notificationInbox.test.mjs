@@ -205,8 +205,8 @@ test('a chat with an outcome shows it on every row instead of its first prompt',
   assert.equal(rowFor(sections, 'Pinned chat').update, 'Pinned outcome.', 'markdown is flattened')
   assert.equal(rowFor(sections, 'Unread chat').update, 'Newest outcome.')
   assert.equal(rowFor(sections, 'Read chat').update, 'Read outcome.')
-  assert.equal(rowFor(sections, 'No outcome').update, 'First prompt of quiet', 'the preview is the last resort')
-  assert.equal(rowFor(sections, 'Placeholder outcome').update, 'First prompt of placeholder')
+  assert.equal(rowFor(sections, 'No outcome').update, '', 'a finished chat with no known reply shows no line, not its first prompt')
+  assert.equal(rowFor(sections, 'Placeholder outcome').update, '', 'nor does one whose reply had no text')
 })
 
 test('working rows say what the reply is doing, or what it waits on', () => {
@@ -478,7 +478,23 @@ test("a chat's latest reply from the server is its update line unless the push h
   assert.equal(rowFor(sections, 'Fresh').update, 'The newest reply.')
   assert.equal(rowFor(sections, 'Stale').update, 'Newer push text.')
   assert.equal(rowFor(sections, 'Only latest').update, 'Only the server knows.')
-  assert.equal(rowFor(sections, 'Nothing').update, 'First prompt of none', 'without either, the preview stands in')
+  assert.equal(rowFor(sections, 'Nothing').update, '', 'without either the line stays empty: the first prompt is not news')
+})
+
+test('a finished chat with no known reply shows no line but is still found by its first prompt', () => {
+  const sections = inboxFor({
+    threads: [
+      thread('elsewhere', { title: 'Mac mini check', preview: 'check mac mini ram and CPU usage', updatedAtIso: minutesAgo(5) }),
+      thread('old', { title: 'Old chat', preview: 'check the ram again', updatedAtIso: minutesAgo(DAYS_AGO) }),
+      thread('pin', { title: 'Pinned idle', preview: 'pinned prompt', updatedAtIso: minutesAgo(40) }),
+      thread('running', { title: 'Running chat', preview: 'look into the ram', inProgress: true }),
+    ],
+    pinnedThreadIds: ['pin'],
+  })
+  assert.deepEqual(['Mac mini check', 'Old chat', 'Pinned idle'].map((title) => rowFor(sections, title).update), ['', '', ''], 'Ready, Earlier and Pinned alike')
+  assert.equal(rowFor(sections, 'Running chat').update, 'look into the ram', 'a live chat may still say what it was asked')
+  assert.deepEqual(titles(searchInbox(sections, 'ram cpu'), 'ready'), ['Mac mini check'])
+  assert.deepEqual(titles(searchInbox(sections, 'ram'), 'earlier'), ['Old chat'])
 })
 
 test('search filters every group by title, update line, and to-do text and note', () => {

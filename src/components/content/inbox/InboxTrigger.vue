@@ -6,6 +6,7 @@
     <span v-if="running" class="inbox-trigger-ring" aria-hidden="true">
       <svg viewBox="0 0 12 12" width="12" height="12"><circle cx="6" cy="6" r="4.25" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-dasharray="19 7.7" /></svg>
     </span>
+    <span v-if="alert" class="inbox-trigger-alert" aria-hidden="true">!</span>
   </button>
 </template>
 
@@ -14,10 +15,11 @@ import { Bell } from '@lucide/vue'
 
 /**
  * The round bell that opens the inbox, 40 px like the header's other round buttons. An
- * amber count when chats need you, an orange dot when something is unread, and a small
- * turning blue ring while work runs. The panel gives it its accessible name.
+ * amber count when chats need you, an orange dot when something is unread, a small
+ * turning blue ring while work runs, and a small amber "!" while Codex or Claude cannot
+ * run chats. The panel gives it its accessible name.
  */
-defineProps<{ running: boolean; needsYou: number; unread: boolean }>()
+withDefaults(defineProps<{ running: boolean; needsYou: number; unread: boolean; alert?: boolean }>(), { alert: false })
 </script>
 
 <style scoped>
@@ -105,6 +107,25 @@ defineProps<{ running: boolean; needsYou: number; unread: boolean }>()
 
 .inbox-trigger-ring svg {
   animation: inbox-trigger-spin 1.1s linear infinite;
+}
+
+/* Bottom left, across from the running ring. */
+.inbox-trigger-alert {
+  position: absolute;
+  bottom: -3px;
+  left: -3px;
+  display: inline-flex;
+  width: 16px;
+  height: 16px;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-pill);
+  background: var(--status-attention);
+  box-shadow: 0 0 0 2px var(--content-bg);
+  color: var(--content-bg);
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 1;
 }
 
 @keyframes inbox-trigger-spin {

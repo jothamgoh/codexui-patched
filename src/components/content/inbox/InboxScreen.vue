@@ -115,6 +115,9 @@
           @wheel.passive="emit('interact')"
           @pointerdown="emit('interact')"
         >
+          <div v-if="!searching && healthProblems.length > 0" class="inbox-health-list">
+            <InboxHealthCard v-for="problem in healthProblems" :key="problem.provider" :problem="problem" @open="emit('openAccounts')" />
+          </div>
           <p v-if="helpersLoading" class="inbox-status" role="status">Loading helper activity…</p>
           <p v-else-if="helpersError" class="inbox-status" role="status">
             <span>{{ helpersError }}</span>
@@ -131,16 +134,27 @@
               :data-activity-section="LANDING_MARKERS[section.id]"
               :aria-label="SECTION_TITLES[section.id]"
             >
-              <h2 v-if="section.id !== 'done'" class="inbox-section-title">
-                {{ SECTION_TITLES[section.id] }}<span class="inbox-section-count"> · {{ section.total }}</span>
-              </h2>
-              <h2 v-else class="inbox-section-title">
-                <button class="inbox-section-toggle" type="button" :aria-expanded="doneOpen" @click="emit('toggleDoneGroup')">
+              <div class="inbox-section-head">
+                <h2 v-if="section.id !== 'done'" class="inbox-section-title">
                   {{ SECTION_TITLES[section.id] }}<span class="inbox-section-count"> · {{ section.total }}</span>
-                  <ChevronDown v-if="doneOpen" aria-hidden="true" />
-                  <ChevronRight v-else aria-hidden="true" />
+                </h2>
+                <h2 v-else class="inbox-section-title">
+                  <button class="inbox-section-toggle" type="button" :aria-expanded="doneOpen" @click="emit('toggleDoneGroup')">
+                    {{ SECTION_TITLES[section.id] }}<span class="inbox-section-count"> · {{ section.total }}</span>
+                    <ChevronDown v-if="doneOpen" aria-hidden="true" />
+                    <ChevronRight v-else aria-hidden="true" />
+                  </button>
+                </h2>
+                <button
+                  v-if="section.id === 'ready' && doneableCount(section) > 1"
+                  class="inbox-section-action"
+                  type="button"
+                  :aria-label="`Mark all done: ${doneableCount(section).toString()} chats in Ready for review`"
+                  @click="emit('markAllDone', section.rows)"
+                >
+                  Mark all done
                 </button>
-              </h2>
+              </div>
               <template v-if="section.id !== 'done' || doneOpen">
                 <template v-for="row in section.rows" :key="row.key">
                   <TodoRow
@@ -227,8 +241,11 @@
           </div>
         </div>
 
-        <div v-if="!searching && isMobile" class="inbox-bottom">
-          <AddTodoField class="inbox-add is-bottom" placement="bottom" :now="now" @added="emit('todoAdded')" @start="emit('startNewTodo', $event)" />
+        <div class="inbox-bottom" :class="{ 'has-add': showBottomAdd }">
+          <InboxUndoToast class="inbox-bottom-undo" :offer="undoOffer" @undo="emit('undo')" @expire="emit('expireUndo')" />
+          <div v-if="showBottomAdd" class="inbox-bottom-add">
+            <AddTodoField class="inbox-add is-bottom" placement="bottom" :now="now" @added="emit('todoAdded')" @start="emit('startNewTodo', $event)" />
+          </div>
         </div>
 
         <slot />
@@ -247,6 +264,7 @@ import { useMobile } from '../../../composables/useMobile'
 import type { UiServerRequestReply, UiThread } from '../../../types/codex'
 import type { InboxAnswer as InboxAnswerData } from '../../../utils/inboxAnswers'
 import type { InboxRow as InboxRowData, InboxSection, InboxSectionId } from '../../../utils/notificationActivity'
+import type { ProviderHealthProblem } from '../../../utils/providerHealth'
 import { formatCompactRelativeTime } from '../../../utils/relativeTime'
 import type { ActivityFocus, VoiceActivityNote } from '../../../utils/voiceLanding'
 import { IDLE_MIC_STATUS, type VoiceMicStatus } from '../../../utils/voiceMic'
@@ -256,7 +274,9 @@ import VoiceNote from '../VoiceNote.vue'
 import AddTodoField from '../tasks/AddTodoField.vue'
 import TodoRow from '../tasks/TodoRow.vue'
 import InboxAnswer from './InboxAnswer.vue'
+import InboxHealthCard from './InboxHealthCard.vue'
 import InboxRow from './InboxRow.vue'
+import InboxUndoToast from './InboxUndoToast.vue'
 
 export type InboxRowAnswer = { answer: InboxAnswerData; sending: boolean; error: string }
 
@@ -296,6 +316,10 @@ const props = defineProps<{
   isSavingTodo: (id: string) => boolean
   /** The time now, in ms. */
   now: number
+  /** What the last change to many rows did, while it can still be undone. */
+  undoOffer: { id: number; message: string } | null
+  /** What stops Codex or Claude from running chats; empty when all is well. */
+  healthProblems: ProviderHealthProblem[]
 }>()
 
 const open = defineModel<boolean>('open', { required: true })
@@ -319,6 +343,12 @@ const emit = defineEmits<{
   /** "Start now" on a to-do just added. */
   (event: 'startNewTodo', todo: TodoItem): void
   (event: 'readAll'): void
+  /** "Mark all done" on Ready for review: the rows it shows, under any search or filter. */
+  (event: 'markAllDone', rows: InboxRowData[]): void
+  (event: 'undo'): void
+  (event: 'expireUndo'): void
+  /** A health card: the Accounts card in the sidebar. */
+  (event: 'openAccounts'): void
   (event: 'openSettings'): void
   (event: 'toggleEarlier'): void
   (event: 'toggleDoneGroup'): void
@@ -365,6 +395,12 @@ const query = computed({
 const doneOpen = computed(() => props.doneExpanded || (searching.value && query.value.trim() !== ''))
 const shownSections = computed(() => props.sections.filter((section) => section.rows.length > 0))
 const hasRows = computed(() => shownSections.value.length > 0)
+const showBottomAdd = computed(() => !searching.value && isMobile.value)
+
+/** The group's rows that can be marked done; a project board's notification cannot. */
+function doneableCount(section: InboxSection): number {
+  return section.rows.filter((row) => row.doneAction === 'mark_done').length
+}
 
 watch(open, (value) => {
   if (!value) search.value = null
@@ -516,6 +552,7 @@ defineExpose({ scrollContainer })
 .inbox-search-open:focus-visible,
 .inbox-search-cancel:focus-visible,
 .inbox-section-toggle:focus-visible,
+.inbox-section-action:focus-visible,
 .inbox-more:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
@@ -700,6 +737,13 @@ defineExpose({ scrollContainer })
   padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 24px);
 }
 
+.inbox-health-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 2px 16px 10px;
+}
+
 .inbox-status {
   display: flex;
   align-items: center;
@@ -727,7 +771,14 @@ defineExpose({ scrollContainer })
   padding-bottom: 6px;
 }
 
+.inbox-section-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+}
+
 .inbox-section-title {
+  min-width: 0;
   margin: 0;
   padding: 18px 16px 4px;
   color: var(--text-tertiary);
@@ -738,6 +789,29 @@ defineExpose({ scrollContainer })
 
 .inbox-section:first-of-type .inbox-section-title {
   padding-top: 8px;
+}
+
+/* A quiet action for the whole group at the end of its heading, centred on the heading's text. */
+.inbox-section-action {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  min-height: 44px;
+  flex: none;
+  align-items: center;
+  margin: 0 4px -8px 0;
+  padding: 0 12px;
+  border-radius: var(--radius-pill);
+  color: var(--text-secondary);
+  font-size: 15px;
+  font-weight: 500;
+  line-height: 20px;
+  white-space: nowrap;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.inbox-section-action:active {
+  background: var(--surface-hover);
 }
 
 .inbox-section-count {
@@ -830,18 +904,36 @@ defineExpose({ scrollContainer })
   color: var(--text-tertiary);
 }
 
-/* The phone's "Add a to-do…" bar floats over the end of the list, as Duet's "Add a task…". */
+/*
+ * The foot of the inbox: an undo note, and on a phone the "Add a to-do…" bar under it, which
+ * floats over the end of the list as Duet's "Add a task…" does.
+ */
+/* Above everything the list paints, its headings' actions and a landing's tint included. */
 .inbox-bottom {
   position: absolute;
+  z-index: 40;
   right: 0;
   bottom: 0;
   left: 0;
-  padding: 24px 16px calc(env(safe-area-inset-bottom, 0px) + 14px);
-  background: linear-gradient(to bottom, transparent, var(--inbox-bg) 22px);
+  display: flex;
+  flex-direction: column;
   pointer-events: none;
 }
 
-.inbox-bottom > * {
+.inbox-bottom-undo {
+  padding: 0 16px;
+}
+
+.inbox-bottom:not(.has-add) .inbox-bottom-undo {
+  padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 16px);
+}
+
+.inbox-bottom-add {
+  padding: 24px 16px calc(env(safe-area-inset-bottom, 0px) + 14px);
+  background: linear-gradient(to bottom, transparent, var(--inbox-bg) 22px);
+}
+
+.inbox-bottom-add > * {
   pointer-events: auto;
 }
 
@@ -1060,8 +1152,20 @@ defineExpose({ scrollContainer })
     font-size: 14px;
   }
 
-  .inbox-section-toggle:hover {
+  .inbox-section-action {
+    min-height: 32px;
+    margin: 0 10px -2px 0;
+    padding: 0 10px;
+    font-size: 14px;
+  }
+
+  .inbox-section-toggle:hover,
+  .inbox-section-action:hover {
     color: var(--text-primary);
+  }
+
+  .inbox-section-action:hover {
+    background: var(--surface-hover);
   }
 
   .inbox-more {

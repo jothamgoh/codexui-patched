@@ -45,6 +45,9 @@ export const TODO_TOOL_NAME = 'todo_update'
 export const THREAD_DONE_UPDATED_METHOD = 'codexui/threadDone/updated'
 export const TODOS_UPDATED_METHOD = 'codexui/todos/updated'
 
+/** The most chats one `PATCH /codex-api/thread-done { threadIds }` may mark. */
+export const MAX_THREAD_DONE_BATCH = 200
+
 async function readData<T>(response: Response, action: string): Promise<T> {
   if (!response.ok) throw new Error(`Failed to ${action} (${String(response.status)})`)
   const payload = (await response.json()) as { data?: T }
@@ -69,6 +72,15 @@ export async function getThreadDoneState(): Promise<ThreadDoneState> {
 export async function setThreadDone(threadId: string, done: boolean): Promise<ThreadDoneState> {
   const response = await fetch('/codex-api/thread-done', jsonRequest('PATCH', { threadId, done }))
   return readData<ThreadDoneState>(response, 'mark the chat done')
+}
+
+/**
+ * PATCH /codex-api/thread-done { threadIds, done } → { data: ThreadDoneState }: up to
+ * MAX_THREAD_DONE_BATCH chats in one write and one broadcast.
+ */
+export async function setThreadsDone(threadIds: string[], done: boolean): Promise<ThreadDoneState> {
+  const response = await fetch('/codex-api/thread-done', jsonRequest('PATCH', { threadIds, done }))
+  return readData<ThreadDoneState>(response, done ? 'mark the chats done' : 'bring the chats back')
 }
 
 /** GET /codex-api/todos → { data: { todos } }, newest first. */

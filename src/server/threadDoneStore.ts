@@ -59,14 +59,19 @@ export class ThreadDoneStore {
     return this.enqueue(() => this.load())
   }
 
-  /** Marks the chat done as of now (again if it already was), or clears the mark. */
-  setDone(threadId: string, done: boolean): Promise<ThreadDoneState> {
+  /**
+   * Marks the chats done as of now (again if they already were), or clears their marks, in one
+   * write. Clearing chats that carry no mark writes nothing.
+   */
+  setDone(threadIds: readonly string[], done: boolean): Promise<ThreadDoneState> {
     return this.enqueue(async () => {
       const current = await this.load()
+      const ids = new Set(threadIds)
       const entries = Object.entries(current.doneAtByThreadId)
-      const others = entries.filter(([id]) => id !== threadId)
-      if (!done && others.length === entries.length) return current
-      const next = toState(done ? [[threadId, this.now().toISOString()], ...others] : others)
+      const others = entries.filter(([id]) => !ids.has(id))
+      if (ids.size === 0 || (!done && others.length === entries.length)) return current
+      const doneAt = this.now().toISOString()
+      const next = toState(done ? [...[...ids].map((id): [string, string] => [id, doneAt]), ...others] : others)
       await this.write(next)
       return next
     })

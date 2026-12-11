@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { THREAD_DONE_UPDATED_METHOD, TODOS_UPDATED_METHOD } from '../api/chatTasks'
+import { MAX_THREAD_DONE_BATCH, THREAD_DONE_UPDATED_METHOD, TODOS_UPDATED_METHOD } from '../api/chatTasks'
 import type { ThreadDoneStore } from './threadDoneStore'
 import { parseNewTodo, parseTodoPatch, TodoInputError, type TodoStore } from './todoStore'
 
@@ -30,6 +30,29 @@ function decodeTodoId(segment: string): string {
   } catch {
     return ''
   }
+}
+
+/**
+ * A thread-done PATCH: `{ threadId, done }` for one chat or `{ threadIds, done }` for up to
+ * MAX_THREAD_DONE_BATCH, as trimmed, distinct ids; or what is wrong with it.
+ */
+function readThreadDonePatch(value: unknown): { threadIds: string[]; done: boolean } | { error: string } {
+  const body = asRecord(value)
+  const done = body?.done
+  if (body?.threadIds === undefined) {
+    const threadId = typeof body?.threadId === 'string' ? body.threadId.trim() : ''
+    if (!threadId || typeof done !== 'boolean') return { error: 'threadId and done (true or false) are required, or threadIds for several chats.' }
+    return { threadIds: [threadId], done }
+  }
+  if (body.threadId !== undefined) return { error: 'Send threadId or threadIds, not both.' }
+  const list = body.threadIds
+  if (!Array.isArray(list) || list.length === 0 || list.length > MAX_THREAD_DONE_BATCH) {
+    return { error: `threadIds must list 1 to ${MAX_THREAD_DONE_BATCH.toString()} chat ids.` }
+  }
+  const threadIds = list.map((entry: unknown) => typeof entry === 'string' ? entry.trim() : '')
+  if (threadIds.includes('')) return { error: 'Every entry of threadIds must be a chat id.' }
+  if (typeof done !== 'boolean') return { error: 'done must be true or false.' }
+  return { threadIds: [...new Set(threadIds)], done }
 }
 
 /** The parsed body, or undefined when it is empty or not JSON. */
@@ -82,14 +105,12 @@ export function createChatTaskRoutes(options: ChatTaskRouteOptions) {
       return true
     }
     if (url.pathname === '/codex-api/thread-done' && req.method === 'PATCH') {
-      const body = asRecord(await readJsonBody(req))
-      const threadId = typeof body?.threadId === 'string' ? body.threadId.trim() : ''
-      const done = body?.done
-      if (!threadId || typeof done !== 'boolean') {
-        sendJson(res, 400, { error: 'threadId and done (true or false) are required.' })
+      const patch = readThreadDonePatch(await readJsonBody(req))
+      if ('error' in patch) {
+        sendJson(res, 400, { error: patch.error })
         return true
       }
-      const state = await threadDone.setDone(threadId, done)
+      const state = await threadDone.setDone(patch.threadIds, patch.done)
       emitLocalNotification(THREAD_DONE_UPDATED_METHOD, state)
       sendJson(res, 200, { data: state })
       return true

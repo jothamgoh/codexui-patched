@@ -106,3 +106,50 @@ test('marking a chat done shows at once and keeps the server’s time; a refusal
   await assert.rejects(reopening)
   assert.equal(done.doneAtByThreadId.value['chat-1'], '2026-12-12T02:00:00.000Z', 'the refused change is undone')
 })
+
+test('marking many chats done sends one list, shows them at once and keeps the server’s state', async () => {
+  const server = serverStub()
+  const { useThreadDone } = await loadFresh('../src/composables/useThreadDone.ts')
+  const done = useThreadDone()
+  await done.setManyDone(['  ', ''], true)
+  assert.equal(server.calls.length, 0, 'an empty list asks nothing')
+
+  const marking = done.setManyDone([' chat-a ', 'chat-b', 'chat-a'], true)
+  const request = await server.next()
+  assert.deepEqual([request.method, request.url, request.body], ['PATCH', '/codex-api/thread-done', { threadIds: ['chat-a', 'chat-b'], done: true }])
+  const shown = done.doneAtByThreadId.value
+  assert.ok(shown['chat-a'] && shown['chat-a'] === shown['chat-b'], 'both done at once, at one time')
+  request.answer(200, { doneAtByThreadId: { 'chat-a': '2026-12-12T02:00:00.000Z', 'chat-b': '2026-12-12T02:00:00.000Z', 'chat-z': '2026-12-11T02:00:00.000Z' } })
+  await marking
+  assert.deepEqual(Object.keys(done.doneAtByThreadId.value).sort(), ['chat-a', 'chat-b', 'chat-z'], 'the server’s whole state, another device’s mark too')
+
+  const undoing = done.setManyDone(['chat-a', 'chat-b'], false)
+  assert.deepEqual(Object.keys(done.doneAtByThreadId.value), ['chat-z'], 'the undo shows at once, for exactly those chats')
+  const undo = await server.next()
+  assert.deepEqual(undo.body, { threadIds: ['chat-a', 'chat-b'], done: false })
+  undo.answer(200, { doneAtByThreadId: { 'chat-z': '2026-12-11T02:00:00.000Z' } })
+  await undoing
+  assert.deepEqual(Object.keys(done.doneAtByThreadId.value), ['chat-z'])
+})
+
+test('a refused list puts back only its own chats, old marks included, and keeps a change made meanwhile', async () => {
+  const server = serverStub()
+  const { useThreadDone } = await loadFresh('../src/composables/useThreadDone.ts')
+  const done = useThreadDone()
+  const seeding = done.setDone('chat-a', true)
+  ;(await server.next()).answer(200, { doneAtByThreadId: { 'chat-a': '2026-12-12T01:00:00.000Z' } })
+  await seeding
+
+  const marking = done.setManyDone(['chat-a', 'chat-b'], true)
+  const batch = await server.next()
+  const single = done.setDone('chat-c', true)
+  const meanwhile = await server.next()
+  batch.answer(500)
+  await assert.rejects(marking)
+  assert.equal(done.doneAtByThreadId.value['chat-a'], '2026-12-12T01:00:00.000Z', 'the earlier mark comes back')
+  assert.equal(done.doneAtByThreadId.value['chat-b'], undefined, 'a chat that had none has none again')
+  assert.ok(done.doneAtByThreadId.value['chat-c'], 'the change made meanwhile stays')
+  meanwhile.answer(200, { doneAtByThreadId: { 'chat-a': '2026-12-12T01:00:00.000Z', 'chat-c': '2026-12-12T03:00:00.000Z' } })
+  await single
+  assert.equal(done.doneAtByThreadId.value['chat-c'], '2026-12-12T03:00:00.000Z')
+})

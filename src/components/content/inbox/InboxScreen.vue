@@ -341,7 +341,7 @@ const SECTION_TITLES: Record<InboxSectionId, string> = {
 
 /** The `?activity=` sections a voice command or link can open the inbox on. */
 const LANDING_MARKERS: Record<InboxSectionId, ActivityFocus | undefined> = {
-  todo: undefined,
+  todo: 'todos',
   needs_you: 'needs_you',
   working: 'running',
   ready: 'unread',

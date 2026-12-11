@@ -384,6 +384,7 @@ const showLandingNote = computed(() => {
   if (!value?.voice?.note) return false
   const liveCount: Record<ActivityFocus, number> = {
     all: 0,
+    todos: todos.value.filter((todo) => !todo.completedAtIso).length,
     needs_you: needsYouCount.value,
     running: runningActivity.value.length,
     unread: unreadAttentionCount.value,

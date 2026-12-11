@@ -8,8 +8,11 @@ import { voiceCodeFromQuery } from './voicePrefill'
  * separate page, because the panel already is the app's list of chats.
  */
 
-/** A panel section to bring into view, or `all` for the top of the panel. */
-export type ActivityFocus = VoiceListType | 'all'
+/**
+ * A panel section to bring into view, or `all` for the top of the panel. `todos` is the
+ * To do group, which a chat links to when it adds a to-do (`?activity=todos`).
+ */
+export type ActivityFocus = VoiceListType | 'todos' | 'all'
 
 export type ActivityLink = { focus: ActivityFocus; code: string }
 
@@ -29,7 +32,7 @@ const EMPTY_NOTES: Record<VoiceListType, string> = {
 export const EXPIRED_VOICE_NOTE: VoiceActivityNote = { lead: 'That voice link has expired. Say it again.', heard: '', note: '' }
 
 function isActivityFocus(value: string): value is ActivityFocus {
-  return value === 'all' || (VOICE_LIST_TYPES as readonly string[]).includes(value)
+  return value === 'all' || value === 'todos' || (VOICE_LIST_TYPES as readonly string[]).includes(value)
 }
 
 export function activityLinkFromQuery(query: LocationQuery): ActivityLink | null {

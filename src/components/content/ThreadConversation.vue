@@ -24,6 +24,14 @@
         </div>
       </li>
 
+      <li v-if="chatTodo" class="conversation-item todo-origin-item">
+        <button type="button" class="todo-origin" data-todo-origin @click="openTodoList">
+          <CircleCheck v-if="chatTodo.completedAtIso" class="todo-origin-icon" aria-hidden="true" />
+          <Circle v-else class="todo-origin-icon" aria-hidden="true" />
+          <span class="todo-origin-text">From your to-do: {{ chatTodo.text }}</span>
+        </button>
+      </li>
+
       <li
         v-for="proposal in unanchoredResolvedAutomationProposals"
         :key="`automation-proposal-fallback:${proposal.id}`"
@@ -465,7 +473,7 @@
       :running="isTurnInProgress === true"
       :context="openChat"
       :agent-name="agentName"
-      todo-text=""
+      :todo-text="chatTodo?.text ?? ''"
       :sheet="isMobile"
       @close="closeChatDetails()"
       @open-file="openReviewForFile"
@@ -819,7 +827,7 @@ import {
   type AsyncQuestion, type AsyncQuestionDraft,
 } from '../../api/requestUserInput'
 import type { RequestQuestionDraft } from '../../api/requestUserInput'
-import { MessageSquare, MessageSquarePlus, MessageSquareQuote } from '@lucide/vue'
+import { Circle, CircleCheck, MessageSquare, MessageSquarePlus, MessageSquareQuote } from '@lucide/vue'
 import { RouterLink, useRoute, useRouter } from 'vue-router'
 import {
   DialogContent,
@@ -1424,8 +1432,8 @@ const openChatContext = inject(OPEN_CHAT_CONTEXT_KEY, null)
 const openChat = computed(() => openChatContext?.value.thread?.id === props.activeThreadId ? openChatContext.value : null)
 const { detailsThreadId, openChatDetails, closeChatDetails } = useChatDetailsSheet()
 
-/** To-dos by id, for the rows of the to-do tool that name a to-do only by its id. */
-const { todoById } = useChatTodos(toRef(props, 'activeThreadId'))
+/** The to-do this chat was started from, and to-dos by id for the to-do tool's rows. */
+const { chatTodo, todoById } = useChatTodos(toRef(props, 'activeThreadId'))
 const router = useRouter()
 const route = useRoute()
 /** Opens the inbox on its To do group, through the same ?activity= link voice results use. */
@@ -3992,6 +4000,48 @@ onBeforeUnmount(() => {
 .scroll-bottom-button-icon {
   width: 20px;
   height: 20px;
+}
+
+.todo-origin-item {
+  justify-content: center;
+}
+
+.todo-origin {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: min(100%, var(--conversation-readable-width));
+  min-height: 34px;
+  margin: 8px auto 0;
+  padding: 0 14px 0 11px;
+  border: 1px solid var(--border-subtle, var(--border-strong));
+  border-radius: var(--radius-pill);
+  color: var(--text-secondary);
+  font-size: 0.875rem;
+  line-height: 1.3;
+}
+
+.todo-origin:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.todo-origin:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.todo-origin-icon {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+
+.todo-origin-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .replied-pill {

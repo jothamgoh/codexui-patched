@@ -169,9 +169,9 @@ h3 > span { @apply rounded-full bg-muted px-2 py-0.5 text-xs font-normal text-mu
 .work-row-meta { @apply mb-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground; }
 .work-row-meta button { @apply max-w-full truncate text-left underline-offset-2 hover:underline; }
 .work-status { @apply font-medium; }
-.work-status[data-status="needs_input"], .work-status[data-status="blocked"] { color: var(--color-amber-500, #d97706); }
-.work-status[data-status="running"] { color: var(--color-blue-500, #3b82f6); }
-.work-status[data-status="done"] { color: var(--color-green-500, #22c55e); }
+.work-status[data-status="needs_input"], .work-status[data-status="blocked"] { color: var(--status-attention); }
+.work-status[data-status="running"] { color: var(--status-working); }
+.work-status[data-status="done"] { color: var(--status-ready); }
 h4 { @apply m-0 text-sm font-medium leading-6 break-words; overflow-wrap: anywhere; }
 .work-row-summary { @apply mt-1 line-clamp-2 text-sm leading-5 text-muted-foreground; overflow-wrap: anywhere; }
 .work-agent { @apply mt-2 text-xs text-muted-foreground; }

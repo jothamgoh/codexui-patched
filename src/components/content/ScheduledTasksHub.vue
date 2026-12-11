@@ -807,11 +807,19 @@ function runStatusLabel(run: AutomationRun): string {
   font-weight: 650;
 }
 
+/* The page title reads like Duet's big serif headings. */
+.scheduled-header h2 {
+  font-family: var(--font-serif);
+  font-size: 1.75rem;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+}
+
 .scheduled-header p,
 .scheduled-dialog header p,
 .scheduled-confirm p {
   margin: .3rem 0 0;
-  color: var(--muted-foreground, #667085);
+  color: var(--text-tertiary);
   font-size: .9rem;
 }
 
@@ -842,7 +850,7 @@ function runStatusLabel(run: AutomationRun): string {
   width: 1rem;
   height: 1rem;
   transform: translateY(-50%);
-  color: var(--muted-foreground, #667085);
+  color: var(--text-tertiary);
 }
 
 .scheduled-search input {
@@ -855,12 +863,17 @@ function runStatusLabel(run: AutomationRun): string {
   display: flex;
   gap: .25rem;
   padding: .2rem;
-  border-radius: .65rem;
-  background: var(--muted, #f3f4f6);
+  border-radius: 999px;
+  background: var(--surface-active);
+}
+
+.scheduled-filters :deep(button),
+.scheduled-segmented :deep(button) {
+  border-radius: 999px;
 }
 
 .scheduled-filters button span {
-  color: var(--muted-foreground, #667085);
+  color: var(--text-tertiary);
   font-size: .7rem;
 }
 
@@ -881,10 +894,16 @@ function runStatusLabel(run: AutomationRun): string {
 .scheduled-empty,
 .scheduled-dialog,
 .scheduled-confirm {
-  border: 1px solid var(--border-soft);
-  border-radius: .9rem;
-  background: var(--surface-elevated);
-  box-shadow: 0 1px 2px rgb(15 23 42 / 4%);
+  border: 0;
+  border-radius: 1.5rem;
+  background: var(--surface-card);
+  box-shadow: 0 0 0 1px var(--border-subtle);
+}
+
+.scheduled-dialog,
+.scheduled-confirm {
+  background: var(--surface-sheet);
+  box-shadow: var(--shadow-float);
 }
 
 .scheduled-task-card {
@@ -902,9 +921,9 @@ function runStatusLabel(run: AutomationRun): string {
   height: 2rem;
   flex: 0 0 auto;
   place-items: center;
-  border-radius: .55rem;
-  background: color-mix(in srgb, var(--primary, #2563eb) 12%, transparent);
-  color: var(--primary, #2563eb);
+  border-radius: 999px;
+  background: var(--surface-active);
+  color: var(--text-secondary);
 }
 
 .scheduled-task-icon svg {
@@ -937,7 +956,7 @@ function runStatusLabel(run: AutomationRun): string {
   display: -webkit-box;
   overflow: hidden;
   margin: .3rem 0 0;
-  color: var(--muted-foreground, #667085);
+  color: var(--text-tertiary);
   font-size: .82rem;
   line-height: 1.4;
   -webkit-box-orient: vertical;
@@ -947,15 +966,15 @@ function runStatusLabel(run: AutomationRun): string {
 .scheduled-status {
   padding: .1rem .4rem;
   border-radius: 999px;
-  background: var(--muted, #f3f4f6);
-  color: var(--muted-foreground, #667085);
+  background: var(--surface-active);
+  color: var(--text-tertiary);
   font-size: .65rem;
   font-weight: 650;
 }
 
 .scheduled-status[data-active='true'] {
-  background: color-mix(in srgb, #10b981 14%, transparent);
-  color: color-mix(in srgb, #10b981 72%, var(--text-primary));
+  background: color-mix(in srgb, var(--status-ready) 14%, transparent);
+  color: var(--status-ready);
 }
 
 .scheduled-task-actions {
@@ -974,17 +993,17 @@ function runStatusLabel(run: AutomationRun): string {
   display: inline-flex;
   align-items: center;
   min-height: 1.5rem;
-  padding: .15rem .5rem;
+  padding: .15rem .55rem;
   border-radius: 999px;
-  background: color-mix(in srgb, var(--primary, #2563eb) 9%, transparent);
-  color: var(--primary, #2563eb);
+  background: var(--surface-active);
+  color: var(--text-secondary);
   font-size: .68rem;
   font-weight: 620;
 }
 
 .scheduled-cadence-badge[data-once='true'] {
-  background: color-mix(in srgb, #8b5cf6 12%, transparent);
-  color: color-mix(in srgb, #8b5cf6 78%, var(--text-primary));
+  background: color-mix(in srgb, var(--status-working) 12%, transparent);
+  color: var(--status-working);
 }
 
 .scheduled-task-meta {
@@ -1003,7 +1022,7 @@ function runStatusLabel(run: AutomationRun): string {
 }
 
 .scheduled-task-meta dt {
-  color: var(--muted-foreground, #667085);
+  color: var(--text-tertiary);
   font-size: .65rem;
 }
 
@@ -1027,7 +1046,7 @@ function runStatusLabel(run: AutomationRun): string {
   margin: .7rem 0 0 2.8rem;
   border: 0;
   background: none;
-  color: var(--primary, #2563eb);
+  color: var(--accent);
   font-size: .75rem;
   cursor: pointer;
 }
@@ -1041,7 +1060,6 @@ function runStatusLabel(run: AutomationRun): string {
 .scheduled-runs-heading {
   justify-content: space-between;
   padding: .85rem 1rem;
-  border-bottom: 1px solid var(--border, #e5e7eb);
 }
 
 .scheduled-runs-heading > div {
@@ -1051,26 +1069,23 @@ function runStatusLabel(run: AutomationRun): string {
 .scheduled-runs-heading svg {
   width: 1rem;
   height: 1rem;
-  color: var(--muted-foreground, #667085);
+  color: var(--text-tertiary);
 }
 
 .scheduled-runs-heading > span {
-  color: var(--primary, #2563eb);
+  color: var(--accent);
   font-size: .7rem;
 }
 
 .scheduled-run {
   gap: .25rem;
-  padding: .25rem .35rem .25rem 0;
-  border-bottom: 1px solid color-mix(in srgb, var(--border, #e5e7eb) 70%, transparent);
+  margin: 0 .35rem;
+  padding: .1rem .35rem .1rem 0;
+  border-radius: .9rem;
 }
 
-.scheduled-run:last-child {
-  border-bottom: 0;
-}
-
-.scheduled-run[data-unread='true'] {
-  background: color-mix(in srgb, var(--primary, #2563eb) 6%, transparent);
+.scheduled-run:hover {
+  background: var(--surface-hover);
 }
 
 .scheduled-run-main {
@@ -1092,16 +1107,16 @@ function runStatusLabel(run: AutomationRun): string {
 .scheduled-run-status {
   display: grid;
   place-items: center;
-  color: #10b981;
+  color: var(--status-ready);
 }
 
 .scheduled-run[data-status='failed'] .scheduled-run-status,
 .scheduled-run[data-status='interrupted'] .scheduled-run-status {
-  color: #ef4444;
+  color: var(--status-danger);
 }
 
 .scheduled-run[data-status='running'] .scheduled-run-status {
-  color: var(--primary, #2563eb);
+  color: var(--status-working);
 }
 
 .scheduled-run-copy {
@@ -1126,16 +1141,16 @@ function runStatusLabel(run: AutomationRun): string {
 .scheduled-run-copy small,
 .scheduled-run-copy > span {
   margin-top: .1rem;
-  color: var(--muted-foreground, #667085);
+  color: var(--text-tertiary);
   font-size: .68rem;
 }
 
 .scheduled-unread-dot {
-  width: .42rem;
-  height: .42rem;
+  width: .5rem;
+  height: .5rem;
   flex: 0 0 auto;
   border-radius: 999px;
-  background: var(--primary, #2563eb);
+  background: var(--status-unread);
 }
 
 .scheduled-empty,
@@ -1146,7 +1161,7 @@ function runStatusLabel(run: AutomationRun): string {
   align-content: center;
   gap: .4rem;
   padding: 2rem;
-  color: var(--muted-foreground, #667085);
+  color: var(--text-tertiary);
   text-align: center;
 }
 
@@ -1163,10 +1178,10 @@ function runStatusLabel(run: AutomationRun): string {
 
 .scheduled-alert {
   margin: 0 0 1rem;
-  padding: .7rem .85rem;
-  border-radius: .6rem;
-  background: color-mix(in srgb, #ef4444 10%, transparent);
-  color: #dc2626;
+  padding: .7rem .95rem;
+  border-radius: 1rem;
+  background: color-mix(in srgb, var(--status-danger) 10%, transparent);
+  color: var(--status-danger);
   font-size: .82rem;
 }
 
@@ -1178,7 +1193,7 @@ function runStatusLabel(run: AutomationRun): string {
   overflow-y: auto;
   padding: 1rem;
   place-items: center;
-  background: rgb(0 0 0 / 48%);
+  background: var(--overlay);
   backdrop-filter: blur(2px);
 }
 
@@ -1213,7 +1228,7 @@ function runStatusLabel(run: AutomationRun): string {
 
 .scheduled-form label > span,
 .scheduled-form legend {
-  color: var(--muted-foreground, #667085);
+  color: var(--text-tertiary);
   font-size: .74rem;
   font-weight: 600;
 }
@@ -1222,8 +1237,8 @@ function runStatusLabel(run: AutomationRun): string {
   min-height: 2.35rem;
   width: 100%;
   padding: 0 .7rem;
-  border: 1px solid var(--input);
-  border-radius: .45rem;
+  border: 1px solid var(--border-soft);
+  border-radius: .75rem;
   background: var(--surface-muted);
   color: var(--text-primary);
   font: inherit;
@@ -1257,9 +1272,9 @@ function runStatusLabel(run: AutomationRun): string {
   align-items: flex-start;
   gap: .65rem;
   padding: .75rem;
-  border: 1px solid color-mix(in srgb, var(--primary, #2563eb) 18%, var(--border-soft));
-  border-radius: .65rem;
-  background: color-mix(in srgb, var(--primary, #2563eb) 5%, var(--surface-muted));
+  border: 0;
+  border-radius: 1rem;
+  background: var(--surface-muted);
 }
 
 .scheduled-preview > svg {
@@ -1267,7 +1282,7 @@ function runStatusLabel(run: AutomationRun): string {
   height: 1rem;
   flex: 0 0 auto;
   margin-top: .08rem;
-  color: var(--primary, #2563eb);
+  color: var(--accent);
 }
 
 .scheduled-preview strong,
@@ -1316,8 +1331,9 @@ function runStatusLabel(run: AutomationRun): string {
   align-items: center;
   justify-content: space-between;
   padding: .75rem !important;
-  border: 1px solid var(--border-soft) !important;
-  border-radius: .65rem;
+  border: 0 !important;
+  border-radius: 1rem;
+  background: var(--surface-muted);
 }
 
 .scheduled-toggle-row > span strong,

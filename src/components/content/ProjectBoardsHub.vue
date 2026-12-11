@@ -1112,14 +1112,14 @@ function formatTime(value: string): string { const date = new Date(value); retur
 .boards-toolbar label { @apply flex min-w-0 max-w-sm flex-1 flex-col gap-1; }
 .boards-toolbar label > span, .board-options-panel label > span, .board-form label > span, .detail-status-select > span, .new-agent-form label > span { @apply text-[11px] font-medium; color: var(--text-muted); }
 .boards-toolbar select, .board-options-panel select, .board-form select, .detail-status-select select, .board-card-move select, .new-agent-form select, .question-picker select { @apply h-9 rounded-md border px-2 text-sm outline-none; background: var(--surface-elevated); border-color: var(--border-strong); color: var(--text-primary); }
-.boards-toolbar select:focus, .board-form select:focus { @apply ring-2 ring-blue-500/25; border-color: var(--accent-blue); }
+.boards-toolbar select:focus, .board-form select:focus { @apply ring-2; --tw-ring-color: var(--accent-soft); border-color: var(--accent); }
 .board-options-panel { @apply mb-2 flex flex-wrap items-center gap-3 rounded-lg border p-3; border-color: var(--border-soft); }
 .board-options-panel .boards-auto-toggle { @apply flex cursor-pointer flex-row items-center gap-2 text-xs; color: var(--text-tertiary); }
 .board-access-setting { @apply flex min-w-0 flex-col gap-1; max-width: 22rem; }
 .board-access-setting small { font-size: 11px; line-height: 1.4; color: var(--text-secondary); }
-.boards-auto-toggle input { @apply h-4 w-4 accent-blue-600; }
+.boards-auto-toggle input { @apply h-4 w-4; accent-color: var(--text-primary); }
 .boards-auto-toggle small { background: var(--surface-muted); @apply rounded-full px-2 py-0.5 text-[10px]; }
-.boards-live-dot { @apply h-2 w-2 rounded-full bg-emerald-500; }
+.boards-live-dot { @apply h-2 w-2 rounded-full; background: var(--status-ready); }
 .board-workflow { @apply mb-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2; background: var(--surface-muted); border-color: var(--border-soft); }
 .boards-hub:not(.board-options-open) .board-workflow.is-idle { display: none; }
 .boards-hub:not(.board-options-open) .workflow-help { display: none; }
@@ -1139,7 +1139,7 @@ function formatTime(value: string): string { const date = new Date(value); retur
 .queue-feature span { @apply flex min-w-0 flex-col gap-1; }
 .queue-feature strong { @apply text-sm font-medium; color: var(--text-primary); }
 .queue-feature small { @apply text-xs font-normal; color: var(--text-tertiary); }
-.boards-alert { @apply m-0 rounded-lg border px-3 py-2 text-sm; color: var(--text-primary); background: color-mix(in srgb, var(--surface-elevated) 90%, #e11d48); border-color: color-mix(in srgb, var(--border-strong) 60%, #e11d48); }
+.boards-alert { @apply m-0 rounded-lg border px-3 py-2 text-sm; color: var(--text-primary); background: color-mix(in srgb, var(--status-danger) 10%, var(--surface-card)); border-color: color-mix(in srgb, var(--status-danger) 35%, transparent); }
 .board-overview { @apply mb-2 flex flex-wrap items-center justify-between gap-2; }
 .board-view-tabs { @apply mb-2 flex shrink-0 gap-1 border-b; border-color: var(--border-soft); }
 .board-view-tabs button { @apply flex min-h-10 items-center gap-2 border-b-2 border-transparent px-3 text-sm font-medium; color: var(--text-secondary); }
@@ -1162,19 +1162,19 @@ function formatTime(value: string): string { const date = new Date(value); retur
 .board-lane > header { @apply flex h-11 shrink-0 items-center gap-2 px-3; }
 .board-lane > header h3 { @apply m-0 text-sm font-medium; }
 .board-lane > header > span:last-child { @apply ml-auto text-xs; color: var(--text-muted); }
-.lane-status-dot { @apply h-2 w-2 rounded-full bg-zinc-400; }
-.lane-status-dot[data-tone='blue'] { @apply bg-blue-500; }
-.lane-status-dot[data-tone='amber'] { @apply bg-amber-500; }
-.lane-status-dot[data-tone='violet'] { @apply bg-violet-500; }
-.lane-status-dot[data-tone='green'] { @apply bg-emerald-500; }
+.lane-status-dot { @apply h-2 w-2 rounded-full; background: var(--text-faint); }
+.lane-status-dot[data-tone='blue'] { background: var(--status-working); }
+.lane-status-dot[data-tone='amber'] { background: var(--status-attention); }
+.lane-status-dot[data-tone='violet'] { background: var(--status-ready); }
+.lane-status-dot[data-tone='green'] { background: var(--text-tertiary); }
 .board-lane-list { @apply min-h-0 overscroll-contain flex-1 space-y-2 overflow-y-auto px-2 pb-2; }
 .board-card { background: var(--surface-elevated); @apply relative overflow-hidden rounded-lg border shadow-sm transition hover:-translate-y-px hover:shadow-md; border-color: var(--border-soft); }
-.board-card.is-selected { @apply ring-2 ring-blue-500/25; border-color: var(--accent-blue); }
+.board-card.is-selected { @apply ring-2; --tw-ring-color: var(--accent-soft); border-color: var(--accent); }
 .board-card-main { @apply block w-full border-0 bg-transparent px-3 pt-3 pb-9 text-left; color: inherit; }
 .board-card-kicker { @apply mb-2 flex items-center justify-between gap-2 text-[10px] font-semibold uppercase tracking-wide; color: var(--text-muted); }
-.needs-you-pill { @apply rounded-full bg-amber-100 px-2 py-0.5 text-amber-800; }
+.needs-you-pill { @apply rounded-full px-2 py-0.5; background: color-mix(in srgb, var(--status-attention) 16%, transparent); color: var(--status-attention); }
 .board-card-main > strong { @apply block text-sm font-semibold leading-5; }
-.board-card-main > .card-live-status { display: flex; align-items: center; gap: 6px; color: var(--accent-blue); font-size: 12px; }
+.board-card-main > .card-live-status { display: flex; align-items: center; gap: 6px; color: var(--status-working); font-size: 12px; }
 .card-live-status > span { width: 6px; height: 6px; flex-shrink: 0; border-radius: 50%; background: currentColor; animation: board-working-pulse 1.8s ease-in-out infinite; }
 @keyframes board-working-pulse { 50% { opacity: .35; } }
 @media (prefers-reduced-motion: reduce) { .card-live-status > span { animation: none; } }
@@ -1186,7 +1186,7 @@ function formatTime(value: string): string { const date = new Date(value); retur
 .board-card-move select { @apply h-6 max-w-28 cursor-pointer appearance-none border-0 bg-transparent pr-5 text-[10px]; color: var(--text-muted); }
 .board-card-move svg { @apply pointer-events-none absolute right-0.5 h-3 w-3; color: var(--text-muted); }
 .lane-add { @apply flex h-9 w-full items-center justify-center gap-1 rounded-lg border border-dashed bg-transparent text-xs transition; border-color: var(--border-strong); color: var(--text-tertiary); }
-.board-panel-backdrop, .board-dialog-backdrop { @apply fixed inset-0 z-40 bg-zinc-950/30 backdrop-blur-[1px]; }
+.board-panel-backdrop, .board-dialog-backdrop { @apply fixed inset-0 z-40 backdrop-blur-[1px]; background: var(--overlay); }
 .board-dialog-backdrop { @apply z-[60]; }
 .board-detail-panel { @apply fixed inset-y-0 right-0 z-50 flex h-full w-full max-w-[42rem] flex-col overflow-hidden border-l shadow-2xl outline-none; background: var(--surface-elevated); color: var(--text-primary); border-color: var(--border-soft); }
 .board-detail-header { @apply flex items-start justify-between gap-4 border-b px-5 py-4; border-color: var(--border-soft); }
@@ -1199,7 +1199,7 @@ function formatTime(value: string): string { const date = new Date(value); retur
 .feature-model-control p { @apply m-0 min-w-0 flex-1 text-xs leading-5; color: var(--text-secondary); }
 .detail-status-select { @apply ml-auto flex flex-col gap-1; }
 .detail-status-select select { @apply h-9; }
-.needs-you-card { @apply rounded-xl border p-4; color: var(--text-primary); border-color: color-mix(in srgb, var(--border-strong) 60%, #d97706); background: color-mix(in srgb, var(--surface-elevated) 92%, #d97706); }
+.needs-you-card { @apply rounded-xl border p-4; color: var(--text-primary); border-color: color-mix(in srgb, var(--status-attention) 35%, transparent); background: color-mix(in srgb, var(--status-attention) 8%, var(--surface-card)); }
 .needs-you-heading { @apply flex items-center gap-2; }
 .needs-you-heading svg { @apply h-4 w-4; }
 .needs-you-card > p { @apply my-2 text-sm leading-5; }
@@ -1215,8 +1215,8 @@ function formatTime(value: string): string { const date = new Date(value); retur
 .task-list li { @apply flex gap-3 rounded-lg border p-3; border-color: var(--border-soft); }
 .task-status-icon { @apply mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full border; border-color: var(--border-strong); }
 .task-status-icon svg { @apply h-3.5 w-3.5; }
-.task-list li[data-task-status='done'] .task-status-icon { @apply border-emerald-500 bg-emerald-500 text-white; }
-.task-list li[data-task-status='working'] .task-status-icon { @apply border-blue-500 text-blue-600; }
+.task-list li[data-task-status='done'] .task-status-icon { border-color: var(--status-ready); background: var(--status-ready); color: var(--content-bg); }
+.task-list li[data-task-status='working'] .task-status-icon { border-color: var(--status-working); color: var(--status-working); }
 .task-list li[data-task-status='working'] .task-status-icon svg { @apply animate-spin; }
 .task-list li > div { @apply min-w-0; }
 .task-list strong, .artifact-list strong, .run-list strong, .comment-list strong { @apply text-sm font-medium; }
@@ -1226,9 +1226,9 @@ function formatTime(value: string): string { const date = new Date(value); retur
 .artifact-list svg { @apply mt-0.5 h-4 w-4 shrink-0; color: var(--text-muted); }
 .artifact-list span { @apply min-w-0; }
 .artifact-list code { @apply mt-0.5 block break-all text-[11px]; color: var(--text-muted); }
-.run-dot { @apply mt-1.5 h-2 w-2 shrink-0 rounded-full bg-rose-500; }
-.run-dot[data-status='running'], .run-dot[data-status='queued'] { @apply bg-blue-500; }
-.run-dot[data-status='succeeded'] { @apply bg-emerald-500; }
+.run-dot { @apply mt-1.5 h-2 w-2 shrink-0 rounded-full; background: var(--status-danger); }
+.run-dot[data-status='running'], .run-dot[data-status='queued'] { background: var(--status-working); }
+.run-dot[data-status='succeeded'] { background: var(--status-ready); }
 .comment-list li { background: var(--surface-muted); @apply rounded-lg px-3 py-2; }
 .comment-form { @apply mt-2 flex gap-2; }
 .board-detail-footer { @apply flex justify-end border-t px-5 py-3; border-color: var(--border-soft); }
@@ -1236,7 +1236,8 @@ function formatTime(value: string): string { const date = new Date(value); retur
 .feature-options summary { cursor: pointer; padding: .75rem 0; font-size: .875rem; color: var(--text-secondary); }
 .feature-options .board-detail-actions { margin-block: 1rem; }
 .mobile-feature-filter { display: none; }
-.danger-button { @apply text-rose-600 hover:bg-rose-50 hover:text-rose-700; }
+.danger-button { color: var(--status-danger); }
+.danger-button:hover { background: color-mix(in srgb, var(--status-danger) 10%, transparent); }
 .board-dialog { @apply fixed top-1/2 left-1/2 z-[70] max-h-[92dvh] w-[calc(100%_-_2rem)] max-w-2xl -translate-x-1/2 -translate-y-1/2 overflow-y-auto overscroll-contain rounded-xl border shadow-2xl outline-none; background: var(--surface-elevated); color: var(--text-primary); border-color: var(--border-soft); }
 .board-dialog-small { @apply max-w-md; }
 .board-dialog > header { @apply sticky top-0 z-10 flex items-start justify-between gap-4 border-b px-5 py-4; border-color: var(--border-soft); background: var(--surface-elevated); }
@@ -1248,7 +1249,7 @@ function formatTime(value: string): string { const date = new Date(value); retur
 .board-form-grid label { @apply flex flex-col gap-1.5; }
 .board-form footer { @apply flex justify-end gap-2 pt-2; }
 .board-form .checkbox-row { @apply flex-row items-start gap-2; }
-.checkbox-row input, .agent-row input { @apply h-4 w-4 accent-blue-600; }
+.checkbox-row input, .agent-row input { @apply h-4 w-4; accent-color: var(--text-primary); }
 .agent-dialog { @apply max-w-5xl; }
 .agent-dialog > header { position: sticky; top: 0; z-index: 1; background: var(--surface-elevated); }
 .agent-dialog-body { @apply grid grid-cols-[1fr_1.2fr] items-start gap-5 p-5; }

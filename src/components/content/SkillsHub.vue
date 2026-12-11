@@ -305,11 +305,14 @@ onMounted(() => {
 }
 
 .skills-hub-title {
-  @apply text-xl sm:text-2xl font-semibold text-zinc-900 m-0;
+  @apply m-0 text-[1.75rem] font-medium leading-tight tracking-tight;
+  font-family: var(--font-serif);
+  color: var(--text-primary);
 }
 
 .skills-hub-subtitle {
-  @apply text-sm text-zinc-500 m-0;
+  @apply m-0 text-sm;
+  color: var(--text-tertiary);
 }
 
 .skills-hub-toolbar {
@@ -317,35 +320,58 @@ onMounted(() => {
 }
 
 .skills-hub-search-wrap {
-  @apply flex-1 flex items-center gap-2 rounded-xl border border-zinc-200 bg-white px-3 py-2 transition focus-within:border-zinc-400 focus-within:shadow-sm;
+  @apply flex-1 flex items-center gap-2 rounded-full px-4 py-2.5 transition;
+  background: var(--surface-card);
+  box-shadow: 0 0 0 1px var(--border-subtle);
+}
+
+.skills-hub-search-wrap:focus-within {
+  box-shadow: 0 0 0 1px var(--border-strong), 0 0 0 4px var(--accent-soft);
 }
 
 .skills-hub-search-icon {
-  @apply w-4 h-4 text-zinc-400 shrink-0;
+  @apply w-4 h-4 shrink-0;
+  color: var(--text-tertiary);
 }
 
 .skills-hub-search {
-  @apply flex-1 min-w-0 bg-transparent text-sm text-zinc-800 placeholder-zinc-400 outline-none border-none p-0;
+  @apply flex-1 min-w-0 bg-transparent text-sm outline-none border-none p-0;
+  color: var(--text-primary);
+}
+
+.skills-hub-search::placeholder {
+  color: var(--text-tertiary);
 }
 
 .skills-hub-count {
-  @apply text-xs text-zinc-400 whitespace-nowrap;
+  @apply text-xs whitespace-nowrap;
+  color: var(--text-tertiary);
 }
 
 .skills-hub-sort {
-  @apply shrink-0 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs font-medium text-zinc-600 transition hover:bg-zinc-50 hover:border-zinc-300 cursor-pointer;
+  @apply shrink-0 rounded-full border-0 px-3.5 py-2 text-xs font-medium transition cursor-pointer;
+  background: var(--surface-card);
+  box-shadow: 0 0 0 1px var(--border-subtle);
+  color: var(--text-secondary);
+}
+
+.skills-hub-sort:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
 }
 
 .skills-hub-toast {
-  @apply rounded-lg px-3 py-2 text-sm font-medium;
+  @apply rounded-2xl px-4 py-2.5 text-sm font-medium;
 }
 
 .skills-hub-toast-success {
-  @apply border border-emerald-200 bg-emerald-50 text-emerald-700;
+  background: color-mix(in srgb, var(--status-ready) 12%, transparent);
+  color: var(--status-ready);
 }
 
 .skills-hub-toast-error {
-  @apply border border-rose-200 bg-rose-50 text-rose-700;
+  background: color-mix(in srgb, var(--status-danger) 12%, transparent);
+  color: var(--status-danger);
 }
 
 .skills-hub-section {
@@ -353,7 +379,12 @@ onMounted(() => {
 }
 
 .skills-hub-section-toggle {
-  @apply flex items-center gap-1.5 border-0 bg-transparent p-0 text-sm font-medium text-zinc-600 transition hover:text-zinc-900 cursor-pointer;
+  @apply flex items-center gap-1.5 border-0 bg-transparent p-0 text-sm font-medium transition cursor-pointer;
+  color: var(--text-tertiary);
+}
+
+.skills-hub-section-toggle:hover {
+  color: var(--text-primary);
 }
 
 .skills-hub-section-title {
@@ -372,15 +403,15 @@ onMounted(() => {
   @apply grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3;
 }
 
-.skills-hub-loading {
-  @apply text-sm text-zinc-400 py-8 text-center;
+.skills-hub-loading,
+.skills-hub-empty {
+  @apply text-sm py-8 text-center;
+  color: var(--text-tertiary);
 }
 
 .skills-hub-error {
-  @apply text-sm text-rose-600 py-4 text-center rounded-lg border border-rose-200 bg-rose-50;
-}
-
-.skills-hub-empty {
-  @apply text-sm text-zinc-400 py-8 text-center;
+  @apply text-sm py-4 text-center rounded-2xl;
+  background: color-mix(in srgb, var(--status-danger) 10%, transparent);
+  color: var(--status-danger);
 }
 </style>

@@ -70,7 +70,18 @@ function onAvatarError(e: Event): void {
 @reference "tailwindcss";
 
 .skill-card {
-  @apply flex flex-col gap-1.5 rounded-xl border border-zinc-200 bg-white p-3 text-left transition hover:border-zinc-300 hover:shadow-sm cursor-pointer;
+  @apply flex flex-col gap-1.5 rounded-[20px] p-3.5 text-left transition cursor-pointer;
+  background: var(--surface-card);
+  box-shadow: 0 0 0 1px var(--border-subtle);
+}
+
+.skill-card:hover {
+  box-shadow: 0 0 0 1px var(--border-strong), var(--shadow-float);
+}
+
+.skill-card:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
 }
 
 .skill-card.is-disabled {
@@ -82,11 +93,14 @@ function onAvatarError(e: Event): void {
 }
 
 .skill-card-avatar {
-  @apply w-8 h-8 rounded-full shrink-0 bg-zinc-100;
+  @apply w-8 h-8 rounded-full shrink-0;
+  background: var(--surface-active);
 }
 
 .skill-card-avatar-fallback {
-  @apply w-8 h-8 rounded-full shrink-0 bg-zinc-200 text-zinc-500 flex items-center justify-center text-xs font-medium uppercase;
+  @apply w-8 h-8 rounded-full shrink-0 flex items-center justify-center text-xs font-medium uppercase;
+  background: var(--surface-active);
+  color: var(--text-secondary);
 }
 
 .skill-card-info {
@@ -98,26 +112,37 @@ function onAvatarError(e: Event): void {
 }
 
 .skill-card-name {
-  @apply text-sm font-medium text-zinc-900 truncate;
+  @apply text-sm font-medium truncate;
+  color: var(--text-primary);
+}
+
+.skill-card-badge,
+.skill-card-badge-disabled {
+  @apply shrink-0 rounded-full px-2 py-0.5 text-[10px] font-medium leading-none;
 }
 
 .skill-card-badge {
-  @apply shrink-0 rounded-md border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[10px] font-medium text-emerald-700 leading-none;
+  background: color-mix(in srgb, var(--status-ready) 14%, transparent);
+  color: var(--status-ready);
 }
 
 .skill-card-badge-disabled {
-  @apply shrink-0 rounded-md border border-zinc-200 bg-zinc-100 px-1.5 py-0.5 text-[10px] font-medium text-zinc-500 leading-none;
+  background: var(--surface-active);
+  color: var(--text-tertiary);
 }
 
 .skill-card-owner {
-  @apply text-xs text-zinc-400;
+  @apply text-xs;
+  color: var(--text-tertiary);
 }
 
 .skill-card-desc {
-  @apply m-0 text-xs text-zinc-500 line-clamp-2;
+  @apply m-0 text-xs line-clamp-2;
+  color: var(--text-secondary);
 }
 
 .skill-card-date {
-  @apply text-[10px] text-zinc-300;
+  @apply text-[10px];
+  color: var(--text-faint);
 }
 </style>

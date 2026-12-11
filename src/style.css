@@ -189,17 +189,10 @@ select {
  * conversation). Everything else reads the tokens above in both themes.
  */
 html[data-theme='dark'] .mobile-drawer-backdrop,
-html[data-theme='dark'] .sdm-overlay,
 html[data-theme='dark'] .image-modal-backdrop {
   background: var(--overlay);
 }
 
-html[data-theme='dark'] .skills-hub-title,
-html[data-theme='dark'] .mcp-hub-title,
-html[data-theme='dark'] .mcp-card-title,
-html[data-theme='dark'] .skill-card-name,
-html[data-theme='dark'] .sdm-title,
-html[data-theme='dark'] .api-panel-title,
 html[data-theme='dark'] .message-text,
 html[data-theme='dark'] .message-markdown-content,
 html[data-theme='dark'] .worked-separator-text {
@@ -210,20 +203,7 @@ html[data-theme='dark'] .message-file-chip,
 html[data-theme='dark'] .message-tool-summary,
 html[data-theme='dark'] .tool-call-detail,
 html[data-theme='dark'] .tool-call-progress,
-html[data-theme='dark'] .live-overlay-label,
-html[data-theme='dark'] .skills-hub-subtitle,
-html[data-theme='dark'] .skills-hub-count,
-html[data-theme='dark'] .skills-hub-section-toggle,
-html[data-theme='dark'] .skill-card-owner,
-html[data-theme='dark'] .skill-card-desc,
-html[data-theme='dark'] .mcp-hub-note,
-html[data-theme='dark'] .mcp-card-detail,
-html[data-theme='dark'] .mcp-card-meta-row dd,
-html[data-theme='dark'] .sdm-desc,
-html[data-theme='dark'] .sdm-owner,
-html[data-theme='dark'] .sdm-readme,
-html[data-theme='dark'] .api-panel-count,
-html[data-theme='dark'] .api-panel-loading {
+html[data-theme='dark'] .live-overlay-label {
   color: var(--text-secondary);
 }
 
@@ -236,11 +216,6 @@ html[data-theme='dark'] .live-overlay-reasoning,
 html[data-theme='dark'] .conversation-loading,
 html[data-theme='dark'] .conversation-empty,
 html[data-theme='dark'] .message-raw-summary,
-html[data-theme='dark'] .skills-hub-loading,
-html[data-theme='dark'] .skills-hub-empty,
-html[data-theme='dark'] .mcp-hub-stat-label,
-html[data-theme='dark'] .mcp-card-meta-row dt,
-html[data-theme='dark'] .skill-card-date,
 html[data-theme='dark'] .message-file-chip-icon {
   color: var(--text-muted);
 }
@@ -249,9 +224,7 @@ html[data-theme='dark'] .live-overlay-reasoning-title {
   color: var(--text-faint);
 }
 
-html[data-theme='dark'] .message-raw-details,
-html[data-theme='dark'] .api-panel-header,
-html[data-theme='dark'] .sdm-footer {
+html[data-theme='dark'] .message-raw-details {
   border-color: var(--border-soft);
 }
 
@@ -263,17 +236,7 @@ html[data-theme='dark'] .message-file-chip,
 html[data-theme='dark'] .request-select,
 html[data-theme='dark'] .request-input,
 html[data-theme='dark'] .scroll-bottom-button,
-html[data-theme='dark'] .rollback-button,
-html[data-theme='dark'] .skills-hub-search-wrap,
-html[data-theme='dark'] .skills-hub-sort,
-html[data-theme='dark'] .skill-card,
-html[data-theme='dark'] .sdm-panel,
-html[data-theme='dark'] .mcp-hub-stat,
-html[data-theme='dark'] .mcp-hub-empty,
-html[data-theme='dark'] .mcp-card,
-html[data-theme='dark'] .mcp-card-meta,
-html[data-theme='dark'] .mcp-card-badge,
-html[data-theme='dark'] .api-panel-root {
+html[data-theme='dark'] .rollback-button {
   background: var(--surface-elevated);
   border-color: var(--border-strong);
   color: var(--text-primary);
@@ -282,40 +245,30 @@ html[data-theme='dark'] .api-panel-root {
 html[data-theme='dark'] .thread-type-menu-action-button:hover,
 html[data-theme='dark'] .thread-type-menu-option:hover,
 html[data-theme='dark'] .scroll-bottom-button:hover,
-html[data-theme='dark'] .rollback-button:hover,
-html[data-theme='dark'] .sdm-close:hover,
-html[data-theme='dark'] .skills-hub-sort:hover {
+html[data-theme='dark'] .rollback-button:hover {
   background: var(--surface-hover);
   color: var(--text-primary);
 }
 
-html[data-theme='dark'] .mcp-card-path-muted,
-html[data-theme='dark'] .mcp-card-badge.is-disabled,
 html[data-theme='dark'] .message-file-chip,
 html[data-theme='dark'] .request-select,
-html[data-theme='dark'] .request-input,
-html[data-theme='dark'] .skills-hub-search-wrap,
-html[data-theme='dark'] .skills-hub-sort,
-html[data-theme='dark'] .api-method-code {
+html[data-theme='dark'] .request-input {
   background: var(--surface-muted);
   border-color: var(--border-strong);
   color: var(--text-secondary);
 }
 
-html[data-theme='dark'] .skills-hub-search-wrap:focus-within,
 html[data-theme='dark'] .request-select:focus,
 html[data-theme='dark'] .request-input:focus {
   border-color: var(--accent);
   box-shadow: 0 0 0 1px var(--accent-soft);
 }
 
-html[data-theme='dark'] .skills-hub-search,
 html[data-theme='dark'] .request-select,
 html[data-theme='dark'] .request-input {
   color: var(--text-primary);
 }
 
-html[data-theme='dark'] .skills-hub-search::placeholder,
 html[data-theme='dark'] .request-input::placeholder {
   color: var(--text-muted);
 }
@@ -329,14 +282,12 @@ html[data-theme='dark'] .message-markdown-content :is(ul, ol) {
   color: var(--text-primary);
 }
 
-html[data-theme='dark'] .message-markdown-content a,
-html[data-theme='dark'] .sdm-link {
+html[data-theme='dark'] .message-markdown-content a {
   color: var(--accent);
   text-decoration-color: color-mix(in srgb, var(--accent) 55%, transparent);
 }
 
-html[data-theme='dark'] .message-markdown-content a:hover,
-html[data-theme='dark'] .sdm-link:hover {
+html[data-theme='dark'] .message-markdown-content a:hover {
   color: var(--accent-strong);
   text-decoration-color: currentColor;
 }
@@ -369,8 +320,7 @@ html[data-theme='dark'] .image-modal-close {
   border-color: var(--border-strong);
 }
 
-html[data-theme='dark'] .message-raw-payload,
-html[data-theme='dark'] .mcp-card-path {
+html[data-theme='dark'] .message-raw-payload {
   background: var(--surface-code);
   color: var(--text-secondary);
 }
@@ -397,30 +347,6 @@ html[data-theme='dark'] .tool-call-row--failed {
   background: color-mix(in srgb, var(--status-danger) 14%, transparent);
   border-color: color-mix(in srgb, var(--status-danger) 40%, transparent);
   color: var(--status-danger);
-}
-
-html[data-theme='dark'] .mcp-switch-ui {
-  background: var(--surface-active);
-}
-
-html[data-theme='dark'] .mcp-switch-ui::after {
-  background: var(--text-primary);
-}
-
-html[data-theme='dark'] .sdm-badge-disabled,
-html[data-theme='dark'] .skill-card-badge-disabled {
-  background: var(--surface-muted);
-  border-color: var(--border-strong);
-  color: var(--text-muted);
-}
-
-html[data-theme='dark'] .sdm-btn-secondary {
-  background: var(--surface-muted);
-  color: var(--text-primary);
-}
-
-html[data-theme='dark'] .sdm-btn-secondary:hover {
-  background: var(--surface-hover);
 }
 
 @media (max-width: 639px) {

@@ -76,7 +76,7 @@ async function stop(edit: boolean): Promise<void> {
 
 <style scoped>
 .voice-delivery { position: relative; overflow: hidden; margin: 0 auto 8px; width: 100%; max-width: 880px; border: 1px solid var(--accent-soft); border-radius: 12px; background: var(--accent-soft); color: var(--text-primary); }
-.voice-delivery.is-problem { border-color: rgb(229 72 77 / 40%); background: rgb(229 72 77 / 10%); }
+.voice-delivery.is-problem { border-color: color-mix(in srgb, var(--status-danger) 40%, transparent); background: color-mix(in srgb, var(--status-danger) 10%, transparent); }
 .voice-delivery-bar { position: absolute; inset: 0 0 auto; height: 3px; background: transparent; }
 .voice-delivery-bar span { display: block; height: 100%; background: var(--accent); transform-origin: left center; transition: transform 200ms linear; }
 .voice-delivery-body { display: flex; align-items: flex-start; gap: 10px; padding: 12px 12px 4px; }
@@ -87,7 +87,7 @@ async function stop(edit: boolean): Promise<void> {
 .voice-delivery-copy { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .voice-delivery-title { font-size: 15px; font-weight: 600; line-height: 20px; }
 .voice-delivery-detail { margin-top: 2px; font-size: 13px; line-height: 18px; color: var(--text-secondary); }
-.voice-delivery-error { margin-top: 4px; font-size: 13px; color: #e5484d; }
+.voice-delivery-error { margin-top: 4px; font-size: 13px; color: var(--status-danger); }
 .voice-delivery-dismiss { display: grid; place-items: center; width: 44px; height: 44px; margin: -8px -8px -8px 0; border-radius: 10px; color: var(--text-muted); background: none; cursor: pointer; flex-shrink: 0; }
 .voice-delivery-dismiss svg { width: 16px; height: 16px; }
 .voice-delivery-actions { display: flex; gap: 8px; padding: 8px 12px 12px 54px; }

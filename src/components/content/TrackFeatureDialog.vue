@@ -105,6 +105,6 @@ summary { @apply cursor-pointer py-2; }
 .track-plan-link { @apply text-left text-xs underline; color: var(--text-secondary); }
 footer { @apply flex items-center justify-end gap-2; }
 svg { @apply h-4 w-4; }
-.track-error { @apply m-0 text-sm; color: var(--color-red-500, #ef4444); }
+.track-error { @apply m-0 text-sm; color: var(--status-danger); }
 @media (max-width: 640px) { .track-dialog { @apply top-auto bottom-0 left-0 max-h-[94dvh] w-full translate-x-0 translate-y-0 rounded-b-none; } form { padding-bottom: max(1.25rem, env(safe-area-inset-bottom)); } button, select, summary { min-height: 44px; } header button { min-width: 44px; } select { font-size: 16px; } }
 </style>

@@ -112,7 +112,7 @@ select { @apply h-10 rounded-md border px-2 text-sm; background: var(--surface-e
 :deep(.plan-text) { min-height: 12rem; field-sizing: fixed; }
 footer { @apply flex items-center justify-end gap-2; }
 svg { @apply h-4 w-4; }
-.plan-error { @apply m-0 text-sm; color: var(--color-red-500, #ef4444); }
+.plan-error { @apply m-0 text-sm; color: var(--status-danger); }
 @media (max-width: 640px) {
   .plan-dialog { @apply top-auto bottom-0 left-0 max-h-[94dvh] w-full translate-x-0 translate-y-0 rounded-b-none; }
   form { padding-bottom: max(1.25rem, env(safe-area-inset-bottom)); }

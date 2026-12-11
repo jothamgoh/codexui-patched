@@ -126,7 +126,7 @@ nav select { @apply min-w-0 flex-1 rounded-md border px-2; height: 44px; backgro
 .host-folder-row span { @apply min-w-0 flex-1 break-words; overflow-wrap: anywhere; }
 .host-folder-row:hover { background: var(--surface-hover); }
 .host-folder-empty { @apply flex items-center justify-center gap-2 px-2 py-8 text-center text-sm; color: var(--text-secondary); }
-.host-folder-error { @apply m-0 text-sm; color: var(--color-red-500, #ef4444); }
+.host-folder-error { @apply m-0 text-sm; color: var(--status-danger); }
 .host-folder-error button { @apply underline; }
 footer { @apply flex shrink-0 justify-end gap-2 border-t p-4; border-color: var(--border-soft); }
 svg { @apply h-4 w-4 shrink-0; }

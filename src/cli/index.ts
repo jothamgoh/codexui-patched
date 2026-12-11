@@ -219,7 +219,7 @@ async function startCloudflaredTunnel(localPort: number): Promise<{
   })
 }
 
-function listenWithFallback(server: ReturnType<typeof createServer>, startPort: number): Promise<number> {
+function listenWithFallback(server: ReturnType<typeof createServer>, startPort: number, host?: string): Promise<number> {
   return new Promise((resolve, reject) => {
     const attempt = (port: number) => {
       const onError = (error: NodeJS.ErrnoException) => {
@@ -237,7 +237,7 @@ function listenWithFallback(server: ReturnType<typeof createServer>, startPort: 
 
       server.once('error', onError)
       server.once('listening', onListening)
-      server.listen(port)
+      server.listen(port, host)
     }
 
     attempt(startPort)
@@ -248,6 +248,7 @@ async function startServer(options: {
   envFile?: string
   openBrowser: boolean
   port: string
+  host?: string
   password: string | boolean
   tunnel: boolean
 }) {
@@ -269,7 +270,7 @@ async function startServer(options: {
   const { app, dispose, attachWebSocket } = createApp({ password })
   const server = createServer(app)
   attachWebSocket(server)
-  const port = await listenWithFallback(server, requestedPort)
+  const port = await listenWithFallback(server, requestedPort, options.host)
   let tunnelChild: ReturnType<typeof spawn> | null = null
   let tunnelUrl: string | null = null
 
@@ -348,6 +349,7 @@ async function runLogin() {
 
 program
   .option('-p, --port <port>', 'port to listen on', '5999')
+  .option('--host <host>', 'address to listen on (default: all interfaces)')
   .option('--env-file <path>', 'load runtime configuration and secrets from an env file')
   .option('--password <pass>', 'set a specific password')
   .option('--no-password', 'disable password protection')
@@ -359,6 +361,7 @@ program
     envFile?: string
     openBrowser: boolean
     port: string
+    host?: string
     password: string | boolean
     tunnel: boolean
   }) => {

@@ -173,8 +173,24 @@ async function withBackend(t) {
   const send = (threadId, text) => backend.rpc('turn/start', { threadId, input: [{ type: 'text', text }] })
   /** Ends the chat's reply as Claude Code does, leaving its process open for the next one. */
   const finish = (threadId) => backend.handleMessage(backend.runners.get(threadId.slice('claude-'.length)), { type: 'result', subtype: 'success', is_error: false, result: '', modelUsage: {} })
-  return { backend, instructions, processes, startChat, send, finish }
+  return { backend, directory, instructions, processes, startChat, send, finish }
 }
+
+test("a new chat's first reply, as start answers it, is the one the Claude backend completes, at the effort asked for", async (t) => {
+  const { backend, directory, processes, finish } = await withBackend(t)
+  const completed = []
+  backend.onNotification(({ method, params }) => {
+    if (method === 'turn/completed') completed.push({ threadId: params.threadId, turnId: params.turn.id })
+  })
+  const chats = createClaudeChats({ claude: backend, saveTitle: async () => {}, defaults: () => ({ model: 'claude-default', effort: 'high' }) })
+
+  const { threadId, turnId } = await chats.start({ cwd: directory, name: 'Check the job boards', message: 'Check the job boards', effort: 'low' })
+  assert.notEqual(turnId, '')
+  assert.equal(processes.length, 1)
+  assert.deepEqual([processes[0].options.effort, processes[0].options.title], ['low', 'Check the job boards'], 'Claude Code runs the first message at that effort')
+  finish(threadId)
+  assert.deepEqual(completed, [{ threadId, turnId }])
+})
 
 test("a channel chat's instructions reach each reply as its system prompt, and an edit reaches the next reply", async (t) => {
   const { backend, instructions, processes, startChat, send, finish } = await withBackend(t)

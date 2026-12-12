@@ -78,6 +78,10 @@ import { voiceChatModel } from './voice/voiceDelivery'
 import type { WatchBridgeSources } from './watch/watchRoutes'
 import { createMadeReader, madeSourcesOfTodo } from './madeFiles'
 import { createMadeRoutes } from './madeRoutes'
+import { readHomeTimeZone } from './notificationSchedule'
+import { createProcessLease } from './processLease'
+import { Scheduler } from './scheduler'
+import { SCHEDULES_STATE_FILENAME, ScheduleStore } from './schedules'
 
 type JsonRpcCall = {
   jsonrpc: '2.0'
@@ -589,6 +593,8 @@ const INBOX_STATE_FILENAME = 'codexui-inbox.json'
 const TASK_NOTES_STATE_FILENAME = 'codexui-task-notes.json'
 const CHANNELS_STATE_FILENAME = 'codexui-channels.json'
 const TASK_MESSAGES_STATE_FILENAME = 'codexui-task-messages.json'
+/** Names the pid of the one CodexUI process that runs schedules on this CODEX_HOME. */
+const SCHEDULER_LEASE_FILENAME = 'codexui-scheduler.lock'
 let globalStateMutationQueue: Promise<void> = Promise.resolve()
 
 async function readCodexGlobalStateFile(): Promise<Record<string, unknown>> {
@@ -1712,6 +1718,8 @@ type SharedBridgeState = {
   /** The inbox's lookup of last replies; its caches outlive a re-created middleware. */
   threadOutcomes: ThreadOutcomeReader
   channels: ChannelService
+  /** Runs task repeats and check-ins, once units add their owners; idle with no schedules. */
+  scheduler: Scheduler
 }
 
 /** Chats mid-reply at shutdown, continued once after the next start. */
@@ -1823,6 +1831,21 @@ function getSharedBridgeState(): SharedBridgeState {
     chatInstructions: (threadId) => channels.instructionsFor(threadId),
   })
   const chatBackends = new BackendRouter(appServer, claude)
+  const scheduler = new Scheduler({
+    store: new ScheduleStore({ stateFilePath: join(getCodexHomeDir(), SCHEDULES_STATE_FILENAME) }),
+    lease: createProcessLease(join(getCodexHomeDir(), SCHEDULER_LEASE_FILENAME)),
+    mailbox,
+    todos: todoStore,
+    startTask: (input) => todoTool.startTask(input),
+    publish: (method, params) => appServer.publishLocalNotification(method, params),
+    timeZone: () => readHomeTimeZone(getCodexHomeDir()),
+  })
+  // First of all listeners: a scheduled run's reply gets its tag (codexuiRun) before anyone reads it.
+  claude.onNotification((notification) => scheduler.handleNotification(notification))
+  appServer.onNotification((notification) => scheduler.handleNotification(notification))
+  void scheduler.start().catch((error) => {
+    console.warn('[scheduler] Failed to start:', getErrorMessage(error, 'Unknown scheduler error'))
+  })
   const automationStore = new AutomationStore({
     stateFilePath: join(getCodexHomeDir(), 'codexui-automations.json'),
     sessionsDirectoryPath: join(getCodexHomeDir(), 'sessions'),
@@ -1893,6 +1916,7 @@ function getSharedBridgeState(): SharedBridgeState {
     activeTurns,
     threadOutcomes,
     channels,
+    scheduler,
   }
   globalScope[SHARED_BRIDGE_KEY] = created
   return created
@@ -2299,6 +2323,11 @@ export function createCodexBridgeMiddleware(): CodexBridgeMiddleware {
         }
 
         setJson(res, 200, { result: await resumeThreadLite(appServer, threadId) })
+        return
+      }
+
+      if (req.method === 'GET' && url.pathname === '/codex-api/schedules') {
+        setJson(res, 200, { data: await shared.scheduler.read() })
         return
       }
 
@@ -2884,6 +2913,7 @@ export function createCodexBridgeMiddleware(): CodexBridgeMiddleware {
     } catch (error) {
       console.warn('[restart-resume] Could not record interrupted chats:', getErrorMessage(error, 'unknown error'))
     }
+    shared.scheduler.dispose()
     appServer.dispose()
     threadTitleGenerator.dispose()
   }

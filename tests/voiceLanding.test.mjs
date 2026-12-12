@@ -23,11 +23,13 @@ test('an ?activity= link names a panel section; anything else opens the top', ()
   for (const focus of ['needs_you', 'running', 'unread', 'recent', 'all']) assert.equal(activityLinkFromQuery({ activity: focus }).focus, focus)
   assert.deepEqual(activityLinkFromQuery({ activity: 'todos' }), { focus: 'todos', code: '' }, "a chat's to-do link opens the To do group")
   assert.deepEqual(activityLinkFromQuery({ activity: 'everything' }), { focus: 'all', code: '' })
+  assert.deepEqual(activityLinkFromQuery({ activity: 'all', card: 'ibx_4f2a' }), { focus: 'all', code: '', card: 'ibx_4f2a' }, "a card's push opens its sheet over the inbox")
   assert.equal(activityLinkFromQuery({ activity: ['unread', 'running'] }), null)
 })
 
 test('opening the panel drops only the link keys from the URL', () => {
   assert.deepEqual(queryWithoutActivityLink({ activity: 'unread', voice: code, other: 'kept' }), { other: 'kept' })
+  assert.deepEqual(queryWithoutActivityLink({ activity: 'all', card: 'ibx_4f2a' }), {})
   assert.deepEqual(voiceActivityQuery('running', code), { activity: 'running', voice: code })
 })
 

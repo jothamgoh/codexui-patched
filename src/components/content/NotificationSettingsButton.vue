@@ -104,6 +104,7 @@
       @started="onTodoStarted"
     />
   </InboxScreen>
+  <InboxCardSheet :threads="threads" @open-chat="openThread" />
   <NeedsYouPill :agent="needsYouPill?.agent ?? 'Claude'" :title="needsYouPill?.title ?? ''" @open="needsYouPill && openThread(needsYouPill.threadId)" />
 </template>
 
@@ -124,6 +125,7 @@ import {
 import { updateSharedThreadReadState } from '../../api/codexGateway'
 import { readThreadSummaryOnce } from '../../api/threadSummaryCache'
 import { subscribeInPageRpcNotifications } from '../../api/codexRpcClient'
+import { useInboxCards } from '../../composables/useInboxCards'
 import { useProviderHealth } from '../../composables/useProviderHealth'
 import { useThreadDone } from '../../composables/useThreadDone'
 import { useThreadOutcomes } from '../../composables/useThreadOutcomes'
@@ -153,6 +155,7 @@ import {
 } from '../../utils/notificationActivity'
 import { planPanelVoiceLanding, type ActivityFocus, type ActivityLanding } from '../../utils/voiceLanding'
 import type { VoiceCommandResponse } from '../../api/voice'
+import InboxCardSheet from './inbox/InboxCardSheet.vue'
 import InboxRowActions from './inbox/InboxRowActions.vue'
 import InboxScreen, { type InboxRowAnswer } from './inbox/InboxScreen.vue'
 import InboxSettings, { refreshNotificationSettings } from './inbox/InboxSettings.vue'
@@ -261,6 +264,8 @@ const liveSteps = ref<Record<string, string>>({})
 
 const { todos, arrivedIds: arrivedTodoIds, isSaving: isSavingTodo, updateTodo, removeTodo, refresh: refreshTodos } = useTodos()
 const { doneAtByThreadId, setDone, setManyDone, refresh: refreshDone } = useThreadDone()
+/** Cards chats posted to the inbox: decisions, reviews, ideas and FYIs. */
+const inboxCards = useInboxCards()
 /** The last "Mark all done", while it can be undone. */
 const doneBatch = ref<DoneBatch | null>(null)
 let doneBatchCount = 0
@@ -465,6 +470,7 @@ watch(isOpen, (open) => {
   void initializeWebPushNotifications(true)
   void refreshTodos()
   void refreshDone()
+  void inboxCards.refresh()
   refreshNotificationSettings()
 })
 
@@ -676,6 +682,7 @@ function openActivityCenter(next: ActivityLanding): void {
   landing.value = next
   if (isOpen.value) applyLandingFocus(next.focus)
   else isOpen.value = true
+  if (next.card) inboxCards.openCard(next.card)
 }
 
 function applyLandingFocus(focus: ActivityFocus): void {

@@ -1778,7 +1778,7 @@ async function openActivityLink(link: ActivityLink): Promise<void> {
       voice = EXPIRED_VOICE_NOTE
     }
   }
-  panel.openActivityCenter({ focus: link.focus, voice })
+  panel.openActivityCenter({ focus: link.focus, voice, card: link.card })
 }
 
 watch(

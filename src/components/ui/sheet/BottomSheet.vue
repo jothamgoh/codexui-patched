@@ -108,10 +108,11 @@ watch(() => props.open, (open) => {
 </template>
 
 <style scoped>
+/* On the panels' layer, so a sheet opened over another dims the one below: the later one paints on top. */
 .bottom-sheet-overlay {
   position: fixed;
   inset: 0;
-  z-index: 60;
+  z-index: 61;
   background: var(--overlay);
 }
 

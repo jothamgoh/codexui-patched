@@ -416,6 +416,7 @@
                   :thread-cwd="selectedThread?.cwd ?? ''"
                   :model-options="availableModels"
                   :thread-has-worktree="selectedThread?.hasWorktree === true"
+                  :pin-requests-to="isTaskRoute && taskThreadId ? '#task-pinned-requests' : ''"
                   @update-scroll-state="onUpdateThreadScrollState"
                   @load-earlier="loadEarlierMessages()"
                   @respond-server-request="onRespondServerRequest"
@@ -449,6 +450,8 @@
 
               <div class="composer-with-queue">
                 <TaskOpenQuestion v-if="isTaskRoute && taskThreadId" :thread-id="taskThreadId" />
+                <!-- Its chat's approvals and questions, pinned here by the conversation (pinRequestsTo). -->
+                <div v-if="isTaskRoute && taskThreadId" id="task-pinned-requests" />
                 <LimitContinuation
                   v-if="!isNewChatRoute && selectedThreadNeedsLimitContinuation"
                   @continue="continueSelectedThreadAfterLimit"

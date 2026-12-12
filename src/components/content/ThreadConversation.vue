@@ -443,6 +443,47 @@
       </li>
       <li ref="bottomAnchorRef" class="conversation-bottom-anchor" />
     </ul>
+    <!-- A started task pins what its chat waits on above its reply bar (pinRequestsTo), answered in place. -->
+    <Teleport v-if="pinRequestsTo" :to="pinRequestsTo" defer>
+      <section v-if="pinnedRequests.length > 0" class="pinned-requests" aria-label="Waiting for you" data-pinned-requests>
+        <div v-for="request in pinnedRequests" :key="pinKey(request)" class="pinned-request">
+          <!-- One shows in full, the oldest unless another was picked; the rest wait as a line each. -->
+          <button
+            v-if="pinKey(request) !== openPinKey"
+            type="button"
+            class="pinned-request-line"
+            :aria-label="`${pinnedKind(request)}: ${pinnedTitle(request)}. Show it.`"
+            data-pinned-line
+            @click="pickedPinKey = pinKey(request)"
+          >
+            <span class="pinned-request-kind">{{ pinnedKind(request) }}</span>
+            <span class="pinned-request-title">{{ pinnedTitle(request) }}</span>
+            <IconTablerChevronDown class="pinned-request-chevron" aria-hidden="true" />
+          </button>
+          <ApprovalCard
+            v-else-if="isApprovalRequest(request)"
+            :request="request"
+            :agent-name="isClaudeThreadId(request.threadId) ? 'Claude' : 'Codex'"
+            :command="requestCommand(request)"
+            :description="requestCommandDescription(request)"
+            @respond="onRespondApproval(request.id, $event)"
+          />
+          <section v-else-if="requestQuickReplies(request)" class="pinned-question" :aria-label="`Needs your answer: ${requestQuickReplies(request)!.text}`">
+            <p class="pinned-question-kind">Needs your answer</p>
+            <QuickReplies
+              :question="requestQuickReplies(request)!.text"
+              :options="requestQuickReplies(request)!.options"
+              :allow-other="requestQuickReplies(request)!.allowOther"
+              :sending="request.replyState === 'sending'"
+              :error="request.replyError ?? ''"
+              :note="requestWaitNote(request)"
+              @answer="answerRequestQuickly(request, $event)"
+            />
+          </section>
+          <RequestUserInputCard v-else :request="request" :draft="questionDraftFor(request)" @respond="emit('respondServerRequest', $event)" />
+        </div>
+      </section>
+    </Teleport>
     <!-- Duet's chip under the header: what the chat is doing, while its own pill is scrolled away. -->
     <Transition name="status-chip">
       <p v-if="statusChipLabel" class="conversation-status-chip" data-status-chip role="status">{{ statusChipLabel }}</p>
@@ -888,6 +929,7 @@ import CodeBlockSheet from './chat/CodeBlockSheet.vue'
 import { handleCodeBlockClick, type CodeBlockContent } from './chat/markdownBlocks'
 import { clearChatMarkdownCache, renderChatMarkdown as renderMarkdown, toRenderableImageUrl } from './chat/chatMarkdown'
 import { quickRepliesForAsync, quickRepliesForRequest } from './chat/quickReplies'
+import { isApprovalRequest, placeRequests, QUESTION_METHOD } from './chat/pinnedRequests'
 import { replyOptions } from './chat/replyOptions'
 import MadeFileCard from './chat/MadeFileCard.vue'
 import DayGreeting from './chat/DayGreeting.vue'
@@ -1112,6 +1154,11 @@ const props = defineProps<{
   isLoadingEarlierMessages?: boolean
   earlierLoadError?: string
   submitQuestionAnswer?: (threadId: string, text: string) => Promise<void>
+  /**
+   * Where to pin what the chat waits on, as a Teleport target: a started task pins its chat's
+   * approvals and questions above its reply bar instead of at the end of the feed.
+   */
+  pinRequestsTo?: string
 }>()
 
 const emit = defineEmits<{
@@ -1128,8 +1175,27 @@ const conversationListRef = ref<HTMLElement | null>(null)
 const bottomAnchorRef = ref<HTMLElement | null>(null)
 const modalImageUrl = ref('')
 const showScrollToBottom = ref(false)
-const userInputRequests = computed(() => props.pendingRequests.filter((request) => request.method === 'item/tool/requestUserInput'))
-const otherPendingRequests = computed(() => props.pendingRequests.filter((request) => request.method !== 'item/tool/requestUserInput'))
+const requestPlaces = computed(() => placeRequests(props.pendingRequests, Boolean(props.pinRequestsTo)))
+const pinnedRequests = computed(() => requestPlaces.value.pinned)
+function pinKey(request: UiServerRequest): string {
+  return `pinned:${request.threadId}:${request.id}`
+}
+/** The pinned request Jo opened from its line; the oldest shows in full until then, or once it is answered. */
+const pickedPinKey = ref('')
+const openPinKey = computed(() => {
+  const keys = pinnedRequests.value.map(pinKey)
+  return keys.includes(pickedPinKey.value) ? pickedPinKey.value : keys[0] ?? ''
+})
+function pinnedKind(request: UiServerRequest): string {
+  return isApprovalRequest(request) ? 'Needs your OK' : 'Needs your answer'
+}
+function pinnedTitle(request: UiServerRequest): string {
+  if (isApprovalRequest(request)) return approvalSubject(request)
+  const question = readRequestQuestions(request.params)[0]
+  return question?.question.trim() || question?.header.trim() || 'A question'
+}
+const userInputRequests = computed(() => requestPlaces.value.feed.filter((request) => request.method === QUESTION_METHOD))
+const otherPendingRequests = computed(() => requestPlaces.value.feed.filter((request) => request.method !== QUESTION_METHOD))
 // Keep unfinished answers across chat navigation, with a bounded in-memory cache.
 const questionDrafts = ref(new Map<string, RequestQuestionDraft>())
 function questionDraftFor(request: UiServerRequest): RequestQuestionDraft {
@@ -2293,11 +2359,6 @@ function requestPath(request: UiServerRequest): string {
   return typeof params?.cwd === 'string' ? `Folder: ${params.cwd}` : ''
 }
 
-const APPROVAL_METHODS = new Set(['item/commandExecution/requestApproval', 'item/fileChange/requestApproval', 'item/permissions/requestApproval'])
-
-function isApprovalRequest(request: UiServerRequest): boolean {
-  return APPROVAL_METHODS.has(request.method)
-}
 
 function requestCommandDescription(request: UiServerRequest): string {
   return sourceMessages.value.find((message) => message.id === request.itemId)?.commandExecution?.description ?? ''
@@ -2906,6 +2967,106 @@ onBeforeUnmount(() => {
 
 .conversation-item-request-first {
   margin-top: auto;
+}
+
+/*
+ * What a started task's chat waits on, pinned above its reply bar as the task's open decision is
+ * (TaskOpenQuestion): it never grows past about half the screen above the keyboard, and scrolls.
+ */
+.pinned-requests {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+  max-width: var(--chat-column-width, 760px);
+  max-height: calc(var(--visual-viewport-height, 100dvh) * 0.55);
+  margin: 0 auto 8px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+.pinned-request {
+  flex: none;
+}
+
+/* A request waiting its turn: what it needs and its subject, on one line; a tap shows it in full. */
+.pinned-request-line {
+  display: flex;
+  width: 100%;
+  min-height: 52px;
+  align-items: center;
+  gap: 8px;
+  padding: 0 16px;
+  border-radius: var(--radius-card);
+  background: var(--surface-card);
+  box-shadow: inset 0 0 0 1px var(--border-subtle);
+  color: var(--text-primary);
+  font-size: 15px;
+  line-height: 20px;
+  text-align: left;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html[data-theme='dark'] .pinned-request-line {
+  box-shadow: none;
+}
+
+.pinned-request-kind {
+  flex: none;
+  color: var(--status-attention);
+  font-weight: 600;
+}
+
+.pinned-request-title {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pinned-request-chevron {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  color: var(--text-tertiary);
+}
+
+.pinned-request-line:active {
+  background: var(--surface-hover);
+}
+
+.pinned-request-line:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* A short command leaves room for the chat; a long one scrolls in its box. */
+.pinned-requests :deep(.approval-code-text) {
+  max-height: 8.5em;
+}
+
+.pinned-question {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 14px 16px 16px;
+  border-radius: var(--radius-card);
+  background: var(--surface-card);
+  box-shadow: inset 0 0 0 1px var(--border-subtle);
+}
+
+html[data-theme='dark'] .pinned-question {
+  box-shadow: none;
+}
+
+.pinned-question-kind {
+  margin: 0;
+  color: var(--status-attention);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 18px;
 }
 
 .conversation-item-overlay {

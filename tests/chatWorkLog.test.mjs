@@ -378,3 +378,22 @@ test('plan updates do not show as work log steps', () => {
   const steps = result.runs.get('work:c1').parts.flatMap((part) => part.kind === 'segment' ? part.segment.entries : [])
   assert.deepEqual(steps.flatMap((entry) => entry.kind === 'steps' ? entry.steps.map((step) => step.id) : []), ['c1'])
 })
+
+const { placeRequests, isApprovalRequest } = await loadModule('../src/components/content/chat/pinnedRequests.ts')
+
+test("a started task pins its chat's approvals and questions above the reply bar, oldest first; other requests and other chats keep the feed", () => {
+  const request = (id, method, minutesAgo) => ({ id, method, threadId: 'claude-task', turnId: 't', itemId: `i${String(id)}`, receivedAtIso: new Date(Date.UTC(2026, 11, 12, 12, 0) - minutesAgo * 60_000).toISOString(), params: {} })
+  const question = request(2, 'item/tool/requestUserInput', 2)
+  const command = request(1, 'item/commandExecution/requestApproval', 3)
+  const files = request(4, 'item/fileChange/requestApproval', 1)
+  const toolCall = request(3, 'item/tool/call', 5)
+  const requests = [question, toolCall, files, command]
+
+  const pinned = placeRequests(requests, true)
+  assert.deepEqual(pinned.pinned.map((entry) => entry.id), [1, 2, 4], 'the approval it waits on longest first, then the question, then the newer approval')
+  assert.deepEqual(pinned.feed.map((entry) => entry.id), [3], 'a tool call stays at the end of the feed')
+  assert.deepEqual(placeRequests(requests, false), { pinned: [], feed: requests }, 'other chats pin nothing')
+  assert.deepEqual(placeRequests([], true), { pinned: [], feed: [] })
+  assert.deepEqual(requests.map((entry) => isApprovalRequest(entry)), [false, false, true, true])
+  assert.equal(isApprovalRequest({ method: 'item/permissions/requestApproval' }), true)
+})

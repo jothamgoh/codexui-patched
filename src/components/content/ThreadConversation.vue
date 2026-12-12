@@ -463,26 +463,20 @@
       </li>
       <li ref="bottomAnchorRef" class="conversation-bottom-anchor" />
     </ul>
+    <!-- Duet's ↓: back to the bottom, with an orange dot while something new is below. -->
     <Transition name="scroll-bottom-button">
       <button
-        v-if="unseenReplyId"
-        class="replied-pill"
-        type="button"
-        data-replied-pill
-        @click="jumpToUnseenReply"
-      >
-        <span class="replied-pill-dot" aria-hidden="true" />
-        <span>{{ agentName }} replied</span>
-      </button>
-      <button
-        v-else-if="showScrollToBottom && (messages.length > 0 || pendingRequests.length > 0 || automationProposals.length > 0 || !!liveOverlay)"
+        v-if="showJumpButton"
         class="scroll-bottom-button"
         type="button"
-        aria-label="Scroll to bottom"
-        title="Scroll to bottom"
-        @click="onScrollToBottomClick"
+        data-jump-button
+        :data-news="jumpHasNews || undefined"
+        :aria-label="jumpLabel"
+        :title="jumpLabel"
+        @click="onJumpButtonClick"
       >
         <IconTablerChevronDown class="scroll-bottom-button-icon" />
+        <span v-if="jumpHasNews" class="scroll-bottom-button-dot" aria-hidden="true" />
       </button>
     </Transition>
 
@@ -1495,6 +1489,16 @@ watch(() => [props.activeThreadId, latestReplyId.value] as const, ([threadId, re
   if (replyId && previousReplyId && replyId !== previousReplyId && userHasScrolledAwayFromBottom.value) unseenReplyId.value = replyId
 })
 
+/** Where the list's own top edge shows content: below a phone's floating header. */
+function visibleTopOffset(list: HTMLElement): number {
+  return parseFloat(getComputedStyle(list).scrollPaddingTop) || 0
+}
+
+/** Scrolls `element` up to just under the header. */
+function scrollToTop(list: HTMLElement, element: HTMLElement, gap: number): void {
+  list.scrollTop += element.getBoundingClientRect().top - list.getBoundingClientRect().top - visibleTopOffset(list) - gap
+}
+
 function jumpToUnseenReply(): void {
   const list = conversationListRef.value
   const row = unseenReplyId.value ? list?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(unseenReplyId.value)}"]`) : null
@@ -1503,7 +1507,47 @@ function jumpToUnseenReply(): void {
     onScrollToBottomClick()
     return
   }
-  list.scrollTop += row.getBoundingClientRect().top - list.getBoundingClientRect().top - 16
+  scrollToTop(list, row, 16)
+  emitScrollState(list)
+}
+
+/** The orange "New" line is below what shows: the ↓ button gets its dot, and takes Jo there. */
+const newDividerBelow = ref(false)
+/** The "New" line passes under the ↓ button, which steps aside rather than sit on it. */
+const newDividerUnderJump = ref(false)
+/** The bottom of the list the ↓ button covers, its 40 px and the space around it. */
+const JUMP_BUTTON_BAND_PX = 60
+
+function syncNewDividerPlace(list: HTMLElement): void {
+  const divider = newDividerRowId.value ? list.querySelector<HTMLElement>('[data-new-divider]') : null
+  if (!divider) {
+    newDividerBelow.value = false
+    newDividerUnderJump.value = false
+    return
+  }
+  const bottom = list.getBoundingClientRect().bottom
+  const line = divider.getBoundingClientRect()
+  newDividerBelow.value = line.top > bottom - 4
+  newDividerUnderJump.value = !newDividerBelow.value && line.bottom > bottom - JUMP_BUTTON_BAND_PX
+}
+
+const hasConversation = computed(() => props.messages.length > 0 || props.pendingRequests.length > 0 || props.automationProposals.length > 0 || Boolean(props.liveOverlay))
+const showJumpButton = computed(() => hasConversation.value && (Boolean(unseenReplyId.value) || showScrollToBottom.value) && !newDividerUnderJump.value)
+const jumpHasNews = computed(() => Boolean(unseenReplyId.value) || newDividerBelow.value)
+const jumpLabel = computed(() => unseenReplyId.value ? `Go to ${agentName.value}'s new reply` : newDividerBelow.value ? 'Go to what is new' : 'Scroll to bottom')
+
+function onJumpButtonClick(): void {
+  if (unseenReplyId.value) {
+    jumpToUnseenReply()
+    return
+  }
+  const list = conversationListRef.value
+  const divider = newDividerBelow.value ? list?.querySelector<HTMLElement>('[data-new-divider]') : null
+  if (!list || !divider) {
+    onScrollToBottomClick()
+    return
+  }
+  scrollToTop(list, divider, 12)
   emitScrollState(list)
 }
 
@@ -1515,7 +1559,7 @@ function scrollToNewDivider(): boolean {
   const divider = list?.querySelector<HTMLElement>('[data-new-divider]')
   if (!list || !divider) return false
   newDividerScrollUntil = 0
-  const target = list.scrollTop + divider.getBoundingClientRect().top - list.getBoundingClientRect().top - 24
+  const target = list.scrollTop + divider.getBoundingClientRect().top - list.getBoundingClientRect().top - visibleTopOffset(list) - 24
   // Everything new already fits above the composer: stay at the bottom.
   if (target >= list.scrollHeight - list.clientHeight - 4) return false
   list.scrollTop = Math.max(0, target)
@@ -2385,6 +2429,7 @@ function emitScrollState(container: HTMLElement): void {
   lastScrollMetrics = readScrollMetrics(container)
   const atBottom = isAtBottom(container)
   showScrollToBottom.value = !atBottom
+  syncNewDividerPlace(container)
   const maxScrollTop = Math.max(container.scrollHeight - container.clientHeight, 0)
   const scrollRatio = maxScrollTop > 0 ? Math.min(Math.max(container.scrollTop / maxScrollTop, 0), 1) : 1
   emit('updateScrollState', {
@@ -4048,31 +4093,16 @@ onBeforeUnmount(() => {
   white-space: nowrap;
 }
 
-.replied-pill {
+/* Duet's orange dot: a reply or the "New" line is below. */
+.scroll-bottom-button-dot {
   position: absolute;
-  z-index: 30;
-  left: 50%;
-  bottom: 10px;
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  height: 36px;
-  padding: 0 16px 0 13px;
-  border-radius: var(--radius-pill);
-  background: var(--float-bg);
-  box-shadow: var(--shadow-float);
-  color: var(--text-primary);
-  font-size: 0.875rem;
-  font-weight: 500;
-  backdrop-filter: blur(16px);
-  transform: translateX(-50%);
-}
-
-.replied-pill-dot {
-  width: 8px;
-  height: 8px;
+  top: 0;
+  right: 0;
+  width: 10px;
+  height: 10px;
   border-radius: 999px;
   background: var(--status-unread, var(--brand));
+  box-shadow: 0 0 0 2px var(--content-bg);
 }
 
 /* Phones only: touch gestures and screen-edge placement. */
@@ -4082,11 +4112,14 @@ onBeforeUnmount(() => {
     padding-right: 16px;
   }
 
-  /* Small and centred just above the composer, so it never sits on the text's line ends. */
+  /* At the bottom right above the reply bar, as in Duet, clear of the live activity pill in the middle. */
   .conversation-root .scroll-bottom-button {
-    bottom: 8px;
-    width: 36px;
-    height: 36px;
+    right: 16px;
+    bottom: 10px;
+    left: auto;
+    width: 44px;
+    height: 44px;
+    translate: none;
   }
 
   .copy-notice {

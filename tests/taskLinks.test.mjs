@@ -30,7 +30,7 @@ test('reply links to a task page or a chat are in-app links; every other link is
     assert.equal(parseAppHref(href)?.kind, 'thread', href)
   }
   assert.deepEqual(parseAppHref(`#/thread/${CLAUDE_CHAT}`), { kind: 'thread', threadId: CLAUDE_CHAT })
-  for (const href of ['https://example.com/#/?todo=x', 'https://example.com', '/Users/someone/notes.md', 'mailto:a@example.com', '#/', '#/?todo=', '#/?todo=%E0%A4%A', '#/?todo=has spaces', '#/thread/', 'javascript:alert(1)', '#/settings']) {
+  for (const href of ['https://example.com/#/?todo=x', 'https://example.com', '/work/notes.md', 'mailto:a@example.com', '#/', '#/?todo=', '#/?todo=%E0%A4%A', '#/?todo=has spaces', '#/thread/', 'javascript:alert(1)', '#/settings']) {
     assert.equal(parseAppHref(href), null, href)
   }
 })

@@ -112,7 +112,7 @@
             </button>
           </div>
           <textarea
-            v-if="noteShown"
+            v-if="item.kind === 'decision'"
             ref="noteRef"
             v-model="note"
             class="card-sheet-note"
@@ -128,6 +128,21 @@
         </template>
 
         <footer v-if="item.status === 'open'" class="card-sheet-footer">
+          <!-- What should change sits by its Send button, in reach while the review above scrolls. -->
+          <textarea
+            v-if="item.kind === 'review' && changesOpen"
+            ref="noteRef"
+            v-model="note"
+            class="card-sheet-note is-in-footer"
+            rows="2"
+            maxlength="8000"
+            :aria-label="notePlaceholder"
+            :placeholder="notePlaceholder"
+            :disabled="busy"
+            @input="fit"
+            @keydown.enter.meta.prevent="void submitPrimary()"
+            @keydown.enter.ctrl.prevent="void submitPrimary()"
+          />
           <p v-if="error" class="card-sheet-error" role="alert">{{ error }}</p>
           <div class="card-sheet-actions">
             <template v-if="item.kind === 'decision'">
@@ -155,7 +170,7 @@
           <div v-if="laterOpen" class="card-sheet-later" role="group" aria-label="Snooze until">
             <button v-for="choice in snoozeChoices" :key="choice.label" type="button" class="card-sheet-later-choice" :disabled="busy" @click="void snoozeUntil(choice.untilIso)">
               <span>{{ choice.label }}</span>
-              <span class="card-sheet-later-time">{{ formatInboxTime(choice.untilIso, new Date(now)) }}</span>
+              <span class="card-sheet-later-time">{{ clockTime(choice.untilIso) }}</span>
             </button>
           </div>
         </footer>
@@ -273,7 +288,6 @@ const replacementId = computed(() => {
 const delivery = computed(() => item.value?.status === 'resolved' ? inboxDeliveryView(item.value.delivery) : { tone: 'none' as const, text: '', detail: '' })
 const snoozeChoices = computed(() => inboxSnoozeChoices(new Date(now.value)))
 /** A decision takes a note; one without options is answered in words. A review's note asks what should change. */
-const noteShown = computed(() => item.value?.kind === 'decision' || (item.value?.kind === 'review' && changesOpen.value))
 const notePlaceholder = computed(() => {
   if (item.value?.kind === 'review') return 'What should change?'
   return options.value.length > 0 ? 'Add a note (optional)' : 'Type your answer'
@@ -284,6 +298,11 @@ function ago(iso: string): string {
   const compact = formatCompactRelativeTime(iso, now.value)
   if (compact === 'n/a') return ''
   return compact === 'now' ? 'just now' : `${compact} ago`
+}
+
+/** A snooze choice's time; its label already names the day. */
+function clockTime(iso: string): string {
+  return new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
 }
 
 function folderOf(path: string): string {
@@ -877,6 +896,10 @@ function onSummaryClick(event: MouseEvent): void {
   resize: none;
 }
 
+.card-sheet-note.is-in-footer {
+  margin-bottom: 8px;
+}
+
 .card-sheet-note::placeholder {
   color: var(--text-faint);
 }
@@ -984,22 +1007,26 @@ function onSummaryClick(event: MouseEvent): void {
 
 .card-sheet-later {
   display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: 8px;
-  padding-bottom: 4px;
+  flex-direction: column;
+  padding: 4px;
+  border-radius: 18px;
+  background: var(--surface-card);
+}
+
+:global(html[data-theme='light']) .card-sheet-later {
+  box-shadow: inset 0 0 0 1px var(--border-subtle);
 }
 
 .card-sheet-later-choice {
-  display: inline-flex;
-  min-height: 44px;
+  display: flex;
+  min-height: 48px;
   align-items: center;
-  gap: 8px;
-  padding: 0 16px;
-  border-radius: var(--radius-pill);
-  box-shadow: inset 0 0 0 1px var(--border-strong);
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 14px;
+  border-radius: 14px;
   color: var(--text-primary);
-  font-size: 15px;
+  font-size: 16px;
   font-weight: 500;
 }
 

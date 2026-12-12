@@ -340,7 +340,7 @@ test('a chat whose details cannot be read still posts its card', async (t) => {
   assert.deepEqual({ threadId: item.threadId, threadTitle: item.threadTitle, cwd: item.cwd }, { threadId: 'thread-x', threadTitle: '', cwd: '' })
 })
 
-test('Codex chats CodexUI starts get the tool and its instructions, and project-board chats do not', () => {
+test('Codex chats CodexUI starts get the tool and its instructions once', () => {
   const service = new AutomationService({
     store: {},
     appServer: { rpc: async () => ({}), publishLocalNotification() {} },
@@ -354,12 +354,8 @@ test('Codex chats CodexUI starts get the tool and its instructions, and project-
   const chat = service.augmentThreadStartParams({ cwd: '/work/app', dynamicTools: [{ name: 'inbox_post', description: 'stale copy' }] })
   assert.deepEqual(chat.dynamicTools.map((spec) => spec.name), ['automation_update', 'todo_update', INBOX_TOOL_NAME])
   assert.equal(chat.dynamicTools[2], INBOX_DYNAMIC_TOOL_SPEC)
-  assert.ok(chat.developerInstructions.endsWith(INBOX_TOOL_INSTRUCTIONS))
-
-  const boardChat = service.augmentThreadStartParams({ cwd: '/work/app', dynamicTools: [{ name: 'inbox_post' }] }, { without: [INBOX_TOOL_NAME] })
-  assert.deepEqual(boardChat.dynamicTools.map((spec) => spec.name), ['automation_update', 'todo_update'])
-  assert.equal(boardChat.developerInstructions.includes('inbox_post'), false)
-  assert.ok(boardChat.developerInstructions.endsWith(TODO_TOOL_INSTRUCTIONS))
+  assert.ok(chat.developerInstructions.endsWith(`${TODO_TOOL_INSTRUCTIONS}\n\n${INBOX_TOOL_INSTRUCTIONS}`))
+  assert.deepEqual(service.augmentThreadStartParams(chat).dynamicTools.map((spec) => spec.name), ['automation_update', 'todo_update', INBOX_TOOL_NAME])
 })
 
 test('the tool tells agents when to post, how cards differ from to-dos and replies, and not to wait', () => {

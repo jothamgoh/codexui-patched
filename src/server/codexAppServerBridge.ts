@@ -1743,8 +1743,7 @@ function getSharedBridgeState(): SharedBridgeState {
     appServer,
     prepareTurnParams: (params) => withBoardPlanningContext(params, created.localPort) as Record<string, unknown>,
     prepareThreadStartParams: async (params) => {
-      // Board chats ask the user through their board's Needs you questions, not inbox cards.
-      const prepared = automationService.augmentThreadStartParams(params, { without: [INBOX_TOOL_NAME] })
+      const prepared = automationService.augmentThreadStartParams(params)
       const questions = await readProjectBoardQuestionConfig((method, input) => appServer.rpc(method, input))
       return questions ? { ...prepared, config: { ...asRecord(prepared.config), ...questions } } : prepared
     },

@@ -30,15 +30,13 @@ the user is talking to right now asks in its reply instead.
 
 ## Who gets the tool
 
-- Codex chats started from CodexUI, including voice chats and the new chats
-  scheduled tasks start, get `inbox_post` as a dynamic tool with its
+- Every Codex chat started from CodexUI, including voice chats and the new
+  chats scheduled tasks start, gets `inbox_post` as a dynamic tool with its
   instructions. Codex only accepts dynamic tools when a chat starts, so older
   chats do not have it.
 - Claude chats get it from the in-process `codexui` MCP server, next to
   `automation_update` and `todo_update`. Its description carries the
   instructions.
-- Project-board chats do not get it. Boards ask through their own Needs you
-  questions.
 
 ## Alerts
 

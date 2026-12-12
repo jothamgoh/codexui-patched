@@ -334,7 +334,7 @@ export type UiPlanUpdate =
   | { kind: 'update'; taskId: string; status?: UiPlanStepStatus | 'deleted'; text?: string; activeText?: string }
 
 export type UiTodoToolCall = {
-  /** add, list, complete, reopen, update or delete. */
+  /** add, start, message, list, complete, reopen, update or delete. */
   action: string
   text: string
   /** The note the call gave: for a suggested task, why it matters and what the chat will do. */

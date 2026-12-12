@@ -146,7 +146,7 @@ export function readTodoToolCall(item: Record<string, unknown>): UiTodoToolCall 
     text: readText(args.text) || readText(todo?.text),
     note: readText(args.note) || readText(todo?.note),
     dueAtIso: readText(args.dueAtIso) || readText(todo?.dueAtIso) || null,
-    todoId: readText(args.todoId) || readText(todo?.id) || (action === 'add' && status === 'completed' ? readAddedTodoId(resultText) : ''),
+    todoId: readText(args.todoId) || readText(todo?.id) || ((action === 'add' || action === 'start') && status === 'completed' ? readAddedTodoId(resultText) : ''),
     status,
     count: action === 'list' ? readTodoCount(resultText) : null,
     resultText,

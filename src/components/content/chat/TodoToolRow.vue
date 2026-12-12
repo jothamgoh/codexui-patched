@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { ChevronRight, Circle, CircleAlert, CircleCheck, CircleDashed, Lightbulb, ListTodo, Trash2 } from '@lucide/vue'
+import { ChevronRight, Circle, CircleAlert, CircleCheck, CircleDashed, Lightbulb, ListTodo, MessageSquare, Trash2 } from '@lucide/vue'
 import type { TodoItem } from '../../../api/chatTasks'
 import type { UiTodoToolCall } from '../../../types/codex'
 import { todoLinkState } from '../../../utils/inboxTasks'
@@ -22,7 +22,8 @@ const props = defineProps<{
 defineEmits<{ open: [] }>()
 
 const text = computed(() => props.todo?.text || props.call.text || 'a to-do')
-const suggestion = computed(() => props.call.action === 'add' && props.call.status === 'completed')
+/** An added or started task shows as a link to it, as Duet lists the tasks a chat made. */
+const suggestion = computed(() => (props.call.action === 'add' || props.call.action === 'start') && props.call.status === 'completed')
 const state = computed(() => props.todo ? todoLinkState(props.todo) : 'open')
 const why = computed(() => {
   const note = props.todo ? props.todo.note : props.call.note
@@ -35,13 +36,15 @@ const presentation = computed(() => {
   const withDue = (words: string) => due.value ? `${words} · ${due.value}` : words
   if (call.status === 'failed') return { icon: CircleAlert, tone: 'failed', label: `Couldn't update your to-dos${call.resultText ? `: ${call.resultText}` : ''}` }
   if (call.status === 'inProgress') {
-    const running: Record<string, string> = { add: 'Adding to your to-dos…', complete: 'Ticking off a to-do…', list: 'Checking your to-dos…' }
+    const running: Record<string, string> = { add: 'Adding to your to-dos…', start: 'Starting a task…', message: 'Sending the task a follow-up…', complete: 'Ticking off a to-do…', list: 'Checking your to-dos…' }
     return { icon: Circle, tone: 'running', label: running[call.action] ?? 'Updating your to-dos…' }
   }
   switch (call.action) {
     case 'complete': return { icon: CircleCheck, tone: 'done', label: `Completed: ${text.value}` }
     case 'reopen': return { icon: Circle, tone: 'open', label: withDue(`Reopened: ${text.value}`) }
-    case 'update': return { icon: Circle, tone: 'open', label: withDue(`Updated: ${text.value}`) }
+    // A task's own chat updates its task without naming it.
+    case 'update': return { icon: Circle, tone: 'open', label: props.todo || call.text ? withDue(`Updated: ${text.value}`) : 'Updated this task' }
+    case 'message': return { icon: MessageSquare, tone: 'open', label: `Sent a follow-up to ${props.todo || call.text ? text.value : 'a task'}` }
     case 'delete': return { icon: Trash2, tone: 'muted', label: `Removed from your to-dos: ${text.value}` }
     default: return { icon: ListTodo, tone: 'muted', label: call.count === null ? 'Your to-dos' : `Your to-dos (${String(call.count)})` }
   }
@@ -56,7 +59,7 @@ const presentation = computed(() => {
       <Lightbulb v-else />
     </span>
     <span class="todo-suggestion-text">
-      <span class="sr-only">Added to your to-dos: </span>
+      <span class="sr-only">{{ call.action === 'start' ? 'Started: ' : 'Added to your to-dos: ' }}</span>
       <span class="todo-suggestion-title">{{ text }}</span>
       <span v-if="why || due" class="todo-suggestion-why"><template v-if="due">{{ due }}<template v-if="why"> · </template></template>{{ why }}</span>
     </span>

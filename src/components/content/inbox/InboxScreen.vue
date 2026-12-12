@@ -10,7 +10,7 @@
           <button class="inbox-round inbox-close" type="button" aria-label="Close inbox" title="Close (⌘J)" @click="open = false">
             <X />
           </button>
-          <DialogTitle class="inbox-title">Inbox</DialogTitle>
+          <DialogTitle class="inbox-title">Notifications</DialogTitle>
           <div class="inbox-header-pill">
             <VoiceCommandMic
               ref="micRef"

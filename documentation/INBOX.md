@@ -41,7 +41,9 @@ the user is talking to right now asks in its reply instead.
   chats do not have it.
 - Claude chats get it from the in-process `codexui` MCP server, next to
   `automation_update` and `todo_update`. Its description carries the
-  instructions.
+  instructions. The server's tools load with every request, not behind tool
+  search, and the session records neither them nor the prompt, so each reply
+  gets the tools as CodexUI has them now, in older chats too.
 
 ## Alerts
 

@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict'
 import { appendFile, chmod, mkdir, mkdtemp, readFile, realpath, rm, stat, utimes, writeFile } from 'node:fs/promises'
 import { spawn } from 'node:child_process'
+import { readFileSync } from 'node:fs'
 import { createInterface } from 'node:readline'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import test from 'node:test'
 import { build } from 'esbuild'
@@ -32,7 +33,7 @@ async function loadModule(relativePath) {
   return import(pathToFileURL(outfile).href)
 }
 
-const { ClaudeBackend, findTranscriptSnippet, isClaudeModelId, normalizeClaudeUsage, readTranscriptRange, runtimeModel } = await loadModule('../src/server/claudeBackend.ts')
+const { ClaudeBackend, findTranscriptSnippet, forgetKeptToolDefinitions, isClaudeModelId, normalizeClaudeUsage, readTranscriptRange, runtimeModel } = await loadModule('../src/server/claudeBackend.ts')
 const { BackendRouter } = await loadModule('../src/server/backendRouter.ts')
 const transcript = await loadModule('../src/server/claudeTranscript.ts')
 const { startClaudeProcessHost, spawnThroughHost } = await loadModule('../src/server/claudeProcessHost.ts')
@@ -932,6 +933,102 @@ test("hands Claude Code each host tool's description as a chat starts, from desc
   } finally {
     console.warn = warn
     backend.dispose()
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
+/**
+ * The definition Claude Code sends for a tool when CodexUI resumes a chat, as Claude Code 2.1.322
+ * does against a recorded API. It keeps the definition it first sent for a tool found with tool
+ * search in `deferred_tools_record` rows and sends that for the rest of the chat. It also records
+ * the system prompt and inline tools in `prompt_snapshot` rows and sends those, unless the system
+ * prompt opts out with `snapshot: false`. Only otherwise does the tool as it is now go out.
+ */
+function definitionClaudeCodeSends(transcriptPath, options, toolName) {
+  const rows = readFileSync(transcriptPath, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line))
+  const recorded = (type, list) => rows
+    .filter((row) => row.type === 'attachment' && row.attachment?.type === type)
+    .flatMap((row) => row.attachment[list] ?? [])
+    .filter((entry) => entry.name === toolName)
+    .at(-1)
+  const kept = recorded('deferred_tools_record', 'entries')
+  if (kept) return kept.description
+  const server = options.mcpServers.codexui
+  const snapshotted = server.alwaysLoad && options.systemPrompt?.snapshot !== false ? recorded('prompt_snapshot', 'tools') : undefined
+  return snapshotted?.description ?? server.tools.find((entry) => `mcp__codexui__${entry.name}` === toolName)?.description
+}
+
+test('a Claude chat resumed after a CodexUI tool changed gets the tool as it is now, history and all', async () => {
+  const configDir = await mkdtemp(join(tmpdir(), 'codexui-claude-kept-tools-'))
+  const sessionId = '99999999-8888-7777-6666-555555555555'
+  const transcriptPath = join(configDir, 'projects', '-work-project', `${sessionId}.jsonl`)
+  await mkdir(dirname(transcriptPath), { recursive: true })
+  const schema = { type: 'object', properties: { action: { type: 'string', enum: ['add', 'list'] } } }
+  // Saved while the chat ran with the old tool: Claude Code kept what tool search found, for
+  // todo_update and for Gmail, and recorded its prompt.
+  const history = [
+    ...fixture,
+    entry('kept', 'u2', { type: 'attachment', attachment: { type: 'deferred_tools_record', entries: [
+      { name: 'mcp__codexui__todo_update', description: 'Old text.', input_schema: schema, defer_loading: true },
+      { name: 'mcp__claude_ai_Gmail__search', description: 'Search mail.', input_schema: schema, defer_loading: true },
+    ] } }),
+    entry('snapshot', 'kept', { type: 'attachment', attachment: { type: 'prompt_snapshot', systemPrompt: [''], tools: [
+      { name: 'mcp__codexui__todo_update', description: 'Old text.', schema: { input_schema: schema } },
+    ] } }),
+  ].map((row) => JSON.stringify(row))
+  await writeFile(transcriptPath, `${history.join('\n')}\n`, { mode: 0o600 })
+  const current = { description: 'New text.' }
+  const backend = new ClaudeBackend(join(configDir, 'threads.json'), {
+    accountSwitcherPath: null,
+    claudeConfigDir: configDir,
+    tools: [{ name: 'todo_update', description: 'Its fixed text.', describe: async () => current.description, shape: {}, handler: async () => '' }],
+  })
+  backend.readRuntime = async () => ({ connected: true, account: {}, models: [] })
+  const sent = []
+  backend.sdk = async () => ({
+    tool: (name, description) => ({ name, description }),
+    createSdkMcpServer: (server) => server,
+    query: ({ options }) => {
+      sent.push(definitionClaudeCodeSends(transcriptPath, options, 'mcp__codexui__todo_update'))
+      return { async *[Symbol.asyncIterator]() {}, close: () => {}, interrupt: async () => {} }
+    },
+  })
+  const resume = async () => backend.createRunner(`claude-${sessionId}`, sessionId, await backend.store.update(sessionId, { cwd, model: 'claude-default', effort: null, createdAtMs: 1 }), cwd, `claude-default||${cwd}`)
+  try {
+    await resume()
+    current.description = 'Newer text.'
+    await resume()
+    assert.deepEqual(sent, ['New text.', 'Newer text.'])
+    const rows = (await readFile(transcriptPath, 'utf8')).split('\n')
+    assert.deepEqual(rows.slice(0, fixture.length), history.slice(0, fixture.length), 'the conversation itself is untouched')
+    assert.deepEqual(JSON.parse(rows[fixture.length]).attachment.entries.map((kept) => kept.name), ['mcp__claude_ai_Gmail__search'], 'Claude Code keeps what it found for other servers')
+    assert.equal((await stat(transcriptPath)).mode & 0o777, 0o600, 'only its owner can read the chat')
+  } finally {
+    backend.dispose()
+    await backend.store.writeChain
+    await rm(configDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 })
+  }
+})
+
+test('forgets kept definitions only of the tools named, and leaves other transcripts as they are', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'codexui-claude-kept-records-'))
+  const path = join(directory, 'chat.jsonl')
+  const record = (uuid, names) => JSON.stringify({ type: 'attachment', uuid, attachment: { type: 'deferred_tools_record', entries: names.map((name) => ({ name, defer_loading: true })) } })
+  const mentions = JSON.stringify({ type: 'user', uuid: 'u1', message: { role: 'user', content: 'Call mcp__codexui__todo_update next.' } })
+  try {
+    await writeFile(path, [mentions, record('r1', ['mcp__codexui__todo_update', 'mcp__other__tool']), record('r2', ['mcp__codexui__inbox_post']), '{"type":"attachment","attachment":{"type":"deferred_tools_record","entries":["mcp__codexui__'].join('\n'))
+    assert.equal(await forgetKeptToolDefinitions(path, 'mcp__codexui__'), true)
+    const lines = (await readFile(path, 'utf8')).split('\n')
+    assert.equal(lines[0], mentions)
+    assert.deepEqual(JSON.parse(lines[1]).attachment.entries, [{ name: 'mcp__other__tool', defer_loading: true }])
+    assert.deepEqual(JSON.parse(lines[2]), { type: 'attachment', uuid: 'r2', attachment: { type: 'deferred_tools_record', entries: [] } }, 'the row keeps its place in the conversation')
+    assert.equal(lines[3], '{"type":"attachment","attachment":{"type":"deferred_tools_record","entries":["mcp__codexui__', 'a line it cannot read stays as written')
+
+    const before = await stat(path)
+    assert.equal(await forgetKeptToolDefinitions(path, 'mcp__codexui__'), false)
+    assert.equal((await stat(path)).mtimeMs, before.mtimeMs, 'a transcript with nothing to forget is not rewritten')
+    assert.equal(await forgetKeptToolDefinitions(join(directory, 'missing.jsonl'), 'mcp__codexui__'), false)
+  } finally {
     await rm(directory, { recursive: true, force: true })
   }
 })

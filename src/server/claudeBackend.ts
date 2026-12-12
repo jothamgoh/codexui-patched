@@ -82,6 +82,9 @@ const EFFORT_LEVELS: EffortLevel[] = ['low', 'medium', 'high', 'xhigh', 'max']
 const DEFAULT_MODEL_ID = 'claude-default'
 const ENCODED_MODEL_PREFIX = 'claude-model:'
 const SKILL_PATH_PREFIX = 'claude-command:'
+/** The in-process MCP server that offers CodexUI's own tools (ClaudeHostTool) to Claude chats. */
+const HOST_TOOL_SERVER = 'codexui'
+const HOST_TOOL_PREFIX = `mcp__${HOST_TOOL_SERVER}__`
 const RUNTIME_CACHE_MS = 10 * 60_000
 const CLAUDE_SDK_USAGE_POLL_MS = 15 * 60_000
 const LIST_CACHE_MS = 2_500
@@ -606,6 +609,51 @@ export async function readTranscriptRange(
     if (entry) entries.push(entry)
   }, chunkBytes)
   return bytes === null ? null : { entries, bytes }
+}
+
+/** A `deferred_tools_record` row without its entries for tools named `toolPrefix…`; null when it has none. */
+function withoutKeptTools(line: string, toolPrefix: string): string | null {
+  if (!line.includes('"deferred_tools_record"') || !line.includes(toolPrefix)) return null
+  let row: Record<string, unknown> | null
+  try {
+    row = asRecord(JSON.parse(line))
+  } catch {
+    return null
+  }
+  const attachment = asRecord(row?.attachment)
+  if (row?.type !== 'attachment' || attachment?.type !== 'deferred_tools_record' || !Array.isArray(attachment.entries)) return null
+  const entries = attachment.entries.filter((entry) => !readString(asRecord(entry)?.name).startsWith(toolPrefix))
+  if (entries.length === attachment.entries.length) return null
+  return JSON.stringify({ ...row, attachment: { ...attachment, entries } })
+}
+
+/**
+ * Takes the tools named `toolPrefix…` out of the definitions Claude Code keeps for a chat, and
+ * answers whether the file changed. Claude Code saves the definition it first sends for a tool
+ * found with tool search in a `deferred_tools_record` row, and a resumed chat sends that saved one
+ * however the tool has changed since. Each row keeps its place in the conversation; only those
+ * entries go. A transcript that changes meanwhile is left as it is.
+ */
+export async function forgetKeptToolDefinitions(path: string, toolPrefix: string): Promise<boolean> {
+  const before = await stat(path).catch(() => null)
+  if (!before) return false
+  let found = false
+  await forEachLine(path, 0, before.size, (line) => {
+    found = withoutKeptTools(line, toolPrefix) !== null
+    return found
+  })
+  if (!found) return false
+  const lines = (await readFile(path, 'utf8')).split('\n').map((line) => withoutKeptTools(line, toolPrefix) ?? line)
+  const temporary = `${path}.${randomUUID()}.tmp`
+  await writeFile(temporary, lines.join('\n'), { mode: before.mode & 0o777 })
+  try {
+    const now = await stat(path)
+    if (now.size !== before.size || now.mtimeMs !== before.mtimeMs) return false
+    await rename(temporary, path)
+    return true
+  } finally {
+    await rm(temporary, { force: true })
+  }
 }
 
 /** Text around `term` (lowercase) in a message a person or Claude wrote, or '' if it has none. */
@@ -2185,15 +2233,34 @@ export class ClaudeBackend {
     return { turn: { id: turn.turnId, items: [], status: 'inProgress', error: null } }
   }
 
-  /** A host tool's description as a chat's Claude Code starts: its describe(), else its fixed one. */
-  private async describeTool(hostTool: ClaudeHostTool): Promise<string> {
-    if (!hostTool.describe) return hostTool.description
+  /** Each host tool's description as it is now: its describe(), else its fixed one. */
+  private async describeTools(): Promise<string[]> {
+    return Promise.all(this.tools.map(async (hostTool) => {
+      if (!hostTool.describe) return hostTool.description
+      try {
+        return await hostTool.describe()
+      } catch (error) {
+        console.warn(`[claude-backend] Could not describe the ${hostTool.name} tool:`, error instanceof Error ? error.message : error)
+        return hostTool.description
+      }
+    }))
+  }
+
+  /**
+   * Host tools load with every request. A chat that found one with tool search before then has
+   * Claude Code keep the definition it found; forget it, so the chat gets the tools as they are now.
+   * Each chat has one to forget at most once.
+   */
+  private async forgetKeptHostTools(sessionId: string, transcriptPath: string): Promise<void> {
     try {
-      return await hostTool.describe()
+      if (!await forgetKeptToolDefinitions(transcriptPath, HOST_TOOL_PREFIX)) return
     } catch (error) {
-      console.warn(`[claude-backend] Could not describe the ${hostTool.name} tool:`, error instanceof Error ? error.message : error)
-      return hostTool.description
+      console.warn('[claude-backend] Could not refresh the tools a Claude chat kept:', error instanceof Error ? error.message : error)
+      return
     }
+    // CodexUI's own write, not another app's. The file shrank, so read it whole next time.
+    this.ownActivityMs.set(sessionId, Date.now())
+    this.transcriptCache.delete(transcriptPath)
   }
 
   /** The chat's own instructions (ClaudeBackendOptions.chatInstructions); none when they can't be read. */
@@ -2239,6 +2306,7 @@ export class ClaudeBackend {
     const modelInfo = runtime?.models.find((model) => model.value === toModelValue(stored.model))
     const transcriptPath = await this.findTranscriptPath(sessionId, cwd)
     const exists = Boolean(transcriptPath)
+    if (transcriptPath && this.tools.length > 0) await this.forgetKeptHostTools(sessionId, transcriptPath)
     const transcript = exists ? await this.readTranscript(sessionId, cwd) : null
     const history = transcript ? buildTurnsFromChain(transcript.chain, cwd) : null
     const input = createInputStream()
@@ -2313,9 +2381,10 @@ export class ClaudeBackend {
       ...(exists ? { resume: sessionId } : { sessionId }),
       ...(exists && stored.rewindAt ? { resumeSessionAt: stored.rewindAt } : {}),
       ...(!exists && stored.title ? { title: stored.title } : {}),
-      // Every chat's prompt is otherwise the SDK's empty custom one. Not recorded in the session,
-      // so changed instructions reach the next reply, which starts a new process for them.
-      ...(instructions ? { systemPrompt: { type: 'custom' as const, prompt: instructions, snapshot: false } } : {}),
+      // Without instructions, the SDK's empty custom prompt. Rendered for each request: a snapshot
+      // would record the prompt and inline tools once and replay them for the rest of the chat, so
+      // changed instructions or host tools would never reach it.
+      systemPrompt: { type: 'custom' as const, prompt: instructions ?? '', snapshot: false },
       permissionMode: 'bypassPermissions',
       allowDangerouslySkipPermissions: true,
       // Chrome goes through computer use when it can, which works on any Claude
@@ -2353,13 +2422,16 @@ export class ClaudeBackend {
     const mcpServers: NonNullable<Options['mcpServers']> = {}
     if (computerUseMcp) mcpServers.cua_repl = computerUseMcp
     if (this.tools.length > 0) {
-      const descriptions = await Promise.all(this.tools.map((hostTool) => this.describeTool(hostTool)))
-      mcpServers.codexui = sdk.createSdkMcpServer({
-          name: 'codexui',
+      const described = await this.describeTools()
+      mcpServers[HOST_TOOL_SERVER] = sdk.createSdkMcpServer({
+          name: HOST_TOOL_SERVER,
           version: '1.0.0',
+          // With every request, not behind tool search: Claude Code keeps the definition a search
+          // found for the rest of the chat, so a tool CodexUI changed would never reach it.
+          alwaysLoad: true,
           tools: this.tools.map((hostTool, index) => sdk.tool(
             hostTool.name,
-            descriptions[index] ?? hostTool.description,
+            described[index] ?? hostTool.description,
             hostTool.shape as Parameters<typeof sdk.tool>[2],
             async (args) => {
               try {

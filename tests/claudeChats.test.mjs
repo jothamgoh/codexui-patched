@@ -192,6 +192,9 @@ test("a new chat's first reply, as start answers it, is the one the Claude backe
   assert.deepEqual(completed, [{ threadId, turnId }])
 })
 
+/** The SDK's empty prompt that ordinary chats always had, now never recorded in the session either. */
+const ORDINARY_PROMPT = { type: 'custom', prompt: '', snapshot: false }
+
 test("a channel chat's instructions reach each reply as its system prompt, and an edit reaches the next reply", async (t) => {
   const { backend, instructions, processes, startChat, send, finish } = await withBackend(t)
   const threadId = await startChat()
@@ -222,18 +225,18 @@ test("a channel chat's instructions reach each reply as its system prompt, and a
   instructions.delete(threadId)
   await send(threadId, 'Still a channel?')
   assert.equal(processes.length, 3, 'a deleted channel leaves an ordinary chat')
-  assert.equal('systemPrompt' in processes[2].options, false)
+  assert.deepEqual(processes[2].options.systemPrompt, ORDINARY_PROMPT)
 })
 
-test('ordinary chats start Claude Code exactly as before: no system prompt, and no title unless named early', async (t) => {
+test('ordinary chats get no instructions, an unrecorded prompt, and no title unless named early', async (t) => {
   const { instructions, processes, startChat, send } = await withBackend(t)
   const threadId = await startChat()
   await send(threadId, 'Hello')
-  assert.equal('systemPrompt' in processes[0].options, false)
+  assert.deepEqual(processes[0].options.systemPrompt, ORDINARY_PROMPT)
   assert.equal('title' in processes[0].options, false)
 
   const broken = await startChat()
   instructions.set(broken, new Error('codexui-channels.json is not valid channel state'))
   await send(broken, 'Hello')
-  assert.equal('systemPrompt' in processes[1].options, false, 'unreadable instructions leave an ordinary chat')
+  assert.deepEqual(processes[1].options.systemPrompt, ORDINARY_PROMPT, 'unreadable instructions leave an ordinary chat')
 })

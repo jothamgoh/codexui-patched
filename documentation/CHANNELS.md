@@ -46,8 +46,8 @@ The chat's instructions are its system prompt: who it is, the channel's name
 and purpose, how it coordinates the work, and how it writes for a phone, in
 the voice [WRITING.md](WRITING.md) sets out. The Claude backend reads them at
 the start of every reply. When the name or purpose changes, the next reply
-starts a new Claude Code process with the new prompt. The prompt is not
-recorded in the session (`snapshot: false`), so the change applies to a resumed
+starts a new Claude Code process with the new prompt. No chat's prompt is
+recorded in its session (`snapshot: false`), so the change applies to a resumed
 chat too. Ordinary chats get no system prompt, as before.
 
 ## Tasks in channels

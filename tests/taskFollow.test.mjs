@@ -398,3 +398,15 @@ test('progress tells how each task is going, from its chat when the follower saw
   assert.deepEqual(progress.get(earlier.id), { state: 'finished', atIso: '2026-12-11T01:00:00.000Z', outcome: 'Compared three cars.' })
   assert.deepEqual(view(unknown), { state: 'started', at: false, outcome: '' })
 })
+
+test('a done note held while the chat runs background work goes out when that work ends', async (t) => {
+  const { chats, startTask, todos, background, emit } = await setUp(t)
+  const todo = await startTask()
+  background.add('chat-t')
+  await todos.update(todo.id, { completed: true })
+  await delay(SETTLE_MS * 3)
+  assert.deepEqual(chats.sent(), [], 'held while the work runs')
+  background.delete('chat-t')
+  emit('thread/backgroundTasks/updated', { threadId: 'chat-t', tasks: [] })
+  await eventually(() => assert.deepEqual(chats.sent('chat-c'), [`[Task] “Book the Nagano rental car” was marked done (task ${todo.id}).`]))
+})

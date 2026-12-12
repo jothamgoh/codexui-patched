@@ -168,7 +168,8 @@ export class TaskFollower {
       case 'thread/backgroundTasks/updated': {
         // Background work a reply waited on is over: a note that waited for it may go.
         const tasks = params?.tasks
-        if (Array.isArray(tasks) && tasks.length === 0 && this.runs.get(threadId)?.pending) this.arm(threadId, this.settleMs)
+        const waiting = Boolean(this.runs.get(threadId)?.pending) || this.holdingChats.has(threadId)
+        if (Array.isArray(tasks) && tasks.length === 0 && waiting) this.arm(threadId, this.settleMs)
       }
     }
   }

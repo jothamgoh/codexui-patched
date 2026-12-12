@@ -20,7 +20,9 @@ import {
   type ThreadTitleCache,
 } from './threadMetadataStore'
 import { AutomationStore } from './automationStore'
-import { AUTOMATION_DYNAMIC_TOOL_SPEC, AutomationService } from './automationService'
+import { AutomationService } from './automationService'
+import { AUTOMATION_DYNAMIC_TOOL_SPEC } from './automationTool'
+import { CODEX_CHAT_TOOLS, withCodexChatTools } from './codexChatTools'
 import { checkHostFolder, HostFolderError, listHostFolders } from './hostFolders'
 import { createChannelRoutes } from './channelRoutes'
 import { ChannelService } from './channelService'
@@ -50,7 +52,7 @@ import { BackendRouter } from './backendRouter'
 import { ClaudeBackend, isClaudeModelId, isClaudeThreadId } from './claudeBackend'
 import { createClaudeAutomationTool } from './claudeAutomationTool'
 import { createClaudeTodoTool } from './claudeTodoTool'
-import { createTodoTool, TODO_DYNAMIC_TOOL_SPEC, TODO_TOOL_INSTRUCTIONS } from './todoTool'
+import { createTodoTool } from './todoTool'
 import { TODO_TOOL_NAME, TODOS_UPDATED_METHOD } from '../api/chatTasks'
 import { ChatMailbox } from './chatMailbox'
 import { TaskFollower } from './taskFollower'
@@ -59,7 +61,7 @@ import { createClaudeInboxTool } from './claudeInboxTool'
 import { createInboxRoutes } from './inboxRoutes'
 import { InboxService } from './inboxService'
 import { InboxStore } from './inboxStore'
-import { createInboxTool, INBOX_DYNAMIC_TOOL_SPEC, INBOX_TOOL_INSTRUCTIONS } from './inboxTool'
+import { createInboxTool } from './inboxTool'
 import { INBOX_TOOL_NAME } from '../api/inbox'
 import { readReviewClientScope, reviewScopeMatches } from './reviewScope'
 import { ActiveTurnTracker, continueInterruptedTurns, recordInterruptedTurns, takeInterruptedTurns } from './restartResume'
@@ -1826,11 +1828,9 @@ function getSharedBridgeState(): SharedBridgeState {
     // Scheduled tasks can run in Codex or Claude chats.
     appServer: new BackendRouter(appServer, claude),
     createWorktree: createManagedWorktree,
+    // Its chats get every tool a Codex chat CodexUI starts gets: its own, then the others.
     dynamicToolSpec: AUTOMATION_DYNAMIC_TOOL_SPEC,
-    extraDynamicTools: [
-      { spec: TODO_DYNAMIC_TOOL_SPEC, instructions: TODO_TOOL_INSTRUCTIONS },
-      { spec: INBOX_DYNAMIC_TOOL_SPEC, instructions: INBOX_TOOL_INSTRUCTIONS },
-    ],
+    extraDynamicTools: CODEX_CHAT_TOOLS.filter(({ spec }) => spec !== AUTOMATION_DYNAMIC_TOOL_SPEC),
   })
   appServer.registerDynamicToolHandler('automation_update', (params) => automationService.handleDynamicToolCall(params))
   appServer.registerDynamicToolHandler(TODO_TOOL_NAME, (params) => todoTool.handleDynamicToolCall(params))
@@ -2085,7 +2085,7 @@ export function createCodexBridgeMiddleware(): CodexBridgeMiddleware {
           return
         }
         const params = body.method === 'thread/start'
-          ? automationService.augmentThreadStartParams(body.params)
+          ? withCodexChatTools(body.params)
           : body.params ?? null
         if (body.method === 'turn/start' || body.method === 'turn/steer') shared.mailbox.userWrote(readNestedString(params, 'threadId'))
         const result = await appServer.rpc(body.method, params)
@@ -2926,7 +2926,7 @@ export function createCodexBridgeMiddleware(): CodexBridgeMiddleware {
       // The same start a new chat gets from the app: configured default model and effort.
       const runtime = readCodexUiRuntimeConfig()
       const model = voiceChatModel(agent, runtime.defaultModel, isClaudeModelId)
-      const started = await appServer.rpc('thread/start', automationService.augmentThreadStartParams({ cwd, ...(model ? { model } : {}) }))
+      const started = await appServer.rpc('thread/start', withCodexChatTools({ cwd, ...(model ? { model } : {}) }))
       const threadId = readNestedString(started, 'thread', 'id')
       if (!threadId) throw new Error('thread/start did not return a thread id')
       await appServer.rpc('turn/start', {

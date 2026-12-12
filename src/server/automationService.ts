@@ -1,5 +1,9 @@
 import type { AutomationSnapshot, AutomationTask } from '../types/automations'
 import { AutomationStore } from './automationStore'
+import { AUTOMATION_TOOL_INSTRUCTIONS } from './automationTool'
+import { withCodexChatTools, type CodexChatTool } from './codexChatTools'
+
+export { AUTOMATION_DYNAMIC_TOOL_SPEC } from './automationTool'
 
 type RpcClient = {
   rpc: (method: string, params: unknown) => Promise<unknown>
@@ -10,9 +14,10 @@ type AutomationServiceOptions = {
   store: AutomationStore
   appServer: RpcClient
   createWorktree: (cwd: string) => Promise<string>
-  dynamicToolSpec: Record<string, unknown>
+  /** automation_update's spec: the chats it starts get it first, with its instructions. */
+  dynamicToolSpec: CodexChatTool['spec']
   /** Other CodexUI tools every chat it starts gets, each with its developer instructions. */
-  extraDynamicTools?: Array<{ spec: { name: string } & Record<string, unknown>; instructions: string }>
+  extraDynamicTools?: readonly CodexChatTool[]
   now?: () => Date
 }
 
@@ -47,63 +52,12 @@ function dynamicToolText(text: string): { contentItems: Array<{ type: 'inputText
   return { contentItems: [{ type: 'inputText', text }], success: true }
 }
 
-export const AUTOMATION_DYNAMIC_TOOL_SPEC = {
-  name: 'automation_update',
-  description:
-    'Create, propose, edit, pause, resume, delete, or view scheduled tasks. Use suggest_create/suggest_update when the user has not explicitly confirmed the exact task. Use create/update/delete only after an explicit request or confirmation. When the user confirms an existing suggestion, call create/update with the same task details so the proposal becomes the confirmed task; do not propose it again.',
-  inputSchema: {
-    type: 'object',
-    additionalProperties: false,
-    required: ['action'],
-    properties: {
-      action: {
-        type: 'string',
-        enum: ['create', 'suggest_create', 'update', 'suggest_update', 'delete', 'view'],
-      },
-      automationId: { type: 'string' },
-      task: {
-        type: 'object',
-        additionalProperties: false,
-        properties: {
-          name: { type: 'string' },
-          prompt: { type: 'string' },
-          status: { type: 'string', enum: ['ACTIVE', 'PAUSED'] },
-          kind: { type: 'string', enum: ['heartbeat', 'cron'] },
-          scheduleType: {
-            type: 'string',
-            enum: ['recurring', 'once'],
-            description: 'Use recurring for an RRULE schedule or once for one exact run.',
-          },
-          rrule: {
-            type: 'string',
-            description: 'For recurring tasks, an RFC 5545 RRULE without the RRULE: prefix. Wall-clock hours and weekdays are Singapore time (Asia/Singapore, GMT+8), for example FREQ=DAILY;BYHOUR=9;BYMINUTE=0.',
-          },
-          runAtIso: {
-            type: 'string',
-            description: 'For one-time tasks, the exact future ISO 8601 date-time to run, including an offset.',
-          },
-          cwd: { type: 'string' },
-          targetThreadId: { type: 'string' },
-          executionEnvironment: { type: 'string', enum: ['local', 'worktree'] },
-          model: { type: 'string' },
-          reasoningEffort: {
-            type: 'string',
-            enum: ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'],
-          },
-          notificationPolicy: { type: 'string', enum: ['always', 'failure', 'never'] },
-          timezone: { type: 'string' },
-        },
-      },
-    },
-  },
-} satisfies Record<string, unknown>
-
 export class AutomationService {
   private readonly store: AutomationStore
   private readonly appServer: RpcClient
   private readonly createWorktree: (cwd: string) => Promise<string>
-  private readonly dynamicToolSpec: Record<string, unknown>
-  private readonly extraDynamicTools: NonNullable<AutomationServiceOptions['extraDynamicTools']>
+  /** The tools each chat it starts gets. */
+  private readonly chatTools: readonly CodexChatTool[]
   private readonly now: () => Date
   private readonly runContextByThreadId = new Map<string, { runId: string; task: AutomationTask }>()
   private readonly activeAutomationIds = new Set<string>()
@@ -114,8 +68,10 @@ export class AutomationService {
     this.store = options.store
     this.appServer = options.appServer
     this.createWorktree = options.createWorktree
-    this.dynamicToolSpec = options.dynamicToolSpec
-    this.extraDynamicTools = options.extraDynamicTools ?? []
+    this.chatTools = [
+      { spec: options.dynamicToolSpec, instructions: AUTOMATION_TOOL_INSTRUCTIONS },
+      ...(options.extraDynamicTools ?? []),
+    ]
     this.now = options.now ?? (() => new Date())
   }
 
@@ -166,19 +122,7 @@ export class AutomationService {
   }
 
   augmentThreadStartParams(params: unknown): Record<string, unknown> {
-    const record = asRecord(params) ?? {}
-    const currentTools = Array.isArray(record.dynamicTools) ? record.dynamicTools : []
-    const replaced = new Set(['automation_update', ...this.extraDynamicTools.map(({ spec }) => spec.name)])
-    const tools = currentTools.filter((entry) => !replaced.has(readString(asRecord(entry)?.name)))
-    return {
-      ...record,
-      dynamicTools: [...tools, this.dynamicToolSpec, ...this.extraDynamicTools.map(({ spec }) => spec)],
-      developerInstructions: [
-        readString(record.developerInstructions),
-        'You can manage scheduled tasks with automation_update. For an unconfirmed or ambiguous schedule, propose it first. Existing-chat tasks use kind heartbeat and the current thread ID. New-chat project tasks use kind cron and a cwd. Use scheduleType recurring plus an RRULE for repeating work. Use scheduleType once plus runAtIso for a one-time task. Interpret RRULE wall-clock time and one-time requests in Singapore time (Asia/Singapore, GMT+8).',
-        ...this.extraDynamicTools.map(({ instructions }) => instructions),
-      ].filter(Boolean).join('\n\n'),
-    }
+    return withCodexChatTools(params, this.chatTools)
   }
 
   async handleDynamicToolCall(paramsValue: unknown): Promise<unknown> {

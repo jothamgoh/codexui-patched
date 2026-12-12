@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { AUTOMATION_DYNAMIC_TOOL_SPEC } from './automationService'
+import { AUTOMATION_DYNAMIC_TOOL_SPEC } from './automationTool'
 import type { ClaudeHostTool } from './claudeBackend'
 
 /**

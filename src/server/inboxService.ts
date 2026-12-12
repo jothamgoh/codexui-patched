@@ -15,6 +15,8 @@ type InboxServiceOptions = {
   publish: (method: string, params: unknown) => void
   /** Sends each answer to its chat; the service hands it its answers as a source. */
   mailbox: Pick<ChatMailbox, 'addSource' | 'wake'>
+  /** Hears each answer once it is saved, such as an approval that ends the task whose chat asked. */
+  answered?: (item: ResolvedInboxItem) => Promise<void>
 }
 
 /** A card as the posting chat describes it; the service adds which chat that is. */
@@ -66,12 +68,14 @@ export class InboxService {
   private readonly rpc: Rpc
   private readonly publish: (method: string, params: unknown) => void
   private readonly mailbox: Pick<ChatMailbox, 'wake'>
+  private readonly answered: InboxServiceOptions['answered']
 
   constructor(options: InboxServiceOptions) {
     this.store = options.store
     this.rpc = options.rpc
     this.publish = options.publish
     this.mailbox = options.mailbox
+    this.answered = options.answered
     options.mailbox.addSource(this.mail)
   }
 
@@ -104,6 +108,10 @@ export class InboxService {
   async answer(id: string, answer: InboxAnswer): Promise<InboxSnapshot> {
     const { snapshot, item } = await this.store.resolve(id, answer)
     this.publishSnapshot(snapshot)
+    // Before the answer goes, so the chat's reply to it comes after what the answer did to its task.
+    await this.answered?.(item).catch((error: unknown) => {
+      console.warn('[inbox] Could not act on an answer:', error instanceof Error ? error.message : error)
+    })
     if (item.delivery.state === 'waiting') this.mailbox.wake(item.threadId)
     return snapshot
   }

@@ -904,7 +904,8 @@ function onSummaryClick(event: MouseEvent): void {
 
 .card-sheet-note :deep([data-dictation-target]) {
   width: 100%;
-  min-height: 52px;
+  /* Two lines to start, inviting more than a word. */
+  min-height: 72px;
   padding: 14px 52px 14px 16px;
   border: 0;
   border-radius: 16px;

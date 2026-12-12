@@ -310,6 +310,9 @@ export type UiMessage = {
   /** When this message's turn started and ended (ms since epoch), as the chat history records it. */
   turnStartedAtMs?: number
   turnCompletedAtMs?: number
+  /** When a tool call started and returned (ms since epoch), where the chat's history records it: Claude chats do. */
+  startedAtMs?: number
+  completedAtMs?: number
   /** A Claude plan tool call (TodoWrite, TaskCreate, TaskUpdate). */
   planUpdate?: UiPlanUpdate
   /** A call of the to-do tool chats use for Jo's to-dos. */

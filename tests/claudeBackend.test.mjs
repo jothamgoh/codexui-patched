@@ -149,6 +149,19 @@ test('maps a Claude transcript onto Codex turns and items', () => {
   assert.deepEqual(summary.lastUsage, { inputTokens: 1100, cachedInputTokens: 1000, outputTokens: 20, reasoningOutputTokens: 0, totalTokens: 1120 })
 })
 
+test('records when each tool call started and returned, for how long a run of calls took', () => {
+  const chain = transcript.resolveMainChain(fixture)
+  const [first, second] = transcript.buildTurnsFromChain(chain, cwd).turns
+  const ms = (seconds) => Date.parse(at(seconds))
+  const cat = first.items.find((item) => item.id === 'toolu_ok')
+  assert.equal(cat.startedAtMs, ms(7))
+  assert.equal(cat.completedAtMs, ms(8))
+  const interrupted = second.items.find((item) => item.id === 'toolu_long')
+  assert.equal(interrupted.startedAtMs, ms(21))
+  assert.equal('completedAtMs' in interrupted, false, 'a call that never returned has no end')
+  assert.equal('startedAtMs' in first.items.find((item) => item.type === 'agentMessage'), false, 'only tool calls are timed')
+})
+
 test('keeps a running reply in progress and leaves its tools pending', () => {
   const chain = transcript.resolveMainChain(fixture.slice(0, -2))
   const summary = transcript.buildTurnsFromChain(chain, cwd, { liveTurnId: 'u2' })

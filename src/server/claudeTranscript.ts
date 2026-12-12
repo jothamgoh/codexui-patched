@@ -547,16 +547,21 @@ function readQueuedPrompt(attachment: Record<string, unknown>): UserContent | nu
   return readUserContent(attachment.prompt)
 }
 
+const TIMED_ITEM_TYPES = new Set(['commandExecution', 'mcpToolCall', 'webSearch'])
+
 export function buildTurnsFromChain(
   chain: TranscriptEntry[],
   fallbackCwd: string,
   options: { liveTurnId?: string | null } = {},
 ): ClaudeTranscriptSummary {
   const outcomes = new Map<string, ClaudeToolOutcome>()
+  /** When each tool call returned, so the chat can say how long a run of steps took. */
+  const returnedAt = new Map<string, number>()
   for (const entry of chain) {
     if (entry.type !== 'user') continue
     const content = asRecord(entry.message)?.content
     if (!Array.isArray(content)) continue
+    const at = timestampMs(entry)
     for (const raw of content) {
       const block = asRecord(raw)
       if (block?.type !== 'tool_result') continue
@@ -565,6 +570,17 @@ export function buildTurnsFromChain(
         isError: block.is_error === true,
         structured: entry.toolUseResult,
       })
+      if (at !== null) returnedAt.set(readString(block.tool_use_id), at)
+    }
+  }
+  // Steps of the work log only: commands, tool calls and web searches.
+  const timed = (item: ThreadItem, toolId: string, startedAtMs: number | null): ThreadItem => {
+    if (!TIMED_ITEM_TYPES.has(readString(item.type))) return item
+    const completedAtMs = returnedAt.get(toolId)
+    return {
+      ...item,
+      ...(startedAtMs !== null ? { startedAtMs } : {}),
+      ...(completedAtMs !== undefined ? { completedAtMs } : {}),
     }
   }
 
@@ -577,7 +593,7 @@ export function buildTurnsFromChain(
   let lastUsage: ClaudeTokenUsage | null = null
   let totalUsage = emptyUsage()
   const countedMessages = new Set<string>()
-  const toolTurns = new Map<string, { turn: ClaudeTurn; tool: ClaudeToolUse; index: number }>()
+  const toolTurns = new Map<string, { turn: ClaudeTurn; tool: ClaudeToolUse; index: number; at: number | null }>()
 
   const startTurn = (id: string, at: number | null): ClaudeTurn => {
     const turn: ClaudeTurn = { id, items: [], status: 'completed', error: null, startedAtMs: at, completedAtMs: at }
@@ -683,17 +699,17 @@ export function buildTurnsFromChain(
           input: asRecord(block.input) ?? {},
         }
         const index = turn.items.length
-        turn.items.push(toolUseItem(tool, cwd, outcomes.get(tool.id) ?? null))
-        toolTurns.set(tool.id, { turn, tool, index })
+        turn.items.push(timed(toolUseItem(tool, cwd, outcomes.get(tool.id) ?? null), tool.id, at))
+        toolTurns.set(tool.id, { turn, tool, index, at })
       }
     }
   }
 
   // Tool calls that never returned ended with their turn: an interrupt, a
   // crash, or a reply still running (left in progress for the live turn).
-  for (const { turn, tool, index } of toolTurns.values()) {
+  for (const { turn, tool, index, at } of toolTurns.values()) {
     if (outcomes.has(tool.id) || turn.id === options.liveTurnId) continue
-    turn.items[index] = toolUseItem(tool, cwd, null, { interrupted: true })
+    turn.items[index] = timed(toolUseItem(tool, cwd, null, { interrupted: true }), tool.id, at)
   }
 
   for (const turn of turns) {

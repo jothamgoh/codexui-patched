@@ -468,6 +468,7 @@ function toUiMessages(item: ThreadItem): UiMessage[] {
         text: cmd,
         messageType: itemType,
         commandExecution: { command: cmd, ...(description ? { description } : {}), cwd, status, aggregatedOutput, exitCode },
+        ...readToolTiming(raw),
       },
     ]
   }
@@ -484,8 +485,17 @@ function toUiMessages(item: ThreadItem): UiMessage[] {
       toolCall: summary.toolCall,
       mcpApp: summary.mcpApp,
       ...(itemType === 'mcpToolCall' ? taskToolFields(rawItem, todoTool, inboxPost) : {}),
+      ...readToolTiming(rawItem),
     },
   ]
+}
+
+/** When a tool call started and returned, where the item carries it (Claude chats' history does). */
+function readToolTiming(rawItem: Record<string, unknown>): Pick<UiMessage, 'startedAtMs' | 'completedAtMs'> {
+  const read = (value: unknown) => (typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : undefined)
+  const startedAtMs = read(rawItem.startedAtMs)
+  const completedAtMs = read(rawItem.completedAtMs)
+  return { ...(startedAtMs ? { startedAtMs } : {}), ...(completedAtMs ? { completedAtMs } : {}) }
 }
 
 function taskToolFields(rawItem: Record<string, unknown>, todoTool: UiMessage['todoTool'], inboxPost: UiMessage['inboxPost']): Pick<UiMessage, 'planUpdate' | 'todoTool' | 'inboxPost'> {

@@ -63,6 +63,11 @@ export type TodoItem = {
   /** The chat that suggested it; null when Jo added it himself. */
   suggestedByThreadId: string | null
   /**
+   * The channel the task belongs to: set when a channel's chat suggests it or when it is added in a
+   * channel's Tasks view. Missing or null means Everything only.
+   */
+  channelId?: string | null
+  /**
    * Whether the chat that suggested it follows it: hears, as [Task] notes, when the task's chat
    * finishes a reply and when the task is done. True unless that chat or Jo turned it off; always
    * false for Jo's own to-dos.

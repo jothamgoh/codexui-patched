@@ -59,6 +59,8 @@ function fakeChats() {
     sent: (threadId) => calls
       .filter((call) => call.method === 'turn/start' && (!threadId || call.params.threadId === threadId))
       .map((call) => call.params.input[0].text),
+    /** The reply the latest message to this chat started, as turn/start answered. */
+    lastTurn: (threadId) => `turn-${String(calls.findLastIndex((call) => call.method === 'turn/start' && call.params.threadId === threadId) + 1)}`,
   }
 }
 
@@ -333,4 +335,27 @@ test("a note its chat never takes stops the following after the last try", async
   reply('chat-t', 'Anything else?')
   await delay(SETTLE_MS * 3)
   assert.equal(chats.sent().length, MAX_DELIVERY_ATTEMPTS, 'nothing more')
+})
+
+test("a chat's reply to [Task] notes is not news to the chat that follows it, so two chats never trade notes forever", async (t) => {
+  const { chats, reply, emit, todos } = await setUp(t)
+  // chat-c follows a task worked in chat-t, and chat-t follows one worked in chat-c.
+  const forT = (await todos.create({ text: 'Book the car', note: null, cwd: null, dueAtIso: null, suggestedByThreadId: 'chat-c' })).todo
+  await todos.update(forT.id, { threadId: 'chat-t' })
+  const forC = (await todos.create({ text: 'Plan the route', note: null, cwd: null, dueAtIso: null, suggestedByThreadId: 'chat-t' })).todo
+  await todos.update(forC.id, { threadId: 'chat-c' })
+
+  reply('chat-t', 'Booked the car.')
+  await eventually(() => assert.equal(chats.sent('chat-c').length, 1))
+  // chat-c answers the note in the reply the mailbox started, which it marks quiet.
+  const turnId = (await chats.lastTurn('chat-c'))
+  emit('turn/started', { threadId: 'chat-c', turn: { id: turnId } })
+  emit('item/completed', { threadId: 'chat-c', item: { type: 'agentMessage', text: 'Noted: the car is booked.' } })
+  emit('turn/completed', { threadId: 'chat-c', turn: { id: turnId, status: 'completed' } })
+  await delay(SETTLE_MS * 3)
+  assert.deepEqual(chats.sent('chat-t'), [], 'no note back to chat-t')
+
+  reply('chat-c', 'Planned the route over the pass.')
+  await eventually(() => assert.equal(chats.sent('chat-t').length, 1), 1_000)
+  assert.match(chats.sent('chat-t')[0], /Planned the route over the pass\.$/u, 'its own work still is')
 })

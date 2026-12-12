@@ -1,5 +1,6 @@
 import type { MailDelivery, WaitingMailDelivery } from '../types/mailbox'
 import { CHAT_MAIL_SEPARATOR } from '../utils/chatMail'
+import { FOLLOW_UP_TURN_FLAG } from '../utils/turnAlerts'
 
 type Rpc = (method: string, params: unknown) => Promise<unknown>
 
@@ -22,6 +23,8 @@ export type MailSource = {
   waiting: () => Promise<MailPart[]>
   /** One send of these parts: '' when the chat took the message, else why it did not. */
   record: (parts: MailPart[], error: string) => Promise<void>
+  /** A reply to a message made only of quiet parts alerts the user only if it fails (see turnAlerts.ts). */
+  quiet?: boolean
 }
 
 /** Failed sends before a part stops retrying. */
@@ -63,6 +66,12 @@ function readThreadId(params: unknown): string {
   return typeof value === 'string' ? value.trim() : ''
 }
 
+function readTurnId(params: unknown): string {
+  const record = asRecord(params)
+  const value = asRecord(record?.turn)?.id ?? record?.turnId
+  return typeof value === 'string' ? value : ''
+}
+
 /**
  * Sends chats the messages CodexUI writes for the user. Whatever is waiting for one chat goes out
  * as one message, its parts separated by a blank line, once that chat is not mid-reply: after its
@@ -78,6 +87,8 @@ export class ChatMailbox {
   /** Chats that may have mail waiting; a send that finds none forgets the chat. */
   private readonly waitingThreadIds = new Set<string>()
   private readonly sendingThreadIds = new Set<string>()
+  /** The reply, by chat, that a message of quiet parts started and nobody has written into since. */
+  private readonly quietTurnIds = new Map<string, string>()
   private retryTimer: ReturnType<typeof setInterval> | null = null
 
   constructor(options: ChatMailboxOptions) {
@@ -110,13 +121,27 @@ export class ChatMailbox {
     void this.send(threadId)
   }
 
-  /** A finished reply frees its chat for the mail waiting on it. */
+  /**
+   * A finished reply frees its chat for the mail waiting on it. A reply that quiet mail started is
+   * marked on its completion, before the notifiers see it.
+   */
   handleNotification(notification: { method: string; params: unknown }): void {
     if (notification.method !== 'turn/completed') return
     const threadId = readThreadId(notification.params)
+    const params = asRecord(notification.params)
+    const quietTurnId = this.quietTurnIds.get(threadId)
+    if (params && quietTurnId && quietTurnId === readTurnId(params)) {
+      params[FOLLOW_UP_TURN_FLAG] = true
+      this.quietTurnIds.delete(threadId)
+    }
     if (!threadId || !this.waitingThreadIds.has(threadId)) return
     const timer = setTimeout(() => void this.send(threadId), this.settleDelayMs)
     timer.unref?.()
+  }
+
+  /** The user wrote to the chat, into a reply quiet mail started: that reply alerts as usual. */
+  userWrote(threadId: string): void {
+    this.quietTurnIds.delete(threadId)
   }
 
   private async retry(): Promise<void> {
@@ -148,8 +173,10 @@ export class ChatMailbox {
         this.waitingThreadIds.delete(threadId)
         return
       }
-      const error = await this.deliver(threadId, parts.map((part) => part.text).join(CHAT_MAIL_SEPARATOR))
-      await Promise.all(batches.filter((batch) => batch.parts.length > 0).map((batch) => batch.source.record(batch.parts, error)))
+      const sending = batches.filter((batch) => batch.parts.length > 0)
+      const { error, turnId } = await this.deliver(threadId, parts.map((part) => part.text).join(CHAT_MAIL_SEPARATOR))
+      if (!error && turnId && sending.every((batch) => batch.source.quiet)) this.quietTurnIds.set(threadId, turnId)
+      await Promise.all(sending.map((batch) => batch.source.record(batch.parts, error)))
     } catch (caught) {
       console.warn(`[mailbox] Could not send mail to ${threadId}:`, errorMessage(caught))
     } finally {
@@ -157,15 +184,14 @@ export class ChatMailbox {
     }
   }
 
-  /** '' when the chat took the message, else why it did not. */
-  private async deliver(threadId: string, text: string): Promise<string> {
+  /** error is '' when the chat took the message, else why it did not; turnId is the reply it started. */
+  private async deliver(threadId: string, text: string): Promise<{ error: string; turnId: string }> {
     try {
       // A saved chat may not be loaded yet; native clients resume before starting a turn.
       await this.rpc('thread/resume', { threadId }).catch(() => undefined)
-      await this.rpc('turn/start', { threadId, input: [{ type: 'text', text }] })
-      return ''
+      return { error: '', turnId: readTurnId(await this.rpc('turn/start', { threadId, input: [{ type: 'text', text }] })) }
     } catch (caught) {
-      return errorMessage(caught) || 'The chat did not take the message.'
+      return { error: errorMessage(caught) || 'The chat did not take the message.', turnId: '' }
     }
   }
 }

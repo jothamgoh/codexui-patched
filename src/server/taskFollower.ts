@@ -1,5 +1,6 @@
 import type { TodoItem } from '../api/chatTasks'
 import { taskNoteExcerpt, taskNoteText, taskNoteTitle } from '../utils/taskNotes'
+import { isFollowUpTurn } from '../utils/turnAlerts'
 import { readTurnContinuation } from '../utils/turnContinuation'
 import type { ChatMailbox, MailSource } from './chatMailbox'
 import type { NewTaskNote, StoredTaskNote, TaskNoteStore } from './taskNoteStore'
@@ -119,6 +120,8 @@ export class TaskFollower {
       const changed = await this.notes.recordDelivery(parts.map((part) => part.id), error)
       for (const note of changed) if (note.delivery.state === 'failed') await this.stopFollowing(note)
     },
+    // The task's own chat alerted the user already.
+    quiet: true,
   }
 
   async start(): Promise<void> {
@@ -173,8 +176,10 @@ export class TaskFollower {
     if (!this.tasksByChat.has(chatId) && !this.holdingChats.has(chatId)) return
     const turn = asRecord(params?.turn)
     const status = readString(turn?.status)
-    // An interrupted reply is not news: the user stopped it. A finish noted earlier still goes.
-    if (status === 'completed' || status === 'failed') {
+    // An interrupted reply is not news: the user stopped it. Nor is T's own reply to [Task] notes
+    // about its tasks, which keeps two chats that follow each other from trading notes forever.
+    // A finish noted earlier still goes.
+    if ((status === 'completed' || status === 'failed') && !isFollowUpTurn(params)) {
       const reply = this.replies.get(chatId) || turnReply(turn)
       const error = readString(asRecord(turn?.error)?.message).trim()
       this.run(chatId).pending = {

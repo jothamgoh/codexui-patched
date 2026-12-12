@@ -218,3 +218,16 @@ test('a scheduled push reaches each device in its own alert mode and stays out o
   )
   assert.deepEqual((await history()).items, [])
 })
+
+test("a chat's reply to [Task] notes alerts no device and stays out of the inbox, unless it failed", async (t) => {
+  const { open } = await setUp(t)
+  const { notifier, settle } = open()
+
+  assert.equal(notifier.handleNotification(completed('chat-c', 1, reply('Noted: the car is booked.'), { codexuiFollowUp: true })), null)
+  assert.notEqual(notifier.handleNotification(completed('chat-c', 2, { status: 'failed', error: { message: 'Usage limit' } }, { codexuiFollowUp: true })), null)
+  notifier.handleNotification(completed('chat-d', 3, reply('An ordinary reply')))
+  const data = await settle((current) => current.items.length === 2)
+  assert.deepEqual(data.items.map((item) => [item.threadId, item.status]).sort(), [['chat-c', 'failed'], ['chat-d', 'completed']])
+  await waitFor(() => globalThis.__recordedPushes.length === 2)
+  assert.equal(globalThis.__recordedPushes.some((push) => push.body === 'Noted: the car is booked.'), false)
+})

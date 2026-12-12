@@ -259,3 +259,24 @@ test('a chat waiting for an answer alerts with the question and opens that chat'
     await rm(bundleDir, { recursive: true, force: true })
   }
 })
+
+test("a background page stays quiet for a chat's reply to [Task] notes, unless that reply failed", async (t) => {
+  const { useDesktopState } = await importWithStubbedApi('../src/composables/useDesktopState.ts', /\/api\/codexGateway$/)
+  for (const [status, expected] of [['completed', 0], ['failed', 1]]) {
+    await t.test(status, async (st) => {
+      const banners = openBackgroundPage(st, deviceCases[2][1])
+      let stream
+      Object.assign(globalThis.__pageApi, {
+        subscribeCodexNotifications: (callbacks) => { stream = callbacks; return () => {} },
+        getThreadAudience: async () => 'interactive',
+        getPendingServerRequests: async () => [],
+      })
+      const state = useDesktopState()
+      state.startPolling()
+      stream.onNotification({ method: 'turn/completed', params: { threadId: 'chat-c', codexuiFollowUp: true, turn: { id: 'turn-1', status } } })
+      for (let index = 0; index < 12; index++) await Promise.resolve()
+      state.stopPolling()
+      assert.equal(banners.length, expected)
+    })
+  }
+})

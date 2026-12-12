@@ -123,8 +123,9 @@ async function bridgeRouteHarness(path, dependencies) {
   assert.ok(route, `Missing production route ${path}`)
   const compiled = ts.transpileModule(`
     export function createHarness(dependencies) {
-      const { appServer, automationService } = dependencies;
+      const { appServer, automationService, shared } = dependencies;
       const asRecord = (value) => value && typeof value === 'object' && !Array.isArray(value) ? value : null;
+      const readNestedString = (payload, ...path) => { let value = payload; for (const key of path) value = asRecord(value)?.[key]; return typeof value === 'string' ? value : '' };
       const readJsonBody = async (request) => request.body;
       const setJson = (response, status, body) => Object.assign(response, { status, body });
       return async (req, res) => {
@@ -138,8 +139,11 @@ async function bridgeRouteHarness(path, dependencies) {
 
 test('starting and steering a turn reach the backend with their input, turn identity and context unchanged', async () => {
   const calls = []
+  const wroteTo = []
   const route = await bridgeRouteHarness('/codex-api/rpc', {
     appServer: { rpc: async (method, params) => { calls.push({ method, params }); return { accepted: true } } },
+    // A reply that only [Task] notes started alerts as usual once the user writes into it.
+    shared: { mailbox: { userWrote: (threadId) => wroteTo.push(threadId) } },
   })
   const params = { threadId: 'existing-chat', expectedTurnId: 'active-turn', clientUserMessageId: 'reply-id', input: [{ type: 'text', text: 'Also cover the empty state.' }], additionalContext: { prior: { kind: 'application', value: 'Keep this context' } } }
   for (const method of ['turn/start', 'turn/steer']) {
@@ -148,6 +152,7 @@ test('starting and steering a turn reach the backend with their input, turn iden
     assert.equal(response.status, 200)
   }
   assert.deepEqual(calls, [{ method: 'turn/start', params }, { method: 'turn/steer', params }])
+  assert.deepEqual(wroteTo, ['existing-chat', 'existing-chat'])
 })
 
 test('stops the chat-title Codex engine two minutes after the last title, and starts it again on demand', async (t) => {

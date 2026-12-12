@@ -3,6 +3,7 @@ import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { inputRequestNotificationCopy, type InputRequestNotification } from '../utils/inputRequestNotifications'
+import { turnAlerts } from '../utils/turnAlerts'
 
 type BridgeNotification = {
   method: string
@@ -173,14 +174,7 @@ function readTurnCompletedNotification(notification: BridgeNotification, publicB
   const threadId = readString(params.threadId)
   const turnId = readString(turn.id)
   const status = readString(turn.status) || 'completed'
-  const automation = asRecord(params.codexuiAutomation)
-  const notificationPolicy = readString(automation?.notificationPolicy)
-  if (
-    notificationPolicy === 'never' ||
-    (notificationPolicy === 'failure' && status !== 'failed')
-  ) {
-    return null
-  }
+  if (!turnAlerts(params, status)) return null
   const threadTitle = readThreadTitle(params, turn)
   const threadUrl = buildThreadUrl(publicBaseUrl, threadId)
   const errorMessage = readString(asRecord(turn.error)?.message)

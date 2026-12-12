@@ -7,6 +7,7 @@ import webPush from 'web-push'
 import type { PushSubscription, WebPushError } from 'web-push'
 import { compactNotificationText } from '../utils/notificationText'
 import { inputRequestNotificationCopy, type InputRequestNotification } from '../utils/inputRequestNotifications'
+import { turnAlerts } from '../utils/turnAlerts'
 
 type BridgeNotification = {
   method: string
@@ -400,14 +401,7 @@ function readCompletedTurn(notification: BridgeNotification): CompletedTurn | nu
   const threadId = readString(params.threadId)
   const turnId = readString(turn.id) || readString(params.turnId)
   const status = readString(turn.status) || readString(params.status) || 'completed'
-  const automation = asRecord(params.codexuiAutomation)
-  const notificationPolicy = readString(automation?.notificationPolicy)
-  if (
-    notificationPolicy === 'never' ||
-    (notificationPolicy === 'failure' && status !== 'failed')
-  ) {
-    return null
-  }
+  if (!turnAlerts(params, status)) return null
   if (!threadId || !turnId || status === 'interrupted') return null
 
   const threadTitle =

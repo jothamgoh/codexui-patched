@@ -16,6 +16,7 @@ async function loadModule(path) {
 }
 
 const { ChatMailbox, MAX_DELIVERY_ATTEMPTS, deliveryAfterSend } = await loadModule('../src/server/chatMailbox.ts')
+const { isFollowUpTurn } = await loadModule('../src/utils/turnAlerts.ts')
 
 const NOW = '2026-12-12T09:00:00.000Z'
 
@@ -62,7 +63,7 @@ function setUp(options = {}) {
   const answers = memorySource()
   const notes = memorySource()
   mailbox.addSource(answers.mail)
-  mailbox.addSource(notes.mail)
+  mailbox.addSource({ ...notes.mail, quiet: true })
   return { chats, mailbox, answers, notes }
 }
 
@@ -150,4 +151,31 @@ test('one chat gets one send at a time', async () => {
   await eventually(() => assert.equal(notes.state('n1').state, 'delivered'))
   await delay(20)
   assert.equal(chats.sent().length, 1)
+})
+
+test('the reply to a message of quiet parts only is marked on its completion; any other reply is not', async () => {
+  const { chats, mailbox, answers, notes } = setUp()
+  /** Sends what waits for the chat, then completes the reply that message started. */
+  const replyTo = async (threadId, { userWrites = false } = {}) => {
+    const before = chats.sent().length
+    mailbox.wake(threadId)
+    await eventually(() => assert.equal(chats.sent().length, before + 1))
+    await delay(5)
+    const turnId = `turn-${String(chats.calls.length)}`
+    if (userWrites) mailbox.userWrote(threadId)
+    const params = { threadId, turn: { id: turnId, status: 'completed' } }
+    mailbox.handleNotification({ method: 'turn/completed', params: { threadId, turn: { id: 'another-turn', status: 'completed' } } })
+    mailbox.handleNotification({ method: 'turn/completed', params })
+    return isFollowUpTurn(params)
+  }
+
+  notes.add({ id: 'n1', threadId: 'chat-c', text: '[Task] One', atIso: NOW })
+  assert.equal(await replyTo('chat-c'), true, 'task notes only')
+
+  notes.add({ id: 'n2', threadId: 'chat-c', text: '[Task] Two', atIso: NOW })
+  answers.add({ id: 'a1', threadId: 'chat-c', text: '[Inbox] Approved', atIso: NOW })
+  assert.equal(await replyTo('chat-c'), false, 'an inbox answer alerts as it always has')
+
+  notes.add({ id: 'n3', threadId: 'chat-c', text: '[Task] Three', atIso: NOW })
+  assert.equal(await replyTo('chat-c', { userWrites: true }), false, 'the user wrote into the reply')
 })

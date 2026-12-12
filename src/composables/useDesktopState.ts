@@ -93,6 +93,7 @@ import {
 } from '../utils/conversationMessages'
 import { providerForModelId, providerForThreadId, type ChatProvider } from '../utils/chatProvider'
 import { readTurnContinuation } from '../utils/turnContinuation'
+import { turnAlerts } from '../utils/turnAlerts'
 
 function flattenThreads(groups: UiProjectGroup[]): UiThread[] {
   return groups.flatMap((group) => group.threads)
@@ -3237,12 +3238,7 @@ export function useDesktopState() {
     if (status === 'interrupted') return
     // The chat carries on by itself; the reply that ends its work alerts instead.
     if (readTurnContinuation(notification.params)) return
-    const automation = asRecord(asRecord(notification.params)?.codexuiAutomation)
-    const notificationPolicy = readString(automation?.notificationPolicy)
-    if (
-      notificationPolicy === 'never' ||
-      (notificationPolicy === 'failure' && status !== 'failed')
-    ) return
+    if (!turnAlerts(notification.params, status)) return
 
     const turnKey = `${completedTurn.threadId}:${completedTurn.turnId}`
     if (browserNotifiedTurnKeys.has(turnKey)) return

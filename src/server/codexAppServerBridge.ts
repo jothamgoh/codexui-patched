@@ -1718,6 +1718,8 @@ type SharedBridgeState = {
   mailbox: ChatMailbox
   /** Sends a chat the user's message as the composer does, steering a reply that is running. */
   sendUserMessage: SendUserMessage
+  /** A chat's name as pages show it: CodexUI's saved title, else the chat's own. */
+  readChatTitle: (threadId: string) => Promise<string>
   activeTurns: ActiveTurnTracker
   /** The inbox's lookup of last replies; its caches outlive a re-created middleware. */
   threadOutcomes: ThreadOutcomeReader
@@ -1951,6 +1953,7 @@ function getSharedBridgeState(): SharedBridgeState {
     inbox,
     mailbox,
     sendUserMessage,
+    readChatTitle,
     activeTurns,
     threadOutcomes,
     channels,
@@ -2005,6 +2008,15 @@ export function createCodexBridgeMiddleware(): CodexBridgeMiddleware {
       const [{ channels }, todos, runChats] = await Promise.all([channelStore.read(), todoStore.list(), readRunChats()])
       const channel = channels.find((entry) => entry.id === channelId)
       return channel ? madePlanOfChannel(channel, todos, runChats) : null
+    },
+    ask: {
+      send: shared.sendUserMessage,
+      isDone: async (todoId) => Boolean((await todoStore.list()).find((todo) => todo.id === todoId)?.completedAtIso),
+      reopen: async (todoId) => {
+        const change = await todoStore.update(todoId, { completed: false })
+        if (change) appServer.publishLocalNotification(TODOS_UPDATED_METHOD, { todos: change.todos })
+      },
+      chatTitle: shared.readChatTitle,
     },
   })
 

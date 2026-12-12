@@ -55,9 +55,12 @@ import { createClaudeAutomationTool } from './claudeAutomationTool'
 import { createClaudeTodoTool } from './claudeTodoTool'
 import { createTodoTool, TODO_DYNAMIC_TOOL_SPEC, TODO_TOOL_INSTRUCTIONS } from './todoTool'
 import { TODO_TOOL_NAME, TODOS_UPDATED_METHOD } from '../api/chatTasks'
+import { createClaudeInboxTool } from './claudeInboxTool'
 import { createInboxRoutes } from './inboxRoutes'
 import { InboxService } from './inboxService'
 import { InboxStore } from './inboxStore'
+import { createInboxTool, INBOX_DYNAMIC_TOOL_SPEC, INBOX_TOOL_INSTRUCTIONS } from './inboxTool'
+import { INBOX_TOOL_NAME } from '../api/inbox'
 import { readReviewClientScope, reviewScopeMatches } from './reviewScope'
 import { ActiveTurnTracker, continueInterruptedTurns, recordInterruptedTurns, takeInterruptedTurns } from './restartResume'
 import {
@@ -1706,6 +1709,7 @@ function getSharedBridgeState(): SharedBridgeState {
     publish: (method, params) => appServer.publishLocalNotification(method, params),
     isReplying: (threadId) => activeTurns.replyThreadIds().includes(threadId),
   })
+  const inboxTool = createInboxTool(inbox)
   const claude = new ClaudeBackend(join(getCodexHomeDir(), 'codexui-claude-threads.json'), {
     // A LaunchDaemon cannot read the login keychain where Claude keeps its
     // sign-in; a host in the login session starts Claude Code instead.
@@ -1713,7 +1717,7 @@ function getSharedBridgeState(): SharedBridgeState {
     tools: [createClaudeAutomationTool(() => (params) => {
       if (!automationService) throw new Error('Scheduled tasks are still starting.')
       return automationService.handleDynamicToolCall(params)
-    }), createClaudeTodoTool(todoTool)],
+    }), createClaudeTodoTool(todoTool), createClaudeInboxTool(inboxTool)],
   })
   const chatBackends = new BackendRouter(appServer, claude)
   const automationStore = new AutomationStore({
@@ -1726,7 +1730,10 @@ function getSharedBridgeState(): SharedBridgeState {
     appServer: new BackendRouter(appServer, claude),
     createWorktree: createManagedWorktree,
     dynamicToolSpec: AUTOMATION_DYNAMIC_TOOL_SPEC,
-    extraDynamicTools: [{ spec: TODO_DYNAMIC_TOOL_SPEC, instructions: TODO_TOOL_INSTRUCTIONS }],
+    extraDynamicTools: [
+      { spec: TODO_DYNAMIC_TOOL_SPEC, instructions: TODO_TOOL_INSTRUCTIONS },
+      { spec: INBOX_DYNAMIC_TOOL_SPEC, instructions: INBOX_TOOL_INSTRUCTIONS },
+    ],
   })
   const projectBoardStore = new ProjectBoardStore({
     stateFilePath: join(getCodexHomeDir(), 'codexui-project-boards.json'),
@@ -1736,7 +1743,8 @@ function getSharedBridgeState(): SharedBridgeState {
     appServer,
     prepareTurnParams: (params) => withBoardPlanningContext(params, created.localPort) as Record<string, unknown>,
     prepareThreadStartParams: async (params) => {
-      const prepared = automationService.augmentThreadStartParams(params)
+      // Board chats ask the user through their board's Needs you questions, not inbox cards.
+      const prepared = automationService.augmentThreadStartParams(params, { without: [INBOX_TOOL_NAME] })
       const questions = await readProjectBoardQuestionConfig((method, input) => appServer.rpc(method, input))
       return questions ? { ...prepared, config: { ...asRecord(prepared.config), ...questions } } : prepared
     },
@@ -1765,6 +1773,7 @@ function getSharedBridgeState(): SharedBridgeState {
     (params) => projectBoardService.handleDynamicToolCall(params),
   )
   appServer.registerDynamicToolHandler(TODO_TOOL_NAME, (params) => todoTool.handleDynamicToolCall(params))
+  appServer.registerDynamicToolHandler(INBOX_TOOL_NAME, (params) => inboxTool.handleDynamicToolCall(params))
   const scheduledTasks = automationService
   // Registered before any browser listener so run metadata is attached first.
   claude.onNotification((notification) => {

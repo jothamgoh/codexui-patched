@@ -32,7 +32,13 @@ const {
   MAX_OPEN_ITEMS_PER_CHAT,
   MAX_DELIVERY_ATTEMPTS,
   InboxService,
+  createInboxTool,
+  parseInboxPostArguments,
+  INBOX_DYNAMIC_TOOL_SPEC,
+  INBOX_TOOL_INSTRUCTIONS,
+  createClaudeInboxTool,
   createInboxRoutes,
+  INBOX_TOOL_NAME,
   INBOX_UPDATED_METHOD,
   compareInboxItems,
   inboxReplyText,
@@ -43,9 +49,15 @@ const {
 } = await loadModules(
   '../src/server/inboxStore.ts',
   '../src/server/inboxService.ts',
+  '../src/server/inboxTool.ts',
+  '../src/server/claudeInboxTool.ts',
   '../src/server/inboxRoutes.ts',
   '../src/api/inbox.ts',
   '../src/utils/inbox.ts',
+)
+const { AutomationService, AUTOMATION_DYNAMIC_TOOL_SPEC, TODO_DYNAMIC_TOOL_SPEC, TODO_TOOL_INSTRUCTIONS } = await loadModules(
+  '../src/server/automationService.ts',
+  '../src/server/todoTool.ts',
 )
 const { BackendRouter } = await loadModules('../src/server/backendRouter.ts')
 
@@ -248,6 +260,130 @@ test('a damaged inbox file is reported and never overwritten', async (t) => {
   await assert.rejects(store.read(), /codexui-inbox\.json is not valid inbox state/u)
   await assert.rejects(store.post(draft()), /not valid inbox state/u)
   assert.equal(await readFile(stateFilePath, 'utf8'), '{"items": [oops')
+})
+
+// ── The tool ──
+
+test('tool arguments get defaults, one-line titles and choices, and errors that say how to fix the call', () => {
+  assert.deepEqual(parseInboxPostArguments({ kind: 'idea', title: ' Cache\nit ', summary: 'Faster.\n\nMuch.', options: ['a', 'b'] }), {
+    kind: 'idea',
+    priority: 'normal',
+    title: 'Cache it',
+    summary: 'Faster.\n\nMuch.',
+    recommendation: '',
+    options: [],
+    evidence: [],
+    replacesItemId: '',
+  })
+  const parsed = parseInboxPostArguments({
+    kind: 'decision',
+    title: 'x'.repeat(200),
+    summary: 's',
+    options: ['Use\nA', 'B', 'Use A'],
+    evidence: [{ path: '/tmp/shot.png' }, { label: 'PR', url: 'https://github.com/o/r/pull/1' }],
+    priority: 'urgent',
+  })
+  assert.equal(parsed.title.length, 120)
+  assert.deepEqual(parsed.options, ['Use A', 'B'])
+  assert.deepEqual(parsed.evidence, [{ label: 'shot.png', path: '/tmp/shot.png' }, { label: 'PR', url: 'https://github.com/o/r/pull/1' }])
+  const fails = (args, pattern) => assert.throws(() => parseInboxPostArguments({ kind: 'review', title: 't', summary: 's', ...args }), pattern)
+  fails({ kind: 'memo' }, /kind must be one of decision, review, idea, fyi/u)
+  fails({ title: ' ' }, /title is required/u)
+  fails({ summary: undefined }, /summary is required/u)
+  fails({ kind: 'decision', options: ['only'] }, /at least two options/u)
+  fails({ kind: 'decision', options: ['1', '2', '3', '4', '5', '6', '7'] }, /at most 6 options/u)
+  fails({ evidence: [{ label: 'x', path: 'shot.png' }] }, /absolute path/u)
+  fails({ evidence: [{ label: 'x', url: 'ftp://host/file' }] }, /http\(s\) link/u)
+  fails({ evidence: [{ label: 'x', path: '/a.png', url: 'https://a.b' }] }, /exactly one of path or url/u)
+  fails({ priority: 'asap' }, /priority must be one of/u)
+})
+
+test('the tool posts a card from its chat, names the chat, and tells open pages', async (t) => {
+  const { store, directory } = await setUpStore(t)
+  const { service, chats, published } = setUpService(store)
+  const tool = createInboxTool(service)
+  const shot = join(directory, 'after.png')
+  await writeFile(shot, 'png')
+
+  const result = await tool.handleDynamicToolCall({
+    threadId: 'thread-a',
+    turnId: 'turn-1',
+    arguments: { kind: 'review', title: 'Dark mode', summary: 'Done.', evidence: [{ label: 'After', path: shot }] },
+  })
+  assert.equal(result.success, true)
+  const [item] = (await store.read()).items
+  assert.equal(result.contentItems[0].text, `Posted to the user's inbox as ${item.id}. Their answer will arrive later as a message in this chat starting with [Inbox]; don't wait or poll for it.`)
+  assert.deepEqual({ threadId: item.threadId, threadTitle: item.threadTitle, cwd: item.cwd }, { threadId: 'thread-a', threadTitle: 'Dark mode chat', cwd: '/work/app' })
+  assert.deepEqual(item.evidence, [{ label: 'After', path: shot }])
+  assert.deepEqual(chats.calls.map((call) => call.method), ['thread/read'])
+  assert.equal(published[0].method, INBOX_UPDATED_METHOD)
+  assert.deepEqual(published[0].params.snapshot.items, [item])
+
+  assert.match(await tool.run('thread-a', { kind: 'review', title: 'Dark mode v2', summary: 'Done.', replacesItemId: item.id }), new RegExp(`It replaces ${item.id}\\.`, 'u'))
+  assert.match(await tool.run('thread-a', { kind: 'review', title: 'v3', summary: 'Done.', replacesItemId: 'ibx_nothere' }), /ibx_nothere was not an open card from this chat/u)
+  await assert.rejects(tool.run('thread-a', { kind: 'review', title: 't', summary: 's', evidence: [{ path: join(directory, 'missing.png') }] }), /These evidence files do not exist/u)
+  await assert.rejects(tool.run('', { kind: 'review', title: 't', summary: 's' }), /could not tell which chat/u)
+})
+
+test('a chat whose details cannot be read still posts its card', async (t) => {
+  const { store } = await setUpStore(t)
+  const service = new InboxService({ store, rpc: async () => { throw new Error('thread not found') }, publish() {}, isReplying: () => false })
+  await createInboxTool(service).run('thread-x', { kind: 'decision', title: 'Pick one', summary: 's' })
+  const [item] = (await store.read()).items
+  assert.deepEqual({ threadId: item.threadId, threadTitle: item.threadTitle, cwd: item.cwd }, { threadId: 'thread-x', threadTitle: '', cwd: '' })
+})
+
+test('Codex chats CodexUI starts get the tool and its instructions, and project-board chats do not', () => {
+  const service = new AutomationService({
+    store: {},
+    appServer: { rpc: async () => ({}), publishLocalNotification() {} },
+    createWorktree: async (cwd) => cwd,
+    dynamicToolSpec: AUTOMATION_DYNAMIC_TOOL_SPEC,
+    extraDynamicTools: [
+      { spec: TODO_DYNAMIC_TOOL_SPEC, instructions: TODO_TOOL_INSTRUCTIONS },
+      { spec: INBOX_DYNAMIC_TOOL_SPEC, instructions: INBOX_TOOL_INSTRUCTIONS },
+    ],
+  })
+  const chat = service.augmentThreadStartParams({ cwd: '/work/app', dynamicTools: [{ name: 'inbox_post', description: 'stale copy' }] })
+  assert.deepEqual(chat.dynamicTools.map((spec) => spec.name), ['automation_update', 'todo_update', INBOX_TOOL_NAME])
+  assert.equal(chat.dynamicTools[2], INBOX_DYNAMIC_TOOL_SPEC)
+  assert.ok(chat.developerInstructions.endsWith(INBOX_TOOL_INSTRUCTIONS))
+
+  const boardChat = service.augmentThreadStartParams({ cwd: '/work/app', dynamicTools: [{ name: 'inbox_post' }] }, { without: [INBOX_TOOL_NAME] })
+  assert.deepEqual(boardChat.dynamicTools.map((spec) => spec.name), ['automation_update', 'todo_update'])
+  assert.equal(boardChat.developerInstructions.includes('inbox_post'), false)
+  assert.ok(boardChat.developerInstructions.endsWith(TODO_TOOL_INSTRUCTIONS))
+})
+
+test('the tool tells agents when to post, how cards differ from to-dos and replies, and not to wait', () => {
+  const text = `${INBOX_DYNAMIC_TOOL_SPEC.description} ${INBOX_TOOL_INSTRUCTIONS}`
+  for (const kind of ['decision', 'review', 'idea', 'fyi']) assert.match(text, new RegExp(`\\b${kind}\\b`, 'u'))
+  assert.match(text, /sparingly/u)
+  assert.match(text, /absolute paths/u)
+  assert.match(text, /todo_update/u)
+  assert.match(text, /ask in your reply instead/u)
+  assert.match(text, /\[Inbox\]/u)
+  assert.match(text, /don't wait or poll/u)
+  assert.ok(text.length < 1_000, `keep it short (${String(text.length)} characters)`)
+})
+
+test('Claude chats get the same tool, with the instructions in its description', async (t) => {
+  const { store } = await setUpStore(t)
+  const { service } = setUpService(store)
+  const claudeTool = createClaudeInboxTool(createInboxTool(service))
+  assert.equal(claudeTool.name, 'inbox_post')
+  assert.ok(claudeTool.description.endsWith(INBOX_TOOL_INSTRUCTIONS))
+  assert.deepEqual(Object.keys(claudeTool.shape), ['kind', 'title', 'summary', 'recommendation', 'options', 'evidence', 'priority', 'replacesItemId'])
+  assert.equal(claudeTool.shape.kind.safeParse('review').success, true)
+  assert.equal(claudeTool.shape.kind.safeParse('memo').success, false)
+  assert.equal(claudeTool.shape.evidence.safeParse([{ url: 'https://example.com' }]).success, true)
+  assert.equal(claudeTool.shape.priority.safeParse(undefined).success, true)
+
+  const reply = await claudeTool.handler({ threadId: 'claude-session-1', turnId: 'turn-1', model: 'claude-opus-5-5' }, { kind: 'decision', title: 'Pick a cache', summary: 's', options: ['Redis', 'Memory'] })
+  const [item] = (await store.read()).items
+  assert.match(reply, new RegExp(`^Posted to the user's inbox as ${item.id}\\.`, 'u'))
+  assert.equal(item.threadId, 'claude-session-1')
+  assert.deepEqual(item.options, ['Redis', 'Memory'])
 })
 
 // ── Answers going back to the chat ──

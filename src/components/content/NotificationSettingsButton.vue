@@ -106,7 +106,7 @@
     />
   </InboxScreen>
   <InboxCardSheet :threads="threads" @open-chat="openThread" />
-  <ChatPip :pip="shownPip" @open="openThread" @dismiss="chatPip.dismiss" />
+  <ChatPip :pip="shownPip" @open="openPip" @dismiss="chatPip.dismiss" />
 </template>
 
 <script setup lang="ts">
@@ -423,8 +423,16 @@ const chatPip = useChatPip({
   activity,
   threads: computed(() => props.threads),
   activeThreadId: computed(() => props.activeThreadId),
+  decisionCards,
 })
 const shownPip = computed(() => !isOpen.value && (route.name === 'home' || route.name === 'thread') ? chatPip.card.value : null)
+
+/** The floating card opens its chat, or the inbox card it stands for. */
+function openPip(threadId: string): void {
+  const cardId = shownPip.value?.threadId === threadId ? shownPip.value.cardId : ''
+  if (cardId) inboxCards.openCard(cardId)
+  else openThread(threadId)
+}
 
 /** A chat whose card stands for it is not counted again as unread. */
 const unreadChats = computed(() => unreadActivity.value.filter((item) => {

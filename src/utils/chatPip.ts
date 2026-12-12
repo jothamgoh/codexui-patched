@@ -5,8 +5,9 @@ import type { InboxState, RequestAttentionItem } from './notificationActivity'
  * Claude Duet's floating mini-window for a running chat. While Jo is on the home screen or in
  * another chat, one card follows the most urgent of these, and the open chat never gets it:
  *
- * 1. A chat waiting on Jo for an approval or an answer, whichever chat it is, as the "needs you"
- *    pill before it showed: the chats he followed first, then the newest request.
+ * 1. A chat waiting on Jo for an approval, an answer or a decision on its inbox card, whichever
+ *    chat it is, as the "needs you" pill before it showed: the chats he followed first, then the
+ *    newest request or card. A card's floating card opens the inbox card, not the chat.
  * 2. A followed chat that just finished: "Ready for review" (or "Failed") for PIP_FINISHED_MS,
  *    then the card fades.
  * 3. A followed chat at work: the one he opened last.
@@ -33,6 +34,8 @@ export type ChatPipInput = {
   followed: readonly string[]
   /** Every chat waiting on Jo, as the inbox's Needs you lists them. */
   waiting: readonly Pick<RequestAttentionItem, 'threadId' | 'requestId' | 'label' | 'title' | 'receivedAtIso'>[]
+  /** Open decision cards in the inbox: chats waiting on Jo's choice. */
+  decisions?: readonly { id: string; threadId: string; title: string; createdAtIso: string }[]
   /** The chats at work (none of them waiting), as the inbox's Working lists them. */
   running: readonly { threadId: string; title: string }[]
   finished: Readonly<Record<string, PipFinish>>
@@ -54,6 +57,8 @@ export type ChatPip = {
   detail: string
   /** A working chat's plan step; '' when no plan is known. */
   plan: string
+  /** The inbox card a waiting decision stands for, opened instead of the chat; '' otherwise. */
+  cardId: string
 }
 
 function timestamp(value: string): number {
@@ -66,21 +71,39 @@ export function chatPipCandidates(input: ChatPipInput): ChatPip[] {
   const followedAt = new Map(input.followed.map((threadId, index) => [threadId, index]))
   const followedRank = (threadId: string) => followedAt.get(threadId) ?? -1
 
-  const waiting = [...input.waiting]
-    .sort((left, right) => Number(followedAt.has(right.threadId)) - Number(followedAt.has(left.threadId))
-      || timestamp(right.receivedAtIso) - timestamp(left.receivedAtIso))
-    .map((item): ChatPip => {
+  const needsYou = (threadId: string) => `${isClaudeThreadId(threadId) ? 'Claude' : 'Codex'} needs you`
+  const waiting = [
+    ...input.waiting.map((item) => {
       const approval = item.label === 'Approval needed'
-      return {
+      const pip: ChatPip = {
         threadId: item.threadId,
         state: approval ? 'needs_ok' : 'needs_answer',
         key: `needs:${item.requestId.toString()}`,
         title: item.title,
-        lead: `${isClaudeThreadId(item.threadId) ? 'Claude' : 'Codex'} needs you`,
+        lead: needsYou(item.threadId),
         detail: approval ? 'Approve a request' : 'Answer a question',
         plan: '',
+        cardId: '',
       }
-    })
+      return { pip, at: item.receivedAtIso }
+    }),
+    ...(input.decisions ?? []).map((card) => {
+      const pip: ChatPip = {
+        threadId: card.threadId,
+        state: 'needs_answer',
+        key: `card:${card.id}`,
+        title: card.title,
+        lead: needsYou(card.threadId),
+        detail: 'Make a decision',
+        plan: '',
+        cardId: card.id,
+      }
+      return { pip, at: card.createdAtIso }
+    }),
+  ]
+    .sort((left, right) => Number(followedAt.has(right.pip.threadId)) - Number(followedAt.has(left.pip.threadId))
+      || timestamp(right.at) - timestamp(left.at))
+    .map(({ pip }) => pip)
 
   const finished = Object.entries(input.finished)
     .filter(([threadId]) => followedAt.has(threadId))
@@ -93,6 +116,7 @@ export function chatPipCandidates(input: ChatPipInput): ChatPip[] {
       lead: finish.failed ? 'Failed' : 'Ready for review',
       detail: '',
       plan: '',
+      cardId: '',
     }))
 
   const running = input.running
@@ -106,6 +130,7 @@ export function chatPipCandidates(input: ChatPipInput): ChatPip[] {
       lead: 'Working',
       detail: input.steps?.[item.threadId] ?? '',
       plan: input.plans?.[item.threadId] ?? '',
+      cardId: '',
     }))
 
   const seen = new Set<string>()

@@ -2,6 +2,7 @@ import { computed, onBeforeUnmount, ref, watch, type Ref } from 'vue'
 import { subscribeInPageRpcNotifications, type RpcNotification } from '../../../api/codexRpcClient'
 import { readPlanUpdate } from '../../../api/normalizers/taskTools'
 import type { UiPlanUpdate, UiThread } from '../../../types/codex'
+import type { OpenInboxItem } from '../../../types/inbox'
 import {
   chatPipCandidates,
   dismissChatPips,
@@ -73,6 +74,8 @@ export function useChatPip(options: {
   activity: Readonly<Ref<NotificationActivity>>
   threads: Readonly<Ref<readonly UiThread[]>>
   activeThreadId: Readonly<Ref<string>>
+  /** Open decision cards in the inbox, which need Jo as a waiting request does. */
+  decisionCards?: Readonly<Ref<readonly Pick<OpenInboxItem, 'id' | 'threadId' | 'title' | 'createdAtIso'>[]>>
 }) {
   const followed = ref<string[]>(loadFollowed())
   /** Thread id -> the card state Jo hid with ✕. */
@@ -106,6 +109,7 @@ export function useChatPip(options: {
   const candidates = computed(() => chatPipCandidates({
     followed: followed.value,
     waiting: options.activity.value.requestAttention,
+    decisions: options.decisionCards?.value ?? [],
     running: running.value,
     finished: finished.value,
     steps: stepLabels.value,

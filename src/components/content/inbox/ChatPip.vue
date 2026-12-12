@@ -65,7 +65,7 @@ const announcement = computed(() => {
 const openLabel = computed(() => {
   const pip = props.pip
   if (!pip) return ''
-  if (urgent.value) return `${pip.lead} in ${pip.title}: ${pip.detail.toLowerCase()}. Open the chat.`
+  if (urgent.value) return `${pip.lead} in ${pip.title}: ${pip.detail.toLowerCase()}. Open the ${pip.cardId ? 'card' : 'chat'}.`
   return `${pip.title}: ${[pip.lead, pip.detail, pip.plan].filter(Boolean).join(', ')}. Open the chat.`
 })
 

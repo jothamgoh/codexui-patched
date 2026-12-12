@@ -70,8 +70,33 @@ test('a followed chat at work gets the card with its step and plan; a chat Jo ne
     lead: 'Working',
     detail: 'Reading App.vue',
     plan: 'Step 2 of 5 · Run the tests',
+    cardId: '',
   })
   assert.equal(card({ followed: [], running: [running('claude-b')] }), null)
+})
+
+test('an open decision card needs Jo as a waiting request does, newest first, and opens the card', () => {
+  const decision = (id, threadId, minutes) => ({ id, threadId, title: `Card ${id}`, createdAtIso: minutesAgo(minutes) })
+  const state = {
+    followed: ['claude-a'],
+    running: [running('claude-a')],
+    waiting: [waiting('codex-q', { requestId: 3, receivedAtIso: minutesAgo(10) })],
+    decisions: [decision('ibx_old', 'claude-c', 30), decision('ibx_new', 'codex-d', 2)],
+  }
+  assert.deepEqual(card(state), {
+    threadId: 'codex-d',
+    state: 'needs_answer',
+    key: 'card:ibx_new',
+    title: 'Card ibx_new',
+    lead: 'Codex needs you',
+    detail: 'Make a decision',
+    plan: '',
+    cardId: 'ibx_new',
+  })
+  assert.deepEqual(candidatesFor(state).map((pip) => pip.key), ['card:ibx_new', 'needs:3', 'card:ibx_old', 'working'])
+  assert.equal(card(state, { activeThreadId: 'codex-d' }).key, 'needs:3', 'the open chat never gets the card')
+  const followedFirst = card({ ...state, followed: ['claude-a', 'claude-c'] })
+  assert.equal(followedFirst.cardId, 'ibx_old', 'a chat Jo follows comes first')
 })
 
 test('the open chat never gets the card; the next chat does', () => {
@@ -100,6 +125,7 @@ test('a chat waiting on Jo comes first, whichever chat it is, as the old pill sh
     lead: 'Claude needs you',
     detail: 'Answer a question',
     plan: '',
+    cardId: '',
   })
   const approval = card({ followed: [], waiting: [waiting('codex-thread', { requestId: 7 })] })
   assert.equal(approval.state, 'needs_ok')

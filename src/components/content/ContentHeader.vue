@@ -115,11 +115,19 @@ const { isMobile } = useMobile()
   color: var(--text-primary);
 }
 
-/* The whole pill answers a click on the title. */
+/*
+ * The whole pill answers a click on the title. The button is as wide as the title can be, so a
+ * long title ends in "…" instead of being clipped mid-word by the heading around it.
+ */
 .content-title-button {
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
   font: inherit;
   color: inherit;
   text-align: inherit;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .content-title-button::after {

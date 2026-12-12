@@ -1706,8 +1706,9 @@ async function prefillFromVoiceResult(result: VoiceStoredResult, target: VoiceTa
   }
 }
 
+/** Where a voice message is typed in: the chat on show (a chat, a channel's or a task's), else a new chat. */
 function currentVoiceTarget(): VoiceTarget {
-  return route.name === 'thread' && routeThreadId.value ? { route: 'thread', threadId: routeThreadId.value } : { route: 'home' }
+  return routeTargetThreadId.value ? { route: 'thread', threadId: routeTargetThreadId.value } : { route: 'home' }
 }
 
 /** Cancel or Edit on the countdown: the send was stopped, so the message is typed in instead. */
@@ -1760,13 +1761,14 @@ async function applyVoiceLink(code: string, target: VoiceTarget): Promise<void> 
 }
 
 watch(
-  () => [route.name, voiceCodeFromQuery(route.query), routeThreadId.value, selectedThreadId.value] as const,
+  () => [route.name, voiceCodeFromQuery(route.query), routeTargetThreadId.value, selectedThreadId.value] as const,
   ([name, code, threadId, selectedId]) => {
     // An ?activity= link shows its voice result in the notification panel instead.
     if (!code || route.query.activity !== undefined) return
     if (name === 'new-chat') void applyVoiceLink(code, { route: 'home' })
-    // Wait until the chat is open; an unknown chat falls back home with the code kept.
-    else if (name === 'thread' && threadId && selectedId === threadId) void applyVoiceLink(code, { route: 'thread', threadId })
+    // Wait until the chat is open (a channel's chat opens in its Chat tab); an unknown chat falls
+    // back to a new chat with the code kept.
+    else if (threadId && selectedId === threadId) void applyVoiceLink(code, { route: 'thread', threadId })
   },
   { immediate: true },
 )

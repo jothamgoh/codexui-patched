@@ -3,8 +3,6 @@ import type { UiServerRequest, UiThread } from '../types/codex'
 import { finishedChatState, isMarkedDone, matchesSearch, REVIEW_WINDOW_MS, searchText, sortOpenTodos, todoDue, type TodoDue } from './inboxTasks'
 import { inputRequestSummary, readInputRequestDetail } from './inputRequestNotifications'
 import { compactNotificationText } from './notificationText'
-import type { ProjectBoardActivity } from './projectBoardActivity'
-import type { ProjectBoardNotification } from './projectBoardNotifications'
 import { collectThreadHelpers, type ThreadSourceMap } from './threadHelpers'
 
 /**
@@ -25,25 +23,11 @@ export type ActivityHistoryItem = {
   body: string
   completedAt: string
   readAt: string | null
-  projectBoard?: ProjectBoardNotification
-}
-
-export type BoardAttentionItem = {
-  questionId: string
-  boardId: string
-  featureId: string
-  title: string
-  prompt: string
-  createdAtIso: string
 }
 
 export type NotificationActivityInput = {
   threads: UiThread[]
   threadSources?: ThreadSourceMap
-  boardThreadIds?: string[]
-  boardActivity?: ProjectBoardActivity[]
-  boardActivityTitles?: Record<string, string>
-  boardAttention: BoardAttentionItem[]
   pendingRequests?: Array<Pick<UiServerRequest, 'id' | 'method' | 'threadId' | 'receivedAtIso'> & { params?: unknown }>
   history: ActivityHistoryItem[]
   /** Thread id -> the activity time the user dismissed. */
@@ -69,7 +53,6 @@ export type RequestAttentionItem = {
   /** The question, or what the approval is for; empty when the request does not say. */
   detail: string
   receivedAtIso: string
-  board?: ProjectBoardActivity
 }
 
 export type RunningActivityItem = {
@@ -77,7 +60,6 @@ export type RunningActivityItem = {
   threadId: string
   title: string
   updatedAtIso: string
-  board?: ProjectBoardActivity
 }
 
 export type RecentActivityItem = {
@@ -89,16 +71,14 @@ export type RecentActivityItem = {
   body: string
   completedAt: string
   isUnread: boolean
-  projectBoard?: ProjectBoardNotification
 }
 
 export type NotificationActivity = {
   threadHelpers: ReturnType<typeof collectThreadHelpers>
-  /** Chats the panel may list: no helper sub-chats and no project-board chats. */
+  /** Chats the panel may list: no helper sub-chats. */
   activityThreads: UiThread[]
   requestAttention: RequestAttentionItem[]
   waitingThreadIds: Set<string>
-  boardWorkActivity: ProjectBoardActivity[]
   runningThreadIds: Set<string>
   runningThreads: UiThread[]
   runningActivity: RunningActivityItem[]
@@ -145,12 +125,9 @@ function newestFirst(left: RecentActivityItem, right: RecentActivityItem): numbe
 export function selectNotificationActivity(input: NotificationActivityInput): NotificationActivity {
   const {
     threads,
-    boardAttention,
     history,
     dismissedActivityByThreadId,
   } = input
-  const boardThreadIds = input.boardThreadIds ?? []
-  const boardActivity = input.boardActivity ?? []
   const pendingRequests = input.pendingRequests ?? []
   const isThreadUnread = input.isThreadUnread ?? ((thread: UiThread) => thread.unread)
   const readAtByThreadId = input.readAtByThreadId ?? {}
@@ -164,81 +141,45 @@ export function selectNotificationActivity(input: NotificationActivityInput): No
     return Number.isFinite(readAt) && Number.isFinite(completedAt) && Math.floor(readAt / 1000) >= Math.floor(completedAt / 1000)
   }
 
-  const threadHelpers = collectThreadHelpers(threads, input.threadSources ?? {}, boardThreadIds)
-  const excluded = new Set([...boardThreadIds, ...boardActivity.map((item) => item.threadId).filter(Boolean)])
-  const activityThreads = threads.filter((thread) => !excluded.has(thread.id) && !threadHelpers.childIds.has(thread.id))
+  const threadHelpers = collectThreadHelpers(threads, input.threadSources ?? {})
+  const activityThreads = threads.filter((thread) => !threadHelpers.childIds.has(thread.id))
 
-  const historyItemBody = (item: ActivityHistoryItem): string => {
-    const activity = item.projectBoard && boardActivity.find((entry) => entry.boardId === item.projectBoard?.boardId && entry.featureId === item.projectBoard?.featureId)
-    if (item.status === 'failed' && activity?.summary) return compactNotificationText(`${activity.summary} Open the feature to review and continue.`, '', 220)
-    if (item.projectBoard?.kind === 'completed' && (item.projectBoard.threadId || activity?.threadId)) return 'Open the Lead chat to review the result.'
-    return compactNotificationText(item.body, '', 220)
-  }
-  const historyItemTitle = (item: ActivityHistoryItem, thread?: UiThread): string => {
-    if (item.projectBoard) {
-      const targetId = item.projectBoard.featureId || item.projectBoard.boardId
-      return normalizeActivityLabel(input.boardActivityTitles?.[targetId] || item.title)
-    }
-    return thread ? activityThreadTitle(thread) : (normalizeActivityLabel(item.title) || `Chat ${item.threadId.slice(0, 8)}`)
-  }
+  const historyItemTitle = (item: ActivityHistoryItem, thread?: UiThread): string =>
+    thread ? activityThreadTitle(thread) : (normalizeActivityLabel(item.title) || `Chat ${item.threadId.slice(0, 8)}`)
 
   const seenRequestThreads = new Set<string>()
   const requestAttention: RequestAttentionItem[] = pendingRequests.filter((request) => {
     if (!request.threadId || seenRequestThreads.has(request.threadId)) return false
-    const board = boardActivity.find((item) => item.threadId === request.threadId)
-    if (board && boardAttention.some((item) => item.boardId === board.boardId && item.featureId === board.featureId)) return false
     seenRequestThreads.add(request.threadId)
     return true
   }).map((request) => {
-    const board = boardActivity.find((item) => item.threadId === request.threadId || item.threadId === threadHelpers.ownerByChildId[request.threadId])
     const thread = threads.find((item) => item.id === request.threadId)
     return {
       threadId: request.threadId,
       requestId: request.id,
-      title: threadHelpers.childIds.has(request.threadId) ? (thread ? activityThreadTitle(thread) : 'Helper needs your input') : board?.title || (thread ? activityThreadTitle(thread) : 'Chat needs your input'),
+      title: thread ? activityThreadTitle(thread) : threadHelpers.childIds.has(request.threadId) ? 'Helper needs your input' : 'Chat needs your input',
       label: request.method.endsWith('/requestApproval') ? 'Approval needed' : 'Answer needed',
       detail: requestSummary(request),
       receivedAtIso: request.receivedAtIso,
-      board,
     }
   })
   const waitingThreadIds = new Set(requestAttention.map((item) => item.threadId))
   const hasWorkingHelpers = (threadId: string) =>
     threadHelpers.helpersByOwnerId[threadId]?.some((helper) => helper.inProgress && !waitingThreadIds.has(helper.id)) ?? false
 
-  const boardWorkActivity = boardActivity.filter((item) =>
-    (['running', 'paused', 'blocked', 'review', 'needs_input'].includes(item.status) || hasWorkingHelpers(item.threadId)) &&
-    (item.threadId || item.status === 'running') && !waitingThreadIds.has(item.threadId) &&
-    !boardAttention.some((question) => question.boardId === item.boardId && question.featureId === item.featureId),
-  ).sort((left, right) => Number(right.status === 'running') - Number(left.status === 'running') || Date.parse(right.updatedAtIso) - Date.parse(left.updatedAtIso))
-
   const runningThreadIds = new Set(threads.filter(isThreadRunning).map((thread) => thread.id))
   const runningThreads = activityThreads.filter((thread) => (isThreadRunning(thread) || hasWorkingHelpers(thread.id)) && !waitingThreadIds.has(thread.id))
-  const runningActivity: RunningActivityItem[] = [
-    ...boardActivity.filter((item) => (item.status === 'running' || hasWorkingHelpers(item.threadId)) && !waitingThreadIds.has(item.threadId)).map((item) => ({
-      id: `board:${item.boardId}:${item.featureId}`,
-      threadId: item.threadId,
-      title: item.title,
-      updatedAtIso: item.updatedAtIso,
-      board: item,
-    })),
-    ...runningThreads.map((thread) => ({
-      id: thread.id,
-      threadId: thread.id,
-      title: activityThreadTitle(thread),
-      updatedAtIso: thread.updatedAtIso,
-    })),
-  ].sort((left, right) => Date.parse(right.updatedAtIso) - Date.parse(left.updatedAtIso))
+  const runningActivity: RunningActivityItem[] = runningThreads.map((thread) => ({
+    id: thread.id,
+    threadId: thread.id,
+    title: activityThreadTitle(thread),
+    updatedAtIso: thread.updatedAtIso,
+  })).sort((left, right) => Date.parse(right.updatedAtIso) - Date.parse(left.updatedAtIso))
 
   const unreadThreads = activityThreads.filter((thread) =>
     isThreadUnread(thread) && !isThreadRunning(thread) && !hasWorkingHelpers(thread.id) && !waitingThreadIds.has(thread.id))
 
-  const visibleHistory = history.filter((item) =>
-    !threadHelpers.childIds.has(item.threadId) &&
-    !boardThreadIds.includes(item.threadId) &&
-    !boardAttention.some((attention) => attention.questionId === item.projectBoard?.questionId) &&
-    !(item.projectBoard?.kind === 'native_request' && pendingRequests.some((request) => request.id === item.projectBoard?.requestId && request.threadId === item.projectBoard?.threadId)),
-  )
+  const visibleHistory = history.filter((item) => !threadHelpers.childIds.has(item.threadId))
   const currentActivityThreadIds = new Set([
     ...runningThreads.map((thread) => thread.id),
     ...unreadThreads.map((thread) => thread.id),
@@ -255,10 +196,9 @@ export function selectNotificationActivity(input: NotificationActivityInput): No
       source: 'history',
       status: item.status,
       title: historyItemTitle(item, thread),
-      body: historyItemBody(item),
+      body: compactNotificationText(item.body, '', 220),
       completedAt: item.completedAt,
       isUnread: item.readAt === null || Boolean(thread && isThreadUnread(thread)),
-      projectBoard: item.projectBoard,
     })
   }
   for (const thread of activityThreads) {
@@ -294,10 +234,9 @@ export function selectNotificationActivity(input: NotificationActivityInput): No
       source: 'history',
       status: item.status,
       title: historyItemTitle(item, thread),
-      body: historyItemBody(item),
+      body: compactNotificationText(item.body, '', 220),
       completedAt: item.completedAt,
       isUnread: true,
-      projectBoard: item.projectBoard,
     })
   }
   for (const thread of activityThreads) {
@@ -326,7 +265,6 @@ export function selectNotificationActivity(input: NotificationActivityInput): No
     activityThreads,
     requestAttention,
     waitingThreadIds,
-    boardWorkActivity,
     runningThreadIds,
     runningThreads,
     runningActivity,
@@ -338,9 +276,9 @@ export function selectNotificationActivity(input: NotificationActivityInput): No
   }
 }
 
-/** A notification that still asks something of the user: a failure, a board question or a Lead request. */
+/** A notification that still asks something of the user: a failed reply. */
 export function isAttentionStatus(status: string): boolean {
-  return status === 'failed' || status === 'question' || status === 'native_request'
+  return status === 'failed'
 }
 
 /** Each chat's newest notification; on a tie the first listed wins. */
@@ -396,7 +334,6 @@ export type InboxState =
   | 'failed'
   | 'done'
   | 'finished'
-  | 'paused'
   | 'todo'
   | 'started'
 
@@ -408,7 +345,6 @@ export const INBOX_STATE_LABELS: Record<InboxState, string> = {
   failed: 'Failed',
   done: 'Done',
   finished: 'Finished',
-  paused: 'Paused',
   todo: 'To do',
   started: 'Started',
 }
@@ -424,7 +360,6 @@ export const INBOX_STATE_TONES: Record<InboxState, InboxTone> = {
   failed: 'danger',
   done: 'quiet',
   finished: 'quiet',
-  paused: 'quiet',
   todo: 'quiet',
   started: 'quiet',
 }
@@ -434,8 +369,6 @@ export type InboxSectionId = 'todo' | 'needs_you' | 'working' | 'ready' | 'pinne
 
 export type InboxRowTarget =
   | { kind: 'thread'; threadId: string }
-  | { kind: 'board_question'; question: BoardAttentionItem }
-  | { kind: 'board_work'; work: ProjectBoardActivity }
   | { kind: 'recent'; item: RecentActivityItem }
   | { kind: 'todo'; todo: TodoItem }
 
@@ -455,7 +388,7 @@ export type InboxRow = {
   stateLabel: string
   /** One line of what happened last; see inboxLatestUpdate. */
   update: string
-  /** The project board the row belongs to, named before its update; '' for a plain chat. */
+  /** What the row belongs to, named before its update; '' when nothing. */
   context: string
   /** When it happened, for the relative time on the right; '' for a to-do not started yet. */
   at: string
@@ -492,8 +425,6 @@ export type InboxInput = {
   activity: NotificationActivity
   filter: 'all' | 'unread'
   threads: UiThread[]
-  boardActivity?: ProjectBoardActivity[]
-  boardAttention: BoardAttentionItem[]
   pinned: PinnedActivity[]
   /** What each running reply is doing now, from readLiveStep. */
   liveSteps?: Record<string, string>
@@ -608,23 +539,10 @@ export function readLiveStep(notification: { method: string; params: unknown }):
   return step === null ? null : { threadId, step }
 }
 
-/** A finished notification's state: what it still asks, else ready for review or not. */
-function recentState(item: Pick<RecentActivityItem, 'status' | 'projectBoard'>, ready: boolean): InboxState {
+/** A finished notification's state: failed, else ready for review or not. */
+function recentState(item: Pick<RecentActivityItem, 'status'>, ready: boolean): InboxState {
   if (item.status === 'failed') return 'failed'
-  if (item.status === 'question') return 'needs_answer'
-  if (item.status === 'native_request') return item.projectBoard?.requestKind === 'approval' ? 'needs_ok' : 'needs_answer'
   return ready ? 'ready' : 'finished'
-}
-
-function boardWorkState(work: ProjectBoardActivity, helpersWorking: boolean): { state: InboxState; label: string } {
-  // A Lead answering a follow-up question is talking, not building.
-  if (work.status === 'running' && work.runKind === 'follow_up') return { state: 'working', label: 'Conversation' }
-  if (work.status === 'running' || helpersWorking) return { state: 'working', label: INBOX_STATE_LABELS.working }
-  if (work.status === 'needs_input') return { state: 'needs_answer', label: 'Waiting for you' }
-  if (work.status === 'review') return { state: 'ready', label: INBOX_STATE_LABELS.ready }
-  if (work.status === 'blocked') return { state: 'failed', label: 'Blocked' }
-  if (work.status === 'paused') return { state: 'paused', label: INBOX_STATE_LABELS.paused }
-  return { state: 'done', label: INBOX_STATE_LABELS.done }
 }
 
 /**
@@ -637,7 +555,7 @@ function boardWorkState(work: ProjectBoardActivity, helpersWorking: boolean): { 
  * - A to-do started as a chat stands for that chat: the chat leaves Working, Ready, Earlier and
  *   Done, and shows its state on the to-do. Like a pinned chat, it still shows in Needs you.
  * - Otherwise a chat shows in one group, except a pinned chat that needs you, which also stays
- *   in Pinned. Board work sits in Working with its own state.
+ *   in Pinned.
  */
 export function buildInbox(input: InboxInput): InboxSection[] {
   const { activity, filter, now } = input
@@ -686,8 +604,6 @@ export function buildInbox(input: InboxInput): InboxSection[] {
   }
   const requestByThread = new Map(activity.requestAttention.map((item) => [item.threadId, item]))
   const requestState = (item: RequestAttentionItem): InboxState => item.label === 'Approval needed' ? 'needs_ok' : 'needs_answer'
-  const leadThreadId = (boardId: string, featureId: string) =>
-    input.boardActivity?.find((work) => work.boardId === boardId && work.featureId === featureId)?.threadId ?? ''
   const row = (fields: Omit<InboxRow, 'stateLabel' | 'pinned' | 'unread' | 'ownerThreadId' | 'context'> & Partial<Pick<InboxRow, 'stateLabel' | 'unread' | 'ownerThreadId' | 'context'>>, threadId: string): InboxRow => ({
     stateLabel: INBOX_STATE_LABELS[fields.state],
     context: '',
@@ -735,49 +651,33 @@ export function buildInbox(input: InboxInput): InboxSection[] {
     }, todo.threadId ?? '')
   }
 
-  const needsYou: InboxRow[] = [
-    ...input.boardAttention.map((question) => row({
-      key: `board-question:${question.questionId}`,
-      title: question.title,
-      state: 'needs_answer',
-      update: inboxLatestUpdate({ live: question.prompt, title: question.title }),
-      context: input.boardActivity?.find((work) => work.boardId === question.boardId)?.boardName ?? '',
-      at: question.createdAtIso,
-      target: { kind: 'board_question', question },
-      ownerThreadId: leadThreadId(question.boardId, question.featureId),
-    }, '')),
-    ...activity.requestAttention.map((item) => row({
-      key: `request:${item.threadId}`,
-      title: item.title,
-      state: requestState(item),
-      update: inboxLatestUpdate({ live: item.detail, outcome: outcome(item.threadId), preview: preview(item.threadId), title: item.title }),
-      context: item.board?.boardName ?? '',
-      at: item.receivedAtIso,
-      target: { kind: 'thread', threadId: item.threadId },
-      requestId: item.requestId,
-    }, item.threadId)),
-  ]
+  const needsYou: InboxRow[] = activity.requestAttention.map((item) => row({
+    key: `request:${item.threadId}`,
+    title: item.title,
+    state: requestState(item),
+    update: inboxLatestUpdate({ live: item.detail, outcome: outcome(item.threadId), preview: preview(item.threadId), title: item.title }),
+    at: item.receivedAtIso,
+    target: { kind: 'thread', threadId: item.threadId },
+    requestId: item.requestId,
+  }, item.threadId))
 
   /** A finished chat's row in Ready for review, Earlier or Done. */
   const recentRow = (item: RecentActivityItem, unread: boolean, group: 'ready' | 'earlier' | 'done'): InboxRow => row({
     key: `${group}:${item.id}`,
     title: item.title,
     state: group === 'done' ? 'done' : recentState(item, group === 'ready'),
-    // A board notification says what its feature did. A chat says its newest reply, else the
-    // notification's text, else its last reply looked up. Its first prompt is not news: a chat
-    // that finished where CodexUI did not see it (another app's session) shows no line until a
-    // reply is known.
-    ...(item.projectBoard
-      ? { update: inboxLatestUpdate({ outcome: item.body, preview: preview(item.threadId), title: item.title }) }
-      : finishedLine(item.threadId, item.title, outcome(item.threadId) || (item.source === 'history' ? item.body : ''))),
+    // A chat says its newest reply, else the notification's text, else its last reply looked up.
+    // Its first prompt is not news: a chat that finished where CodexUI did not see it (another
+    // app's session) shows no line until a reply is known.
+    ...finishedLine(item.threadId, item.title, outcome(item.threadId) || (item.source === 'history' ? item.body : '')),
     at: item.completedAt,
     unread,
     target: { kind: 'recent', item },
     item,
-    doneAction: item.projectBoard ? undefined : group === 'done' ? 'mark_not_done' : 'mark_done',
-  }, item.projectBoard ? '' : item.threadId)
+    doneAction: group === 'done' ? 'mark_not_done' : 'mark_done',
+  }, item.threadId)
 
-  const unreadReady = activity.unreadActivity.filter((item) => item.projectBoard || !isDone(item.threadId, item.completedAt))
+  const unreadReady = activity.unreadActivity.filter((item) => !isDone(item.threadId, item.completedAt))
   if (filter === 'unread') {
     const ready = unreadReady.map((item) => recentRow(item, true, 'ready'))
     return [
@@ -786,32 +686,14 @@ export function buildInbox(input: InboxInput): InboxSection[] {
     ]
   }
 
-  const working: InboxRow[] = [
-    ...activity.boardWorkActivity.map((work) => {
-      const { state, label } = boardWorkState(work, workingHelpers(work.threadId) > 0)
-      const live = state !== 'working' ? ''
-        : work.status === 'running' ? steps[work.threadId] || helpersStep(work.threadId, true)
-          : helpersStep(work.threadId, false)
-      return row({
-        key: `board-work:${work.boardId}:${work.featureId}`,
-        title: work.title,
-        state,
-        stateLabel: label,
-        update: inboxLatestUpdate({ live, outcome: work.summary, title: work.title }),
-        context: work.boardName,
-        at: work.updatedAtIso,
-        target: { kind: 'board_work', work },
-      }, work.threadId)
-    }),
-    ...activity.runningThreads.filter((thread) => !pinnedIds.has(thread.id) && !openTodoThreadIds.has(thread.id)).map((thread) => row({
-      key: `working:${thread.id}`,
-      title: activityThreadTitle(thread),
-      state: 'working',
-      update: inboxLatestUpdate({ live: runningStep(thread), outcome: outcome(thread.id), preview: thread.preview, title: activityThreadTitle(thread) }),
-      at: thread.updatedAtIso,
-      target: { kind: 'thread', threadId: thread.id },
-    }, thread.id)),
-  ]
+  const working: InboxRow[] = activity.runningThreads.filter((thread) => !pinnedIds.has(thread.id) && !openTodoThreadIds.has(thread.id)).map((thread) => row({
+    key: `working:${thread.id}`,
+    title: activityThreadTitle(thread),
+    state: 'working',
+    update: inboxLatestUpdate({ live: runningStep(thread), outcome: outcome(thread.id), preview: thread.preview, title: activityThreadTitle(thread) }),
+    at: thread.updatedAtIso,
+    target: { kind: 'thread', threadId: thread.id },
+  }, thread.id))
 
   const listed = new Set([...[...needsYou, ...working].map((entry) => entry.ownerThreadId), ...openTodoThreadIds].filter(Boolean))
   // Unread news first, so a chat's unread notification wins over its read one.
@@ -824,13 +706,13 @@ export function buildInbox(input: InboxInput): InboxSection[] {
   const doneEntries: Array<{ row: InboxRow; doneAt: string }> = []
   for (const { item, unread } of [...finished.values()].sort((left, right) => newestFirst(left.item, right.item))) {
     if (pinnedIds.has(item.threadId) || listed.has(item.threadId)) continue
-    if (!item.projectBoard && isDone(item.threadId, item.completedAt)) {
+    if (isDone(item.threadId, item.completedAt)) {
       // A ticked-off to-do stands for its chat in Done.
       if (!completedTodoThreadIds.has(item.threadId)) doneEntries.push({ row: recentRow(item, false, 'done'), doneAt: doneAtByThreadId[item.threadId] ?? '' })
       continue
     }
     const lately = now - timestampOrZero(activityAt(item.threadId, item.completedAt)) <= REVIEW_WINDOW_MS
-    if (unread || (!item.projectBoard && lately)) ready.push(recentRow(item, unread, 'ready'))
+    if (unread || lately) ready.push(recentRow(item, unread, 'ready'))
     else earlierItems.push(item)
   }
 
@@ -896,16 +778,12 @@ export function searchInbox(sections: InboxSection[], query: string): InboxSecti
   })
 }
 
-/** The ⌘1–9 key for a board question, which has no chat of its own yet. */
-export const boardQuestionShortcutKey = (questionId: string) => `board-question:${questionId}`
-
 /**
- * ⌘1–9 targets in display order. "Needs you" rows (board questions, then chats waiting on a reply)
- * lead, then the visible sections. A chat listed in several places keeps one number.
+ * ⌘1–9 targets in display order. "Needs you" rows (chats waiting on a reply) lead, then the
+ * visible sections. A chat listed in several places keeps one number.
  */
-export function shortcutTargets(input: { boardQuestionIds: string[]; waitingThreadIds: string[]; sections: string[][] }): string[] {
+export function shortcutTargets(input: { waitingThreadIds: string[]; sections: string[][] }): string[] {
   return [...new Set([
-    ...input.boardQuestionIds.map(boardQuestionShortcutKey),
     ...input.waitingThreadIds,
     ...input.sections.flat(),
   ])].slice(0, 9)

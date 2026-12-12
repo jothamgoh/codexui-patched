@@ -51,7 +51,7 @@ async function showPushNotification(event) {
     await self.registration.showNotification(payload.title || 'Agents', {
       body: payload.body || 'Codex finished responding',
       tag: payload.tag || undefined,
-      // A same-tag alert (every Send test, a repeated board event) replaces the
+      // A same-tag alert (every Send test, a repeated sign-in alert) replaces the
       // previous one silently in Chrome unless asked to alert again.
       renotify: Boolean(payload.tag),
       icon: payload.icon || NOTIFICATION_ICON,

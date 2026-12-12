@@ -352,7 +352,7 @@ export function isWebPushLocallyEnabled(): boolean {
 }
 
 /**
- * Whether an open page shows chat and board alerts itself. A subscribed device
+ * Whether an open page shows chat alerts itself. A subscribed device
  * gets them through Web Push instead, and a device set to Never gets none.
  */
 export function pageShowsOwnAlerts(): boolean {

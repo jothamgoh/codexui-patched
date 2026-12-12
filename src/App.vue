@@ -241,10 +241,6 @@
               ref="notificationSettingsRef"
               :threads="notificationThreads"
               :active-thread-id="selectedThreadId"
-              :board-attention="projectBoardAttention"
-              :board-thread-ids="boardManagedThreadIds"
-              :board-activity-titles="boardActivityTitles"
-              :board-activity="boardActivity"
               :thread-sources="threadSourceById"
               :helpers-loading="helperActivity.loading.value"
               :helpers-error="helperActivity.error.value"
@@ -260,7 +256,6 @@
               @refresh-helpers="refreshHelperActivity"
               @set-thread-pinned="updatePinnedThread"
               @select-thread="onSelectThread"
-              @select-board-question="openProjectBoardQuestion"
               @open-voice-result="onNavigateVoiceResult"
               @open-accounts="showAccounts"
             />
@@ -921,10 +916,6 @@ const boardManagedThreadIds = computed(() => Array.from(new Set([
   ...projectBoardSnapshot.value.boards.map((board) => board.planningThreadId),
   ...projectBoardSnapshot.value.runs.map((run) => run.threadId),
 ].filter(Boolean))))
-const boardActivityTitles = computed(() => Object.fromEntries([
-  ...projectBoardSnapshot.value.boards.map((board) => [board.id, board.name]),
-  ...projectBoardSnapshot.value.cards.map((card) => [card.id, card.title]),
-]))
 watch(boardManagedThreadIds, (ids) => setBoardManagedThreadIds(ids), { immediate: true })
 const isRouteSyncInProgress = ref(false)
 const hasInitialized = ref(false)
@@ -995,9 +986,9 @@ const catalogThreads = computed<UiThread[]>(() => {
   })
 })
 
-const helperActivity = useThreadHelperActivity(catalogThreads, threadSourceById, boardManagedThreadIds, selectedThreadId)
+const helperActivity = useThreadHelperActivity(catalogThreads, threadSourceById, selectedThreadId)
 const notificationThreads = helperActivity.threads
-const threadHelpers = computed(() => collectThreadHelpers(notificationThreads.value, threadSourceById.value, boardManagedThreadIds.value))
+const threadHelpers = computed(() => collectThreadHelpers(notificationThreads.value, threadSourceById.value))
 function refreshHelperActivity() {
   const roots = [
     threadHelpers.value.ownerByChildId[selectedThreadId.value] || (threadHelpers.value.childIds.has(selectedThreadId.value) ? '' : selectedThreadId.value),
@@ -1212,22 +1203,6 @@ const selectedAutomationProposals = computed(() =>
 const automationUnreadRunCount = computed(() =>
   automationSnapshot.value.runs.filter((run) => run.unread && !run.archived).length,
 )
-const projectBoardAttention = computed(() => projectBoardSnapshot.value.questions
-  .filter((question) => question.status === 'open')
-  .map((question) => {
-    const card = projectBoardSnapshot.value.cards.find((entry) => entry.id === question.cardId)
-    const feature = card?.type === 'feature' || card?.type === 'qa_batch'
-      ? card
-      : projectBoardSnapshot.value.cards.find((entry) => entry.id === card?.parentCardId)
-    return {
-      questionId: question.id,
-      boardId: question.boardId,
-      featureId: feature?.id ?? question.cardId,
-      title: feature?.title ?? card?.title ?? 'Feature needs your input',
-      prompt: question.prompt,
-      createdAtIso: question.createdAtIso,
-    }
-  }))
 const isSelectedThreadInProgress = computed(() => !isHomeRoute.value && selectedThread.value?.inProgress === true)
 const newThreadFolderOptions = computed(() => {
   const options: Array<{ value: string; label: string }> = []

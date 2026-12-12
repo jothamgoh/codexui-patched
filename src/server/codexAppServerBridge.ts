@@ -28,7 +28,6 @@ import { projectBoardThreadIds } from './projectBoardNotificationEvents'
 import { readProjectBoardModels, readProjectBoardThreadSettings, resolveProjectBoardExecutionSettings } from './projectBoardModels'
 import { readProjectBoardQuestionConfig } from './projectBoardQuestions'
 import { HostFolderError, listHostFolders } from './hostFolders'
-import type { ProjectBoardSnapshot } from '../types/projectBoards'
 import { buildThreadReferenceSection, type ThreadReferenceMessage } from '../utils/threadReferences'
 import { getCodexUiChildEnv } from './envFile'
 import {
@@ -1646,9 +1645,7 @@ type CodexBridgeMiddleware = ((req: IncomingMessage, res: ServerResponse, next: 
   dispose: () => void
   listThreads: (params: Record<string, unknown>) => Promise<unknown>
   readThread: (threadId: string) => Promise<unknown>
-  readProjectBoards: () => Promise<ProjectBoardSnapshot>
   listPendingServerRequests: () => PendingServerRequest[]
-  takeProjectBoardRecoveryBaseline: () => Promise<ProjectBoardSnapshot> | null
   publishLocalNotification: (method: string, params: unknown) => void
   subscribeNotifications: (listener: (value: { method: string; params: unknown; atIso: string }) => void) => () => void
   voice: VoiceBridgeSources
@@ -1662,7 +1659,6 @@ type SharedBridgeState = {
   methodCatalog: MethodCatalog
   automationService: AutomationService
   projectBoardService: ProjectBoardService
-  projectBoardRecoveryBaseline: Promise<ProjectBoardSnapshot> | null
   activeTurns: ActiveTurnTracker
   /** The inbox's lookup of last replies; its caches outlive a re-created middleware. */
   threadOutcomes: ThreadOutcomeReader
@@ -1767,8 +1763,6 @@ function getSharedBridgeState(): SharedBridgeState {
   void scheduledTasks.start().catch((error) => {
     console.warn('[automations] Failed to start scheduler:', getErrorMessage(error, 'Unknown scheduler error'))
   })
-  const projectBoardRecoveryBaseline = projectBoardStore.read()
-  void projectBoardRecoveryBaseline.catch(() => undefined)
   void projectBoardService.start().catch((error) => {
     console.warn('[project-boards] Failed to start service:', getErrorMessage(error, 'Unknown project-board error'))
   })
@@ -1800,7 +1794,6 @@ function getSharedBridgeState(): SharedBridgeState {
     methodCatalog: new MethodCatalog(),
     automationService: scheduledTasks,
     projectBoardService,
-    projectBoardRecoveryBaseline,
     activeTurns,
     threadOutcomes: createThreadOutcomeReader({
       locateClaudeTranscript: (threadId) => claude.locateTranscript(threadId),
@@ -2984,14 +2977,7 @@ export function createCodexBridgeMiddleware(): CodexBridgeMiddleware {
     threadId,
     includeTurns: false,
   })
-  middleware.readProjectBoards = () => projectBoardService.read()
   middleware.listPendingServerRequests = () => appServer.listPendingServerRequests()
-  middleware.takeProjectBoardRecoveryBaseline = () => {
-    const shared = getSharedBridgeState()
-    const baseline = shared.projectBoardRecoveryBaseline
-    shared.projectBoardRecoveryBaseline = null
-    return baseline
-  }
   middleware.publishLocalNotification = (method: string, params: unknown) => appServer.publishLocalNotification(method, params)
   middleware.voice = {
     listThreads: async () => {
@@ -3009,7 +2995,6 @@ export function createCodexBridgeMiddleware(): CodexBridgeMiddleware {
     replyThreadIds: () => shared.activeTurns.replyThreadIds(),
     backgroundThreadIds: () => shared.activeTurns.backgroundThreadIds(),
     listPendingServerRequests: () => appServer.listPendingServerRequests(),
-    readProjectBoards: () => projectBoardService.read(),
     readWorkspaceRoots: () => readWorkspaceRootsState(),
     readPinnedThreadIds: () => readPinnedThreadIds(),
     transcribe: async (audio: Buffer, contentType: string) => {
@@ -3054,7 +3039,6 @@ export function createCodexBridgeMiddleware(): CodexBridgeMiddleware {
   middleware.watch = {
     ...middleware.voice,
     readThread: async (threadId: string) => asRecord(asRecord(await appServer.rpc('thread/read', { threadId, includeTurns: true }))?.thread),
-    isBoardManagedChat,
     sendComposerMessage: async (threadId: string, text: string, localPort?: number) => {
       // As the composer does: resume the chat, then turn/start with its model, which
       // steers a reply that is still running (Claude and Codex alike).

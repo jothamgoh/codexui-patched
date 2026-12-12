@@ -689,7 +689,6 @@ export function readWatchActivity(snapshot: VoiceSourceSnapshot): WatchActivity 
   }
   const lastResult = new Map<string, { status: string; completedAt: string }>()
   for (const item of snapshot.history) {
-    if (item.projectBoard) continue
     const known = lastResult.get(item.threadId)
     if (!known || timeOf(item.completedAt) > timeOf(known.completedAt)) {
       lastResult.set(item.threadId, { status: item.status, completedAt: item.completedAt })

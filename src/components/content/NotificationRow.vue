@@ -7,7 +7,6 @@
         <BackgroundWorkMark v-else-if="tone === 'background'" />
         <Circle v-else-if="tone === 'unread'" />
         <Pin v-else-if="tone === 'pinned'" />
-        <SquareKanban v-else-if="tone === 'board'" />
         <CheckCircle2 v-else />
       </slot>
     </span>
@@ -24,7 +23,7 @@
 </template>
 
 <script setup lang="ts">
-import { CheckCircle2, Circle, CircleAlert, LoaderCircle, Pin, SquareKanban } from '@lucide/vue'
+import { CheckCircle2, Circle, CircleAlert, LoaderCircle, Pin } from '@lucide/vue'
 import BackgroundWorkMark from './BackgroundWorkMark.vue'
 
 /**
@@ -32,7 +31,7 @@ import BackgroundWorkMark from './BackgroundWorkMark.vue'
  * choosers both use it, so the app has a single list style.
  */
 withDefaults(defineProps<{
-  tone: 'failed' | 'running' | 'background' | 'unread' | 'completed' | 'pinned' | 'board'
+  tone: 'failed' | 'running' | 'background' | 'unread' | 'completed' | 'pinned'
   title: string
   pill?: string
   pillTone?: 'unread' | 'attention' | 'accent'

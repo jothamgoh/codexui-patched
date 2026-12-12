@@ -10,11 +10,10 @@
         <circle cx="10" cy="10" r="7.5" />
         <template v-if="shape === 'circle'" />
         <circle v-else-if="shape === 'dot'" cx="10" cy="10" r="3" fill="currentColor" stroke="none" />
-        <template v-else-if="shape === 'alert'">
+        <template v-else>
           <path d="M10 6.4v4.3" />
           <circle cx="10" cy="13.5" r="1.05" fill="currentColor" stroke="none" />
         </template>
-        <path v-else d="M8.4 7.6v4.8M11.6 7.6v4.8" />
       </template>
     </svg>
   </span>
@@ -41,7 +40,6 @@ const shape = computed(() => ({
   done: 'filled-check',
   finished: 'circle',
   failed: 'alert',
-  paused: 'pause',
   todo: 'circle',
   started: 'circle',
 } as const)[props.state])

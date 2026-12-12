@@ -40,14 +40,11 @@ export type PlannedCommand = { reply: Omit<WatchCommandReply, 'code'>; plan: Wat
 export type PlanInputs = {
   activity: WatchActivity
   workingLines: ReadonlyMap<string, string>
-  /** Chats a project board runs: the watch never sends to them, as POST send refuses. */
-  boardChatIds: ReadonlySet<string>
 }
 
 export const WATCH_PLAN_TTL_MS = 2 * 60_000
 const TITLE_LENGTH = 40
 const NOT_CAUGHT = "I didn't catch that."
-const BOARD_SAY = 'A project board runs that chat. Continue it in CodexUI.'
 const CHOOSE_SAY: Record<WatchChoice['action'], string> = {
   open: 'Open which chat?',
   send: 'Send to which chat?',
@@ -114,9 +111,7 @@ function planSend(result: VoiceResult, inputs: PlanInputs, rows: Rows): PlannedC
   }
   // Code chose a whole section; one chat must be as sure as an iPhone auto-send, else a tap confirms it.
   if (!result.group && !decideAutoSend(result, { autoSend: true }).auto) return choose('send', `Send to ${title(chats[0])}?`, chats.slice(0, 1), text, rows)
-  const allowed = chats.filter((chat) => !inputs.boardChatIds.has(chat.threadId))
-  if (allowed.length === 0) return none(BOARD_SAY)
-  return answer('send', `Send to ${targetsLabel(allowed, result.group)}`, { text, chats: rows(allowed) }, { kind: 'send', chatIds: allowed.map((chat) => chat.threadId), text })
+  return answer('send', `Send to ${targetsLabel(chats, result.group)}`, { text, chats: rows(chats) }, { kind: 'send', chatIds: chats.map((chat) => chat.threadId), text })
 }
 
 function planNew(result: VoiceResult): PlannedCommand {

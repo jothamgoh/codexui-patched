@@ -207,8 +207,6 @@ function fakeWorld() {
     readState: { readAtByThreadId: {}, unreadThreadIds: [] },
     titles: {},
     roots: { order: [], labels: {} },
-    boards: { boards: [], cards: [], agents: [], questions: [], comments: [], artifacts: [], runs: [] },
-    boardChats: new Set(),
     /** Chats thread/list leaves out, such as ones older than its page. */
     unlisted: new Set(),
     sent: [], interrupted: [], responded: [], markedRead: [], historyRead: [], started: [], notified: [],
@@ -229,7 +227,6 @@ function fakeWorld() {
     replyThreadIds: () => world.running,
     backgroundThreadIds: () => world.background,
     listPendingServerRequests: () => world.pending,
-    readProjectBoards: async () => world.boards,
     readWorkspaceRoots: async () => world.roots,
     readPinnedThreadIds: async () => world.pinned,
     transcribe: async () => { throw new Error('no audio here') },
@@ -237,7 +234,6 @@ function fakeWorld() {
     startChat: async (input) => { world.started.push(input); return { threadId: 'new-chat-1' } },
     readVoiceSettings: async () => null,
     writeVoiceSettings: async () => {},
-    isBoardManagedChat: async (id) => world.boardChats.has(id),
     sendComposerMessage: async (threadId, text, localPort) => { world.sent.push({ threadId, text, localPort }) },
     interruptTurn: async (threadId, turnId) => { world.interrupted.push({ threadId, turnId }) },
     respondToServerRequest: async (payload) => {
@@ -268,7 +264,6 @@ function panelWorld() {
     .add(codexChat('chat-unread', 'Upload retries', '/work/hr-ai', 10))
     .add(codexChat('chat-done', 'Release notes', '/work/booking', 15))
     .add(codexChat('chat-failed', 'Nightly export', '/work/booking', 20))
-    .add(codexChat('chat-board', 'Board lead', '/work/hr-ai', 1))
     .add(codexChat('chat-helper', 'Helper', '/work/booking', 1, [], { source: { subAgent: { thread_spawn: { parent_thread_id: 'chat-done' } } } }))
     .add(codexChat('chat-pinned', 'Pinned plan', '/work/notes', 2 * 24 * 60))
     .add(codexChat('chat-worktree', 'Worktree chat', '/home/u/.codex/worktrees/abc/hr-ai', 3 * 24 * 60))
@@ -282,8 +277,6 @@ function panelWorld() {
     historyItem('chat-done', 'completed', 'Wrote the release notes.', 15, iso(14)),
     historyItem('chat-failed', 'failed', 'Rate limit reached', 20, iso(19)),
   ]
-  world.boards = { ...world.boards, boards: [{ id: 'b1', name: 'Board', planningThreadId: '' }], cards: [{ id: 'c1', boardId: 'b1', type: 'feature', title: 'Feature', threadId: 'chat-board', status: 'running' }] }
-  world.boardChats.add('chat-board')
   world.roots = { order: ['/work/hr-ai'], labels: { '/work/booking': 'booking-platform' } }
   return { world, bridge, push }
 }
@@ -540,7 +533,7 @@ test('GET feed: the panel sections, what to act on first, each chat once, with s
   assert.equal(recent.chats[2].project, 'booking-platform', 'saved workspace labels name projects, as in the panel')
   const ids = json.sections.flatMap((section) => section.chats.map((row) => row.id))
   assert.equal(new Set(ids).size, ids.length, 'a chat appears in one section only')
-  for (const hidden of ['chat-board', 'chat-helper']) assert.ok(!ids.includes(hidden), `${hidden} is left out, as in the panel`)
+  assert.ok(!ids.includes('chat-helper'), 'chat-helper is left out, as in the panel')
   assert.deepEqual(json.summary, { needsYou: 1, running: 1, unread: 1 })
 })
 
@@ -846,8 +839,6 @@ test('POST send steers a running reply through the composer path and plainly sen
   assert.deepEqual(world.sent.map(({ threadId, text }) => [threadId, text]), [[CLAUDE_ID, 'Use the blue-green deploy'], ['chat-done', 'Thanks']])
   assert.ok(world.sent.every((entry) => Number.isInteger(entry.localPort)), 'the local port goes along for the board-planning context, as from the composer')
 
-  const board = await call('send', { body: { chatId: 'chat-board', text: 'hi' } })
-  assert.equal(board.status, 409, 'project boards drive their Lead chats, as the composer route refuses')
   assert.equal((await call('send', { body: { chatId: 'missing', text: 'hi' } })).status, 404)
   assert.equal((await call('send', { body: { chatId: 'chat-done', text: '   ' } })).status, 400)
   assert.equal((await call('send', { body: { chatId: 'chat-done' } })).status, 400)

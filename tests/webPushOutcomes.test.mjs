@@ -128,7 +128,7 @@ test("a completion without text takes the chat's last reply, and only then", asy
   assert.deepEqual(globalThis.__recordedPushes.map((push) => push.body).sort(), data.items.map((item) => item.body).sort(), 'the device alert says the same')
 })
 
-test('board events, interrupted turns and older completions leave the outcomes alone', async (t) => {
+test('interrupted turns and older completions leave the outcomes alone', async (t) => {
   const { open } = await setUp(t)
   const { notifier, settle } = open()
 
@@ -136,8 +136,7 @@ test('board events, interrupted turns and older completions leave the outcomes a
   await settle((current) => current.latestByThreadId?.['chat-a'])
   notifier.handleNotification(completed('chat-a', 1, reply('Older, delivered late')))
   notifier.handleNotification(completed('chat-b', 6, { status: 'interrupted' }))
-  await notifier.handleProjectBoardNotification({ id: 'board-event', kind: 'completed', boardId: 'board', featureId: 'feature', cardId: 'feature', threadId: 'chat-a', occurredAt: at(7) })
-  const data = await settle((current) => current.items.length === 3)
+  const data = await settle((current) => current.items.length === 2)
 
   assert.deepEqual(data.latestByThreadId, { 'chat-a': { body: 'Newest', completedAt: at(5) } })
 })
@@ -163,15 +162,25 @@ test('removing a chat removes its outcome, and read, unread and dismiss answer w
   }
 })
 
+const savedItem = (threadId, minute, extra = {}) => ({ id: `${threadId}:${minute}`, threadId, turnId: `turn-${minute}`, status: 'completed', title: 'Chat', body: `Body ${minute}`, completedAt: at(minute), readAt: null, ...extra })
+
 test('state saved before outcomes were kept starts from the chats in its history', async (t) => {
-  const item = (threadId, minute, extra = {}) => ({ id: `${threadId}:${minute}`, threadId, turnId: `turn-${minute}`, status: 'completed', title: 'Chat', body: `Body ${minute}`, completedAt: at(minute), readAt: null, ...extra })
-  const board = { id: 'board-event', kind: 'completed', boardId: 'board', featureId: 'feature', cardId: 'feature', occurredAt: at(9) }
-  const { open } = await setUp(t, { history: [item('board:board', 9, { projectBoard: board }), item('chat-a', 8), item('chat-b', 7), item('chat-a', 6)] })
+  const { open } = await setUp(t, { history: [savedItem('chat-a', 8), savedItem('chat-b', 7), savedItem('chat-a', 6)] })
 
   assert.deepEqual((await open().history()).latestByThreadId, {
     'chat-a': { body: 'Body 8', completedAt: at(8) },
     'chat-b': { body: 'Body 7', completedAt: at(7) },
   })
+})
+
+test('history entries saved by the removed project boards are dropped on load', async (t) => {
+  const event = { id: 'board-event', kind: 'question', boardId: 'board', featureId: 'feature', cardId: 'feature', questionId: 'q', occurredAt: at(9) }
+  const { open } = await setUp(t, { history: [savedItem('project-board:board:feature', 9, { status: 'question', projectBoard: event }), savedItem('chat-a', 8)] })
+
+  const data = await open().history()
+  assert.deepEqual(data.items.map((item) => item.threadId), ['chat-a'])
+  assert.equal(data.unreadCount, 1)
+  assert.deepEqual(Object.keys(data.latestByThreadId), ['chat-a'])
 })
 
 test('saved outcomes without a body or time are dropped', async (t) => {
@@ -192,8 +201,6 @@ test('a silent completion goes into the inbox unread, alerts no device, and says
   assert.deepEqual({ body: data.items[0].body, readAt: data.items[0].readAt }, { body: 'Done overnight', readAt: null })
   assert.equal(notifier.handleNotification(completed('night-chat', 1, reply('Done overnight'))), null, 'the same turn again records nothing')
 
-  await notifier.handleProjectBoardNotification({ id: 'board-done', kind: 'completed', boardId: 'board', featureId: 'feature', cardId: 'feature', occurredAt: at(2) }, { silent: true })
-  await settle((current) => current.items.length === 2)
   await new Promise((resolve) => setTimeout(resolve, 20))
   assert.deepEqual(globalThis.__recordedPushes, [], 'no device was alerted')
 })

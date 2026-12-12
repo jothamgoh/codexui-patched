@@ -27,7 +27,7 @@ const MINUTE_MS = 60_000
 const MINUTE_SLACK_MS = 50
 /** The first check waits for the chat backends to start, so a summary sent then names chats by their current titles. */
 const DEFAULT_START_DELAY_MS = 30_000
-const HELD_KINDS: ReadonlySet<string> = new Set<HeldPush['kind']>(['finished', 'failed', 'board', 'alert'])
+const HELD_KINDS: ReadonlySet<string> = new Set<HeldPush['kind']>(['finished', 'failed', 'alert'])
 
 type ScheduleState = {
   schedule: NotificationSchedule

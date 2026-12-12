@@ -36,7 +36,6 @@ import {
   type VoiceStepLink,
   type VoiceStoredResult,
 } from '../../types/voice'
-import type { ProjectBoardSnapshot } from '../../types/projectBoards'
 import type { ActivityHistoryItem } from '../../utils/notificationActivity'
 import { decideAutoSendAll, type AutoSendDecision } from './voiceAutoSend'
 import { VoiceDeliveryQueue, type DeliveryOutcome, type DeliveryTarget, type DeliveryTimers } from './voiceDelivery'
@@ -76,7 +75,6 @@ export type VoiceBridgeSources = {
   replyThreadIds: () => string[]
   backgroundThreadIds: () => string[]
   listPendingServerRequests: () => Array<{ id: number; method: string; params: unknown; receivedAtIso?: string }>
-  readProjectBoards: () => Promise<ProjectBoardSnapshot>
   readWorkspaceRoots: () => Promise<{ order: string[]; labels: Record<string, string> }>
   readPinnedThreadIds: () => Promise<string[]>
   transcribe: (audio: Buffer, contentType: string) => Promise<string>
@@ -111,10 +109,9 @@ export type VoiceSources = Omit<VoiceSourceSnapshot, 'threadSummaries' | 'extraS
 
 /** Everything the snapshot holds except the chat list; a slow or failing source degrades to empty. */
 export async function collectVoiceSources(bridge: VoiceBridgeSources, push: Pick<VoicePushSink, 'readHistory'>, now = Date.now()): Promise<VoiceSources> {
-  const [titles, readState, boardSnapshot, workspaceRoots, history, pinnedThreadIds] = await Promise.all([
+  const [titles, readState, workspaceRoots, history, pinnedThreadIds] = await Promise.all([
     within(bridge.readTitles(), {} as Record<string, string>),
     within(bridge.readReadState(), { readAtByThreadId: {}, unreadThreadIds: [] }),
-    within(bridge.readProjectBoards().then((value): ProjectBoardSnapshot | null => value), null),
     within(bridge.readWorkspaceRoots(), { order: [], labels: {} }),
     within(push.readHistory(), { items: [], dismissals: [] }),
     within(bridge.readPinnedThreadIds(), [] as string[]),
@@ -127,7 +124,6 @@ export async function collectVoiceSources(bridge: VoiceBridgeSources, push: Pick
     pendingRequests: bridge.listPendingServerRequests(),
     history: history.items,
     dismissals: history.dismissals,
-    boardSnapshot,
     workspaceRoots,
     pinnedThreadIds,
     nowMs: now,

@@ -55,7 +55,6 @@ function snapshot(overrides = {}) {
       summary(CHATS.checkout.threadId, 'Stripe checkout copy', '/work/booking-platform', 12, { status: { type: 'active' } }),
       summary(CHATS.notes.threadId, 'Notes vault sync', '/work/notes-vault', 60),
       summary(CHATS.migration.threadId, 'Approve database migration', '/work/hr-ai', 6),
-      summary('board-lead-thread', 'Board lead', '/work/hr-ai', 2),
       summary('helper-thread', 'Helper', '/work/automation', 1, { source: { subAgent: { thread_spawn: { parent_thread_id: CHATS.notes.threadId } } } }),
       summary('worktree-thread', 'Worktree chat', '/home/u/.codex/worktrees/abc/hr-ai', 300),
       summary(CHATS.payouts.threadId, 'Stripe payouts report', '/work/automation', 24 * 60),
@@ -75,7 +74,6 @@ function snapshot(overrides = {}) {
     pendingRequests: [{ id: 7, method: 'item/commandExecution/requestApproval', params: { threadId: CHATS.migration.threadId }, receivedAtIso: new Date(NOW - 5 * 60_000).toISOString() }],
     history: [],
     dismissals: [],
-    boardSnapshot: { boards: [{ id: 'b1', name: 'Board', planningThreadId: '' }], cards: [{ id: 'c1', boardId: 'b1', type: 'feature', title: 'Feature', threadId: 'board-lead-thread', status: 'running' }], agents: [], questions: [], comments: [], artifacts: [], runs: [] },
     workspaceRoots: { order: ['/work/hr-ai', '/work/slack-ai'], labels: { '/work/slack-ai': 'slack-ai' } },
     nowMs: NOW,
     ...overrides,
@@ -91,7 +89,6 @@ test('the server context mirrors the panel: sections, exclusions and flags', () 
   assert.deepEqual(ids(context.sections.recent), ['worktree-thread', CHATS.payouts.threadId])
   const all = [...Object.values(context.sections).flat(), ...context.otherChats]
   assert.ok(!all.some((row) => row.threadId === 'helper-thread'), 'helper sub-chats are left out')
-  assert.ok(!all.some((row) => row.threadId === 'board-lead-thread'), 'project-board chats are left out')
   assert.equal(context.sections.recent[1].title, 'Stripe payouts report (renamed)', 'saved titles win')
   assert.equal(context.sections.unread[0].agent, 'claude')
   assert.equal(context.sections.unread[1].agent, 'codex')

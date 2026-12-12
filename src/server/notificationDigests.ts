@@ -14,10 +14,10 @@ export const AWAY_SUMMARY_TAG = 'codexui-away-summary'
 
 /** A push quiet hours held back, kept for the summary when they end. */
 export type HeldPush = {
-  /** Keeps each push once: "<threadId>:<turnId>", a board event's id, or an alert's tag. */
+  /** Keeps each push once: "<threadId>:<turnId>" or an alert's tag. */
   id: string
-  kind: 'finished' | 'failed' | 'board' | 'alert'
-  /** The push's title: the chat's, the board event's, or the alert's. */
+  kind: 'finished' | 'failed' | 'alert'
+  /** The push's title: the chat's or the alert's. */
   title: string
   url: string
   atIso: string
@@ -61,8 +61,8 @@ function bodyOf(segments: Segment[]): string {
 }
 
 /**
- * "While you were away · 3 chats finished: A, B, C · 1 chat failed: D · 2 board updates · Claude
- * sign-in expired" for everything quiet hours held back, or null when nothing was. A chat counts
+ * "While you were away · 3 chats finished: A, B, C · 1 chat failed: D · Claude sign-in expired"
+ * for everything quiet hours held back, or null when nothing was. A chat counts
  * once, by its newest outcome; `titles` gives chats their current names. One held push opens
  * where it would have; more open the inbox.
  */
@@ -80,11 +80,9 @@ export function composeAwaySummary(held: HeldPush[], titles: Record<string, stri
   const ofKind = (kind: HeldPush['kind']) => pushes.filter((push) => push.kind === kind)
   const finished = ofKind('finished')
   const failed = ofKind('failed')
-  const board = ofKind('board')
   const segments: Segment[] = []
   if (finished.length > 0) segments.push({ lead: `${count(finished.length, 'chat')} finished`, names: finished.map(nameOf) })
   if (failed.length > 0) segments.push({ lead: `${count(failed.length, 'chat')} failed`, names: failed.map(nameOf) })
-  if (board.length > 0) segments.push({ lead: count(board.length, 'board update') })
   for (const alert of ofKind('alert')) segments.push({ lead: alert.title })
 
   return {

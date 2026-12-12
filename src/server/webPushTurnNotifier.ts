@@ -7,12 +7,6 @@ import webPush from 'web-push'
 import type { PushSubscription, WebPushError } from 'web-push'
 import { compactNotificationText } from '../utils/notificationText'
 import { inputRequestNotificationCopy, type InputRequestNotification } from '../utils/inputRequestNotifications'
-import {
-  projectBoardNotificationCopy,
-  projectBoardNotificationDeepLink,
-  projectBoardNotificationScope,
-  type ProjectBoardNotification,
-} from '../utils/projectBoardNotifications'
 
 type BridgeNotification = {
   method: string
@@ -53,7 +47,6 @@ type StoredNotificationHistoryItem = {
   body: string
   completedAt: string
   readAt: string | null
-  projectBoard?: ProjectBoardNotification
 }
 
 type StoredNotificationDismissal = {
@@ -97,7 +90,6 @@ type CompletedTurn = {
   threadTitle: string
   body: string
   completedAt: string
-  projectBoard?: ProjectBoardNotification
 }
 
 type PushSendResult =
@@ -123,11 +115,8 @@ export type WebPushTurnNotifier = {
   statusMessage: string
   /** Records a chat's completion and alerts every device; null when it is not one to record, or already was. */
   handleNotification: (notification: BridgeNotification, options?: RecordOptions) => RecordedTurn | null
-  syncProjectBoardNativeRequests: (pendingEventIds: string[], atIso: string) => Promise<void>
-  handleProjectBoardNotification: (event: ProjectBoardNotification, options?: RecordOptions) => Promise<boolean>
   /** Alerts every device that a chat is waiting for an answer or an approval. */
   handleInputRequest: (event: InputRequestNotification, threadTitle: string) => Promise<void>
-  resolveProjectBoardQuestions: (questionIds: string[], atIso: string) => Promise<void>
   handleRequest: (req: IncomingMessage, res: ServerResponse, next: () => void) => void
   removeThreadHistory: (threadIds: Iterable<string>) => Promise<void>
   /** Shows a notification on every subscribed device, even one with the app open. */
@@ -219,30 +208,13 @@ function normalizeStoredSubscription(value: unknown): StoredSubscription | null 
 
 function normalizeHistoryItem(value: unknown): StoredNotificationHistoryItem | null {
   const record = asRecord(value)
-  if (!record) return null
+  // Entries the removed project boards wrote have no chat to open.
+  if (!record || record.projectBoard !== undefined) return null
 
   const threadId = readString(record.threadId)
   const turnId = readString(record.turnId)
   const completedAt = readString(record.completedAt)
   if (!threadId || !turnId || !completedAt) return null
-  const board = asRecord(record.projectBoard)
-  const projectBoard = board && ['question', 'failed', 'completed', 'plan_ready', 'batch_completed', 'native_request'].includes(readString(board.kind)) &&
-    readString(board.id) && readString(board.boardId) && readString(board.occurredAt)
-    ? {
-      id: readString(board.id),
-      kind: board.kind as ProjectBoardNotification['kind'],
-      boardId: readString(board.boardId),
-      featureId: readString(board.featureId),
-      cardId: readString(board.cardId),
-      ...(readString(board.questionId) ? { questionId: readString(board.questionId) } : {}),
-      ...(readString(board.threadId) ? { threadId: readString(board.threadId) } : {}),
-      ...(readString(board.queueId) ? { queueId: readString(board.queueId) } : {}),
-      ...(Number.isInteger(board.requestId) ? { requestId: Number(board.requestId) } : {}),
-      ...(board.requestKind === 'approval' || board.requestKind === 'question' ? { requestKind: board.requestKind as ProjectBoardNotification['requestKind'] } : {}),
-      ...(board.quiet === true ? { quiet: true } : {}),
-      occurredAt: readString(board.occurredAt),
-    }
-    : undefined
 
   return {
     id: readString(record.id) || `${threadId}:${turnId}`,
@@ -257,7 +229,6 @@ function normalizeHistoryItem(value: unknown): StoredNotificationHistoryItem | n
     ),
     completedAt,
     readAt: readString(record.readAt) || null,
-    ...(projectBoard ? { projectBoard } : {}),
   }
 }
 
@@ -286,7 +257,7 @@ function normalizeLatestOutcomes(value: unknown, history: StoredNotificationHist
   if (!record) {
     const seeded = new Map<string, LatestOutcome>()
     for (const item of history) {
-      if (!item.projectBoard && !seeded.has(item.threadId)) seeded.set(item.threadId, { body: item.body, completedAt: item.completedAt })
+      if (!seeded.has(item.threadId)) seeded.set(item.threadId, { body: item.body, completedAt: item.completedAt })
     }
     return capLatestOutcomes([...seeded])
   }
@@ -467,7 +438,6 @@ function readCompletedTurn(notification: BridgeNotification): CompletedTurn | nu
 }
 
 function buildCompletedTurnTitle(turn: CompletedTurn): string {
-  if (turn.projectBoard) return projectBoardNotificationCopy(turn.projectBoard).title
   return turn.status === 'failed'
     ? (turn.threadTitle ? `${turn.threadTitle} failed` : 'Turn failed')
     : (turn.threadTitle || 'Agents')
@@ -477,8 +447,8 @@ function buildPayload(turn: CompletedTurn, mode: NotificationMode): PushPayload 
   return {
     title: buildCompletedTurnTitle(turn),
     body: turn.body,
-    url: turn.projectBoard ? `/${projectBoardNotificationDeepLink(turn.projectBoard)}` : `/#/thread/${encodeURIComponent(turn.threadId)}`,
-    tag: turn.projectBoard?.id ?? `${turn.threadId}:${turn.turnId}`,
+    url: `/#/thread/${encodeURIComponent(turn.threadId)}`,
+    tag: `${turn.threadId}:${turn.turnId}`,
     mode,
     icon: '/icons/agents-192.png',
     badge: '/icons/agents-192.png',
@@ -637,11 +607,10 @@ export function createWebPushTurnNotifier(): WebPushTurnNotifier {
   const handleInputRequest = (event: InputRequestNotification, threadTitle: string): Promise<void> =>
     sendToSubscriptions((mode) => buildInputRequestPayload(event, threadTitle, mode))
 
-  const recordCompletedTurn = async (turn: CompletedTurn): Promise<boolean> => {
-    return mutateState((state) => {
-      const id = turn.projectBoard?.id ?? `${turn.threadId}:${turn.turnId}`
+  const recordCompletedTurn = async (turn: CompletedTurn): Promise<void> => {
+    await mutateState((state) => {
+      const id = `${turn.threadId}:${turn.turnId}`
       const previous = state.history.find((item) => item.id === id)
-      if (turn.projectBoard && previous) return false
       const item: StoredNotificationHistoryItem = {
         id,
         threadId: turn.threadId,
@@ -651,7 +620,6 @@ export function createWebPushTurnNotifier(): WebPushTurnNotifier {
         body: turn.body,
         completedAt: turn.completedAt,
         readAt: previous?.readAt ?? null,
-        ...(turn.projectBoard ? { projectBoard: turn.projectBoard } : {}),
       }
       state.history = [
         item,
@@ -660,63 +628,13 @@ export function createWebPushTurnNotifier(): WebPushTurnNotifier {
       state.dismissals = state.dismissals.filter(
         (dismissal) => dismissal.threadId !== turn.threadId,
       )
-      if (!turn.projectBoard) {
-        const outcomes = Object.entries(state.latestByThreadId)
-        const previousOutcome = outcomes.find(([threadId]) => threadId === turn.threadId)?.[1]
-        if (!previousOutcome || (Date.parse(previousOutcome.completedAt) || 0) <= (Date.parse(turn.completedAt) || 0)) {
-          state.latestByThreadId = capLatestOutcomes([
-            [turn.threadId, { body: turn.body, completedAt: turn.completedAt }],
-            ...outcomes.filter(([threadId]) => threadId !== turn.threadId),
-          ])
-        }
-      }
-      return true
-    })
-  }
-
-  const handleProjectBoardNotification = async (event: ProjectBoardNotification, options: RecordOptions = {}): Promise<boolean> => {
-    const copy = projectBoardNotificationCopy(event)
-    const turn: CompletedTurn = {
-      threadId: projectBoardNotificationScope(event),
-      turnId: event.id,
-      status: event.kind,
-      threadTitle: copy.title,
-      body: copy.body,
-      completedAt: event.occurredAt,
-      projectBoard: event,
-    }
-    const recorded = await recordCompletedTurn(turn)
-    if (!recorded) return false
-    // Record first so Activity works without any enrolled delivery device.
-    if (!event.quiet && !options.silent) void sendCompletedTurn(turn).catch((error: unknown) => {
-      const message = error instanceof Error ? error.message : String(error)
-      console.warn(`[web-push] Failed to send board notification: ${message}`)
-    })
-    return true
-  }
-
-  const resolveProjectBoardQuestions = async (questionIds: string[], atIso: string): Promise<void> => {
-    const resolved = new Set(questionIds)
-    await mutateState((state) => {
-      for (const item of state.history) {
-        if (item.projectBoard?.questionId && resolved.has(item.projectBoard.questionId)) {
-          item.readAt = item.readAt || atIso
-          item.status = 'answered'
-          item.body = 'This board question has been resolved.'
-        }
-      }
-    })
-  }
-
-  const syncProjectBoardNativeRequests = async (pendingEventIds: string[], atIso: string): Promise<void> => {
-    const pending = new Set(pendingEventIds)
-    await mutateState((state) => {
-      for (const item of state.history) {
-        if (item.projectBoard?.kind !== 'native_request' || pending.has(item.projectBoard.id)) continue
-        item.readAt = item.readAt || atIso
-        item.status = 'resolved'
-        item.title = 'Lead request resolved'
-        item.body = 'This Lead request has been resolved.'
+      const outcomes = Object.entries(state.latestByThreadId)
+      const previousOutcome = outcomes.find(([threadId]) => threadId === turn.threadId)?.[1]
+      if (!previousOutcome || (Date.parse(previousOutcome.completedAt) || 0) <= (Date.parse(turn.completedAt) || 0)) {
+        state.latestByThreadId = capLatestOutcomes([
+          [turn.threadId, { body: turn.body, completedAt: turn.completedAt }],
+          ...outcomes.filter(([threadId]) => threadId !== turn.threadId),
+        ])
       }
     })
   }
@@ -1054,10 +972,7 @@ export function createWebPushTurnNotifier(): WebPushTurnNotifier {
     enabled: true,
     statusMessage: `Web Push initializing (state ${stateFile}).`,
     handleNotification,
-    handleProjectBoardNotification,
     handleInputRequest,
-    resolveProjectBoardQuestions,
-    syncProjectBoardNativeRequests,
     handleRequest,
     removeThreadHistory,
     sendCustomNotification,

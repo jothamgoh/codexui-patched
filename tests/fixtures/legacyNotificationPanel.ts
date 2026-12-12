@@ -1,7 +1,8 @@
 // Verbatim copy of the notification panel's selection logic before it moved to
 // src/utils/notificationActivity.ts (NotificationSettingsButton.vue at commit
-// 5c131a8, lines 688-901 and its helpers). Used only to prove the shared module
-// selects exactly what the panel used to. Do not edit the copied lines.
+// 5c131a8, lines 688-901 and its helpers), with its project-board branches cut
+// when boards were removed. Used only to prove the shared module selects exactly
+// what the panel used to. Do not edit the copied lines.
 // @ts-nocheck
 import { collectThreadHelpers } from '../../src/utils/threadHelpers'
 import { compactNotificationText } from '../../src/utils/notificationText'
@@ -10,8 +11,6 @@ type UiThread = any
 type RecentActivityItem = any
 type RunningActivityItem = any
 type WebPushHistoryItem = any
-type ProjectBoardNotification = any
-type ProjectBoardActivity = any
 type PinnedRow = any
 
 const MAX_RECENT_ITEMS = 30
@@ -26,51 +25,32 @@ export function legacyPanelSelection(props, historyItems, dismissed, manualUnrea
   const recentLimit = { value: DEFAULT_RECENT_LIMIT }
   const activityFilter = { value: activityFilterValue }
 
-  const threadHelpers = computed(() => collectThreadHelpers(props.threads, props.threadSources ?? {}, props.boardThreadIds ?? []))
-  const activityThreads = computed(() => {
-    const excluded = new Set([...(props.boardThreadIds ?? []), ...(props.boardActivity ?? []).map((item) => item.threadId).filter(Boolean)])
-    return props.threads.filter((thread) => !excluded.has(thread.id) && !threadHelpers.value.childIds.has(thread.id))
-  })
+  const threadHelpers = computed(() => collectThreadHelpers(props.threads, props.threadSources ?? {}))
+  const activityThreads = computed(() => props.threads.filter((thread) => !threadHelpers.value.childIds.has(thread.id)))
   const requestAttention = computed(() => {
     const seen = new Set<string>()
     return (props.pendingRequests ?? []).filter((request) => {
       if (!request.threadId || seen.has(request.threadId)) return false
-      const board = props.boardActivity?.find((item) => item.threadId === request.threadId)
-      if (board && props.boardAttention.some((item) => item.boardId === board.boardId && item.featureId === board.featureId)) return false
       seen.add(request.threadId)
       return true
     }).map((request) => {
-      const board = props.boardActivity?.find((item) => item.threadId === request.threadId || item.threadId === threadHelpers.value.ownerByChildId[request.threadId])
       const thread = props.threads.find((item) => item.id === request.threadId)
       return {
         threadId: request.threadId,
-        title: threadHelpers.value.childIds.has(request.threadId) ? (thread ? threadTitle(thread) : 'Helper needs your input') : board?.title || (thread ? threadTitle(thread) : 'Chat needs your input'),
+        title: threadHelpers.value.childIds.has(request.threadId) ? (thread ? threadTitle(thread) : 'Helper needs your input') : (thread ? threadTitle(thread) : 'Chat needs your input'),
         label: request.method.endsWith('/requestApproval') ? 'Approval needed' : 'Answer needed',
         receivedAtIso: request.receivedAtIso,
-        board,
       }
     })
   })
   const waitingThreadIds = computed(() => new Set(requestAttention.value.map((item) => item.threadId)))
   const hasWorkingHelpers = (threadId: string) => threadHelpers.value.helpersByOwnerId[threadId]?.some((helper) => helper.inProgress && !waitingThreadIds.value.has(helper.id)) ?? false
-  const needsYouCount = computed(() => props.boardAttention.length + requestAttention.value.length)
-  const boardWorkActivity = computed(() => (props.boardActivity ?? []).filter((item) =>
-    (['running', 'paused', 'blocked', 'review', 'needs_input'].includes(item.status) || hasWorkingHelpers(item.threadId)) &&
-    (item.threadId || item.status === 'running') && !waitingThreadIds.value.has(item.threadId) &&
-    !props.boardAttention.some((question) => question.boardId === item.boardId && question.featureId === item.featureId),
-  ).sort((left, right) => Number(right.status === 'running') - Number(left.status === 'running') || Date.parse(right.updatedAtIso) - Date.parse(left.updatedAtIso)))
+  const needsYouCount = computed(() => requestAttention.value.length)
   /** A reply in progress, or Claude background work that outlived its reply. */
   const isThreadRunning = (thread: UiThread) => thread.inProgress || thread.hasBackgroundTasks === true
   const runningThreadIds = computed(() => new Set(props.threads.filter(isThreadRunning).map((thread) => thread.id)))
   const runningThreads = computed(() => activityThreads.value.filter((thread) => (isThreadRunning(thread) || hasWorkingHelpers(thread.id)) && !waitingThreadIds.value.has(thread.id)))
   const runningActivity = computed<RunningActivityItem[]>(() => [
-    ...(props.boardActivity ?? []).filter((item) => (item.status === 'running' || hasWorkingHelpers(item.threadId)) && !waitingThreadIds.value.has(item.threadId)).map((item) => ({
-      id: `board:${item.boardId}:${item.featureId}`,
-      threadId: item.threadId,
-      title: item.title,
-      updatedAtIso: item.updatedAtIso,
-      board: item,
-    })),
     ...runningThreads.value.map((thread) => ({
       id: thread.id,
       threadId: thread.id,
@@ -89,10 +69,7 @@ export function legacyPanelSelection(props, historyItems, dismissed, manualUnrea
   const listedRunningThreads = computed(() => runningThreads.value.filter((thread) => !pinnedThreadIdSet.value.has(thread.id)))
   const listedUnreadThreads = computed(() => unreadThreads.value.filter((thread) => !pinnedThreadIdSet.value.has(thread.id)))
   const visibleHistory = computed(() => history.value.filter((item) =>
-    !threadHelpers.value.childIds.has(item.threadId) &&
-    !(props.boardThreadIds ?? []).includes(item.threadId) &&
-    !props.boardAttention.some((attention) => attention.questionId === item.projectBoard?.questionId) &&
-    !(item.projectBoard?.kind === 'native_request' && props.pendingRequests?.some((request) => request.id === item.projectBoard?.requestId && request.threadId === item.projectBoard?.threadId)),
+    !threadHelpers.value.childIds.has(item.threadId),
   ))
   const currentActivityThreadIds = computed(() =>
     new Set([
@@ -115,7 +92,6 @@ export function legacyPanelSelection(props, historyItems, dismissed, manualUnrea
         body: historyItemBody(item),
         completedAt: item.completedAt,
         isUnread: item.readAt === null || Boolean(thread && isThreadUnread(thread)),
-        projectBoard: item.projectBoard,
       })
     }
     for (const thread of activityThreads.value) {
@@ -161,7 +137,6 @@ export function legacyPanelSelection(props, historyItems, dismissed, manualUnrea
         body: historyItemBody(item),
         completedAt: item.completedAt,
         isUnread: true,
-        projectBoard: item.projectBoard,
       })
     }
     for (const thread of activityThreads.value) {
@@ -201,8 +176,8 @@ export function legacyPanelSelection(props, historyItems, dismissed, manualUnrea
       const row = { threadId: thread.id, title: threadTitle(thread), activityAt, pill: isUnread ? 'Unread' : '' }
       if (waitingThreadIds.value.has(thread.id)) return { ...row, tone: 'failed', statusLabel: 'Waiting for you', pill: 'Needs you' }
       if (isThreadRunning(thread) || hasWorkingHelpers(thread.id)) return { ...row, tone: 'running', statusLabel: 'In progress', pill: '' }
-      if (latest && ['failed', 'question', 'native_request'].includes(latest.status)) {
-        return { ...row, tone: 'failed', activityAt: latest.completedAt, statusLabel: activityStatusLabel({ status: latest.status, projectBoard: latest.projectBoard }) }
+      if (latest && latest.status === 'failed') {
+        return { ...row, tone: 'failed', activityAt: latest.completedAt, statusLabel: activityStatusLabel({ status: latest.status }) }
       }
       return { ...row, tone: isUnread ? 'unread' : 'pinned', statusLabel: isUnread ? 'Completed — not opened' : 'Pinned' }
     })
@@ -232,7 +207,6 @@ export function legacyPanelSelection(props, historyItems, dismissed, manualUnrea
   const hasUnreadActivity = computed(() => unreadActivity.value.length > 0)
   const hasActivity = computed(() =>
     pinnedRows.value.length > 0 ||
-    boardWorkActivity.value.length > 0 ||
     runningActivity.value.length > 0 ||
     unreadThreads.value.length > 0 ||
     recentHistory.value.length > 0,
@@ -241,33 +215,16 @@ export function legacyPanelSelection(props, historyItems, dismissed, manualUnrea
     needsYouCount.value > 0 || (activityFilter.value === 'unread' ? hasUnreadActivity.value : hasActivity.value),
   )
 
-  function activityStatusLabel(item: Pick<RecentActivityItem, 'status' | 'projectBoard'>): string {
+  function activityStatusLabel(item: Pick<RecentActivityItem, 'status'>): string {
     if (item.status === 'failed') return 'Needs attention'
-    if (item.status === 'question') return 'Question'
-    if (item.status === 'answered') return 'Answered'
-    if (item.status === 'plan_ready') return 'Plan ready'
-    if (item.status === 'batch_completed') return 'Selected features complete'
-    if (item.status === 'resolved') return 'Resolved'
-    if (item.status === 'native_request') return item.projectBoard?.requestKind === 'approval' ? 'Approval needed' : 'Answer needed'
-    return item.projectBoard ? 'Feature complete' : 'Completed'
-  }
-  
-  function boardItemForEvent(event: ProjectBoardNotification): ProjectBoardActivity | undefined {
-    return props.boardActivity?.find((item) => item.boardId === event.boardId && item.featureId === event.featureId)
+    return 'Completed'
   }
   
   function historyItemBody(item: WebPushHistoryItem): string {
-    const activity = item.projectBoard && boardItemForEvent(item.projectBoard)
-    if (item.status === 'failed' && activity?.summary) return compactNotificationText(`${activity.summary} Open the feature to review and continue.`, '', 220)
-    if (item.projectBoard?.kind === 'completed' && (item.projectBoard.threadId || activity?.threadId)) return 'Open the Lead chat to review the result.'
     return compactNotificationText(item.body, '', 220)
   }
   
   function historyItemTitle(item: WebPushHistoryItem, thread?: UiThread): string {
-    if (item.projectBoard) {
-      const targetId = item.projectBoard.featureId || item.projectBoard.boardId
-      return normalizeLabel(props.boardActivityTitles?.[targetId] || item.title)
-    }
     return thread ? threadTitle(thread) : (normalizeLabel(item.title) || `Chat ${item.threadId.slice(0, 8)}`)
   }
 
@@ -289,7 +246,6 @@ export function legacyPanelSelection(props, historyItems, dismissed, manualUnrea
     activityThreadIds: activityThreads.value.map((thread) => thread.id),
     requestAttention: requestAttention.value,
     waitingThreadIds: [...waitingThreadIds.value],
-    boardWorkActivity: boardWorkActivity.value,
     runningThreadIds: [...runningThreadIds.value],
     runningThreads: runningThreads.value.map((thread) => thread.id),
     runningActivity: runningActivity.value,

@@ -180,11 +180,9 @@
                     :context="row.context"
                     :time="relativeTime(row.at)"
                     :unread="row.unread"
-                    :label="rowLabel(row)"
-                    :has-actions="Boolean(row.item) || row.target.kind === 'board_work'"
+                    :has-actions="Boolean(row.item)"
                     :can-dismiss="canDismiss(row)"
                     :done-action="row.doneAction"
-                    :board-action="hasBoard(row)"
                     :shortcut="shortcutFor(row)"
                     :expandable="answerFor(row)?.answer.kind === 'approval'"
                     :expanded="expandedKey === row.key"
@@ -192,7 +190,6 @@
                     @actions="emit('rowActions', row)"
                     @dismiss="emit('dismissRow', row)"
                     @toggle-done="emit('toggleDone', row)"
-                    @view-board="emit('viewBoard', row)"
                   >
                     <InboxAnswer
                       v-if="section.id === 'needs_you' && answerFor(row) && (answerFor(row)!.answer.kind === 'choice' || expandedKey === row.key)"
@@ -236,7 +233,7 @@
           <div v-else class="inbox-empty">
             <p class="inbox-empty-title">{{ filter === 'unread' ? 'Nothing unread' : "You're all caught up" }}</p>
             <p class="inbox-empty-text">
-              {{ filter === 'unread' ? 'Switch to All to see recent activity.' : 'Chat and project board activity will appear here, with your to-dos.' }}
+              {{ filter === 'unread' ? 'Switch to All to see recent activity.' : 'Chat activity will appear here, with your to-dos.' }}
             </p>
           </div>
         </div>
@@ -332,7 +329,6 @@ const emit = defineEmits<{
   (event: 'rowActions', row: InboxRowData): void
   (event: 'dismissRow', row: InboxRowData): void
   (event: 'toggleDone', row: InboxRowData): void
-  (event: 'viewBoard', row: InboxRowData): void
   (event: 'toggleAnswer', row: InboxRowData): void
   (event: 'respond', reply: UiServerRequestReply): void
   (event: 'toggleTodo', row: InboxRowData): void
@@ -397,7 +393,7 @@ const shownSections = computed(() => props.sections.filter((section) => section.
 const hasRows = computed(() => shownSections.value.length > 0)
 const showBottomAdd = computed(() => !searching.value && isMobile.value)
 
-/** The group's rows that can be marked done; a project board's notification cannot. */
+/** The group's rows that can be marked done. */
 function doneableCount(section: InboxSection): number {
   return section.rows.filter((row) => row.doneAction === 'mark_done').length
 }
@@ -428,16 +424,6 @@ function answerFor(row: InboxRowData): InboxRowAnswer | undefined {
 function openRow(row: InboxRowData): void {
   if (answerFor(row)?.answer.kind === 'approval') emit('toggleAnswer', row)
   else emit('openRow', row)
-}
-
-function hasBoard(row: InboxRowData): boolean {
-  return row.target.kind === 'board_work' || Boolean(row.item?.projectBoard)
-}
-
-/** Board rows open a Lead chat or a board, which their text alone does not say. */
-function rowLabel(row: InboxRowData): string {
-  if (row.target.kind !== 'board_work') return ''
-  return `${row.target.work.threadId ? 'Open Lead chat' : 'Open feature'} for ${row.title}`
 }
 
 defineExpose({ scrollContainer })

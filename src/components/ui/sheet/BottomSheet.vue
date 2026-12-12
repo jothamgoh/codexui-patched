@@ -10,6 +10,7 @@ import {
   VisuallyHidden,
 } from 'reka-ui'
 import IconTablerX from '@/components/icons/IconTablerX.vue'
+import { useCloseOnLeave } from '@/composables/useCloseOnLeave'
 import { useSheetDrag } from '@/composables/useSheetDrag'
 
 const props = withDefaults(defineProps<{
@@ -52,6 +53,10 @@ const panelStyle = computed(() => ({
 function setOpen(value: boolean): void {
   emit('update:open', value)
 }
+
+// A sheet covers the screen it opened on: once the app leaves that screen, by a push notification
+// opening a chat or going back, the sheet closes as if dismissed.
+useCloseOnLeave(() => props.open, () => setOpen(false))
 
 // Phones drag a sheet down to close it, from its grabber or from its content scrolled to the top;
 // a wider screen shows it as a centred dialog.

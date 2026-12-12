@@ -20,7 +20,7 @@
       :force-right-hover="false"
       :style="faceStyle"
       @mouseleave="emit('leave')"
-      @touchstart="onTouchStart"
+      @touchstart="gestures.onTouchStart"
       @touchmove="gestures.onTouchMove"
       @touchend="gestures.onTouchEnd"
       @touchcancel="gestures.reset"
@@ -260,10 +260,6 @@ const faceStyle = computed(() => {
   if (offset !== 0) return { transform: `translateX(${offset.toString()}px)`, transition: 'none' }
   return undefined
 })
-
-function onTouchStart(event: TouchEvent): void {
-  gestures.onTouchStart(event)
-}
 
 function onClick(): void {
   if (gestures.swallowsClick() || leaving.value) return

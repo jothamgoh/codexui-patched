@@ -2360,7 +2360,6 @@ function requestPath(request: UiServerRequest): string {
   return typeof params?.cwd === 'string' ? `Folder: ${params.cwd}` : ''
 }
 
-
 function requestCommandDescription(request: UiServerRequest): string {
   return sourceMessages.value.find((message) => message.id === request.itemId)?.commandExecution?.description ?? ''
 }

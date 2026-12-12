@@ -226,3 +226,28 @@ test('a failed lookup leaves the rows alone and waits a minute before asking aga
   assert.deepEqual(askedIds(retry), ['a', 'b', 'c'], 'after the wait the chats are asked about again')
   retry.answer(200, { outcomes: {} })
 })
+
+test("the page keeps who ticked a task off, a chat's queue and work here, and shows a tick or a start as the server makes it", async () => {
+  const queued = { byThreadId: 'chat-c', reason: 'after the builders finish' }
+  const { server, todos } = await seededTodos([
+    todo('done', { completedAtIso: '2026-12-12T02:00:00.000Z', completedBy: { kind: 'chat', threadId: 'chat-t' } }),
+    todo('queued', { queued }),
+    todo('here', { threadId: 'chat-c', runHere: true }),
+    todo('old', { completedAtIso: '2026-12-12T02:00:00.000Z' }),
+  ])
+  const find = (id) => todos.todos.value.find((item) => item.id === id)
+  assert.deepEqual([find('done').completedBy, find('queued').queued, find('here').runHere], [{ kind: 'chat', threadId: 'chat-t' }, queued, true])
+  assert.deepEqual(['completedBy' in find('old'), 'queued' in find('old'), 'runHere' in find('old')], [false, false, false], 'an older server sends none, and none is made up')
+
+  const ticking = todos.updateTodo('queued', { completed: true })
+  const tick = await server.next()
+  assert.deepEqual([find('queued').completedBy, 'queued' in find('queued')], [{ kind: 'user' }, false], 'ticked here: done by Jo, off the queue, at once')
+  const ticked = todo('queued', { completedAtIso: '2026-12-12T03:00:00.000Z', completedBy: { kind: 'user' } })
+  tick.answer(200, { todo: ticked, todos: [ticked, todo('here', { threadId: 'chat-c', runHere: true })] })
+  await ticking
+  const starting = todos.updateTodo('here', { threadId: 'chat-new' })
+  const start = await server.next()
+  assert.equal('runHere' in find('here'), false, 'a chat of its own ends work here')
+  start.answer(200, { todo: todo('here', { threadId: 'chat-new' }), todos: [todo('here', { threadId: 'chat-new' })] })
+  await starting
+})

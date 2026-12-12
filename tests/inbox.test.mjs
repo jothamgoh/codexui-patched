@@ -378,6 +378,7 @@ test('the tool tells agents when to post, how cards differ from to-dos and repli
   assert.match(text, /ask in your reply instead/u)
   assert.match(text, /\[Inbox\]/u)
   assert.match(text, /don't wait or poll/u)
+  assert.match(text, /Post a review when a \[Task\] note shows finished work the user should sign off\./u)
   assert.ok(text.length < 1_000, `keep it short (${String(text.length)} characters)`)
 })
 

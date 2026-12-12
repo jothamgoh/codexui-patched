@@ -56,7 +56,7 @@ export const INBOX_DYNAMIC_TOOL_SPEC = {
 } satisfies Record<string, unknown>
 
 export const INBOX_TOOL_INSTRUCTIONS =
-  'Post inbox cards with inbox_post sparingly, for asks the user should be able to clear without reading this chat: a decision only they can make (keep working on what you can, or stop), a review of finished work that needs sign-off, with proof such as screenshots (absolute paths) and links, or an fyi with news that needs no answer. While they are chatting with you here, ask in your reply instead. A card asks for an answer that comes back to this chat; todo_update holds things the user does themselves. To propose new work, add a suggested task with todo_update instead of posting a card.'
+  'Post inbox cards with inbox_post sparingly, for asks the user should be able to clear without reading this chat: a decision only they can make (keep working on what you can, or stop), a review of finished work that needs sign-off, with proof such as screenshots (absolute paths) and links, or an fyi with news that needs no answer. While they are chatting with you here, ask in your reply instead. A card asks for an answer that comes back to this chat; todo_update holds things the user does themselves. To propose new work, add a suggested task with todo_update instead of posting a card. Post a review when a [Task] note shows finished work the user should sign off.'
 
 function asRecord(value: unknown): Record<string, unknown> | null {
   return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null

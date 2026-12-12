@@ -50,9 +50,13 @@ const inboxAlertSource = (await readFile(new URL('../src/server/inboxAlert.ts', 
 const inboxAlertModuleUrl = `data:text/javascript;base64,${Buffer.from(ts.transpileModule(inboxAlertSource, {
   compilerOptions: { module: ts.ModuleKind.ES2022, target: ts.ScriptTarget.ES2022 },
 }).outputText).toString('base64')}`
+const scheduleAlertSource = await readFile(new URL('../src/server/scheduleAlert.ts', import.meta.url), 'utf8')
+const scheduleAlertModuleUrl = `data:text/javascript;base64,${Buffer.from(ts.transpileModule(scheduleAlertSource, {
+  compilerOptions: { module: ts.ModuleKind.ES2022, target: ts.ScriptTarget.ES2022 },
+}).outputText).toString('base64')}`
 const { createTurnNotificationRouter } = await importTypeScriptModule(
   '../src/server/turnNotificationRouter.ts',
-  [['../utils/codexThreadSource.js', threadSourceModuleUrl], ['../utils/inputRequestNotifications', inputRequestModuleUrl], ['../utils/turnContinuation', turnContinuationModuleUrl], ['./claudeSignInAlert.js', signInAlertModuleUrl], ['./inboxAlert.js', inboxAlertModuleUrl]],
+  [['../utils/codexThreadSource.js', threadSourceModuleUrl], ['../utils/inputRequestNotifications', inputRequestModuleUrl], ['../utils/turnContinuation', turnContinuationModuleUrl], ['./claudeSignInAlert.js', signInAlertModuleUrl], ['./inboxAlert.js', inboxAlertModuleUrl], ['./scheduleAlert.js', scheduleAlertModuleUrl]],
 )
 
 const delay = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds))

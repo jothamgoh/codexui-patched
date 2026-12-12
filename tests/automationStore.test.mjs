@@ -33,6 +33,12 @@ test('computes the next RFC 5545 occurrence', () => {
   )
 })
 
+test('refuses a rule rrule would search for ever instead of freezing the server', { timeout: 5000 }, () => {
+  // An hourly rule every 2 hours from an even hour never reaches 9 o'clock: rrule would loop for ever.
+  assert.throws(() => nextOccurrenceIso('FREQ=HOURLY;INTERVAL=2;BYHOUR=9', new Date('2026-07-28T10:00:00.000Z'), '2026-07-28T00:00:00.000Z', 'UTC'))
+  assert.throws(() => nextOccurrenceIso('FREQ=DAILY;BYHOUR=24', new Date('2026-07-28T10:00:00.000Z'), '2026-07-28T00:00:00.000Z', 'UTC'))
+})
+
 test('interprets wall-clock schedules in Singapore time', () => {
   assert.equal(
     nextOccurrenceIso(

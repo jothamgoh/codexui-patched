@@ -130,7 +130,7 @@ export class ChannelService {
     }
     let threadId: string
     try {
-      threadId = await this.chats.start({ cwd: channel.cwd, name: channel.name })
+      threadId = (await this.chats.start({ cwd: channel.cwd, name: channel.name })).threadId
     } catch (error) {
       if (error instanceof ClaudeUnavailableError) throw new ChannelRequestError(error.message, 503)
       throw error

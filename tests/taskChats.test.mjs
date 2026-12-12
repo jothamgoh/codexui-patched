@@ -94,13 +94,15 @@ async function setUp(t) {
   ]
   const titles = { [MAIN_CHAT]: 'Main', [TRAVEL_CHAT]: 'Travel', [CODEX_CHAT]: 'Fix the build', 'chat-old': 'Trip research' }
   const started = []
-  const control = { notReady: '', startFailure: '' }
+  // checkIns: the chats a check-in reply is running in.
+  const control = { notReady: '', startFailure: '', checkIns: new Set() }
   const published = []
   const tool = createTodoTool({
     store,
     publish: (todos) => published.push(todos),
     readThreadCwd: async (threadId) => (threadId === CODEX_CHAT ? folders.project : null),
     readChannels: async () => channels,
+    isCheckInTurn: (threadId) => control.checkIns.has(threadId),
     taskChats: {
       ready: async () => {
         if (control.notReady) throw new Error(control.notReady)
@@ -109,7 +111,7 @@ async function setUp(t) {
       start: async (input) => {
         if (control.startFailure) throw new Error(control.startFailure)
         started.push(input)
-        return `claude-task-${String(started.length)}`
+        return { threadId: `claude-task-${String(started.length)}`, turnId: `turn-task-${String(started.length)}` }
       },
       send: async (message) => {
         await messages.add(message)
@@ -245,6 +247,89 @@ test('one reply starts at most three tasks; a start that fails gives its place b
 
   const codex = await tool.handleDynamicToolCall({ threadId: CODEX_CHAT, turnId: 'codex-turn', callId: 'c1', tool: 'todo_update', arguments: { action: 'start', text: 'From Codex' } })
   assert.match(codex.contentItems[0].text, /^Started "From Codex" in a new Claude chat, claude-task-\d+,/u)
+})
+
+test('startTask starts a task as todo_update start does for callers that make no tool call: no reply allowance, any effort, and the reply it started', async (t) => {
+  const { store, tool, started, titles, folders } = await setUp(t)
+  const suggested = (await store.create({ text: 'Check the job boards', note: 'New roles since yesterday.', cwd: folders.project, dueAtIso: null, suggestedByThreadId: 'chat-old' })).todo
+
+  const run = await tool.startTask({ threadId: TRAVEL_CHAT, todoId: suggested.id, effort: 'low' })
+  const [todo] = await store.list()
+  assert.deepEqual(run, { todo, threadId: 'claude-task-1', turnId: 'turn-task-1' })
+  assert.deepEqual(started, [{ cwd: folders.project, name: 'Check the job boards', message: todoChatMessage(todo, (threadId) => titles[threadId] ?? ''), effort: 'low' }])
+  assert.deepEqual(
+    { threadId: todo.threadId, suggestedByThreadId: todo.suggestedByThreadId, follow: todo.follow, channelId: todo.channelId, resources: todo.resources },
+    { threadId: 'claude-task-1', suggestedByThreadId: TRAVEL_CHAT, follow: true, channelId: TRAVEL, resources: [{ label: null, detail: null, link: { kind: 'chat', target: 'chat-old' } }] },
+    'the chat that starts it follows it, and the one that suggested it stays linked',
+  )
+
+  for (const text of ['One', 'Two', 'Three']) await tool.run(TRAVEL_CHAT, { action: 'start', text }, 'turn-1')
+  await assert.rejects(tool.run(TRAVEL_CHAT, { action: 'start', text: 'Four' }, 'turn-1'), /^Error: This reply already started 3 tasks/u)
+  for (const text of ['A', 'B', 'C', 'D']) {
+    const created = await tool.startTask({ threadId: TRAVEL_CHAT, create: { text, note: null, cwd: null, dueAtIso: null } })
+    assert.deepEqual([created.todo.text, created.todo.channelId, created.todo.suggestedByThreadId], [text, TRAVEL, TRAVEL_CHAT])
+  }
+  assert.equal(started.length, 8, "no reply's allowance limits starts that are no tool call")
+  assert.equal(started.slice(1).some((input) => 'effort' in input), false, 'without an effort, chats start at the default')
+})
+
+test("a fresh start gives a task with a chat a new one, which becomes the task's chat: its follower hears the new chat, not the old", async (t) => {
+  const { store, tool, started, chats, mailbox, files, cleanups } = await setUp(t)
+  const repeat = (await store.create({ text: 'Check the job boards', note: null, cwd: null, dueAtIso: null, channelId: TRAVEL })).todo
+  await tool.startTask({ threadId: TRAVEL_CHAT, todoId: repeat.id })
+  await assert.rejects(tool.startTask({ threadId: TRAVEL_CHAT, todoId: repeat.id }), {
+    message: '"Check the job boards" already has a chat, claude-task-1. Send it what to do with message instead.',
+  })
+
+  const run = await tool.startTask({ threadId: TRAVEL_CHAT, todoId: repeat.id, fresh: true, effort: 'low' })
+  const todo = (await store.list()).find((entry) => entry.id === repeat.id)
+  assert.deepEqual(run, { todo, threadId: 'claude-task-2', turnId: 'turn-task-2' })
+  assert.deepEqual([todo.threadId, todo.suggestedByThreadId, todo.follow, todo.channelId], ['claude-task-2', TRAVEL_CHAT, true, TRAVEL])
+  assert.equal(started.length, 2)
+  assert.deepEqual(started[1], { ...started[0], effort: 'low' }, 'the new chat gets the same brief, in the same folder')
+
+  const done = (await store.create({ text: 'Done already', note: null, cwd: null, dueAtIso: null })).todo
+  await store.update(done.id, { threadId: 'claude-done', completed: true })
+  await assert.rejects(tool.startTask({ threadId: TRAVEL_CHAT, todoId: done.id, fresh: true }), {
+    message: '"Done already" is done. Reopen it with reopen before starting it again.',
+  })
+  assert.equal(started.length, 2)
+
+  const notes = new TaskNoteStore({ stateFilePath: files.notes })
+  const follower = new TaskFollower({ todos: store, notes, mailbox, isWorking: () => false, chatsWaitingOnUser: async () => new Set(), publishTodos() {}, settleMs: 0 })
+  await follower.start()
+  cleanups.push(() => follower.stop())
+  for (const [chatId, text] of [['claude-task-1', 'Nothing new.'], ['claude-task-2', 'Two new roles.']]) {
+    follower.handleNotification({ method: 'turn/completed', params: { threadId: chatId, turn: { id: `turn-${chatId}`, status: 'completed', items: [{ type: 'agentMessage', text }] } } })
+  }
+  await eventually(() => assert.deepEqual(chats.sent, [{
+    threadId: TRAVEL_CHAT,
+    text: `[Task] “Check the job boards” finished a reply (task ${todo.id}, chat claude-task-2):\nTwo new roles.`,
+  }]))
+  // The send is recorded after it goes out: let that write land before the test ends.
+  await eventually(async () => assert.equal((await notes.ready()).every((note) => note.delivery.state !== 'waiting'), true))
+  assert.equal(chats.sent.length, 1, "the old chat's replies send no notes")
+})
+
+test('todo_update start refuses while a check-in runs in the calling chat; other chats and scheduled starts go ahead', async (t) => {
+  const { store, tool, started, control } = await setUp(t)
+  const passport = (await store.create({ text: 'Renew the passport', note: null, cwd: null, dueAtIso: null })).todo
+  control.checkIns.add(TRAVEL_CHAT)
+  const refusal = { message: "A check-in doesn't start tasks: suggest the work with add instead, for the user to start." }
+  await assert.rejects(tool.run(TRAVEL_CHAT, { action: 'start', text: 'Book the car' }, 'turn-1'), refusal)
+  await assert.rejects(tool.run(TRAVEL_CHAT, { action: 'start', todoId: passport.id }, 'turn-1'), refusal)
+  await assert.rejects(tool.handleDynamicToolCall({ threadId: TRAVEL_CHAT, turnId: 'turn-1', arguments: { action: 'start', text: 'From Codex' } }), refusal)
+  assert.deepEqual(started, [])
+  assert.deepEqual((await store.list()).map((todo) => [todo.text, todo.threadId]), [['Renew the passport', null]], 'nothing was added or started')
+  assert.match(await tool.run(TRAVEL_CHAT, { action: 'add', text: 'Book the car' }), /^Added to the user's to-dos: "Book the car"/u, 'add still suggests work')
+
+  await tool.run(MAIN_CHAT, { action: 'start', text: 'Water the plants' }, 'turn-1')
+  await tool.startTask({ threadId: TRAVEL_CHAT, todoId: passport.id })
+  assert.deepEqual(started.map((input) => input.name), ['Water the plants', 'Renew the passport'], 'another chat, and a start that is no tool call')
+
+  control.checkIns.delete(TRAVEL_CHAT)
+  for (const text of ['One', 'Two', 'Three']) await tool.run(TRAVEL_CHAT, { action: 'start', text }, 'turn-1')
+  assert.equal(started.length, 5, "refused calls used none of the reply's starts")
 })
 
 test("start refuses what it can't run, says why, and leaves nothing half made", async (t) => {

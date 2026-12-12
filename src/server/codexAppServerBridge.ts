@@ -55,6 +55,9 @@ import { createClaudeAutomationTool } from './claudeAutomationTool'
 import { createClaudeTodoTool } from './claudeTodoTool'
 import { createTodoTool, TODO_DYNAMIC_TOOL_SPEC, TODO_TOOL_INSTRUCTIONS } from './todoTool'
 import { TODO_TOOL_NAME, TODOS_UPDATED_METHOD } from '../api/chatTasks'
+import { createInboxRoutes } from './inboxRoutes'
+import { InboxService } from './inboxService'
+import { InboxStore } from './inboxStore'
 import { readReviewClientScope, reviewScopeMatches } from './reviewScope'
 import { ActiveTurnTracker, continueInterruptedTurns, recordInterruptedTurns, takeInterruptedTurns } from './restartResume'
 import {
@@ -574,6 +577,7 @@ const VOICE_SETTINGS_STATE_KEY = 'codexui-voice-settings'
 const THREAD_METADATA_STATE_FILENAME = 'codexui-thread-metadata.json'
 const THREAD_DONE_STATE_FILENAME = 'codexui-thread-done.json'
 const TODOS_STATE_FILENAME = 'codexui-todos.json'
+const INBOX_STATE_FILENAME = 'codexui-inbox.json'
 let globalStateMutationQueue: Promise<void> = Promise.resolve()
 
 async function readCodexGlobalStateFile(): Promise<Record<string, unknown>> {
@@ -1661,6 +1665,7 @@ type SharedBridgeState = {
   threadTitleGenerator: ThreadTitleGenerator
   methodCatalog: MethodCatalog
   automationService: AutomationService
+  inbox: InboxService
   projectBoardService: ProjectBoardService
   projectBoardRecoveryBaseline: Promise<ProjectBoardSnapshot> | null
   activeTurns: ActiveTurnTracker
@@ -1693,6 +1698,13 @@ function getSharedBridgeState(): SharedBridgeState {
       const thread = asRecord(asRecord(await chatBackends.rpc('thread/read', { threadId, includeTurns: false }))?.thread)
       return typeof thread?.cwd === 'string' && thread.cwd.trim() ? thread.cwd : null
     },
+  })
+  const inbox = new InboxService({
+    store: new InboxStore({ stateFilePath: join(getCodexHomeDir(), INBOX_STATE_FILENAME) }),
+    // Cards come from Codex and Claude chats alike, and answers go back the same way.
+    rpc: (method, params) => chatBackends.rpc(method, params),
+    publish: (method, params) => appServer.publishLocalNotification(method, params),
+    isReplying: (threadId) => activeTurns.replyThreadIds().includes(threadId),
   })
   const claude = new ClaudeBackend(join(getCodexHomeDir(), 'codexui-claude-threads.json'), {
     // A LaunchDaemon cannot read the login keychain where Claude keeps its
@@ -1776,6 +1788,12 @@ function getSharedBridgeState(): SharedBridgeState {
   const activeTurns = new ActiveTurnTracker()
   claude.onNotification((notification) => activeTurns.observe(notification))
   appServer.onNotification((notification) => activeTurns.observe(notification))
+  // After the turn tracker, so a finished reply already counts as over.
+  claude.onNotification((notification) => inbox.handleNotification(notification))
+  appServer.onNotification((notification) => inbox.handleNotification(notification))
+  void inbox.start().catch((error) => {
+    console.warn('[inbox] Failed to start:', getErrorMessage(error, 'Unknown inbox error'))
+  })
   const interrupted = takeInterruptedTurns(join(getCodexHomeDir(), INTERRUPTED_TURNS_FILE))
   if (interrupted.length > 0) {
     console.log(`[restart-resume] Continuing ${String(interrupted.length)} chat(s) stopped by the last restart.`)
@@ -1799,6 +1817,7 @@ function getSharedBridgeState(): SharedBridgeState {
     threadTitleGenerator: new ThreadTitleGenerator(),
     methodCatalog: new MethodCatalog(),
     automationService: scheduledTasks,
+    inbox,
     projectBoardService,
     projectBoardRecoveryBaseline,
     activeTurns,
@@ -1829,6 +1848,7 @@ export function createCodexBridgeMiddleware(): CodexBridgeMiddleware {
   }
 
   const handleChatTaskRoute = createChatTaskRoutes({ threadDone: threadDoneStore, todos: todoStore, emitLocalNotification })
+  const handleInboxRoute = createInboxRoutes(shared.inbox)
   const handleThreadOutcomeRoute = createThreadOutcomeRoute(shared.threadOutcomes)
 
   /** Project boards drive their own Lead chats, so the composer may not start turns in them. */
@@ -2786,6 +2806,7 @@ export function createCodexBridgeMiddleware(): CodexBridgeMiddleware {
       }
 
       if (await handleChatTaskRoute(req, res, url)) return
+      if (await handleInboxRoute(req, res, url)) return
       if (await handleThreadOutcomeRoute(req, res, url)) return
 
       if (req.method === 'GET' && url.pathname === '/codex-api/skills-hub') {

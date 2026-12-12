@@ -1,0 +1,478 @@
+import assert from 'node:assert/strict'
+import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { createServer } from 'node:http'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import test from 'node:test'
+import { build } from 'esbuild'
+
+/** Bundles the modules together, so they share one copy of each class, as they do in the server. */
+async function loadModules(...paths) {
+  const { outputFiles } = await build({
+    stdin: {
+      contents: paths.map((path) => `export * from ${JSON.stringify(fileURLToPath(new URL(path, import.meta.url)))}`).join('\n'),
+      resolveDir: fileURLToPath(new URL('.', import.meta.url)),
+    },
+    bundle: true,
+    write: false,
+    format: 'esm',
+    platform: 'node',
+    // The Claude backend loads its SDK only when a Claude chat runs, which these tests never do.
+    external: ['@anthropic-ai/claude-agent-sdk'],
+    logLevel: 'silent',
+  })
+  return import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].contents).toString('base64')}`)
+}
+
+const {
+  InboxStore,
+  InboxRequestError,
+  MAX_CLOSED_ITEMS,
+  MAX_OPEN_ITEMS_PER_CHAT,
+  MAX_DELIVERY_ATTEMPTS,
+  InboxService,
+  createInboxRoutes,
+  INBOX_UPDATED_METHOD,
+  compareInboxItems,
+  inboxReplyText,
+  inboxSnoozeChoices,
+  parseInboxReplies,
+  snoozedInboxItems,
+  waitingInboxItems,
+} = await loadModules(
+  '../src/server/inboxStore.ts',
+  '../src/server/inboxService.ts',
+  '../src/server/inboxRoutes.ts',
+  '../src/api/inbox.ts',
+  '../src/utils/inbox.ts',
+)
+const { BackendRouter } = await loadModules('../src/server/backendRouter.ts')
+
+const T0 = Date.parse('2026-12-12T02:00:00.000Z')
+
+/** A store in a temporary folder whose clock moves only when the test says so. */
+async function setUpStore(t) {
+  const directory = await mkdtemp(join(tmpdir(), 'codexui-inbox-'))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  const stateFilePath = join(directory, 'codexui-inbox.json')
+  let nowMs = T0
+  const store = new InboxStore({ stateFilePath, now: () => new Date(nowMs) })
+  return { store, stateFilePath, directory, advance: (ms) => { nowMs += ms } }
+}
+
+function draft(overrides = {}) {
+  return {
+    kind: 'review',
+    priority: 'normal',
+    title: 'Add dark mode toggle',
+    summary: 'The toggle is in Settings.',
+    recommendation: 'Ship it.',
+    options: [],
+    evidence: [],
+    threadId: 'thread-a',
+    threadTitle: 'Dark mode',
+    cwd: '/work/app',
+    replacesItemId: '',
+    ...overrides,
+  }
+}
+
+const rejectsWith = (status) => (error) => error instanceof InboxRequestError && error.status === status
+
+/** Chats behind a fake rpc: thread/read names them, turn/start takes messages until told to fail. */
+function fakeChats() {
+  const calls = []
+  const failures = []
+  const replying = new Set()
+  return {
+    calls,
+    failures,
+    replying,
+    rpc: async (method, params) => {
+      calls.push({ method, params })
+      if (method === 'thread/read') return { thread: { id: params.threadId, name: 'Dark mode chat', preview: 'Add a dark mode', cwd: '/work/app' } }
+      if (method === 'turn/start' && failures.length > 0) throw new Error(failures.shift())
+      return {}
+    },
+    sent: () => calls.filter((call) => call.method === 'turn/start').map((call) => ({ threadId: call.params.threadId, text: call.params.input[0].text })),
+  }
+}
+
+function setUpService(store, overrides = {}) {
+  const chats = fakeChats()
+  const published = []
+  const service = new InboxService({
+    store,
+    rpc: chats.rpc,
+    publish: (method, params) => published.push({ method, params }),
+    isReplying: (threadId) => chats.replying.has(threadId),
+    settleDelayMs: 0,
+    retryIntervalMs: 60_000,
+    ...overrides,
+  })
+  return { service, chats, published }
+}
+
+/** Retries an assertion for up to a second while background sends finish. */
+async function eventually(check) {
+  let lastError
+  for (let attempt = 0; attempt < 200; attempt += 1) {
+    try {
+      return await check()
+    } catch (error) {
+      lastError = error
+    }
+    await new Promise((resolve) => setTimeout(resolve, 5))
+  }
+  throw lastError
+}
+
+const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+const itemById = async (store, id) => (await store.read()).items.find((item) => item.id === id)
+
+// ── The store ──
+
+test('a posted card is open, saved privately, and read back by a new store', async (t) => {
+  const { store, stateFilePath } = await setUpStore(t)
+  const { item, snapshot } = await store.post(draft())
+  assert.match(item.id, /^ibx_[0-9a-f]{12}$/u)
+  assert.equal(item.status, 'open')
+  assert.equal(item.snoozedUntilIso, '')
+  assert.equal('replacesItemId' in item, false)
+  assert.equal(snapshot.version, 1)
+  assert.equal((await stat(stateFilePath)).mode & 0o777, 0o600)
+  assert.deepEqual((await new InboxStore({ stateFilePath }).read()).items, [item])
+})
+
+test('replacing withdraws only an open card from the same chat', async (t) => {
+  const { store } = await setUpStore(t)
+  const first = (await store.post(draft())).item
+  const other = (await store.post(draft({ threadId: 'thread-b' }))).item
+  const second = await store.post(draft({ title: 'v2', replacesItemId: first.id }))
+  assert.equal(second.replacedId, first.id)
+  const withdrawn = second.snapshot.items.find((item) => item.id === first.id)
+  assert.equal(withdrawn.status, 'withdrawn')
+  assert.equal(withdrawn.replacedById, second.item.id)
+  const notReplaced = await store.post(draft({ replacesItemId: other.id }))
+  assert.equal(notReplaced.replacedId, '')
+  assert.equal(notReplaced.snapshot.items.find((item) => item.id === other.id).status, 'open')
+})
+
+test('one chat cannot keep more than the open-card limit, but can still replace a card', async (t) => {
+  const { store } = await setUpStore(t)
+  const cards = []
+  for (let index = 0; index < MAX_OPEN_ITEMS_PER_CHAT; index += 1) cards.push((await store.post(draft({ title: `card ${index}` }))).item)
+  await assert.rejects(store.post(draft()), rejectsWith(409))
+  assert.equal((await store.post(draft({ replacesItemId: cards[0].id }))).replacedId, cards[0].id)
+  await store.post(draft({ threadId: 'thread-b' }))
+})
+
+test('answers are checked against the card they answer', async (t) => {
+  const { store } = await setUpStore(t)
+  const review = (await store.post(draft())).item
+  const decision = (await store.post(draft({ kind: 'decision', options: ['Postgres', 'SQLite'] }))).item
+  const openQuestion = (await store.post(draft({ kind: 'decision' }))).item
+  const fyi = (await store.post(draft({ kind: 'fyi' }))).item
+  const fyiWithReply = (await store.post(draft({ kind: 'fyi' }))).item
+
+  await assert.rejects(store.resolve(review.id, { verdict: 'choose', comment: 'x' }), /review card can't be answered with "choose"/u)
+  await assert.rejects(store.resolve(fyi.id, { verdict: 'approve' }), rejectsWith(400))
+  await assert.rejects(store.resolve(review.id, { verdict: 'changes', comment: '  ' }), /Say what should change first/u)
+  await assert.rejects(store.resolve(decision.id, { verdict: 'choose', choice: 'MySQL' }), rejectsWith(400))
+  await assert.rejects(store.resolve(openQuestion.id, { verdict: 'choose' }), /Type an answer first/u)
+  await assert.rejects(store.resolve('ibx_missing', { verdict: 'approve' }), rejectsWith(404))
+
+  const approved = await store.resolve(review.id, { verdict: 'approve', comment: ' ship it ' })
+  assert.deepEqual(approved.item.resolution, { verdict: 'approve', choice: '', comment: 'ship it', resolvedAtIso: approved.item.updatedAtIso })
+  assert.deepEqual(approved.item.delivery, { state: 'waiting', attempts: 0, lastError: '' })
+  assert.equal('snoozedUntilIso' in approved.item, false)
+  await assert.rejects(store.resolve(review.id, { verdict: 'approve' }), rejectsWith(409))
+
+  assert.equal((await store.resolve(decision.id, { verdict: 'choose', choice: ' SQLite ' })).item.resolution.choice, 'SQLite')
+  assert.equal((await store.resolve(openQuestion.id, { verdict: 'choose', comment: 'Use the cache' })).item.resolution.comment, 'Use the cache')
+  assert.deepEqual((await store.resolve(fyi.id, { verdict: 'ack' })).item.delivery, { state: 'none' }, 'a plain "got it" sends nothing')
+  assert.equal((await store.resolve(fyiWithReply.id, { verdict: 'ack', comment: 'Thanks, keep me posted.' })).item.delivery.state, 'waiting')
+})
+
+test('snoozing needs a future time within 30 days, and an empty time wakes the card', async (t) => {
+  const { store } = await setUpStore(t)
+  const { item } = await store.post(draft())
+  await assert.rejects(store.snooze(item.id, new Date(T0 - 1000).toISOString()), rejectsWith(400))
+  await assert.rejects(store.snooze(item.id, new Date(T0 + 31 * 86_400_000).toISOString()), rejectsWith(400))
+  await assert.rejects(store.snooze(item.id, 'tomorrow'), rejectsWith(400))
+  const until = new Date(T0 + 3_600_000).toISOString()
+  assert.equal((await store.snooze(item.id, until)).items[0].snoozedUntilIso, until)
+  assert.equal((await store.snooze(item.id, '')).items[0].snoozedUntilIso, '')
+})
+
+test('a send is retried until the attempt limit, then waits for the user to retry', async (t) => {
+  const { store } = await setUpStore(t)
+  const { item } = await store.post(draft())
+  await store.resolve(item.id, { verdict: 'approve' })
+  for (let attempt = 1; attempt < MAX_DELIVERY_ATTEMPTS; attempt += 1) {
+    assert.deepEqual((await store.recordDelivery([item.id], 'busy')).items[0].delivery, { state: 'waiting', attempts: attempt, lastError: 'busy' })
+  }
+  assert.deepEqual((await store.recordDelivery([item.id], 'busy')).items[0].delivery, { state: 'failed', attempts: MAX_DELIVERY_ATTEMPTS, lastError: 'busy' })
+  assert.deepEqual((await store.retryDelivery(item.id)).item.delivery, { state: 'waiting', attempts: 0, lastError: '' })
+  await assert.rejects(store.retryDelivery(item.id), rejectsWith(409))
+  assert.equal((await store.recordDelivery([item.id], '')).items[0].delivery.state, 'delivered')
+})
+
+test('loading drops malformed cards and keeps open cards, answers on their way, and the newest closed cards', async (t) => {
+  const { store, stateFilePath } = await setUpStore(t)
+  const base = { ...draft(), id: '', createdAtIso: '2026-12-01T00:00:00.000Z', updatedAtIso: '2026-12-01T00:00:00.000Z' }
+  const resolved = (id, updatedAtIso, delivery) => ({
+    ...base, id, updatedAtIso, status: 'resolved', resolution: { verdict: 'approve', choice: '', comment: '', resolvedAtIso: updatedAtIso }, delivery,
+  })
+  const closed = Array.from({ length: MAX_CLOSED_ITEMS + 5 }, (_, index) =>
+    resolved(`ibx_closed${String(index).padStart(3, '0')}`, new Date(T0 - (index + 1) * 60_000).toISOString(), { state: 'delivered', deliveredAtIso: '' }))
+  const oldWaiting = resolved('ibx_oldwaiting', '2026-01-01T00:00:00.000Z', { state: 'waiting', attempts: 2, lastError: 'busy' })
+  const open = { ...base, id: 'ibx_open1', status: 'open', snoozedUntilIso: '' }
+  const malformed = [{ ...base, id: 'ibx_bad', kind: 'memo', status: 'open' }, { ...base, id: 'ibx_bad2', status: 'resolved' }, { ...base, id: '', status: 'open' }]
+  await writeFile(stateFilePath, JSON.stringify({ schemaVersion: 1, version: 7, items: [open, ...closed, oldWaiting, ...malformed] }))
+  assert.equal((await store.read()).items.length, MAX_CLOSED_ITEMS + 7)
+
+  const { snapshot } = await store.post(draft())
+  assert.equal(snapshot.version, 8)
+  const ids = new Set(snapshot.items.map((item) => item.id))
+  assert.equal(snapshot.items.filter((item) => item.status === 'open').length, 2)
+  assert.equal(ids.has('ibx_oldwaiting'), true, 'an answer still on its way is never pruned')
+  assert.equal(snapshot.items.filter((item) => item.id.startsWith('ibx_closed')).length, MAX_CLOSED_ITEMS)
+  assert.equal(ids.has(`ibx_closed${String(MAX_CLOSED_ITEMS + 4).padStart(3, '0')}`), false, 'the oldest closed card goes first')
+})
+
+test('a damaged inbox file is reported and never overwritten', async (t) => {
+  const { store, stateFilePath } = await setUpStore(t)
+  await writeFile(stateFilePath, '{"items": [oops')
+  await assert.rejects(store.read(), /codexui-inbox\.json is not valid inbox state/u)
+  await assert.rejects(store.post(draft()), /not valid inbox state/u)
+  assert.equal(await readFile(stateFilePath, 'utf8'), '{"items": [oops')
+})
+
+// ── Answers going back to the chat ──
+
+test('an answer goes to its idle chat at once, is marked delivered, and alerts nobody', async (t) => {
+  const { store } = await setUpStore(t)
+  const { service, chats, published } = setUpService(store)
+  const { item } = await store.post(draft())
+  await service.answer(item.id, { verdict: 'approve' })
+  await eventually(async () => assert.equal((await itemById(store, item.id)).delivery.state, 'delivered'))
+  assert.deepEqual(chats.calls.map((call) => call.method), ['thread/resume', 'turn/start'])
+  assert.deepEqual(chats.sent(), [{ threadId: 'thread-a', text: `[Inbox] Approved your review “Add dark mode toggle” (card ${item.id}).` }])
+  assert.deepEqual(new Set(published.map((entry) => entry.method)), new Set([INBOX_UPDATED_METHOD]), 'answering sends no alert')
+  assert.equal(published.at(-1).params.snapshot.items[0].delivery.state, 'delivered')
+})
+
+test('answers for a busy chat wait for its reply to end, then go out together in the order given', async (t) => {
+  const { store, advance } = await setUpStore(t)
+  const { service, chats } = setUpService(store)
+  const first = (await store.post(draft({ title: 'First' }))).item
+  const second = (await store.post(draft({ title: 'Second' }))).item
+  chats.replying.add('thread-a')
+  await service.answer(first.id, { verdict: 'approve' })
+  advance(1_000)
+  await service.answer(second.id, { verdict: 'changes', comment: 'Rename it.\n\nThen ship.' })
+  await delay(30)
+  assert.deepEqual(chats.sent(), [], 'nothing is sent while the chat is replying')
+  assert.equal((await itemById(store, first.id)).delivery.state, 'waiting')
+
+  service.handleNotification({ method: 'turn/completed', params: { threadId: 'thread-b', turn: { id: 'turn-8' } } })
+  chats.replying.delete('thread-a')
+  await delay(30)
+  assert.deepEqual(chats.sent(), [], "another chat's reply ending sends nothing")
+
+  service.handleNotification({ method: 'turn/completed', params: { threadId: 'thread-a', turn: { id: 'turn-9' } } })
+  await eventually(() => assert.equal(chats.sent().length, 1))
+  const replies = parseInboxReplies(chats.sent()[0].text)
+  assert.deepEqual(replies.map((reply) => reply.cardId), [first.id, second.id])
+  assert.deepEqual(replies.map((reply) => reply.comment), ['', 'Rename it.\n\nThen ship.'])
+  await eventually(async () => assert.deepEqual((await store.read()).items.map((item) => item.delivery.state), ['delivered', 'delivered']))
+})
+
+test('a failed send is retried after the next reply, and after the limit waits for the user to retry', async (t) => {
+  const { store } = await setUpStore(t)
+  const { service, chats } = setUpService(store)
+  const { item } = await store.post(draft())
+  chats.failures.push(...Array.from({ length: MAX_DELIVERY_ATTEMPTS }, () => 'Session is busy in another app'))
+  await service.answer(item.id, { verdict: 'approve' })
+  for (let attempt = 1; attempt <= MAX_DELIVERY_ATTEMPTS; attempt += 1) {
+    if (attempt > 1) service.handleNotification({ method: 'turn/completed', params: { threadId: 'thread-a' } })
+    await eventually(async () => assert.equal((await itemById(store, item.id)).delivery.attempts, attempt))
+  }
+  assert.deepEqual((await itemById(store, item.id)).delivery, { state: 'failed', attempts: MAX_DELIVERY_ATTEMPTS, lastError: 'Session is busy in another app' })
+  service.handleNotification({ method: 'turn/completed', params: { threadId: 'thread-a' } })
+  await delay(30)
+  assert.equal(chats.sent().length, MAX_DELIVERY_ATTEMPTS, 'a failed answer waits for the user')
+  await service.retryDelivery(item.id)
+  await eventually(async () => assert.equal((await itemById(store, item.id)).delivery.state, 'delivered'))
+  assert.equal(chats.sent().length, MAX_DELIVERY_ATTEMPTS + 1)
+})
+
+test('answers a restart left waiting go out once the new server starts', async (t) => {
+  const { store, stateFilePath } = await setUpStore(t)
+  const { item } = await store.post(draft())
+  await store.resolve(item.id, { verdict: 'reject', comment: 'Not now.' })
+
+  const { service, chats } = setUpService(new InboxStore({ stateFilePath }), { retryIntervalMs: 10 })
+  t.after(() => service.stop())
+  await service.start()
+  await eventually(async () => assert.equal((await itemById(store, item.id)).delivery.state, 'delivered'))
+  assert.deepEqual(chats.sent(), [{ threadId: 'thread-a', text: `[Inbox] Rejected your review “Add dark mode toggle” (card ${item.id}).\nNot now.` }])
+})
+
+test('answers reach Claude chats through Claude and other chats through Codex', async (t) => {
+  const { store } = await setUpStore(t)
+  const backend = () => {
+    const calls = []
+    return { calls, rpc: async (method, params) => { calls.push(`${method} ${params.threadId}`); return {} } }
+  }
+  const codex = backend()
+  const claude = backend()
+  const chats = new BackendRouter(codex, claude)
+  const service = new InboxService({ store, rpc: (method, params) => chats.rpc(method, params), publish() {}, isReplying: () => false })
+  const claudeCard = (await store.post(draft({ threadId: 'claude-0d1e2f3a' }))).item
+  const codexCard = (await store.post(draft({ threadId: '01a2b3c4-5d6e' }))).item
+  await service.answer(claudeCard.id, { verdict: 'approve' })
+  await service.answer(codexCard.id, { verdict: 'approve' })
+  await eventually(async () => assert.deepEqual((await store.read()).items.map((item) => item.delivery.state), ['delivered', 'delivered']))
+  assert.deepEqual(claude.calls, ['thread/resume claude-0d1e2f3a', 'turn/start claude-0d1e2f3a'])
+  assert.deepEqual(codex.calls, ['thread/resume 01a2b3c4-5d6e', 'turn/start 01a2b3c4-5d6e'])
+})
+
+test('a plain "got it" on an FYI sends nothing to the chat', async (t) => {
+  const { store } = await setUpStore(t)
+  const { service, chats } = setUpService(store)
+  const { item } = await store.post(draft({ kind: 'fyi' }))
+  await service.answer(item.id, { verdict: 'ack' })
+  await delay(30)
+  assert.deepEqual(chats.calls, [])
+  assert.deepEqual((await itemById(store, item.id)).delivery, { state: 'none' })
+})
+
+// ── HTTP routes ──
+
+async function startServer(t, service) {
+  const route = createInboxRoutes(service)
+  const server = createServer((req, res) => {
+    route(req, res, new URL(req.url, 'http://localhost')).then((handled) => {
+      if (handled) return
+      res.statusCode = 404
+      res.end(JSON.stringify({ unhandled: true }))
+    }, (error) => {
+      res.statusCode = 500
+      res.end(JSON.stringify({ thrown: error.message }))
+    })
+  })
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  t.after(() => new Promise((resolve) => server.close(resolve)))
+  const base = `http://127.0.0.1:${String(server.address().port)}`
+  return async (method, path, body) => {
+    const response = await fetch(`${base}${path}`, {
+      method,
+      ...(body === undefined ? {} : { headers: { 'Content-Type': 'application/json' }, body: typeof body === 'string' ? body : JSON.stringify(body) }),
+    })
+    return { status: response.status, body: await response.json() }
+  }
+}
+
+test('the routes answer with the whole inbox and report problems as { error } with a fitting status', async (t) => {
+  const { store } = await setUpStore(t)
+  const { service } = setUpService(store)
+  const request = await startServer(t, service)
+  const review = (await store.post(draft())).item
+  const decision = (await store.post(draft({ kind: 'decision', options: ['A', 'B'] }))).item
+
+  const listed = await request('GET', '/codex-api/inbox')
+  assert.equal(listed.status, 200)
+  assert.deepEqual(listed.body.data.items.map((item) => item.id), [decision.id, review.id])
+
+  assert.deepEqual(await request('POST', `/codex-api/inbox/${review.id}/answer`, {}), { status: 400, body: { error: 'Choose an answer.' } })
+  assert.deepEqual(await request('POST', `/codex-api/inbox/${review.id}/answer`, 'not json'), { status: 400, body: { error: 'Choose an answer.' } })
+  assert.deepEqual(await request('POST', `/codex-api/inbox/${review.id}/answer`, { verdict: 'changes' }), { status: 400, body: { error: 'Say what should change first.' } })
+  assert.deepEqual(await request('POST', '/codex-api/inbox/ibx_gone/answer', { verdict: 'approve' }), { status: 404, body: { error: 'That inbox card no longer exists.' } })
+
+  const answered = await request('POST', `/codex-api/inbox/${encodeURIComponent(decision.id)}/answer`, { verdict: 'choose', choice: 'B', comment: 'Go.' })
+  assert.equal(answered.status, 200)
+  assert.deepEqual(answered.body.data.items.find((item) => item.id === decision.id).resolution, { verdict: 'choose', choice: 'B', comment: 'Go.', resolvedAtIso: new Date(T0).toISOString() })
+  assert.equal((await request('POST', `/codex-api/inbox/${decision.id}/answer`, { verdict: 'reject' })).status, 409)
+
+  const until = new Date(T0 + 3_600_000).toISOString()
+  const snoozed = await request('POST', `/codex-api/inbox/${review.id}/snooze`, { untilIso: until })
+  assert.equal(snoozed.body.data.items.find((item) => item.id === review.id).snoozedUntilIso, until)
+  assert.equal((await request('POST', `/codex-api/inbox/${review.id}/snooze`, { untilIso: '' })).body.data.items.find((item) => item.id === review.id).snoozedUntilIso, '')
+  assert.equal((await request('POST', `/codex-api/inbox/${review.id}/snooze`, {})).status, 400)
+
+  assert.deepEqual(await request('POST', `/codex-api/inbox/${review.id}/retry`), { status: 409, body: { error: 'Only an answer that could not be delivered can be retried.' } })
+  assert.deepEqual(await request('GET', `/codex-api/inbox/${review.id}/answer`), { status: 404, body: { unhandled: true } })
+  assert.deepEqual(await request('POST', `/codex-api/inbox/${review.id}/delete`), { status: 404, body: { unhandled: true } })
+})
+
+// ── The answer message ──
+
+test('answer messages read back as the card id, headline and comment, also when batched', () => {
+  const resolved = (overrides, resolution) => ({
+    ...draft(overrides),
+    id: 'ibx_0123456789ab',
+    createdAtIso: '',
+    updatedAtIso: '',
+    status: 'resolved',
+    resolution: { choice: '', comment: '', resolvedAtIso: '', ...resolution },
+    delivery: { state: 'waiting', attempts: 0, lastError: '' },
+  })
+  const approved = resolved({}, { verdict: 'approve' })
+  assert.deepEqual(parseInboxReplies(inboxReplyText(approved)), [{
+    headline: 'Approved your review “Add dark mode toggle” (card ibx_0123456789ab).',
+    cardId: 'ibx_0123456789ab',
+    comment: '',
+  }])
+
+  const comment = 'Two things:\n\n1. Rename the toggle to “Theme”.\n\n2. Keep the old setting working.'
+  const changes = resolved({}, { verdict: 'changes', comment })
+  const chosen = { ...resolved({ kind: 'decision', title: 'Pick a database' }, { verdict: 'choose', choice: 'SQLite', comment: 'Keep it simple.' }), id: 'ibx_ba9876543210' }
+  const message = [changes, chosen].map(inboxReplyText).join('\n\n')
+  assert.deepEqual(parseInboxReplies(message), [
+    { headline: 'Changes requested on your review “Add dark mode toggle” (card ibx_0123456789ab):', cardId: 'ibx_0123456789ab', comment },
+    { headline: 'Answered your question “Pick a database” (card ibx_ba9876543210): SQLite', cardId: 'ibx_ba9876543210', comment: 'Keep it simple.' },
+  ])
+
+  for (const [overrides, resolution] of [
+    [{ kind: 'idea' }, { verdict: 'approve' }],
+    [{ kind: 'idea' }, { verdict: 'reject', comment: 'Not this quarter.' }],
+    [{ kind: 'decision' }, { verdict: 'reject' }],
+    [{ kind: 'decision' }, { verdict: 'choose', comment: 'Use the cache.' }],
+    [{ kind: 'fyi' }, { verdict: 'ack', comment: 'Thanks.' }],
+  ]) {
+    const item = resolved(overrides, resolution)
+    const [reply] = parseInboxReplies(inboxReplyText(item))
+    assert.equal(reply.cardId, item.id)
+    assert.equal(reply.comment, item.resolution.comment)
+  }
+  assert.deepEqual(parseInboxReplies('Approved, thanks'), [])
+})
+
+// ── The queue helpers the inbox page uses ──
+
+test('the queue orders by priority, then kind, then age, and leaves snoozed cards out', () => {
+  const card = (id, priority, kind, createdAtIso, snoozedUntilIso = '') => ({ id, priority, kind, createdAtIso, status: 'open', snoozedUntilIso })
+  const items = [
+    card('fyi-urgent', 'urgent', 'fyi', '2026-12-12T01:00:00Z'),
+    card('review-old', 'normal', 'review', '2026-12-11T01:00:00Z'),
+    card('decision-new', 'normal', 'decision', '2026-12-12T01:30:00Z'),
+    card('review-new', 'normal', 'review', '2026-12-12T01:40:00Z'),
+    card('snoozed', 'urgent', 'decision', '2026-12-01T00:00:00Z', '2026-12-12T05:00:00Z'),
+    card('woken', 'low', 'idea', '2026-12-01T00:00:00Z', '2026-12-12T01:00:00Z'),
+    { ...card('answered', 'urgent', 'decision', '2026-12-01T00:00:00Z'), status: 'resolved' },
+  ]
+  assert.deepEqual(waitingInboxItems(items, T0).map((item) => item.id), ['fyi-urgent', 'decision-new', 'review-old', 'review-new', 'woken'])
+  assert.deepEqual(snoozedInboxItems(items, T0).map((item) => item.id), ['snoozed'])
+  assert.equal(compareInboxItems(items[1], items[3]) < 0, true)
+})
+
+test('snooze choices skip "This evening" once it is close', () => {
+  const morning = new Date(2026, 11, 12, 10, 0)
+  assert.deepEqual(inboxSnoozeChoices(morning).map((choice) => choice.label), ['In 1 hour', 'This evening', 'Tomorrow morning'])
+  const late = new Date(2026, 11, 12, 17, 0)
+  assert.deepEqual(inboxSnoozeChoices(late).map((choice) => choice.label), ['In 1 hour', 'Tomorrow morning'])
+  assert.equal(new Date(inboxSnoozeChoices(late)[1].untilIso).getHours(), 9)
+})

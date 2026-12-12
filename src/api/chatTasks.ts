@@ -177,7 +177,7 @@ export async function setThreadsDone(threadIds: string[], done: boolean): Promis
 
 /** GET /codex-api/todos → { data: { todos } }, newest first. */
 export async function listTodos(): Promise<TodoItem[]> {
-  return (await readData<{ todos: TodoItem[] }>(await fetch('/codex-api/todos'), 'load to-dos')).todos
+  return (await readData<{ todos: TodoItem[] }>(await fetch('/codex-api/todos'), 'load your tasks')).todos
 }
 
 /**
@@ -185,15 +185,15 @@ export async function listTodos(): Promise<TodoItem[]> {
  * { data: { todo, todos } }. A to-do added in a channel's Tasks view carries the channel's id.
  */
 export async function createTodo(input: { text: string; note?: string | null; cwd?: string | null; dueAtIso?: string | null; channelId?: string | null }): Promise<{ todo: TodoItem; todos: TodoItem[] }> {
-  return readData(await fetch('/codex-api/todos', jsonRequest('POST', input)), 'add the to-do')
+  return readData(await fetch('/codex-api/todos', jsonRequest('POST', input)), 'add the task')
 }
 
 /** PATCH /codex-api/todos/:id TodoPatch → { data: { todo, todos } } */
 export async function updateTodo(id: string, patch: TodoPatch): Promise<{ todo: TodoItem; todos: TodoItem[] }> {
-  return readData(await fetch(`/codex-api/todos/${encodeURIComponent(id)}`, jsonRequest('PATCH', patch)), 'update the to-do')
+  return readData(await fetch(`/codex-api/todos/${encodeURIComponent(id)}`, jsonRequest('PATCH', patch)), 'update the task')
 }
 
 /** DELETE /codex-api/todos/:id → { data: { todos } } */
 export async function deleteTodo(id: string): Promise<TodoItem[]> {
-  return (await readData<{ todos: TodoItem[] }>(await fetch(`/codex-api/todos/${encodeURIComponent(id)}`, jsonRequest('DELETE')), 'delete the to-do')).todos
+  return (await readData<{ todos: TodoItem[] }>(await fetch(`/codex-api/todos/${encodeURIComponent(id)}`, jsonRequest('DELETE')), 'delete the task')).todos
 }

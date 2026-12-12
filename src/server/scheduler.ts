@@ -606,38 +606,41 @@ export class Scheduler {
       }
       return parts
     },
-    record: async (parts: MailPart[], error: string, turn: MailTurn) => {
-      // Follow each reply before anything awaits: it may end soon.
-      const cached = new Map(parts.map((part) => [part.id, this.sending.get(part.id)]))
-      for (const part of parts) {
-        this.sending.delete(part.id)
-        const schedule = cached.get(part.id)
-        if (!error && schedule) this.follow(schedule, part.id, part.threadId, turn.id, turn.shared)
-      }
-      for (const part of parts) {
-        const schedule = cached.get(part.id) ?? await this.scheduleOfRun(part.id)
-        if (!error) {
-          if (!cached.get(part.id) && schedule) this.follow(schedule, part.id, part.threadId, turn.id, turn.shared)
-          await this.recordStart(part.id, part.threadId, turn.id)
-          continue
-        }
-        const nowIso = this.nowIso()
-        const saved = await this.save((state) => changeRun(state, part.id, (run) => {
-          if (run.status !== 'waiting' || run.delivery?.state !== 'waiting') return {}
-          const delivery = deliveryAfterSend(run.delivery, error, nowIso)
-          return delivery.state === 'failed'
-            ? { delivery, status: 'failed', reason: `Its chat didn't take the message: ${error}`, finishedAtIso: nowIso }
-            : { delivery }
-        }))
-        if (saved?.result.status !== 'failed') continue
-        if (schedule) await this.alertFailure(schedule, saved.result)
-        this.settledInMemory(part.id)
-      }
-    },
+    record: (parts: MailPart[], error: string, turn: MailTurn) => this.tracked(this.recordSend(parts, error, turn)),
     userWrote: (threadId: string) => {
       // The user's message joins the run's reply, which now answers them too: it alerts as usual.
       for (const live of this.live.values()) if (live.threadId === threadId) live.shared = true
     },
+  }
+
+  /** How one send of runs' messages went: '' when their chat took them, in the reply `turn`. */
+  private async recordSend(parts: MailPart[], error: string, turn: MailTurn): Promise<void> {
+    // Follow each reply before anything awaits: it may end soon.
+    const cached = new Map(parts.map((part) => [part.id, this.sending.get(part.id)]))
+    for (const part of parts) {
+      this.sending.delete(part.id)
+      const schedule = cached.get(part.id)
+      if (!error && schedule) this.follow(schedule, part.id, part.threadId, turn.id, turn.shared)
+    }
+    for (const part of parts) {
+      const schedule = cached.get(part.id) ?? await this.scheduleOfRun(part.id)
+      if (!error) {
+        if (!cached.get(part.id) && schedule) this.follow(schedule, part.id, part.threadId, turn.id, turn.shared)
+        await this.recordStart(part.id, part.threadId, turn.id)
+        continue
+      }
+      const nowIso = this.nowIso()
+      const saved = await this.save((state) => changeRun(state, part.id, (run) => {
+        if (run.status !== 'waiting' || run.delivery?.state !== 'waiting') return {}
+        const delivery = deliveryAfterSend(run.delivery, error, nowIso)
+        return delivery.state === 'failed'
+          ? { delivery, status: 'failed', reason: `Its chat didn't take the message: ${error}`, finishedAtIso: nowIso }
+          : { delivery }
+      }))
+      if (saved?.result.status !== 'failed') continue
+      if (schedule) await this.alertFailure(schedule, saved.result)
+      this.settledInMemory(part.id)
+    }
   }
 
   // ── Replies ──────────────────────────────────────────────────────────────
@@ -747,10 +750,14 @@ export class Scheduler {
   }
 
   private inBackground(label: string, work: Promise<unknown>): void {
-    const tracked: Promise<unknown> = work
-      .catch((error: unknown) => this.log(`[scheduler] Failed ${label}: ${errorMessage(error)}`))
-      .finally(() => this.background.delete(tracked))
-    this.background.add(tracked)
+    void this.tracked(work).catch((error: unknown) => this.log(`[scheduler] Failed ${label}: ${errorMessage(error)}`))
+  }
+
+  /** Counts work toward settled() until it ends; the caller still gets its outcome. */
+  private tracked<T>(work: Promise<T>): Promise<T> {
+    const done: Promise<unknown> = work.then(() => undefined, () => undefined).finally(() => this.background.delete(done))
+    this.background.add(done)
+    return work
   }
 
   /** Logs a line once per key; false when it was logged already. */

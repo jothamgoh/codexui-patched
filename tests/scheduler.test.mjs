@@ -272,7 +272,8 @@ test('no effort ever goes to a chat that exists; a new chat starts at the schedu
   env.control.targets.set(schedule.id, { kind: 'chat', threadId: 'chat-inbox' })
   await scheduler.create({ owner: owned(jobs), rule: DAILY_0900, chat: 'fresh', effort: 'low' })
   await env.tickAt(scheduler, '2026-12-14T09:00:00.050')
-  await eventually(() => assert.equal(env.chats.starts().length, 1))
+  // The send is recorded after it goes out: wait for that write rather than racing it.
+  await eventually(async () => assert.deepEqual((await env.runs()).map((run) => run.status), ['started', 'started']))
   assert.deepEqual(env.chats.starts(), [{ threadId: 'chat-inbox', input: [{ type: 'text', text: '[Repeat] Run the task again.' }] }])
   assert.deepEqual(env.started, [{ todoId: jobs.id, threadId: STARTER, fresh: true, effort: 'low' }])
 })

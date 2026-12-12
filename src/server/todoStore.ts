@@ -37,6 +37,8 @@ export type TodoStoreChange = {
   /** The to-do after the change; null when it was deleted. */
   after: TodoItem | null
   todos: TodoItem[]
+  /** The chat whose todo_update call made the change; null for the user's (the page, HTTP) and the server's. */
+  actorThreadId: string | null
 }
 /** A patch, or one worked out from the to-do as it is now: how additions append without a race. */
 export type TodoPatchInput = TodoPatch | ((current: TodoItem) => TodoPatch)
@@ -318,7 +320,7 @@ export class TodoStore {
     return () => this.listeners.delete(listener)
   }
 
-  create(input: NewTodo): Promise<TodoChange> {
+  create(input: NewTodo, actorThreadId: string | null = null): Promise<TodoChange> {
     return this.enqueue(async () => {
       const current = await this.load()
       const nowIso = this.now().toISOString()
@@ -340,7 +342,7 @@ export class TodoStore {
       }
       const todos = capTodos([todo, ...current])
       await this.write(todos)
-      this.notify({ before: null, after: todo, todos })
+      this.notify({ before: null, after: todo, todos, actorThreadId })
       return { todo, todos }
     })
   }
@@ -349,7 +351,7 @@ export class TodoStore {
    * Null when no to-do has the id. Completing keeps an earlier completion time; a patch that
    * changes nothing saves nothing.
    */
-  update(id: string, input: TodoPatchInput): Promise<TodoChange | null> {
+  update(id: string, input: TodoPatchInput, actorThreadId: string | null = null): Promise<TodoChange | null> {
     return this.enqueue(async () => {
       const current = await this.load()
       const existing = current.find((todo) => todo.id === id)
@@ -375,20 +377,20 @@ export class TodoStore {
       const todo = { ...patched, updatedAtIso: nowIso }
       const todos = current.map((entry) => (entry.id === id ? todo : entry))
       await this.write(todos)
-      this.notify({ before: existing, after: todo, todos })
+      this.notify({ before: existing, after: todo, todos, actorThreadId })
       return { todo, todos }
     })
   }
 
   /** Null when no to-do has the id. */
-  delete(id: string): Promise<TodoChange | null> {
+  delete(id: string, actorThreadId: string | null = null): Promise<TodoChange | null> {
     return this.enqueue(async () => {
       const current = await this.load()
       const todo = current.find((entry) => entry.id === id)
       if (!todo) return null
       const todos = current.filter((entry) => entry !== todo)
       await this.write(todos)
-      this.notify({ before: todo, after: null, todos })
+      this.notify({ before: todo, after: null, todos, actorThreadId })
       return { todo, todos }
     })
   }

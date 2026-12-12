@@ -208,11 +208,12 @@ export class TaskFollower {
   }
 
   /** Done or deleted, by anyone: the last note. It waits for the reply its chat is working on. */
-  private async todoChanged({ before, after, todos }: TodoStoreChange): Promise<void> {
+  private async todoChanged({ before, after, todos, actorThreadId }: TodoStoreChange): Promise<void> {
     this.index(todos)
     if (!before || !isFollowedTodo(before) || !before.suggestedByThreadId) return
     const event = !after ? 'deleted' : after.completedAtIso ? 'done' : null
-    if (!event) return
+    // A chat that ended its own task knows: a note would only cost it a turn.
+    if (!event || actorThreadId === before.suggestedByThreadId) return
     const chatId = before.threadId ?? ''
     const run = chatId ? this.runs.get(chatId) : undefined
     const hold = Boolean(chatId) && (this.isWorking(chatId) || Boolean(run?.pending) || Boolean(run?.timer))

@@ -170,7 +170,7 @@ export function createTodoTool(options: TodoToolOptions) {
     if (action === 'add') {
       const input = parseNewTodo(args)
       const cwd = input.cwd ?? (threadId ? await readThreadCwd(threadId).catch(() => null) : null)
-      const { todo, todos } = await store.create({ ...input, cwd, suggestedByThreadId: threadId || null })
+      const { todo, todos } = await store.create({ ...input, cwd, suggestedByThreadId: threadId || null }, threadId || null)
       publish(todos)
       return `Added to the user's to-dos: "${todo.text}"${dueSuffix(todo)}. To-do id: ${todo.id}. `
         + `Its task page is ${todoPageHref(todo.id)}; link it in your reply as ${todoMarkdownLink(todo.text, todo.id)}`
@@ -182,9 +182,9 @@ export function createTodoTool(options: TodoToolOptions) {
       ? args.todoId.trim()
       : action === 'update' ? await startedFrom(threadId) : ''
     if (!todoId) throw new Error(`todoId is required to ${action} a to-do${action === 'update' ? ' that this chat was not started from' : ''}.`)
-    if (action === 'delete') return `Deleted: "${settle(await store.delete(todoId), todoId).text}".`
+    if (action === 'delete') return `Deleted: "${settle(await store.delete(todoId, threadId || null), todoId).text}".`
     if (action !== 'update') {
-      const todo = settle(await store.update(todoId, { completed: action === 'complete' }), todoId)
+      const todo = settle(await store.update(todoId, { completed: action === 'complete' }, threadId || null), todoId)
       return `${action === 'complete' ? 'Marked done' : 'Reopened'}: "${todo.text}".`
     }
     const patch = parseTodoPatch({ text: args.text, note: args.note, dueAtIso: args.dueAtIso, cwd: args.cwd, steps: args.steps, follow: args.follow })
@@ -199,7 +199,7 @@ export function createTodoTool(options: TodoToolOptions) {
       ...(updates.length > 0 ? { updates: [...current.updates, ...updates] } : {}),
       ...(resources.length > 0 ? { resources: [...current.resources, ...resources.filter((resource) => !current.resources.some((known) => known.link.kind === resource.link.kind && known.link.target === resource.link.target))] } : {}),
     })
-    const todo = settle(await store.update(todoId, withAdditions), todoId)
+    const todo = settle(await store.update(todoId, withAdditions, threadId || null), todoId)
     return `Updated: "${todo.text}"${dueSuffix(todo)}.`
   }
 

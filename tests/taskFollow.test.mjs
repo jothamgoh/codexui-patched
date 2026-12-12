@@ -30,6 +30,7 @@ const {
   TaskFollower,
   TaskNoteStore,
   TodoStore,
+  createTodoTool,
   parseChatMail,
 } = await loadModules(
   '../src/server/chatMailbox.ts',
@@ -38,6 +39,7 @@ const {
   '../src/server/taskFollower.ts',
   '../src/server/taskNoteStore.ts',
   '../src/server/todoStore.ts',
+  '../src/server/todoTool.ts',
   '../src/utils/chatMail.ts',
 )
 
@@ -413,4 +415,29 @@ test('a done note held while the chat runs background work goes out when that wo
   background.delete('chat-t')
   emit('thread/backgroundTasks/updated', { threadId: 'chat-t', tasks: [] })
   await eventually(() => assert.deepEqual(chats.sent('chat-c'), [`[Task] “Book the Nagano rental car” was marked done (task ${todo.id}).`]))
+})
+
+test("a chat ending its own followed task through todo_update hears nothing about it; the task's chat or the user ending one still notes", async (t) => {
+  const { chats, startTask, todos, storedNotes } = await setUp(t)
+  const tool = createTodoTool({ store: todos, publish() {}, readThreadCwd: async () => null })
+  const doneByC = await startTask('Done by the chat that suggested it', { threadId: 'chat-1' })
+  const deletedByC = await startTask('Deleted by the chat that suggested it', { threadId: 'chat-2' })
+  const unfollowedByC = await startTask('Unfollowed by the chat that suggested it', { threadId: 'chat-3' })
+  const doneByT = await startTask('Done by its own chat', { threadId: 'chat-4' })
+  const doneByUser = await startTask('Done by the user', { threadId: 'chat-5' })
+
+  await tool.run('chat-c', { action: 'complete', todoId: doneByC.id })
+  await tool.run('chat-c', { action: 'delete', todoId: deletedByC.id })
+  await tool.run('chat-c', { action: 'update', todoId: unfollowedByC.id, follow: false })
+  await delay(SETTLE_MS * 2)
+  assert.deepEqual(await storedNotes(), [], 'no note about what chat-c did itself')
+  assert.deepEqual(chats.sent(), [])
+
+  await tool.run('chat-4', { action: 'complete', todoId: doneByT.id })
+  await todos.update(doneByUser.id, { completed: true })
+  await eventually(async () => assert.deepEqual(
+    (await storedNotes()).map((note) => [note.title, note.event, note.threadId]),
+    [['Done by its own chat', 'done', 'chat-c'], ['Done by the user', 'done', 'chat-c']],
+  ))
+  await eventually(() => assert.match(chats.sent('chat-c')[0] ?? '', /^\[Task\] “Done by its own chat” was marked done/u))
 })

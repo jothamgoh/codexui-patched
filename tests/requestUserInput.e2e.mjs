@@ -59,6 +59,8 @@ try {
         await route.fulfill({ status: 503, json: { error: 'Temporarily disconnected.' } })
       } else await route.fulfill({ json: { ok: true } })
     } else if (path === '/codex-api/transcribe') await route.fulfill({ json: { text: 'Keep the existing approval checks and test the mobile layout.' } })
+    // The conversation loads Jo's to-dos (useChatTodos), in the server's shape.
+    else if (path === '/codex-api/todos') await route.fulfill({ json: { data: { todos: [] } } })
     else await route.fulfill({ json: { requests: [], data: [] } })
   })
   await page.goto(`${vite.url}/output/request-user-input/index.html`)
@@ -139,10 +141,11 @@ try {
   ])
   const firstAsync = asyncCards.nth(0)
   await firstAsync.getByRole('radio', { name: 'Focused improvement', exact: true }).check()
-  // Phones show waiting questions after the conversation; wider screens keep them in their message.
+  // Every width shows waiting questions once, after the conversation, as Duet does.
   assert.equal(await page.locator('.conversation-item-request .async-question-card').count(), 2)
   await page.setViewportSize({ width: 1100, height: 850 })
-  await page.locator('.message-card .async-question-card').nth(1).waitFor()
+  await page.locator('.conversation-item-request .async-question-card').nth(1).waitFor()
+  assert.equal(await asyncCards.count(), 2)
   await firstAsync.scrollIntoViewIfNeeded()
   await page.screenshot({ path: `${output}/async-question-desktop.png` })
   await firstAsync.getByRole('button', { name: 'Send answer', exact: true }).click()
@@ -181,9 +184,15 @@ try {
     fixture.useDesktopMessages = false
     fixture.revision += 1
   }, { asyncItem, finalItem, responses: [expectedFirst, expectedSecond] })
-  await asyncCards.nth(1).getByText('Answer sent', { exact: true }).waitFor()
-  assert.equal(await asyncCards.getByText('Answer sent', { exact: true }).count(), 2, 'Answers survive transcript normalization and component remount')
+  // Answered questions fold into the work log at every width; the line opens what was sent.
+  await page.locator('[data-work-pill][data-kind="question"]').filter({ hasText: 'Asked · How much should we change?' }).click()
+  const askedSheet = page.getByRole('dialog', { name: 'Questions' })
+  await askedSheet.waitFor()
+  assert.deepEqual(await askedSheet.locator('.work-sheet-answer').allInnerTexts(), ['Focused improvement', 'Keep the existing approval checks and test the mobile layout.'], 'Answers survive transcript normalization and component remount')
+  assert.equal(await asyncCards.count(), 0)
   assert.equal(await page.getByText('<send_user_message_question_reply>', { exact: false }).count(), 0)
+  await page.keyboard.press('Escape')
+  await askedSheet.waitFor({ state: 'detached' })
   await page.setViewportSize({ width: 390, height: 844 })
   await page.locator('[data-work-pill][data-kind="question"]').waitFor()
   assert.equal(await asyncCards.count(), 0, 'Answered questions stay folded on phones after a reload')

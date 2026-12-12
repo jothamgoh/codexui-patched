@@ -36,7 +36,7 @@ function mockGlobal(t, key, descriptor) {
   t.after(() => { if (previous) Object.defineProperty(globalThis, key, previous); else delete globalThis[key] })
 }
 
-function fixture(t, { sendFails = false, noAudio = false } = {}) {
+function fixture(t, { noAudio = false } = {}) {
   let app
   t.after(() => app?.unmount())
   let resolveResponse
@@ -63,13 +63,10 @@ function fixture(t, { sendFails = false, noAudio = false } = {}) {
       })
     }
   } })
-  const props = reactive({ activeThreadId: 'first', cwd: '', models: [], selectedModel: '', selectedReasoningEffort: '', submitMessage: async payload => {
-    if (sendFails) throw new Error('Send failed')
-    sent.push(payload)
-  } })
+  const props = reactive({ activeThreadId: 'first', cwd: '', models: [], selectedModel: '', selectedReasoningEffort: '' })
   let composer
   app = renderer.createApp({ setup() {
-    composer = Composer.setup(props, { expose() {}, emit() {} })
+    composer = Composer.setup(props, { expose() {}, emit(event, payload) { if (event === 'submit') sent.push(payload) } })
     return () => null
   } })
   app.use(createPinia())
@@ -188,18 +185,6 @@ test('a disabled destination at completion prevents sending', async t => {
   assert.equal(f.sent.length, 0)
   assert.equal(f.composer.draft.value, 'spoken words')
 })
-
-test('failed message submission preserves the completed draft for manual retry', async t => {
-  const f = fixture(t, { sendFails: true })
-  await f.record()
-  const sending = f.composer.onSubmit()
-  await f.respond()
-  await sending
-  assert.equal(f.composer.draft.value, 'spoken words')
-  assert.equal(f.composer.submitError.value, 'Send failed')
-  assert.equal(f.composer.canSend.value, true)
-})
-
 
 test('an empty recording never sends the typed draft', async t => {
   const f = fixture(t, { noAudio: true })

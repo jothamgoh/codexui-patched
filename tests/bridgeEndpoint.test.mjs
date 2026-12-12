@@ -123,10 +123,9 @@ async function bridgeRouteHarness(path, dependencies) {
   assert.ok(route, `Missing production route ${path}`)
   const compiled = ts.transpileModule(`
     export function createHarness(dependencies) {
-      const { appServer, projectBoardService, projectBoardThreadIds, withBoardPlanningContext, automationService } = dependencies;
+      const { appServer, automationService } = dependencies;
       const asRecord = (value) => value && typeof value === 'object' && !Array.isArray(value) ? value : null;
       const readJsonBody = async (request) => request.body;
-      const basename = (path) => path.split('/').filter(Boolean).at(-1);
       const setJson = (response, status, body) => Object.assign(response, { status, body });
       return async (req, res) => {
         const url = new URL(req.url, 'http://localhost');
@@ -137,62 +136,18 @@ async function bridgeRouteHarness(path, dependencies) {
   return (await import(`data:text/javascript;base64,${Buffer.from(compiled).toString('base64')}`)).createHarness(dependencies)
 }
 
-test('ordinary steering advertises optional board planning without changing native input or turn identity', async () => {
+test('starting and steering a turn reach the backend with their input, turn identity and context unchanged', async () => {
   const calls = []
   const route = await bridgeRouteHarness('/codex-api/rpc', {
     appServer: { rpc: async (method, params) => { calls.push({ method, params }); return { accepted: true } } },
-    withBoardPlanningContext: (params, port) => ({ ...params, additionalContext: { ...params.additionalContext, optionalBoard: { kind: 'application', value: `Local helper on ${port}` } } }),
   })
-  const params = { threadId: 'existing-chat', expectedTurnId: 'active-turn', clientUserMessageId: 'reply-id', input: [{ type: 'text', text: 'Make a separate board for the new initiative.' }], additionalContext: { prior: { kind: 'application', value: 'Keep this context' } } }
-  const response = {}
-  await route({ url: '/codex-api/rpc', method: 'POST', socket: { localPort: 12345 }, body: { method: 'turn/steer', params } }, response)
-  assert.equal(response.status, 200)
-  assert.equal(calls[0].method, 'turn/steer')
-  assert.equal(calls[0].params.input, params.input)
-  assert.equal(calls[0].params.expectedTurnId, 'active-turn')
-  assert.equal(calls[0].params.clientUserMessageId, 'reply-id')
-  assert.equal(calls[0].params.additionalContext.prior, params.additionalContext.prior)
-  assert.match(calls[0].params.additionalContext.optionalBoard.value, /12345/u)
-  assert.deepEqual(Object.keys(params.additionalContext), ['prior'])
-})
-
-test('a feature Lead can save a separate board draft using its verified project while store guards remain authoritative', async () => {
-  const calls = []
-  const drafts = []
-  let thread = { id: 'managed-lead', cwd: '/verified/project' }
-  let saveError = ''
-  const route = await bridgeRouteHarness('/codex-api/project-board-planning', {
-    appServer: { rpc: async (method, params) => { calls.push({ method, params }); return { thread } } },
-    projectBoardService: {
-      isManagedThread: async () => true,
-      saveDraftPlan: async (input) => { drafts.push(input); if (saveError) throw new Error(saveError); return { version: 12 } },
-    },
-  })
-  const request = { url: '/codex-api/project-board-planning', method: 'POST', body: {
-    sourceThreadId: 'managed-lead', boardId: 'NEW-BOARD', expectedVersion: 11,
-    projectPath: '/client-spoof', projectName: 'Spoofed', summary: 'A separate initiative.', features: [{ id: 'NEW-FEATURE' }],
-  } }
-  const response = {}
-  await route(request, response)
-  assert.equal(response.status, 200)
-  assert.deepEqual(calls[0], { method: 'thread/read', params: { threadId: 'managed-lead', includeTurns: false } })
-  assert.equal(drafts[0].projectPath, '/verified/project')
-  assert.equal(drafts[0].projectName, 'project')
-  assert.equal(drafts[0].boardId, 'new-board')
-  assert.equal(drafts[0].sourceThreadId, 'managed-lead')
-  assert.equal(drafts[0].expectedVersion, 11)
-  assert.equal(drafts[0].features, request.body.features)
-  assert.deepEqual(response.body.data.featureIds, ['new-feature'])
-  assert.match(response.body.data.message, /No work started/u)
-
-  thread = { ...thread, id: 'different-thread' }
-  await assert.rejects(route(request, {}), /project is unavailable/u)
-  assert.equal(drafts.length, 1, 'A mismatched native chat must never reach the store')
-  thread = { id: 'managed-lead', cwd: '/verified/project' }
-  for (const error of ['Wait for this board’s active run to stop before revising its plan.', 'The board changed. Read its latest plan before saving again.']) {
-    saveError = error
-    await assert.rejects(route(request, {}), (caught) => caught.message === error)
+  const params = { threadId: 'existing-chat', expectedTurnId: 'active-turn', clientUserMessageId: 'reply-id', input: [{ type: 'text', text: 'Also cover the empty state.' }], additionalContext: { prior: { kind: 'application', value: 'Keep this context' } } }
+  for (const method of ['turn/start', 'turn/steer']) {
+    const response = {}
+    await route({ url: '/codex-api/rpc', method: 'POST', socket: { localPort: 12345 }, body: { method, params } }, response)
+    assert.equal(response.status, 200)
   }
+  assert.deepEqual(calls, [{ method: 'turn/start', params }, { method: 'turn/steer', params }])
 })
 
 test('stops the chat-title Codex engine two minutes after the last title, and starts it again on demand', async (t) => {

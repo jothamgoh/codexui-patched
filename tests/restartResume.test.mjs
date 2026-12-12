@@ -78,7 +78,7 @@ test('continues direct chats only, and one failure does not stop the rest', asyn
     if (method === 'turn/start') assert.deepEqual(params.input, [{ type: 'text', text: RESTART_CONTINUE_TEXT }])
     return { thread: { id: params.threadId, source: 'cli' } }
   }
-  const result = await continueInterruptedTurns(['claude-a', 'board-lead', 'helper', 'broken', 'codex-1'], rpc, async (id) => id === 'board-lead')
-  assert.deepEqual(result, { continued: ['claude-a', 'codex-1'], skipped: ['board-lead', 'helper'], failed: ['broken'] })
+  const result = await continueInterruptedTurns(['claude-a', 'claude-unlisted', 'helper', 'broken', 'codex-1'], rpc, async (id) => id === 'claude-unlisted')
+  assert.deepEqual(result, { continued: ['claude-a', 'codex-1'], skipped: ['claude-unlisted', 'helper'], failed: ['broken'] })
   assert.deepEqual(calls.filter(([method]) => method === 'turn/start').map(([, id]) => id), ['claude-a', 'codex-1'])
 })

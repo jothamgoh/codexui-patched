@@ -234,7 +234,7 @@ function fakeWorld() {
     startChat: async (input) => { world.started.push(input); return { threadId: 'new-chat-1' } },
     readVoiceSettings: async () => null,
     writeVoiceSettings: async () => {},
-    sendComposerMessage: async (threadId, text, localPort) => { world.sent.push({ threadId, text, localPort }) },
+    sendComposerMessage: async (threadId, text) => { world.sent.push({ threadId, text }) },
     interruptTurn: async (threadId, turnId) => { world.interrupted.push({ threadId, turnId }) },
     respondToServerRequest: async (payload) => {
       if (world.respond) return world.respond(payload)
@@ -837,7 +837,6 @@ test('POST send steers a running reply through the composer path and plainly sen
   const sent = await call('send', { body: { chatId: 'chat-done', text: 'Thanks' } })
   assert.deepEqual(sent.json, { ok: true, mode: 'sent' })
   assert.deepEqual(world.sent.map(({ threadId, text }) => [threadId, text]), [[CLAUDE_ID, 'Use the blue-green deploy'], ['chat-done', 'Thanks']])
-  assert.ok(world.sent.every((entry) => Number.isInteger(entry.localPort)), 'the local port goes along for the board-planning context, as from the composer')
 
   assert.equal((await call('send', { body: { chatId: 'missing', text: 'hi' } })).status, 404)
   assert.equal((await call('send', { body: { chatId: 'chat-done', text: '   ' } })).status, 400)

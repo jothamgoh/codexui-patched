@@ -436,7 +436,6 @@ test('pending approvals and questions replace generic thinking without ending th
   assert.equal(f.state.selectedLiveOverlay.value.activityLabel, 'Waiting for approval')
   loading.response.resolve(page([message('Check requested')]))
   await loading.pending
-  assert.equal(f.state.selectedThreadActiveTurnId.value, 'turn-1')
   assert.equal(f.state.selectedLiveOverlay.value.activityLabel, 'Waiting for approval')
   f.emit('server/request/resolved', { id: 10 })
   assert.equal(f.state.selectedLiveOverlay.value.activityLabel, 'Thinking')
@@ -445,6 +444,18 @@ test('pending approvals and questions replace generic thinking without ending th
   f.emit('server/request/resolved', { id: 11 })
   f.emit('turn/completed', { turn: { id: 'turn-1', status: 'completed' } })
   assert.equal(f.state.selectedLiveOverlay.value, null)
+})
+
+test('a pending approval keeps the turn that Stop interrupts', async (t) => {
+  const interrupted = []
+  const f = fixture(t, { interruptThreadTurn: async (threadId, turnId) => { interrupted.push([threadId, turnId]) } })
+  const loading = await f.read()
+  f.emit('server/request', { id: 10, method: 'item/commandExecution/requestApproval', params: { threadId: 'chat-1', turnId: 'turn-1', command: 'check' } })
+  loading.response.resolve(page([message('Check requested')]))
+  await loading.pending
+  void f.state.interruptSelectedThreadTurn()
+  await flush()
+  assert.deepEqual(interrupted, [['chat-1', 'turn-1']])
 })
 
 test('background work after the reply shows a still background line, and only while it runs', async (t) => {

@@ -122,23 +122,6 @@ test('a background page alerts for a finished chat only when Web Push does not a
   }
 })
 
-test('a background page alerts for a board event only when Web Push does not and the device is not set to Never', async (t) => {
-  const { useProjectBoards } = await importWithStubbedApi('../src/composables/useProjectBoards.ts', /\/api\/(projectBoards|codexRpcClient)$/)
-  const event = { id: 'board-event-1', kind: 'batch_completed', boardId: 'board', featureId: '', cardId: '', queueId: 'queue-1', occurredAt: '2026-10-14T00:00:00.000Z' }
-  for (const [device, settings, expected] of deviceCases) {
-    await t.test(device, (st) => {
-      const banners = openBackgroundPage(st, settings)
-      let notify
-      globalThis.__pageApi.subscribeInPageRpcNotifications = (listener) => { notify = listener; return () => {} }
-      const boards = useProjectBoards({ showBrowserNotifications: true })
-      boards.startLiveUpdates()
-      notify({ method: 'codexui/projectBoards/notification', params: event })
-      boards.stopLiveUpdates()
-      assert.equal(banners.length, expected)
-    })
-  }
-})
-
 test('the service worker remains the single Web Push display source', () => {
   const showNotificationCalls = serviceWorkerSource.match(/self\.registration\.showNotification\(/gu) ?? []
   assert.equal(showNotificationCalls.length, 1)

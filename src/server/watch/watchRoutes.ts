@@ -113,7 +113,7 @@ export type WatchBridgeSources = VoiceBridgeSources & {
   /** thread/read with turns. Throws for a chat that does not exist. */
   readThread: (threadId: string) => Promise<Record<string, unknown> | null>
   /** The composer's send: resume the chat, then turn/start, which steers a reply that is running. */
-  sendComposerMessage: (threadId: string, text: string, localPort?: number) => Promise<void>
+  sendComposerMessage: (threadId: string, text: string) => Promise<void>
   interruptTurn: (threadId: string, turnId: string) => Promise<void>
   respondToServerRequest: (payload: unknown) => Promise<void>
   /** Saves the chat as read up to `readAtIso` and tells every open client. */
@@ -361,7 +361,7 @@ export function createWatchHandler(deps: WatchRouteDeps) {
     await readChatSummary(chatId)
     const mode = bridge.replyThreadIds().includes(chatId) ? 'steered' : 'sent'
     try {
-      await bridge.sendComposerMessage(chatId, text, req.socket.localPort)
+      await bridge.sendComposerMessage(chatId, text)
     } catch (error) {
       throw backendError(error)
     }
@@ -510,10 +510,10 @@ export function createWatchHandler(deps: WatchRouteDeps) {
   }
 
   /** Sends go through the composer path (steering a running reply), stops interrupt each running turn, new chats are Claude. */
-  async function runPlan(plan: WatchPlan, localPort: number | undefined): Promise<RunOutcome[]> {
+  async function runPlan(plan: WatchPlan): Promise<RunOutcome[]> {
     if (plan.kind === 'send') {
       return Promise.all(plan.chatIds.map((chatId) => attempt(async () => {
-        await bridge.sendComposerMessage(chatId, plan.text, localPort)
+        await bridge.sendComposerMessage(chatId, plan.text)
         return chatId
       })))
     }
@@ -536,7 +536,7 @@ export function createWatchHandler(deps: WatchRouteDeps) {
   async function handleCommandRun(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const plan = plans.take(readCode(await readJson(req)))
     if (!plan) throw new HttpError(404, 'That plan has expired, was cancelled or has already run.')
-    const outcomes = await runPlan(plan, req.socket.localPort)
+    const outcomes = await runPlan(plan)
     const chatIds = outcomes.flatMap((outcome) => (outcome.chatId ? [outcome.chatId] : []))
     const failed = outcomes.filter((outcome) => outcome.error)
     log(`[watch] command ran kind=${plan.kind} targets=${String(outcomes.length)} done=${String(chatIds.length)} failed=${String(failed.length)}`)

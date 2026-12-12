@@ -21,14 +21,7 @@ import {
 } from './threadMetadataStore'
 import { AutomationStore } from './automationStore'
 import { AUTOMATION_DYNAMIC_TOOL_SPEC, AutomationService } from './automationService'
-import { ProjectBoardStore } from './projectBoardStore'
-import { ProjectBoardService } from './projectBoardService'
-import { boardPlanningContext, withBoardPlanningContext } from './projectBoardPlanning'
-import { projectBoardThreadIds } from './projectBoardNotificationEvents'
-import { readProjectBoardModels, readProjectBoardThreadSettings, resolveProjectBoardExecutionSettings } from './projectBoardModels'
-import { readProjectBoardQuestionConfig } from './projectBoardQuestions'
 import { HostFolderError, listHostFolders } from './hostFolders'
-import { buildThreadReferenceSection, type ThreadReferenceMessage } from '../utils/threadReferences'
 import { getCodexUiChildEnv } from './envFile'
 import {
   paginateThreadReadResult,
@@ -1666,11 +1659,9 @@ type SharedBridgeState = {
   methodCatalog: MethodCatalog
   automationService: AutomationService
   inbox: InboxService
-  projectBoardService: ProjectBoardService
   activeTurns: ActiveTurnTracker
   /** The inbox's lookup of last replies; its caches outlive a re-created middleware. */
   threadOutcomes: ThreadOutcomeReader
-  localPort?: number
 }
 
 /** Chats mid-reply at shutdown, continued once after the next start. */
@@ -1731,42 +1722,7 @@ function getSharedBridgeState(): SharedBridgeState {
       { spec: INBOX_DYNAMIC_TOOL_SPEC, instructions: INBOX_TOOL_INSTRUCTIONS },
     ],
   })
-  const projectBoardStore = new ProjectBoardStore({
-    stateFilePath: join(getCodexHomeDir(), 'codexui-project-boards.json'),
-  })
-  const projectBoardService = new ProjectBoardService({
-    store: projectBoardStore,
-    appServer,
-    prepareTurnParams: (params) => withBoardPlanningContext(params, created.localPort) as Record<string, unknown>,
-    prepareThreadStartParams: async (params) => {
-      const prepared = automationService.augmentThreadStartParams(params)
-      const questions = await readProjectBoardQuestionConfig((method, input) => appServer.rpc(method, input))
-      return questions ? { ...prepared, config: { ...asRecord(prepared.config), ...questions } } : prepared
-    },
-    resolveExecutionSettings: async (settings, sourceThreadId) => {
-      const [catalog, inherited] = await Promise.all([
-        readProjectBoardModels((method, params) => appServer.rpc(method, params)),
-        sourceThreadId && (!settings.model || !settings.reasoningEffort)
-          ? readProjectBoardThreadSettings((method, params) => appServer.rpc(method, params), sourceThreadId) : undefined,
-      ])
-      return resolveProjectBoardExecutionSettings(catalog, settings, inherited)
-    },
-  })
-  appServer.registerDynamicToolHandler(
-    'automation_update',
-    (params) => {
-      const request = asRecord(params)
-      if (typeof request?.threadId === 'string' && projectBoardService.isPlanningThread(request.threadId)
-        && asRecord(request.arguments)?.action !== 'view') {
-        throw new Error('Planning is read-only. Start implementation before creating or changing automations.')
-      }
-      return automationService.handleDynamicToolCall(params)
-    },
-  )
-  appServer.registerDynamicToolHandler(
-    'project_board_update',
-    (params) => projectBoardService.handleDynamicToolCall(params),
-  )
+  appServer.registerDynamicToolHandler('automation_update', (params) => automationService.handleDynamicToolCall(params))
   appServer.registerDynamicToolHandler(TODO_TOOL_NAME, (params) => todoTool.handleDynamicToolCall(params))
   appServer.registerDynamicToolHandler(INBOX_TOOL_NAME, (params) => inboxTool.handleDynamicToolCall(params))
   const scheduledTasks = automationService
@@ -1776,15 +1732,9 @@ function getSharedBridgeState(): SharedBridgeState {
   })
   appServer.onNotification((notification) => {
     void scheduledTasks.handleNotification(notification)
-    void projectBoardService.handleNotification(notification).catch((error) => {
-      console.warn('[project-boards] Failed to handle lifecycle notification:', getErrorMessage(error, 'Unknown project-board error'))
-    })
   })
   void scheduledTasks.start().catch((error) => {
     console.warn('[automations] Failed to start scheduler:', getErrorMessage(error, 'Unknown scheduler error'))
-  })
-  void projectBoardService.start().catch((error) => {
-    console.warn('[project-boards] Failed to start service:', getErrorMessage(error, 'Unknown project-board error'))
   })
 
   const activeTurns = new ActiveTurnTracker()
@@ -1807,8 +1757,7 @@ function getSharedBridgeState(): SharedBridgeState {
       void continueInterruptedTurns(
         interrupted,
         (method, params) => router.rpc(method, params),
-        async (threadId) => (isClaudeThreadId(threadId) && !(await claude.isListedChat(threadId)))
-          || projectBoardService.isManagedThread(threadId),
+        async (threadId) => isClaudeThreadId(threadId) && !(await claude.isListedChat(threadId)),
       ).then((result) => console.log('[restart-resume]', JSON.stringify(result)))
     }, RESTART_CONTINUE_DELAY_MS).unref()
   }
@@ -1820,7 +1769,6 @@ function getSharedBridgeState(): SharedBridgeState {
     methodCatalog: new MethodCatalog(),
     automationService: scheduledTasks,
     inbox,
-    projectBoardService,
     activeTurns,
     threadOutcomes: createThreadOutcomeReader({
       locateClaudeTranscript: (threadId) => claude.locateTranscript(threadId),
@@ -1833,9 +1781,8 @@ function getSharedBridgeState(): SharedBridgeState {
 
 export function createCodexBridgeMiddleware(): CodexBridgeMiddleware {
   const shared = getSharedBridgeState()
-  const { threadTitleGenerator, methodCatalog, automationService, projectBoardService } = shared
+  const { threadTitleGenerator, methodCatalog, automationService } = shared
   // Chat traffic goes through the router so `claude-` chats reach Claude Code.
-  // Automations and project boards keep talking to Codex directly.
   const appServer = new BackendRouter(shared.appServer, shared.claude)
   const localNotificationListeners = new Set<
     (value: { method: string; params: unknown; atIso: string }) => void
@@ -1851,10 +1798,6 @@ export function createCodexBridgeMiddleware(): CodexBridgeMiddleware {
   const handleChatTaskRoute = createChatTaskRoutes({ threadDone: threadDoneStore, todos: todoStore, emitLocalNotification })
   const handleInboxRoute = createInboxRoutes(shared.inbox)
   const handleThreadOutcomeRoute = createThreadOutcomeRoute(shared.threadOutcomes)
-
-  /** Project boards drive their own Lead chats, so the composer may not start turns in them. */
-  const isBoardManagedChat = async (threadId: unknown): Promise<boolean> =>
-    typeof threadId === 'string' && projectBoardThreadIds(await projectBoardService.read()).has(threadId)
 
   /** Saves a chat's read state and tells every open client. */
   const saveThreadReadState = async (threadId: string, unread: boolean, readAtIso: string): Promise<SharedThreadReadState> => {
@@ -1893,10 +1836,6 @@ export function createCodexBridgeMiddleware(): CodexBridgeMiddleware {
         next()
         return
       }
-      // Managed continuations need the same local helper connection as ordinary
-      // chat turns. Learn it from the listener, never from a client-supplied URL.
-      if (req.socket.localPort) shared.localPort = req.socket.localPort
-
       const url = new URL(req.url, 'http://localhost')
 
       if (req.method === 'GET' && url.pathname === '/codex-api/runtime-config') {
@@ -2015,16 +1954,9 @@ export function createCodexBridgeMiddleware(): CodexBridgeMiddleware {
           setJson(res, 400, { error: 'Invalid body: expected { method, params? }' })
           return
         }
-        if (body.method === 'turn/start' && await isBoardManagedChat(asRecord(body.params)?.threadId)) {
-          setJson(res, 409, { error: 'This Lead chat is managed by a project board. Refresh CodexUI and send from its linked chat controls to continue a tracked run.' })
-          return
-        }
-        const params =
-          body.method === 'thread/start'
-            ? automationService.augmentThreadStartParams(body.params)
-            : body.method === 'turn/start' || body.method === 'turn/steer'
-              ? withBoardPlanningContext(body.params, req.socket.localPort)
-              : body.params ?? null
+        const params = body.method === 'thread/start'
+          ? automationService.augmentThreadStartParams(body.params)
+          : body.params ?? null
         const result = await appServer.rpc(body.method, params)
         setJson(res, 200, { result })
         return
@@ -2231,190 +2163,6 @@ export function createCodexBridgeMiddleware(): CodexBridgeMiddleware {
         }
 
         setJson(res, 200, { result: await resumeThreadLite(appServer, threadId) })
-        return
-      }
-
-      if (req.method === 'GET' && url.pathname === '/codex-api/project-board-models') {
-        const sourceThreadId = url.searchParams.get('sourceThreadId')?.trim()
-        const [catalog, inherited] = await Promise.all([
-          // Boards run on Codex, so they offer Codex models only.
-          readProjectBoardModels((method, params) => shared.appServer.rpc(method, params)),
-          sourceThreadId ? readProjectBoardThreadSettings((method, params) => shared.appServer.rpc(method, params), sourceThreadId) : undefined,
-        ])
-        setJson(res, 200, { data: { ...catalog, defaultModel: inherited?.model || catalog.defaultModel,
-          defaultReasoningEffort: inherited?.reasoningEffort || catalog.defaultReasoningEffort } })
-        return
-      }
-
-      const boardMessageMatch = url.pathname.match(/^\/codex-api\/project-board-threads\/([^/]+)\/messages$/u)
-      if (req.method === 'POST' && boardMessageMatch) {
-        setJson(res, 202, { data: await projectBoardService.sendChatMessage(decodeURIComponent(boardMessageMatch[1]), await readJsonBody(req)) })
-        return
-      }
-
-      if (url.pathname === '/codex-api/project-board-planning' && (req.method === 'GET' || req.method === 'POST')) {
-        const input = req.method === 'POST' ? asRecord(await readJsonBody(req)) ?? {} : Object.fromEntries(url.searchParams)
-        const sourceThreadId = typeof input.sourceThreadId === 'string' ? input.sourceThreadId.trim() : ''
-        if (!sourceThreadId) throw new Error('The planning chat identity is required.')
-        const result = asRecord(await appServer.rpc('thread/read', { threadId: sourceThreadId, includeTurns: false }))
-        const thread = asRecord(result?.thread)
-        const projectPath = typeof thread?.cwd === 'string' ? thread.cwd : ''
-        if (!projectPath || thread?.id !== sourceThreadId) throw new Error('The planning chat’s project is unavailable.')
-        const boardId = typeof input.boardId === 'string' ? input.boardId.trim().toLowerCase() : ''
-        if (req.method === 'POST') {
-          const snapshot = await projectBoardService.saveDraftPlan({ ...input, boardId, sourceThreadId, projectPath, projectName: basename(projectPath) })
-          setJson(res, 200, { data: {
-            version: snapshot.version, boardId, sourceThreadId,
-            featureIds: Array.isArray(input.features) ? input.features.map((feature) => String(asRecord(feature)?.id).trim().toLowerCase()) : [],
-            boardPath: `/#/board/${encodeURIComponent(boardId)}`,
-            message: 'Draft saved. Review the board, then choose Run selected features when ready. No work started.',
-          } })
-        } else {
-          setJson(res, 200, { data: boardPlanningContext(await projectBoardService.read(), projectPath, sourceThreadId, boardId,
-            typeof input.featureId === 'string' ? input.featureId.trim().toLowerCase() : '', { offset: Number(input.offset), fullPlan: input.fullPlan === 'true' }) })
-        }
-        return
-      }
-
-      const boardPlanMatch = url.pathname.match(/^\/codex-api\/project-boards\/([^/]+)\/plan$/u)
-      if (req.method === 'POST' && boardPlanMatch) {
-        const input = asRecord(await readJsonBody(req)) ?? {}
-        const sourceThreadId = typeof input.sourceThreadId === 'string' ? input.sourceThreadId.trim() : ''
-        let sourceContext = ''
-        if (sourceThreadId) {
-          const result = asRecord(await appServer.rpc('thread/read', { threadId: sourceThreadId, includeTurns: true }))
-          const thread = asRecord(result?.thread)
-          if (!thread) throw new Error('The source chat could not be read. Paste its plan into the brief instead.')
-          const turns = Array.isArray(thread.turns) ? thread.turns : []
-          const messages: ThreadReferenceMessage[] = []
-          for (const turn of turns.slice(-12)) {
-            const items = asRecord(turn)?.items
-            for (const value of Array.isArray(items) ? items : []) {
-              const item = asRecord(value)
-              if (item?.type === 'agentMessage' && typeof item.text === 'string') messages.push({ role: 'assistant', text: item.text })
-              if (item?.type === 'userMessage' && Array.isArray(item.content)) {
-                const text = item.content.map((value) => { const part = asRecord(value); return part?.type === 'text' && typeof part.text === 'string' ? part.text : '' }).filter(Boolean).join('\n')
-                if (text) messages.push({ role: 'user', text })
-              }
-            }
-          }
-          sourceContext = buildThreadReferenceSection([{ id: sourceThreadId, name: typeof thread.name === 'string' ? thread.name : 'Planning chat', path: `thread://${sourceThreadId}`, messages, hasEarlier: turns.length > 12 }])
-        }
-        setJson(res, 202, { data: await projectBoardService.startBoardPlan(decodeURIComponent(boardPlanMatch[1]), input, sourceContext) })
-        return
-      }
-
-      const boardQueueMatch = url.pathname.match(/^\/codex-api\/project-boards\/([^/]+)\/queue$/u)
-      if (boardQueueMatch && req.method === 'POST') {
-        setJson(res, 202, { data: await projectBoardService.startBoardQueue(decodeURIComponent(boardQueueMatch[1]), await readJsonBody(req)) })
-        return
-      }
-      if (boardQueueMatch && req.method === 'DELETE') {
-        setJson(res, 200, { data: await projectBoardService.stopBoardQueue(decodeURIComponent(boardQueueMatch[1])) })
-        return
-      }
-
-      if (url.pathname === '/codex-api/project-boards') {
-        if (req.method === 'GET') {
-          setJson(res, 200, { data: await projectBoardService.read() })
-          return
-        }
-        if (req.method === 'POST') {
-          setJson(res, 200, { data: await projectBoardService.createBoard(await readJsonBody(req)) })
-          return
-        }
-      }
-
-      if (req.method === 'POST' && url.pathname === '/codex-api/project-boards/ensure') {
-        setJson(res, 200, { data: await projectBoardService.ensureDefaultBoard(await readJsonBody(req)) })
-        return
-      }
-
-      const projectBoardPathMatch = url.pathname.match(/^\/codex-api\/project-boards\/([^/]+)$/u)
-      if (projectBoardPathMatch) {
-        const boardId = decodeURIComponent(projectBoardPathMatch[1])
-        if (req.method === 'PATCH') {
-          setJson(res, 200, { data: await projectBoardService.updateBoard(boardId, await readJsonBody(req)) })
-          return
-        }
-        if (req.method === 'DELETE') {
-          setJson(res, 200, { data: await projectBoardService.deleteBoard(boardId) })
-          return
-        }
-      }
-
-      if (req.method === 'POST' && url.pathname === '/codex-api/project-board-agents') {
-        setJson(res, 200, { data: await projectBoardService.createAgent(await readJsonBody(req)) })
-        return
-      }
-
-      const projectBoardAgentMatch = url.pathname.match(/^\/codex-api\/project-board-agents\/([^/]+)$/u)
-      if (projectBoardAgentMatch) {
-        const agentId = decodeURIComponent(projectBoardAgentMatch[1])
-        if (req.method === 'PATCH') {
-          setJson(res, 200, { data: await projectBoardService.updateAgent(agentId, await readJsonBody(req)) })
-          return
-        }
-        if (req.method === 'DELETE') {
-          setJson(res, 200, { data: await projectBoardService.deleteAgent(agentId) })
-          return
-        }
-      }
-
-      if (req.method === 'POST' && url.pathname === '/codex-api/project-board-cards') {
-        setJson(res, 200, { data: await projectBoardService.createCard(await readJsonBody(req)) })
-        return
-      }
-
-      const stopProjectBoardCardMatch = url.pathname.match(/^\/codex-api\/project-board-cards\/([^/]+)\/stop$/u)
-      if (req.method === 'POST' && stopProjectBoardCardMatch) {
-        setJson(res, 200, { data: await projectBoardService.stopFeature(decodeURIComponent(stopProjectBoardCardMatch[1]), await readJsonBody(req)) })
-        return
-      }
-
-      const startProjectBoardCardMatch = url.pathname.match(/^\/codex-api\/project-board-cards\/([^/]+)\/start$/u)
-      if (req.method === 'POST' && startProjectBoardCardMatch) {
-        setJson(res, 202, {
-          data: await projectBoardService.startFeature(
-            decodeURIComponent(startProjectBoardCardMatch[1]),
-            await readJsonBody(req),
-          ),
-        })
-        return
-      }
-
-      const commentProjectBoardCardMatch = url.pathname.match(/^\/codex-api\/project-board-cards\/([^/]+)\/comments$/u)
-      if (req.method === 'POST' && commentProjectBoardCardMatch) {
-        setJson(res, 200, {
-          data: await projectBoardService.addComment(
-            decodeURIComponent(commentProjectBoardCardMatch[1]),
-            await readJsonBody(req),
-          ),
-        })
-        return
-      }
-
-      const projectBoardCardMatch = url.pathname.match(/^\/codex-api\/project-board-cards\/([^/]+)$/u)
-      if (projectBoardCardMatch) {
-        const cardId = decodeURIComponent(projectBoardCardMatch[1])
-        if (req.method === 'PATCH') {
-          setJson(res, 200, { data: await projectBoardService.updateCard(cardId, await readJsonBody(req)) })
-          return
-        }
-        if (req.method === 'DELETE') {
-          setJson(res, 200, { data: await projectBoardService.deleteCard(cardId) })
-          return
-        }
-      }
-
-      const answerProjectBoardQuestionMatch = url.pathname.match(/^\/codex-api\/project-board-questions\/([^/]+)\/answer$/u)
-      if (req.method === 'POST' && answerProjectBoardQuestionMatch) {
-        setJson(res, 200, {
-          data: await projectBoardService.answerQuestion(
-            decodeURIComponent(answerProjectBoardQuestionMatch[1]),
-            await readJsonBody(req),
-          ),
-        })
         return
       }
 
@@ -3068,18 +2816,18 @@ export function createCodexBridgeMiddleware(): CodexBridgeMiddleware {
   middleware.watch = {
     ...middleware.voice,
     readThread: async (threadId: string) => asRecord(asRecord(await appServer.rpc('thread/read', { threadId, includeTurns: true }))?.thread),
-    sendComposerMessage: async (threadId: string, text: string, localPort?: number) => {
+    sendComposerMessage: async (threadId: string, text: string) => {
       // As the composer does: resume the chat, then turn/start with its model, which
       // steers a reply that is still running (Claude and Codex alike).
       const resumed = asRecord(await resumeThreadLite(appServer, threadId))
       const model = typeof resumed?.model === 'string' ? resumed.model.trim() : ''
       const effort = typeof resumed?.reasoningEffort === 'string' ? resumed.reasoningEffort.trim() : ''
-      await appServer.rpc('turn/start', withBoardPlanningContext({
+      await appServer.rpc('turn/start', {
         threadId,
         input: [{ type: 'text', text }],
         ...(model ? { model } : {}),
         ...(effort ? { effort } : {}),
-      }, localPort ?? shared.localPort))
+      })
     },
     interruptTurn: async (threadId: string, turnId: string) => {
       await appServer.rpc('turn/interrupt', { threadId, turnId })

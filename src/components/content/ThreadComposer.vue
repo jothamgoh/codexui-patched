@@ -153,7 +153,7 @@
         </span>
       </div>
 
-      <div v-if="!submitMessage && (goal || isGoalEditorOpen)" class="thread-composer-goal-card">
+      <div v-if="goal || isGoalEditorOpen" class="thread-composer-goal-card">
         <div class="thread-composer-goal-header">
           <div class="thread-composer-goal-summary">
             <span class="thread-composer-goal-badge">Goal</span>
@@ -354,7 +354,6 @@
         />
       </div>
 
-      <p v-if="submitError" class="thread-composer-dictation-status" role="alert">{{ submitError }}</p>
       <p v-if="dictationStatus" :class="dictationError ? 'thread-composer-dictation-status' : 'sr-only'" :role="dictationError ? 'alert' : 'status'" data-dictation-status>
         {{ dictationStatus }}
         <button v-if="canRetryDictation" type="button" class="underline" @click="retryTranscription">Retry transcription</button>
@@ -397,7 +396,7 @@
           </div>
 
           <ComposerDropdown
-            v-if="!hideModelSettings && !isPhone"
+            v-if="!isPhone"
             class="thread-composer-control thread-composer-control--model"
             :model-value="selectedModel"
             :options="modelChoiceOptions"
@@ -421,7 +420,7 @@
           />
 
           <ComposerDropdown
-            v-if="!hideModelSettings && reasoningOptions.length > 0 && !isPhone"
+            v-if="reasoningOptions.length > 0 && !isPhone"
             class="thread-composer-control thread-composer-control--reasoning"
             :model-value="selectedReasoningEffort"
             :options="effortChoiceOptions"
@@ -554,7 +553,7 @@
     </template>
     <Teleport to="body">
       <div
-        v-if="!submitMessage && pendingGoalReplacementObjective.length > 0"
+        v-if="pendingGoalReplacementObjective.length > 0"
         class="thread-composer-goal-modal-backdrop"
         @click.self="cancelGoalReplacement"
       >
@@ -581,7 +580,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { Blocks, Check, MessageSquare, MessageSquareQuote, Plus, X } from '@lucide/vue'
 import type {
   ReasoningEffort,
@@ -651,9 +650,7 @@ const props = defineProps<{
   isInterruptingTurn?: boolean
   turnActivityLabel?: string
   disabled?: boolean
-  submitMessage?: (payload: SubmitPayload) => Promise<void>
   sendDisabled?: boolean
-  hideModelSettings?: boolean
   /** Lay out for a phone: Claude Duet's pill, settings chips above it, and sheets for menus. */
   phone?: boolean
   /** Phones: offer "New chat" in the "+" sheet. */
@@ -685,10 +682,6 @@ const emit = defineEmits<{
 }>()
 
 const isPhone = computed(() => props.phone === true)
-const submittingThreadIds = reactive(new Set<string>())
-const isSubmitting = computed(() => submittingThreadIds.has(props.activeThreadId))
-const submitError = ref('')
-watch(() => props.activeThreadId, () => { submitError.value = '' })
 const composerDraftStore = useComposerDraftStore()
 const activeDraft = computed<ComposerDraftState>(() => composerDraftStore.draftFor(props.activeThreadId))
 const draft = computed({
@@ -801,7 +794,6 @@ const REASONING_DESCRIPTIONS: Record<ReasoningEffort, string> = {
 }
 // The model and effort pickers, with a line of description each: sheet rows on phones, menu rows on wide screens.
 const modelChoiceOptions = computed(() => {
-  if (props.hideModelSettings) return []
   const rows = props.models.map((modelId) => {
     const metadata = props.modelOptions?.find((model) => model.id === modelId)
     const provider = metadata?.provider ?? (modelId.startsWith('claude-') ? 'anthropic' : 'openai')
@@ -810,7 +802,7 @@ const modelChoiceOptions = computed(() => {
   const mixed = new Set(rows.map((row) => row.provider)).size > 1
   return rows.map(({ provider, ...row }) => ({ ...row, group: mixed ? (provider === 'anthropic' ? 'Claude' : 'Codex') : '' }))
 })
-const effortChoiceOptions = computed(() => props.hideModelSettings ? [] : reasoningOptions.value.map((option) => ({
+const effortChoiceOptions = computed(() => reasoningOptions.value.map((option) => ({
   ...option,
   description: REASONING_DESCRIPTIONS[option.value],
 })))
@@ -822,7 +814,7 @@ const goalSlashCommand = computed<SkillItem>(() => ({
     : 'Set a goal this chat will keep working toward',
   path: GOAL_SLASH_COMMAND_PATH,
 }))
-const skillOptions = computed<SkillItem[]>(() => [...(props.submitMessage ? [] : [goalSlashCommand.value]), ...(props.skills ?? [])])
+const skillOptions = computed<SkillItem[]>(() => [goalSlashCommand.value, ...(props.skills ?? [])])
 const selectedSkillPaths = computed(() => selectedSkills.value.map((s) => s.path))
 const selectedPluginIds = computed(() => new Set(selectedPlugins.value.map((plugin) => plugin.id)))
 const selectedThreadMentionIds = computed(() => new Set(selectedThreads.value.map((thread) => thread.id)))
@@ -869,17 +861,17 @@ const hasDraftContent = computed(() => draft.value.trim().length > 0
   || fileAttachments.value.length > 0
   || responseTextAnnotations.value.length > 0)
 const canSubmit = computed(() => {
-  if (props.disabled || props.sendDisabled || isSubmitting.value) return false
+  if (props.disabled || props.sendDisabled) return false
   if (!props.activeThreadId) return false
   return hasDraftContent.value
 })
-const isInteractionDisabled = computed(() => props.disabled || isSubmitting.value || !props.activeThreadId)
+const isInteractionDisabled = computed(() => props.disabled || !props.activeThreadId)
 const canSend = computed(() => {
   if (isInteractionDisabled.value || props.sendDisabled || isStartingDictation.value || pendingDictationSend.value) return false
   return dictationState.value === 'idle' ? canSubmit.value : dictationDraftThreadId === props.activeThreadId
 })
 const composerButtons = computed(() => composerActions({
-  hasContent: hasDraftContent.value || isSubmitting.value,
+  hasContent: hasDraftContent.value,
   isDictating: dictationState.value !== 'idle' || isStartingDictation.value || pendingDictationSend.value !== null,
   isTurnInProgress: props.isTurnInProgress === true,
 }, { keepSend: !isPhone.value }))
@@ -895,7 +887,7 @@ const hasInlineItems = computed(() => responseTextAnnotations.value.length > 0
   || selectedSkills.value.length > 0
   || selectedPlugins.value.length > 0
   || selectedThreads.value.length > 0
-  || (!props.submitMessage && (Boolean(props.goal) || isGoalEditorOpen.value)))
+  || Boolean(props.goal) || isGoalEditorOpen.value)
 const isStacked = computed(() => !isPhone.value || hasInlineItems.value || draftNeedsLines.value)
 /** The field's text width in the pill, measured while it shows, for deciding when the text fits it again. */
 let pillFieldWidth = 0
@@ -1086,7 +1078,7 @@ async function onSubmit(mode: 'steer' | 'queue' = 'steer'): Promise<void> {
     pendingDictationSend.value = null
     if (!transcribed || props.activeThreadId !== targetThreadId || !canSend.value) return
   }
-  if (!props.submitMessage && tryHandleGoalSlashCommand()) return
+  if (tryHandleGoalSlashCommand()) return
   const text = draft.value.trim()
   if (!canSubmit.value) return
   const targetThreadId = props.activeThreadId
@@ -1102,15 +1094,7 @@ async function onSubmit(mode: 'steer' | 'queue' = 'steer'): Promise<void> {
     threads: [...selectedThreads.value],
     mode,
   }
-  submitError.value = ''
-  if (props.submitMessage) {
-    submittingThreadIds.add(targetThreadId)
-    try { await props.submitMessage(payload) }
-    catch (error) {
-      if (props.activeThreadId === targetThreadId) submitError.value = error instanceof Error ? error.message : 'Message was not sent. Try again.'
-      return
-    } finally { submittingThreadIds.delete(targetThreadId) }
-  } else emit('submit', payload)
+  emit('submit', payload)
   if (JSON.stringify(composerDraftStore.draftFor(targetThreadId)) === submittedContent) composerDraftStore.clearDraft(targetThreadId)
   if (props.activeThreadId !== targetThreadId) return
   cancelRecording()
@@ -1749,7 +1733,6 @@ function isMarkdownFile(path: string): boolean {
 
 function onSlashSkillSelect(skill: SkillItem): void {
   if (skill.path === GOAL_SLASH_COMMAND_PATH) {
-    if (props.submitMessage) return
     draft.value = ''
     isSlashMenuOpen.value = false
     closeFileMention()

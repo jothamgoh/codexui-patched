@@ -153,11 +153,17 @@ watch(() => route.query.todo, (value) => {
   void router.replace({ query })
 }, { immediate: true })
 
-/** A task or chat link anywhere markdown renders (replies, work logs, inbox cards) opens here, in place. */
+/**
+ * A task or chat link anywhere markdown renders (replies, work logs, inbox cards) opens here, in
+ * place. One inside a sheet leaves the sheet, as following a link does, so the page is not hidden
+ * under it: Esc closes the topmost dialog, which is that sheet.
+ */
 function onDocumentClick(event: MouseEvent): void {
   const link = appLinkFromClick(event)
   if (!link) return
   event.preventDefault()
+  const sheet = event.target instanceof Element ? event.target.closest('[role="dialog"]') : null
+  if (sheet && !sheet.classList.contains('task-page')) document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
   if (link.kind === 'todo') openTaskPage(link.todoId)
   else openThread(link.threadId)
 }

@@ -532,7 +532,8 @@ test('a message its chat refuses is retried, then fails and alerts after the las
   await eventually(async () => assert.equal((await env.runs())[0].status, 'failed'))
   const [run] = await env.runs()
   assert.deepEqual([run.reason, run.delivery], ["Its chat didn't take the message: Session is busy in another app", { state: 'failed', attempts: MAX_DELIVERY_ATTEMPTS, lastError: 'Session is busy in another app' }])
-  assert.deepEqual(env.alerts().map((alert) => [alert.title, alert.body]), [['Failed · Repeat · Water the plants', run.reason]])
+  // The run is saved as failed before its alert goes out: wait for the alert rather than race it.
+  await eventually(() => assert.deepEqual(env.alerts().map((alert) => [alert.title, alert.body]), [['Failed · Repeat · Water the plants', run.reason]]))
   await delay(40)
   assert.equal(env.chats.starts().length, MAX_DELIVERY_ATTEMPTS, 'a message that failed for good is not sent again')
 })

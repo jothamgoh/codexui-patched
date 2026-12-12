@@ -1,0 +1,810 @@
+import assert from 'node:assert/strict'
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { createServer } from 'node:http'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import test from 'node:test'
+import { build } from 'esbuild'
+
+// Inside the checkout, so the Claude SDK that the channel service's imports name resolves from its node_modules.
+const linkedCacheDir = new URL('../node_modules/.cache/', import.meta.url).pathname
+await mkdir(linkedCacheDir, { recursive: true })
+const bundleDir = await mkdtemp(join(await realpath(linkedCacheDir), 'codexui-check-ins-test-'))
+test.after(() => rm(bundleDir, { recursive: true, force: true }))
+
+/**
+ * Bundles the modules together, so they share one copy of each class, as the server's bundle does.
+ * web-push is replaced by a recorder, so no test sends a real push.
+ */
+async function loadModules(...paths) {
+  const outfile = join(bundleDir, 'check-ins.mjs')
+  await build({
+    stdin: {
+      contents: paths.map((path) => `export * from ${JSON.stringify(new URL(path, import.meta.url).pathname)}`).join('\n'),
+      resolveDir: new URL('.', import.meta.url).pathname,
+    },
+    outfile,
+    bundle: true,
+    platform: 'node',
+    format: 'esm',
+    target: 'node18',
+    external: ['@anthropic-ai/claude-agent-sdk', 'zod'],
+    logLevel: 'silent',
+    plugins: [{
+      name: 'recorded-web-push',
+      setup(builder) {
+        builder.onResolve({ filter: /^web-push$/ }, () => ({ path: 'web-push', namespace: 'recorded' }))
+        builder.onLoad({ filter: /.*/, namespace: 'recorded' }, () => ({
+          contents: `export default {
+            generateVAPIDKeys() { throw new Error('unexpected key generation') },
+            async sendNotification(subscription, payload) { globalThis.__recordedPushes.push(JSON.parse(payload)) },
+          }`,
+        }))
+      },
+    }],
+  })
+  return import(pathToFileURL(outfile).href)
+}
+
+const {
+  createCheckIns, checkInRunsIn, createCheckInRoutes, DEFAULT_CHECK_IN_RULE, DIGEST_TTL_MS, USER_WROTE_WAIT_MS,
+  CHECK_IN_NOTHING_REPLY, checkInPushBody, isNothingReply, parseCheckIn, parseChatMail,
+  Scheduler, ScheduleStore, createProcessLease, ChatMailbox, TodoStore, createTodoTool,
+  InboxService, InboxStore, INBOX_ALERT_METHOD, ChannelStore, ChannelService, createChannelRoutes,
+  createTurnNotificationRouter, createWebPushTurnNotifier, RUN_TURN_TAG, turnAlerts, SCHEDULES_UPDATED_METHOD,
+  CHECK_IN_GRACE_MS, taskNoteText, inboxReplyText,
+} = await loadModules(
+  '../src/server/checkIns.ts',
+  '../src/server/checkInRoutes.ts',
+  '../src/utils/checkIns.ts',
+  '../src/utils/chatMail.ts',
+  '../src/utils/taskNotes.ts',
+  '../src/utils/inbox.ts',
+  '../src/server/scheduler.ts',
+  '../src/server/schedules.ts',
+  '../src/server/scheduleRules.ts',
+  '../src/server/processLease.ts',
+  '../src/server/chatMailbox.ts',
+  '../src/server/todoStore.ts',
+  '../src/server/todoTool.ts',
+  '../src/server/inboxService.ts',
+  '../src/server/inboxStore.ts',
+  '../src/server/inboxAlert.ts',
+  '../src/server/channelStore.ts',
+  '../src/server/channelService.ts',
+  '../src/server/channelRoutes.ts',
+  '../src/server/turnNotificationRouter.ts',
+  '../src/server/webPushTurnNotifier.ts',
+  '../src/utils/turnAlerts.ts',
+  '../src/types/schedules.ts',
+)
+
+const SINGAPORE = 'Asia/Singapore'
+/** An instant from a wall-clock time in Singapore, such as '2026-12-14T08:00:00'. */
+const sgt = (wall) => Date.parse(`${wall}+08:00`)
+const sgtIso = (wall) => new Date(sgt(wall)).toISOString()
+const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+const AT_7_30 = { kind: 'repeat', rrule: 'FREQ=DAILY;BYHOUR=7;BYMINUTE=30' }
+const completed = (threadId, turnId, { reply = '', status = 'completed', error = '' } = {}) => ({
+  method: 'turn/completed',
+  params: {
+    threadId,
+    turn: { id: turnId, status, items: reply ? [{ type: 'agentMessage', id: `item-${turnId}`, text: reply }] : [], ...(error ? { error: { message: error } } : {}) },
+  },
+})
+
+async function eventually(check) {
+  let lastError
+  for (let attempt = 0; attempt < 400; attempt += 1) {
+    try {
+      return await check()
+    } catch (error) {
+      lastError = error
+    }
+    await delay(5)
+  }
+  throw lastError
+}
+
+/** How a task is going when the test's follower is told nothing about it, as todo_update list says without one. */
+function plainProgress(todo) {
+  const state = todo.completedAtIso ? 'done' : todo.queued ? 'queued' : todo.runHere ? 'working here' : todo.threadId ? 'started' : todo.suggestedByThreadId ? 'suggested' : 'not started'
+  return { state, atIso: todo.completedAtIso, outcome: '' }
+}
+
+/** A card as a chat posts it. */
+function card(fields) {
+  return { kind: 'review', priority: 'normal', title: 'A card', summary: 'Look it over.', recommendation: '', options: [], evidence: [], threadId: 'claude-elsewhere', threadTitle: 'Elsewhere', cwd: '', replacesItemId: '', ...fields }
+}
+
+/**
+ * Scratch files, a fake clock, and the server's pieces wired as the bridge wires them: channels
+ * (their Claude chats faked), the to-do store, the inbox with its check-in gate, a chat mailbox over
+ * fake chats, the scheduler with the check-in owner, and a fake follower whose task states a test
+ * sets. Turn events reach the scheduler first, then the mailbox, then any notification router.
+ */
+async function setUp(t, { retryIntervalMs = 60_000 } = {}) {
+  const directory = await realpath(await mkdtemp(join(tmpdir(), 'codexui-check-ins-')))
+  // node:test runs after-hooks in the order they were added, so one hook stops everything the test
+  // started, newest first, before the folder its state files live in is removed.
+  const cleanups = []
+  t.after(async () => {
+    for (const cleanup of cleanups.reverse()) await cleanup()
+    await rm(directory, { recursive: true, force: true })
+  })
+  const clock = { now: sgt('2026-12-13T09:00:00') }
+  const at = () => new Date(clock.now)
+  const files = Object.fromEntries(['schedules', 'todos', 'channels', 'inbox'].map((name) => [name, join(directory, `codexui-${name}.json`)]))
+  /** Bridge notifications go to the router once a test opens one. */
+  const listeners = []
+  const published = []
+  const publish = (method, params) => {
+    published.push({ method, params })
+    for (const listener of listeners) listener({ method, params, atIso: at().toISOString() })
+  }
+  const calls = []
+  const replying = new Set()
+  let turns = 0
+  const rpc = async (method, params) => {
+    calls.push({ method, params })
+    if (method !== 'turn/start') return {}
+    turns += 1
+    return { turn: { id: `turn-${String(turns)}` } }
+  }
+  /** Each channel's chat is named after it: "claude-work-chat". */
+  const claudeChats = {
+    start: async ({ name }) => ({ threadId: `claude-${name.toLowerCase()}-chat`, turnId: '' }),
+    rename: async () => {},
+    exists: async () => true,
+  }
+  const todos = new TodoStore({ stateFilePath: files.todos, now: at })
+  const channelStore = new ChannelStore({ stateFilePath: files.channels, defaultCwd: async () => directory, checkFolder: async (path) => path, now: at })
+  const holder = { checkIns: null }
+  const channels = new ChannelService({
+    store: channelStore,
+    todos,
+    chats: claudeChats,
+    checkFolder: async (path) => path,
+    publish,
+    removed: (channelId) => holder.checkIns.channelRemoved(channelId),
+  })
+  const mailbox = new ChatMailbox({ rpc, isReplying: (threadId) => replying.has(threadId), settleDelayMs: 0, retryIntervalMs, now: () => clock.now })
+  const logs = []
+  const scheduler = new Scheduler({
+    store: new ScheduleStore({ stateFilePath: files.schedules }),
+    lease: createProcessLease(join(directory, 'codexui-scheduler.lock'), { pid: 101, isAlive: () => true }),
+    mailbox,
+    todos,
+    startTask: async () => { throw new Error('check-ins never start new chats') },
+    publish,
+    timeZone: () => SINGAPORE,
+    now: () => clock.now,
+    // Only the test moves the clock and checks it.
+    timers: { setTimeout: () => ({ unref() {} }), clearTimeout() {} },
+    log: (line) => logs.push(line),
+  })
+  const inboxStore = new InboxStore({ stateFilePath: files.inbox, now: at })
+  const inbox = new InboxService({ store: inboxStore, rpc, publish, mailbox, isCheckInTurn: (threadId) => checkInRunsIn(scheduler, threadId) })
+  const follower = {
+    calls: 0,
+    states: new Map(),
+    progress: async (list) => {
+      follower.calls += 1
+      return new Map(list.map((todo) => [todo.id, follower.states.get(todo.id) ?? plainProgress(todo)]))
+    },
+  }
+  /** The cards as the check-ins read them; a test can make the read fail. */
+  const cards = { read: () => inbox.read() }
+  const checkIns = createCheckIns({
+    scheduler,
+    channels,
+    todos,
+    progress: (list) => follower.progress(list),
+    inbox: { read: () => cards.read() },
+    lastUserWrite: (threadId) => mailbox.lastUserWrite(threadId),
+    timeZone: () => SINGAPORE,
+    now: () => clock.now,
+  })
+  holder.checkIns = checkIns
+  scheduler.addOwner(checkIns.owner)
+  cleanups.push(async () => {
+    mailbox.stop()
+    scheduler.dispose()
+    await Promise.race([scheduler.settled(), delay(500)])
+  })
+  await scheduler.start()
+
+  /** A turn event as the bridge hands it on: the scheduler first, then the mailbox, then the notifiers. Answers its params. */
+  const emit = (notification) => {
+    scheduler.handleNotification(notification)
+    mailbox.handleNotification(notification)
+    for (const listener of listeners) listener({ ...notification, atIso: at().toISOString() })
+    return notification.params
+  }
+  /** One check of the clock at a wall-clock time in Singapore, and the runs it started. */
+  const tickAt = async (wall) => {
+    clock.now = sgt(wall)
+    await scheduler.tick()
+    await scheduler.settled()
+  }
+  const runs = async () => (await scheduler.read()).runs
+  /** Every message the chats were sent, in order. */
+  const sent = () => calls.filter((call) => call.method === 'turn/start').map((call) => ({ threadId: call.params.threadId, text: call.params.input[0].text, effort: call.params.effort, model: call.params.model }))
+  /** A channel with its chat opened. */
+  const channel = async (name) => {
+    const { channel: made } = name === 'Everything' ? { channel: { id: 'everything' } } : await channels.create({ name, icon: 'briefcase', color: 'blue' })
+    const { threadId } = await channels.ensureChat(made.id)
+    return { id: made.id, name, threadId }
+  }
+  /** The open run in a chat once its message went out; ends its reply with `reply`, and answers the reply's params. */
+  const finish = async (threadId, options = {}) => {
+    const run = await eventually(async () => {
+      const found = (await runs()).find((entry) => entry.threadId === threadId && entry.status === 'started')
+      assert.ok(found, `no started run in ${threadId}`)
+      return found
+    })
+    const params = emit(completed(threadId, run.turnId, { reply: CHECK_IN_NOTHING_REPLY, ...options }))
+    await scheduler.settled()
+    await eventually(async () => assert.notEqual((await runs()).find((entry) => entry.id === run.id)?.status, 'started'))
+    return params
+  }
+  const alerts = () => published.filter((entry) => entry.method === INBOX_ALERT_METHOD).map((entry) => entry.params.item.title)
+  return { directory, files, clock, todos, channels, channelStore, mailbox, scheduler, inbox, inboxStore, cards, checkIns, follower, listeners, published, calls, replying, logs, cleanups, emit, tickAt, runs, sent, channel, finish, alerts }
+}
+
+/**
+ * Channels Work and Travel, and their tasks and cards as they stand on Mon 14 Dec at 8 AM (Sunday's
+ * check-in of Work, by hand at 6 PM, is set up by the test that needs it):
+ * - Work: waiting on the user, finished before and after 6 PM Sunday, overdue, working, suggested,
+ *   the user's own to-do not due, done on Sunday evening and done on Friday.
+ * - Travel: a task waiting on the user. Everything: a bill due Monday.
+ * - Cards from Work's chat (one snoozed, one answered), from a Work task's chat, from Travel's chat
+ *   and from a chat that is no channel's.
+ */
+async function seed(env) {
+  const work = await env.channel('Work')
+  const travel = await env.channel('Travel')
+  const task = async (text, fields = {}, patch = null) => {
+    const { todo } = await env.todos.create({ text, note: null, cwd: null, dueAtIso: null, ...fields })
+    return patch ? (await env.todos.update(todo.id, patch)).todo : todo
+  }
+  const finishedAt = (wall, outcome) => ({ state: 'finished', atIso: sgtIso(wall), outcome })
+  const ids = {
+    waiting: await task('Fix the upload test', { channelId: work.id }, { threadId: 'claude-task-upload' }),
+    flights: await task('Book flights to Tokyo', { channelId: work.id }, { threadId: 'claude-task-flights' }),
+    report: await task('Write the quarterly report', { channelId: work.id }, { threadId: 'claude-task-report' }),
+    passport: await task('Renew the passport', { channelId: work.id, dueAtIso: sgtIso('2026-12-13T12:00:00') }),
+    newsletter: await task('Draft the newsletter', { channelId: work.id }, { threadId: 'claude-task-newsletter' }),
+    tyres: await task('Compare winter tyres', { channelId: work.id, suggestedByThreadId: work.threadId }),
+    plants: await task('Water the plants', { channelId: work.id }),
+    kyoto: await task('Book the Kyoto hotel', { channelId: travel.id }, { threadId: 'claude-task-kyoto' }),
+    bill: await task('Pay the phone bill', { dueAtIso: sgtIso('2026-12-14T12:00:00') }),
+  }
+  env.clock.now = sgt('2026-12-11T10:00:00')
+  ids.errand = await task('Post the old parcel', { channelId: work.id }, { completed: true })
+  env.clock.now = sgt('2026-12-13T20:00:00')
+  ids.deposit = await task('Pay the deposit', { channelId: work.id }, { completed: true })
+  env.follower.states.set(ids.waiting.id, { state: 'waiting on the user', atIso: null, outcome: '' })
+  env.follower.states.set(ids.flights.id, finishedAt('2026-12-13T21:14:00', 'Found three options under S$900.'))
+  env.follower.states.set(ids.report.id, finishedAt('2026-12-13T17:30:00', 'The report is in the shared folder.'))
+  env.follower.states.set(ids.newsletter.id, { state: 'working', atIso: null, outcome: '' })
+  env.follower.states.set(ids.kyoto.id, { state: 'waiting on the user', atIso: null, outcome: '' })
+
+  env.clock.now = sgt('2026-12-13T10:00:00')
+  await env.inboxStore.post(card({ kind: 'decision', title: 'Ryokan or hotel?', options: ['Ryokan', 'Hotel'], threadId: travel.threadId, threadTitle: 'Travel' }))
+  env.clock.now = sgt('2026-12-13T11:00:00')
+  await env.inboxStore.post(card({ title: 'Dark mode', threadId: 'claude-elsewhere', threadTitle: 'Dark mode' }))
+  const { item: snoozed } = await env.inboxStore.post(card({ title: 'Expense report', threadId: work.threadId, threadTitle: 'Work' }))
+  await env.inboxStore.snooze(snoozed.id, sgtIso('2026-12-15T09:00:00'))
+  const { item: answered } = await env.inboxStore.post(card({ title: 'Slide deck', threadId: work.threadId, threadTitle: 'Work' }))
+  await env.inboxStore.resolve(answered.id, { verdict: 'approve' })
+  // Its answer reached Work's chat at once, as it does when the chat is idle.
+  await env.inboxStore.recordDelivery([answered.id], '')
+  env.clock.now = sgt('2026-12-13T21:15:00')
+  await env.inboxStore.post(card({ title: 'Flight options', threadId: 'claude-task-flights', threadTitle: 'Book flights to Tokyo' }))
+  env.clock.now = sgt('2026-12-14T07:40:00')
+  await env.inboxStore.post(card({ kind: 'decision', priority: 'urgent', title: 'Which hotel?', options: ['Hilton', 'Marriott'], recommendation: 'The Hilton, by the venue.', threadId: work.threadId, threadTitle: 'Work' }))
+  return { work, travel, ids }
+}
+
+const link = (todo) => `[${todo.text}](#/?todo=${todo.id})`
+const REPLY_RULES = `How to reply:
+- Make any tool calls first, then write your reply.
+- Start with one line of at most 80 characters on what needs the user, such as "Two things need you: the hotel choice and the visa form."
+- Then at most 5 bullets, one task each, with the task's link as written above.
+- Suggest at most 3 new tasks, with todo_update add. You can't start tasks during a check-in.
+- Post a decision card with inbox_post only for a choice only the user can make.
+- If you have mail or calendar tools, use them to find what needs the user today.
+- If nothing needs the user, reply exactly: Nothing needs you right now.`
+
+// ── The digest ──────────────────────────────────────────────────────────────
+
+test("a check-in sends its channel's chat what the channel has now: its tasks by state, its open cards, what finished since the last check-in", async (t) => {
+  const env = await setUp(t)
+  const { work, ids } = await seed(env)
+  // Sunday's check-in, run by hand at 6 PM, is the last one that finished.
+  env.clock.now = sgt('2026-12-13T18:00:00')
+  await env.checkIns.runNow(work.id)
+  await env.finish(work.threadId)
+  env.clock.now = sgt('2026-12-14T07:00:00')
+  await env.checkIns.set(work.id, { enabled: true })
+
+  await env.tickAt('2026-12-14T08:00:00.050')
+  await eventually(() => assert.equal(env.sent().length, 2))
+  const message = env.sent()[1]
+  assert.deepEqual([message.threadId, message.effort, message.model], [work.threadId, undefined, undefined], "the channel's own chat, on its own model and effort")
+  assert.equal(message.text, `[Check-in] Mon 14 Dec, 8:00 AM
+This is the scheduled check-in for “Work”, sent by CodexUI, not typed by the user. Their phone shows the first line of your reply as the alert. The last check-in ran on Sun 13 Dec at 6:00 PM.
+
+What the channel has now:
+
+Waiting on the user (1):
+- ${link(ids.waiting)}: its chat waits for the user's answer or OK.
+
+Due today or overdue (1):
+- ${link(ids.passport)}: overdue since Sun 13 Dec; not started.
+
+Open cards (2):
+- “Which hotel?” needs the user's answer, from “Work”, posted at 7:40 AM, urgent. Options: Hilton; Marriott. Recommended: The Hilton, by the venue.
+- “Flight options” is ready for the user's review, from “Book flights to Tokyo”, posted on Sun 13 Dec at 9:15 PM.
+
+Finished or failed since the last check-in (2):
+- ${link(ids.flights)}: finished on Sun 13 Dec at 9:14 PM. Its last reply: “Found three options under S$900.”
+- ${link(ids.deposit)}: marked done on Sun 13 Dec at 8:00 PM.
+
+Working or queued (1):
+- ${link(ids.newsletter)}: its chat is working on it.
+
+Suggested, not started (1):
+- ${link(ids.tyres)}: suggested, waiting for the user to start it.
+
+${REPLY_RULES}`)
+  // The page reads it back as one check-in, however many blank lines it holds.
+  assert.deepEqual(parseChatMail(message.text).map((part) => [part.kind, part.checkIn?.time]), [['checkIn', '8:00 AM']])
+})
+
+test("Everything's check-in covers every channel but those that check in by themselves", async (t) => {
+  const env = await setUp(t)
+  const { work, travel, ids } = await seed(env)
+  env.clock.now = sgt('2026-12-14T07:00:00')
+  await env.checkIns.set(work.id, { enabled: true })
+  await env.checkIns.set(travel.id, { enabled: false, rule: AT_7_30 })
+
+  env.clock.now = sgt('2026-12-14T08:00:00')
+  await env.checkIns.runNow('everything')
+  await eventually(() => assert.equal(env.sent().length, 1))
+  const [message] = env.sent()
+  assert.equal(message.threadId, 'claude-everything-chat')
+  const text = message.text
+  assert.match(text, /^\[Check-in\] Mon 14 Dec, 8:00 AM\nThis is the scheduled check-in for “Everything”, sent by CodexUI, not typed by the user\. Their phone shows the first line of your reply as the alert\. It covers every channel except “Work”, which has a check-in of its own\. No check-in has run before, so this covers the last 24 hours\.\n/u)
+  assert.ok(text.includes(`Waiting on the user (1):\n- ${link(ids.kyoto)}: its chat waits for the user's answer or OK.`), 'Travel checks in only when its check-in is on: its tasks are here')
+  assert.ok(text.includes(`Due today or overdue (1):\n- ${link(ids.bill)}: due today; not started.`))
+  assert.ok(text.includes("Open cards (2):\n- “Dark mode” is ready for the user's review, from “Dark mode”, posted on Sun 13 Dec at 11:00 AM.\n- “Ryokan or hotel?” needs the user's answer, from “Travel”, posted on Sun 13 Dec at 10:00 AM. Options: Ryokan; Hotel."))
+  for (const left of [ids.waiting, ids.flights, ids.passport, ids.newsletter, ids.tyres, ids.deposit]) assert.equal(text.includes(left.id), false, `${left.text} is Work's`)
+  for (const title of ['Which hotel?', 'Flight options']) assert.equal(text.includes(title), false, `${title} came from Work's chats`)
+})
+
+test("a check-in whose digest can't read the cards or how tasks are going says so, and still goes", async (t) => {
+  const env = await setUp(t)
+  const work = await env.channel('Work')
+  const { todo } = await env.todos.create({ text: 'Draft the newsletter', note: null, cwd: null, dueAtIso: null, channelId: work.id })
+  await env.todos.update(todo.id, { threadId: 'claude-task-newsletter' })
+  env.follower.progress = async () => { throw new Error('the follower is restarting') }
+  env.cards.read = async () => { throw new Error('codexui-inbox.json is not valid inbox state; fix it or move it aside.') }
+
+  await env.checkIns.runNow(work.id)
+  await eventually(() => assert.equal(env.sent().length, 1))
+  const { text } = env.sent()[0]
+  assert.ok(text.includes("No check-in has run before, so this covers the last 24 hours. CodexUI couldn't read how the tasks' chats are going (the follower is restarting), so a started task shows only as started. CodexUI couldn't read the cards (codexui-inbox.json is not valid inbox state; fix it or move it aside.), so none are listed.\n"), text)
+  assert.ok(text.includes(`Working or queued (1):\n- ${link({ ...todo, text: 'Draft the newsletter' })}: started; its chat hasn't reported back yet.`))
+})
+
+test('a waiting check-in builds its digest once a minute, however often the mailbox asks', async (t) => {
+  const env = await setUp(t)
+  const { work } = await seed(env)
+  env.clock.now = sgt('2026-12-14T07:00:00')
+  await env.checkIns.set(work.id, { enabled: true })
+  env.replying.add(work.threadId)
+  await env.tickAt('2026-12-14T08:00:00.050')
+  const before = env.follower.calls
+  // Mail for other chats makes the mailbox ask every source what waits.
+  for (let index = 0; index < 5; index += 1) {
+    env.mailbox.wake(`claude-other-${String(index)}`)
+    await delay(5)
+  }
+  await eventually(() => assert.equal(env.follower.calls, before + 1))
+  await delay(20)
+  assert.equal(env.follower.calls, before + 1, 'built once')
+  env.clock.now += DIGEST_TTL_MS
+  env.mailbox.wake('claude-other-later')
+  await eventually(() => assert.equal(env.follower.calls, before + 2, 'a minute later it is built again'))
+  assert.equal(env.sent().length, 0, "nothing goes to the channel's chat while it replies")
+
+  env.replying.clear()
+  env.emit(completed(work.threadId, 'turn-jo'))
+  await eventually(() => assert.equal(env.sent().length, 1))
+  assert.match(env.sent()[0].text, /^\[Check-in\] Mon 14 Dec, 8:00 AM\n/u)
+})
+
+// ── The push ────────────────────────────────────────────────────────────────
+
+/** The notification router as the server runs it, with the real Web Push notifier on a scratch state file and one device. */
+async function openRouter(env, t) {
+  const pushState = join(env.directory, 'codexui-web-push.json')
+  const names = ['CODEX_HOME', 'CODEXUI_WEB_PUSH_STATE_FILE', 'CODEXUI_WEB_PUSH_PUBLIC_KEY', 'CODEXUI_WEB_PUSH_PRIVATE_KEY']
+  const previous = Object.fromEntries(names.map((name) => [name, process.env[name]]))
+  Object.assign(process.env, { CODEX_HOME: env.directory, CODEXUI_WEB_PUSH_STATE_FILE: pushState, CODEXUI_WEB_PUSH_PUBLIC_KEY: '', CODEXUI_WEB_PUSH_PRIVATE_KEY: '' })
+  globalThis.__recordedPushes = []
+  t.after(() => {
+    for (const name of names) {
+      if (previous[name] === undefined) delete process.env[name]
+      else process.env[name] = previous[name]
+    }
+  })
+  await writeFile(pushState, JSON.stringify({
+    vapid: { publicKey: 'test-public', privateKey: 'test-private' },
+    subscriptions: [{ subscription: { endpoint: 'https://push.example.test/device', keys: { p256dh: 'test', auth: 'test' } }, mode: 'always' }],
+    history: [],
+    dismissals: [],
+  }))
+  const webPush = createWebPushTurnNotifier()
+  const quiet = { on: false }
+  const held = []
+  const router = createTurnNotificationRouter({
+    bridge: {
+      listThreads: async () => ({ data: [], nextCursor: null }),
+      readThread: async () => ({ thread: {} }),
+      subscribeNotifications: (listener) => {
+        env.listeners.push(listener)
+        return () => env.listeners.splice(env.listeners.indexOf(listener), 1)
+      },
+    },
+    telegramTurnNotifier: { handleNotification() {}, sendScheduledMessage: async () => {} },
+    webPushTurnNotifier: webPush,
+    quietHours: { isQuiet: () => quiet.on, hold: (push) => held.push(push) },
+    backfillRequestTimeoutMs: 20,
+  })
+  env.cleanups.push(() => router.dispose())
+  const pushes = () => globalThis.__recordedPushes.map(({ title, body }) => [title, body])
+  const history = async () => (await webPush.readHistory()).items.map((item) => [item.title, item.body])
+  return { quiet, held, pushes, history }
+}
+
+test("a check-in's reply alerts once, as \"Check-in · <channel>\" with its first line; a card it posts doesn't alert unless urgent", async (t) => {
+  const env = await setUp(t)
+  const { work, ids } = await seed(env)
+  const router = await openRouter(env, t)
+  env.clock.now = sgt('2026-12-14T07:00:00')
+  await env.checkIns.set(work.id, { enabled: true })
+  await env.tickAt('2026-12-14T08:00:00.050')
+  await eventually(() => assert.equal(env.sent().length, 1))
+
+  // Mid check-in, the chat posts a decision card: it waits in the Tasks list, and the check-in's push names it.
+  await env.inbox.post(work.threadId, card({ kind: 'decision', title: 'Hilton or Marriott?', options: ['Hilton', 'Marriott'] }))
+  const reply = `Two things need you: the hotel choice and the passport.\n\n- ${link(ids.waiting)} waits for your OK.\n- ${link(ids.passport)} is overdue.`
+  const params = await env.finish(work.threadId, { reply })
+  assert.deepEqual(params[RUN_TURN_TAG], { notify: 'always', title: 'Check-in · Work', body: 'Two things need you: the hotel choice and the passport.' })
+  await eventually(() => assert.deepEqual(router.pushes(), [['Check-in · Work', 'Two things need you: the hotel choice and the passport.']]))
+  await delay(30)
+  assert.equal(router.pushes().length, 1, 'one push: the card did not alert')
+  assert.deepEqual(env.alerts(), [])
+  assert.deepEqual(await router.history(), [['Check-in · Work', 'Two things need you: the hotel choice and the passport.']])
+})
+
+test("\"Nothing needs you right now.\" sends nothing; quiet hours hold a check-in's push; a failed check-in alerts as failed", async (t) => {
+  const env = await setUp(t)
+  const { work } = await seed(env)
+  const router = await openRouter(env, t)
+  env.clock.now = sgt('2026-12-14T07:00:00')
+  await env.checkIns.set(work.id, { enabled: true })
+
+  await env.tickAt('2026-12-14T08:00:00.050')
+  const nothing = await env.finish(work.threadId, { reply: '**Nothing needs you right now**' })
+  assert.deepEqual(nothing[RUN_TURN_TAG], { notify: 'failure', title: 'Check-in · Work' })
+  assert.equal(turnAlerts(nothing, 'completed'), false)
+  await delay(40)
+  assert.deepEqual(router.pushes(), [])
+  assert.deepEqual(await router.history(), [], 'not in the bell either')
+
+  // Overnight quiet hours hold it, as any finished reply.
+  router.quiet.on = true
+  await env.tickAt('2026-12-15T08:00:00.050')
+  await env.finish(work.threadId, { reply: 'One thing needs you: the visa form.\n\n- It is due Friday.' })
+  await eventually(() => assert.deepEqual(router.held.map(({ kind, title }) => [kind, title]), [['finished', 'Check-in · Work']]))
+  assert.deepEqual(router.pushes(), [], 'held for the summary')
+  assert.deepEqual(await router.history(), [['Check-in · Work', 'One thing needs you: the visa form.']])
+
+  router.quiet.on = false
+  await env.tickAt('2026-12-16T08:00:00.050')
+  await env.finish(work.threadId, { status: 'failed', error: 'Claude hit its usage limit.', reply: CHECK_IN_NOTHING_REPLY })
+  await eventually(() => assert.deepEqual(router.pushes(), [['Failed · Check-in · Work', 'Claude hit its usage limit.']]))
+  assert.deepEqual((await env.runs()).map((run) => run.status), ['finished', 'finished', 'failed'])
+})
+
+// ── Guards while a check-in runs ────────────────────────────────────────────
+
+test("while a check-in's reply runs in its chat, todo_update start refuses there and its cards alert only when urgent", async (t) => {
+  const env = await setUp(t)
+  const work = await env.channel('Work')
+  const started = []
+  const tool = createTodoTool({
+    store: env.todos,
+    publish() {},
+    readThreadCwd: async () => env.directory,
+    readChannels: async () => (await env.channelStore.read()).channels,
+    taskChats: {
+      ready: async () => {},
+      checkFolder: async (cwd) => cwd,
+      start: async ({ name }) => {
+        started.push(name)
+        return { threadId: `claude-task-${String(started.length)}`, turnId: 'turn-task' }
+      },
+      send: async () => {},
+      chatTitle: async () => '',
+    },
+    isCheckInTurn: (threadId) => checkInRunsIn(env.scheduler, threadId),
+  })
+  await env.checkIns.runNow(work.id)
+  const run = await eventually(async () => {
+    const [found] = await env.runs()
+    assert.equal(found?.status, 'started')
+    return found
+  })
+  assert.equal(env.scheduler.activeRun(work.threadId).owner, 'checkIn')
+
+  await assert.rejects(tool.run(work.threadId, { action: 'start', text: 'Book the rental car' }, run.turnId), { message: "A check-in doesn't start tasks: suggest the work with add instead, for the user to start." })
+  await assert.rejects(tool.run(work.threadId, { action: 'start', text: 'Book the rental car', here: true }, run.turnId), /A check-in doesn't start tasks/u)
+  assert.match(await tool.run(work.threadId, { action: 'add', text: 'Book the rental car' }), /^Added to the user's Tasks list/u, 'a check-in suggests work')
+  assert.match(await tool.run('claude-other-chat', { action: 'start', text: 'Renew the visa' }, 'turn-other'), /^Started "Renew the visa"/u, 'another chat starts tasks as before')
+  assert.deepEqual(started, ['Renew the visa'])
+
+  await env.inbox.post(work.threadId, card({ kind: 'decision', title: 'Which hotel?', options: ['A', 'B'] }))
+  await env.inbox.post(work.threadId, card({ title: 'Visa form', priority: 'high' }))
+  await env.inbox.post(work.threadId, card({ kind: 'decision', title: 'Pay the deposit today?', priority: 'urgent', options: ['Yes', 'No'] }))
+  await env.inbox.post('claude-other-chat', card({ title: 'Dark mode' }))
+  assert.deepEqual(env.alerts(), ['Pay the deposit today?', 'Dark mode'])
+
+  await env.finish(work.threadId, { reply: 'Three things need you: the hotel, the visa form and the deposit.' })
+  assert.equal(env.scheduler.activeRun(work.threadId), null)
+  assert.match(await tool.run(work.threadId, { action: 'start', text: 'Book the airport taxi' }, 'turn-jo'), /^Started "Book the airport taxi"/u, 'once the check-in is over, its chat starts tasks again')
+  await env.inbox.post(work.threadId, card({ kind: 'decision', title: 'Window or aisle?', options: ['Window', 'Aisle'] }))
+  assert.equal(env.alerts().at(-1), 'Window or aisle?')
+})
+
+test('a check-in that comes due waits while the user writes in its channel, up to its grace; Run now goes at once', async (t) => {
+  const env = await setUp(t, { retryIntervalMs: 5 })
+  const work = await env.channel('Work')
+  await env.mailbox.start()
+  env.clock.now = sgt('2026-12-14T07:00:00')
+  await env.checkIns.set(work.id, { enabled: true })
+
+  env.clock.now = sgt('2026-12-14T07:55:00')
+  env.mailbox.userWrote(work.threadId)
+  await env.tickAt('2026-12-14T08:00:00.050')
+  await delay(40)
+  assert.deepEqual(env.sent(), [], 'the user wrote 5 minutes ago')
+  env.clock.now = sgt('2026-12-14T08:04:59')
+  await delay(40)
+  assert.deepEqual(env.sent(), [], 'still within 10 minutes of it')
+  env.clock.now = sgt('2026-12-14T07:55:00') + USER_WROTE_WAIT_MS
+  await eventually(() => assert.equal(env.sent().length, 1))
+  assert.match(env.sent()[0].text, /^\[Check-in\] Mon 14 Dec, 8:00 AM\n/u)
+  await env.finish(work.threadId)
+
+  // Writing on and off all morning, past the check-in's grace: it is skipped, not sent late.
+  for (const wall of ['2026-12-15T07:58:00', '2026-12-15T08:06:00', '2026-12-15T08:15:00', '2026-12-15T09:05:00', '2026-12-15T09:55:00']) {
+    env.clock.now = sgt(wall)
+    env.mailbox.userWrote(work.threadId)
+    if (wall === '2026-12-15T07:58:00') await env.tickAt('2026-12-15T08:00:00.050')
+    await delay(20)
+  }
+  assert.equal(CHECK_IN_GRACE_MS, 2 * 60 * 60_000)
+  await env.tickAt('2026-12-15T10:00:00.050')
+  await delay(20)
+  assert.deepEqual((await env.runs()).map((run) => [run.status, run.reason]), [['finished', ''], ['skipped', 'Its chat stayed busy until it was too late to start.']])
+  assert.equal(env.sent().length, 1)
+
+  // The user asks for one while writing there: it goes now.
+  env.clock.now = sgt('2026-12-15T10:30:00')
+  env.mailbox.userWrote(work.threadId)
+  await env.checkIns.runNow(work.id)
+  await eventually(() => assert.equal(env.sent().length, 2))
+  assert.match(env.sent()[1].text, /^\[Check-in\] Tue 15 Dec, 10:30 AM\n/u)
+})
+
+// ── Switching on, running by hand, deleting ─────────────────────────────────
+
+test('a check-in starts switched off and never runs by itself until it is on; switched on, it runs at its time', async (t) => {
+  const env = await setUp(t)
+  const work = await env.channel('Work')
+  assert.deepEqual(await env.checkIns.read(work.id), { channelId: work.id, scheduleId: null, enabled: false, rule: DEFAULT_CHECK_IN_RULE })
+  const set = await env.checkIns.set(work.id, { rule: AT_7_30 })
+  assert.equal(set.enabled, false, 'set for the first time without enabled, it is off')
+  for (const day of ['14', '15', '16']) await env.tickAt(`2026-12-${day}T07:30:00.050`)
+  assert.deepEqual(await env.runs(), [])
+  assert.deepEqual(env.sent(), [])
+
+  env.clock.now = sgt('2026-12-16T09:00:00')
+  assert.equal((await env.checkIns.set(work.id, { enabled: true })).enabled, true)
+  await env.tickAt('2026-12-16T09:01:00')
+  assert.deepEqual(await env.runs(), [], "7:30 passed while it was off: it doesn't run late")
+  await env.tickAt('2026-12-17T07:30:00.050')
+  await eventually(() => assert.equal(env.sent().length, 1))
+  assert.deepEqual((await env.runs()).map((run) => [run.trigger, run.occurrenceIso]), [['schedule', sgtIso('2026-12-17T07:30:00')]])
+})
+
+/** The channel and check-in routes on a loopback port, as the bridge mounts them. */
+async function openRoutes(env, t) {
+  const channelRoute = createChannelRoutes(env.channels)
+  const checkInRoute = createCheckInRoutes(env.checkIns)
+  const server = createServer((req, res) => {
+    const url = new URL(req.url, 'http://localhost')
+    const route = async () => (await channelRoute(req, res, url)) || (await checkInRoute(req, res, url))
+    route().then(
+      (handled) => {
+        if (handled) return
+        res.statusCode = 404
+        res.end(JSON.stringify({ unhandled: true }))
+      },
+      (error) => {
+        res.statusCode = 500
+        res.end(JSON.stringify({ error: error.message }))
+      },
+    )
+  })
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+  env.cleanups.push(async () => {
+    server.closeAllConnections()
+    await new Promise((resolve) => server.close(resolve))
+  })
+  const origin = `http://127.0.0.1:${String(server.address().port)}`
+  return async (method, path, body) => {
+    const response = await fetch(`${origin}${path}`, {
+      method,
+      ...(body === undefined ? {} : { headers: { 'Content-Type': 'application/json' }, body: typeof body === 'string' ? body : JSON.stringify(body) }),
+    })
+    return { status: response.status, body: await response.json() }
+  }
+}
+
+test("a channel's check-in is read and set over HTTP, its rule checked, and every change published", async (t) => {
+  const env = await setUp(t)
+  const work = await env.channel('Work')
+  const call = await openRoutes(env, t)
+  const path = `/codex-api/channels/${work.id}/check-in`
+
+  assert.deepEqual(await call('GET', path), { status: 200, body: { data: { channelId: work.id, scheduleId: null, enabled: false, rule: DEFAULT_CHECK_IN_RULE } } })
+  assert.deepEqual(await call('GET', '/codex-api/channels/ch_000000000000/check-in'), { status: 404, body: { error: 'This channel no longer exists.' } })
+  assert.equal((await call('GET', '/codex-api/channels/everything/check-in')).body.data.enabled, false, 'Everything has one too')
+  const refused = await call('PUT', path, { enabled: true, rule: { kind: 'repeat', rrule: 'FREQ=MINUTELY' } })
+  assert.equal(refused.status, 400)
+  assert.match(refused.body.error, /hour/u, 'checkNewRule says why')
+  assert.deepEqual(await call('PUT', path, {}), { status: 400, body: { error: 'Send enabled, rule, or both.' } })
+  assert.deepEqual(await call('PUT', path, 'not json'), { status: 400, body: { error: 'Send the check-in as a JSON object: { enabled, rule }.' } })
+  assert.deepEqual(await call('PUT', path, { enabled: 'yes' }), { status: 400, body: { error: 'enabled is true or false.' } })
+  assert.deepEqual((await env.scheduler.read()).schedules, [], 'nothing was saved')
+
+  const on = await call('PUT', path, { enabled: true, rule: AT_7_30 })
+  assert.equal(on.status, 200)
+  const { scheduleId } = on.body.data
+  assert.deepEqual(on.body.data, { channelId: work.id, scheduleId, enabled: true, rule: AT_7_30 })
+  const [schedule] = (await env.scheduler.read()).schedules
+  assert.deepEqual([schedule.id, schedule.owner, schedule.chat, schedule.notify, schedule.effort], [scheduleId, { kind: 'checkIn', channelId: work.id }, 'same', 'always', null])
+  const events = () => env.published.filter((entry) => entry.method === SCHEDULES_UPDATED_METHOD)
+  assert.deepEqual(events().at(-1).params.snapshot, await env.scheduler.read(), 'open pages hear of it')
+
+  const off = await call('PUT', path, { enabled: false })
+  assert.deepEqual(off.body.data, { channelId: work.id, scheduleId, enabled: false, rule: AT_7_30 }, 'the time stays')
+  assert.equal(events().at(-1).params.snapshot.schedules[0].enabled, false)
+  assert.equal((await env.scheduler.read()).schedules.length, 1, 'one check-in per channel')
+  assert.deepEqual(await call('DELETE', path), { status: 404, body: { unhandled: true } })
+})
+
+test('Run now runs a check-in at once, switched off or never set, and refuses while one is still going', async (t) => {
+  const env = await setUp(t)
+  const work = await env.channel('Work')
+  const call = await openRoutes(env, t)
+  env.clock.now = sgt('2026-12-14T14:37:00')
+
+  const first = await call('POST', `/codex-api/channels/${work.id}/check-in/run`)
+  assert.equal(first.status, 200)
+  assert.deepEqual([first.body.data.run.trigger, first.body.data.run.status, first.body.data.run.occurrenceIso], ['manual', 'waiting', sgtIso('2026-12-14T14:37:00')])
+  assert.deepEqual(first.body.data.checkIn, { channelId: work.id, scheduleId: first.body.data.run.scheduleId, enabled: false, rule: DEFAULT_CHECK_IN_RULE }, 'never set: it is made, off')
+  await eventually(() => assert.equal(env.sent().length, 1))
+  assert.match(env.sent()[0].text, /^\[Check-in\] Mon 14 Dec, 2:37 PM\n/u)
+  assert.deepEqual(await call('POST', `/codex-api/channels/${work.id}/check-in/run`), { status: 409, body: { error: 'Its last run is still going.' } })
+  assert.deepEqual(await call('GET', `/codex-api/channels/${work.id}/check-in/run`), { status: 404, body: { unhandled: true } })
+
+  await env.finish(work.threadId)
+  // Asked for while its chat replies, it waits for the chat through the clock's checks, though it is off.
+  env.replying.add(work.threadId)
+  env.clock.now = sgt('2026-12-14T15:00:00')
+  assert.equal((await call('POST', `/codex-api/channels/${work.id}/check-in/run`)).status, 200)
+  await env.tickAt('2026-12-14T15:01:00')
+  assert.deepEqual((await env.runs()).map((run) => [run.trigger, run.status]), [['manual', 'finished'], ['manual', 'waiting']])
+  env.replying.clear()
+  env.emit(completed(work.threadId, 'turn-jo'))
+  await eventually(() => assert.equal(env.sent().length, 2))
+  await eventually(async () => assert.deepEqual((await env.runs()).map((run) => [run.trigger, run.status]), [['manual', 'finished'], ['manual', 'started']]))
+  await env.tickAt('2026-12-15T08:00:00.050')
+  assert.equal((await env.runs()).length, 2, 'still off: the clock never runs it')
+  assert.deepEqual(await call('POST', '/codex-api/channels/ch_000000000000/check-in/run'), { status: 404, body: { error: 'This channel no longer exists.' } })
+})
+
+test("deleting a channel deletes its check-in and its runs: a check-in waiting for the channel's chat goes nowhere", async (t) => {
+  const env = await setUp(t)
+  const work = await env.channel('Work')
+  const travel = await env.channel('Travel')
+  const call = await openRoutes(env, t)
+  env.clock.now = sgt('2026-12-14T07:00:00')
+  await call('PUT', `/codex-api/channels/${work.id}/check-in`, { enabled: true })
+  const kept = (await call('PUT', `/codex-api/channels/${travel.id}/check-in`, { enabled: true, rule: { kind: 'repeat', rrule: 'FREQ=DAILY;BYHOUR=9;BYMINUTE=0' } })).body.data
+  env.replying.add(work.threadId)
+  await env.tickAt('2026-12-14T08:00:00.050')
+  assert.deepEqual((await env.runs()).map((run) => [run.status, run.delivery?.state]), [['waiting', 'waiting']], "Work's check-in waits for its chat")
+
+  assert.equal((await call('DELETE', `/codex-api/channels/${work.id}`)).status, 200)
+  assert.deepEqual((await env.scheduler.read()).schedules.map((schedule) => schedule.id), [kept.scheduleId], "only Travel's check-in is left")
+  assert.deepEqual(await env.runs(), [], 'and no run of Work’s')
+  assert.deepEqual(await call('GET', `/codex-api/channels/${work.id}/check-in`), { status: 404, body: { error: 'This channel no longer exists.' } })
+  env.replying.clear()
+  env.emit(completed(work.threadId, 'turn-jo'))
+  await delay(30)
+  assert.deepEqual(env.sent(), [], "nothing goes to Work's old chat")
+})
+
+test("a check-in whose channel went without it, as in another CodexUI process, is deleted at its time instead of running", async (t) => {
+  const env = await setUp(t)
+  const work = await env.channel('Work')
+  env.clock.now = sgt('2026-12-14T07:00:00')
+  await env.checkIns.set(work.id, { enabled: true })
+  // The channel goes straight from the store, as another process would delete it.
+  await env.channelStore.remove(work.id)
+  await env.tickAt('2026-12-14T08:00:00.050')
+  assert.deepEqual(await env.scheduler.read().then((snapshot) => [snapshot.schedules, snapshot.runs]), [[], []])
+  assert.equal(env.published.some((entry) => entry.method === 'codexui/schedule/alert'), false, 'nobody is alerted')
+  assert.deepEqual(env.sent(), [])
+})
+
+// ── The words ───────────────────────────────────────────────────────────────
+
+test('a [Check-in] part reads back as a check-in with its time, alone or with other mail; one the user typed shows as typed', () => {
+  const part = '[Check-in] Mon 14 Dec, 8:00 AM\nThis is the scheduled check-in for “Work”.\n\nWhat the channel has now:\n\nWaiting on the user (1):\n- [Fix it](#/?todo=1): its chat waits.'
+  assert.deepEqual(parseCheckIn(part), { when: 'Mon 14 Dec, 8:00 AM', time: '8:00 AM', text: part.split('\n').slice(1).join('\n') })
+  const note = { event: 'finished', todoId: 'td-1', title: 'Book the car', chatId: 'claude-task', excerpt: 'Booked it.' }
+  const answer = inboxReplyText({ id: 'ibx_0123456789ab', kind: 'fyi', title: 'Lift passes', status: 'resolved', resolution: { verdict: 'ack', choice: '', comment: '', resolvedAtIso: '' } })
+  assert.deepEqual(parseChatMail([taskNoteText(note), part, answer].join('\n\n')).map((entry) => entry.kind), ['task', 'checkIn', 'inbox'])
+  assert.deepEqual(parseChatMail('[Check-in] how is it going?'), [])
+  assert.equal(parseCheckIn('[Check-in] 8:00 AM'), null, 'the scheduler always writes the day')
+})
+
+test('a check-in reply that says nothing needs the user is told apart from one that says more, and its push says its first line', () => {
+  for (const reply of [CHECK_IN_NOTHING_REPLY, 'Nothing needs you right now', '  nothing needs you right now!\n', '**Nothing needs you right now.**', '“Nothing needs you right now.”']) {
+    assert.equal(isNothingReply(reply), true, reply)
+  }
+  for (const reply of ['', 'Nothing needs you right now. Your calendar is clear until 3 PM.', 'Two things need you.']) assert.equal(isNothingReply(reply), false, reply)
+  assert.equal(checkInPushBody('\n## Two things need you: the **hotel** and the [visa form](#/?todo=1).\n\n- More'), 'Two things need you: the hotel and the visa form.')
+  assert.equal(checkInPushBody(`${'a'.repeat(300)}\nmore`).length, 180)
+})
+
+test('the bridge runs check-ins: their owner is added, start and card alerts ask the scheduler, a deleted channel takes its check-in', async () => {
+  const source = await readFile(new URL('../src/server/codexAppServerBridge.ts', import.meta.url), 'utf8')
+  const shared = source.slice(source.indexOf('function getSharedBridgeState()'), source.indexOf('export function createCodexBridgeMiddleware()'))
+  /** The text of one constructor or factory call in getSharedBridgeState, up to its closing line. */
+  const call = (start) => {
+    const from = shared.indexOf(start)
+    assert.notEqual(from, -1, start)
+    return shared.slice(from, shared.indexOf('\n  })', from))
+  }
+  const gate = 'isCheckInTurn: (threadId) => checkInRunsIn(scheduler, threadId),'
+  assert.ok(call('new InboxService({').includes(gate), 'card alerts ask the scheduler')
+  assert.ok(call('createTodoTool({').includes(gate), 'todo_update start asks the scheduler')
+  assert.ok(call('new ChannelService({').includes('removed: (channelId) => checkIns.channelRemoved(channelId),'))
+  assert.ok(call('createCheckIns({').includes('lastUserWrite: (threadId) => mailbox.lastUserWrite(threadId),'))
+  assert.ok(call('createCheckIns({').includes('progress: (todos) => taskFollower.progress(todos),'))
+  assert.ok(shared.indexOf('scheduler.addOwner(checkIns.owner)') > shared.indexOf('const checkIns = createCheckIns('))
+  assert.ok(shared.indexOf('scheduler.addOwner(checkIns.owner)') < shared.indexOf('void scheduler.start()'), 'the owner is added before the scheduler starts')
+  assert.match(source, /const handleCheckInRoute = createCheckInRoutes\(shared\.checkIns\)/u)
+  assert.match(source, /if \(await handleCheckInRoute\(req, res, url\)\) return/u)
+})

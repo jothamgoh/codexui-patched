@@ -153,7 +153,8 @@ function hasThreadActivityAfterRead(readAtIso: string, updatedAtIso: string): bo
   return readAtIso !== updatedAtIso
 }
 
-const CODEX_PLAN_STORAGE_KEY = 'codex-web-local.codex-plans.v1'
+/** Codex plans by chat, as their last `turn/plan/updated` left them; the task page reads them too. */
+export const CODEX_PLAN_STORAGE_KEY = 'codex-web-local.codex-plans.v1'
 const MAX_STORED_CODEX_PLANS = 30
 
 /** Codex plans only arrive as live notifications, so the latest one per chat is kept across reloads. */

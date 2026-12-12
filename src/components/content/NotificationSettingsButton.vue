@@ -52,7 +52,7 @@
     @delete-todo="void deleteTodoRow($event)"
     @todo-details="openTodoDetails"
     @todo-added="activityFilter = 'all'"
-    @start-new-todo="startTodoItem"
+    @start-new-todo="startTask($event.id)"
     @read-all="void markAllActivityRead()"
     @mark-all-done="markAllDone"
     @undo="void undoDoneBatch()"
@@ -81,29 +81,18 @@
       @dismiss="dismissActionRow"
       @delete="void deleteActionRow()"
     />
-    <TodoSheet
-      :todo="detailTodo"
-      :now="relativeTimeNow"
-      :state-label="detailRow?.stateLabel"
-      :state-tone="detailRow ? INBOX_STATE_TONES[detailRow.state] : 'quiet'"
-      :update="detailRow?.update"
-      :error="todoError"
-      @close="closeTodoDetails"
-      @save="void saveTodo($event)"
-      @start="detailTodo && startTodoItem(detailTodo)"
-      @open-chat="detailTodo?.threadId && openThread(detailTodo.threadId)"
-      @delete="void deleteTodoItem(detailTodo)"
-    />
-    <StartTodoSheet
-      :todo="startingTodo"
-      :folders="newChatFolders ?? []"
-      :default-cwd="newChatCwd ?? ''"
-      :home-directory="homeDirectory ?? ''"
-      :start-chat="startChatForTodo"
-      @close="startingTodoId = ''"
-      @started="onTodoStarted"
-    />
   </InboxScreen>
+  <TaskPageHost
+    :threads="threads"
+    :chat-state-for="taskChatState"
+    :now="relativeTimeNow"
+    :folders="newChatFolders ?? []"
+    :default-cwd="newChatCwd ?? ''"
+    :home-directory="homeDirectory ?? ''"
+    :start-chat="startChat"
+    @open-thread="openThread"
+    @started="isOpen = false"
+  />
   <NeedsYouPill :agent="needsYouPill?.agent ?? 'Claude'" :title="needsYouPill?.title ?? ''" @open="needsYouPill && openThread(needsYouPill.threadId)" />
 </template>
 
@@ -111,7 +100,6 @@
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import BottomSheet from '@/components/ui/sheet/BottomSheet.vue'
-import type { TodoItem, TodoPatch } from '../../api/chatTasks'
 import {
   dismissWebPushHistoryActivity,
   getWebPushHistory,
@@ -125,6 +113,7 @@ import { updateSharedThreadReadState } from '../../api/codexGateway'
 import { readThreadSummaryOnce } from '../../api/threadSummaryCache'
 import { subscribeInPageRpcNotifications } from '../../api/codexRpcClient'
 import { useProviderHealth } from '../../composables/useProviderHealth'
+import { useTaskPage } from '../../composables/useTaskPage'
 import { useThreadDone } from '../../composables/useThreadDone'
 import { useThreadOutcomes } from '../../composables/useThreadOutcomes'
 import { useTodos } from '../../composables/useTodos'
@@ -149,6 +138,7 @@ import {
   selectPinnedActivity,
   shortcutTargets,
   type InboxRow,
+  type InboxTone,
   type RecentActivityItem,
 } from '../../utils/notificationActivity'
 import { planPanelVoiceLanding, type ActivityFocus, type ActivityLanding } from '../../utils/voiceLanding'
@@ -158,8 +148,7 @@ import InboxScreen, { type InboxRowAnswer } from './inbox/InboxScreen.vue'
 import InboxSettings, { refreshNotificationSettings } from './inbox/InboxSettings.vue'
 import InboxTrigger from './inbox/InboxTrigger.vue'
 import NeedsYouPill from './inbox/NeedsYouPill.vue'
-import StartTodoSheet from './tasks/StartTodoSheet.vue'
-import TodoSheet from './tasks/TodoSheet.vue'
+import TaskPageHost from './tasks/TaskPageHost.vue'
 
 type ManualThreadUnreadOverride = {
   unread: boolean
@@ -252,14 +241,11 @@ const doneExpanded = ref(false)
 const searchQuery = ref<string | null>(null)
 /** The approval row whose answer is open under it. */
 const expandedAnswerKey = ref('')
-/** The to-do whose details sheet is open, and the one whose "Start as a chat" sheet is. */
-const detailTodoId = ref('')
-const startingTodoId = ref('')
-const todoError = ref('')
 /** What each running reply is doing now, from live notifications. */
 const liveSteps = ref<Record<string, string>>({})
 
 const { todos, arrivedIds: arrivedTodoIds, isSaving: isSavingTodo, updateTodo, removeTodo, refresh: refreshTodos } = useTodos()
+const { openTaskPage, closeTaskPage, startTask, closeStart } = useTaskPage()
 const { doneAtByThreadId, setDone, setManyDone, refresh: refreshDone } = useThreadDone()
 /** The last "Mark all done", while it can be undone. */
 const doneBatch = ref<DoneBatch | null>(null)
@@ -393,9 +379,12 @@ const answers = computed(() => {
 })
 
 const allRows = computed(() => inboxSections.value.flatMap((section) => section.rows))
-const detailTodo = computed(() => todos.value.find((todo) => todo.id === detailTodoId.value) ?? null)
-const detailRow = computed(() => allRows.value.find((row) => row.todo?.item.id === detailTodoId.value && row.todo.started) ?? null)
-const startingTodo = computed(() => todos.value.find((todo) => todo.id === startingTodoId.value) ?? null)
+
+/** A started to-do's chat as its row shows it, for the task page's pill. */
+function taskChatState(todoId: string): { label: string; tone: InboxTone; update: string } | null {
+  const row = allRows.value.find((candidate) => candidate.todo?.item.id === todoId && candidate.todo.started)
+  return row ? { label: row.stateLabel, tone: INBOX_STATE_TONES[row.state], update: row.update } : null
+}
 
 /** In a chat, the newest other chat waiting for an approval or an answer. */
 const needsYouPill = computed(() => {
@@ -445,8 +434,9 @@ const threadActivitySignature = computed(() =>
 watch(isOpen, (open) => {
   settingsOpen.value = false
   actionRow.value = null
-  detailTodoId.value = ''
-  startingTodoId.value = ''
+  closeStart()
+  // The inbox coming up (⌘J, a link) covers whatever task page showed.
+  if (open) closeTaskPage()
   expandedAnswerKey.value = ''
   searchQuery.value = null
   doneBatch.value = null
@@ -458,7 +448,6 @@ watch(isOpen, (open) => {
   activityFilter.value = 'all'
   earlierExpanded.value = false
   doneExpanded.value = false
-  todoError.value = ''
   if (landing.value) applyLandingFocus(landing.value.focus)
   void refreshHistory()
   void fetchMissingPinnedThreads()
@@ -740,10 +729,8 @@ function openInboxRow(row: InboxRow): void {
     if (target.work.threadId) openThread(target.work.threadId)
     else openActivityBoard(target.work)
   } else if (target.kind === 'recent') openRecentItem(target.item)
-  else if (target.kind === 'todo') {
-    if (target.todo.threadId) openThread(target.todo.threadId)
-    else openTodoDetails(row)
-  } else openThread(target.threadId)
+  else if (target.kind === 'todo') openTodoDetails(row)
+  else openThread(target.threadId)
 }
 
 /** Finished rows can be dismissed; under Unread only a notification can, not a chat row. */
@@ -886,8 +873,7 @@ function respond(reply: UiServerRequestReply): void {
 // --- To-dos ----------------------------------------------------------------------
 
 function todoFailed(error: unknown, fallback: string): void {
-  todoError.value = error instanceof Error ? error.message : fallback
-  historyError.value = todoError.value
+  historyError.value = error instanceof Error ? error.message : fallback
 }
 
 /** Ticking a to-do off marks its chat done too, and unticking brings the chat back. */
@@ -906,32 +892,16 @@ async function toggleTodo(row: InboxRow): Promise<void> {
   }
 }
 
+/** A to-do's row opens its task page, started or not; the page opens its chat. */
 function openTodoDetails(row: InboxRow): void {
   const todo = row.todo?.item
   if (!todo || isSavingTodo(todo.id)) return
-  todoError.value = ''
-  detailTodoId.value = todo.id
+  openTaskPage(todo.id)
 }
 
-function closeTodoDetails(): void {
-  detailTodoId.value = ''
-  todoError.value = ''
-}
-
-async function saveTodo(patch: TodoPatch): Promise<void> {
-  const id = detailTodoId.value
-  if (!id) return
-  todoError.value = ''
-  try {
-    await updateTodo(id, patch)
-  } catch (error) {
-    todoFailed(error, 'Could not save the to-do')
-  }
-}
-
-async function deleteTodoItem(todo: TodoItem | null): Promise<void> {
+async function deleteTodoRow(row: InboxRow): Promise<void> {
+  const todo = row.todo?.item
   if (!todo) return
-  detailTodoId.value = ''
   historyError.value = ''
   try {
     await removeTodo(todo.id)
@@ -940,30 +910,8 @@ async function deleteTodoItem(todo: TodoItem | null): Promise<void> {
   }
 }
 
-function deleteTodoRow(row: InboxRow): Promise<void> {
-  return deleteTodoItem(row.todo?.item ?? null)
-}
-
 function startTodo(row: InboxRow): void {
-  if (row.todo) startTodoItem(row.todo.item)
-}
-
-function startTodoItem(todo: TodoItem): void {
-  detailTodoId.value = ''
-  startingTodoId.value = todo.id
-}
-
-function startChatForTodo(text: string, cwd: string): Promise<string> {
-  if (!props.startChat) return Promise.reject(new Error('Chats cannot start from the inbox here.'))
-  return props.startChat(text, cwd)
-}
-
-/** The chat is open; the to-do remembers it, and where it started. */
-function onTodoStarted(payload: { todo: TodoItem; threadId: string; cwd: string }): void {
-  startingTodoId.value = ''
-  isOpen.value = false
-  void updateTodo(payload.todo.id, { threadId: payload.threadId, cwd: payload.cwd || null })
-    .catch((error: unknown) => todoFailed(error, 'The chat started, but the to-do could not be linked to it'))
+  if (row.todo) startTask(row.todo.item.id)
 }
 
 defineExpose({

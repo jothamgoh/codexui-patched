@@ -1,4 +1,5 @@
-import type { TodoItem } from '../api/chatTasks'
+import type { TodoItem, TodoLink, TodoResource } from '../api/chatTasks'
+import { chatPageHref } from './taskLinks'
 
 /**
  * The rules behind the inbox's task features, kept free of Vue so the tests can load them:
@@ -150,11 +151,99 @@ export function sortOpenTodos(todos: TodoItem[]): TodoItem[] {
   })
 }
 
-/** The first message of a chat started from a to-do: its text, then its note. */
-export function todoChatMessage(todo: Pick<TodoItem, 'text' | 'note'>): string {
+/** A to-do with a brief from the chat that suggested it, rather than one Jo jotted down. */
+export function isSuggestedTodo(todo: Pick<TodoItem, 'suggestedByThreadId'>): boolean {
+  return Boolean(todo.suggestedByThreadId)
+}
+
+/** How a link reads in a message: a chat as an in-app link, anything else as itself. */
+function linkMarkdown(link: TodoLink, label: string): string {
+  const name = label.replace(/([\\[\]])/gu, '\\$1')
+  return link.kind === 'chat' ? `[${name || 'chat'}](${chatPageHref(link.target)})` : link.target
+}
+
+type TodoBrief = Pick<TodoItem, 'text' | 'note'> & Partial<Pick<TodoItem, 'suggestedByThreadId' | 'steps' | 'updates' | 'resources'>>
+
+/**
+ * The first message of a chat started from a to-do: its whole brief, so the chat picks up where
+ * the suggestion left off. A plain to-do is its text, then its note. `chatTitle` names the chats
+ * the brief links to.
+ */
+export function todoChatMessage(todo: TodoBrief, chatTitle: (threadId: string) => string = () => ''): string {
   const text = todo.text.trim()
   const note = (todo.note ?? '').trim()
-  return note && note !== text ? `${text}\n\n${note}` : text
+  const parts = [note && note !== text ? `${text}\n\n${note}` : text]
+  const steps = todo.steps ?? []
+  const updates = todo.updates ?? []
+  const resources = todoResources(todo)
+  if (steps.length > 0) parts.push(['Suggested steps:', ...steps.map((step, index) => `${(index + 1).toString()}. ${step}`)].join('\n'))
+  if (updates.length > 0) {
+    parts.push(['Decisions and updates so far:', ...updates.map((update) => {
+      const source = update.source ? ` · ${update.source}` : ''
+      const link = update.link ? ` (${linkMarkdown(update.link, update.link.kind === 'chat' ? chatTitle(update.link.target) : '')})` : ''
+      return `- ${update.text}${source}${link}`
+    })].join('\n'))
+  }
+  if (resources.length > 0) {
+    parts.push(['Resources:', ...resources.map((resource) => {
+      const label = resource.label ?? (resource.link.kind === 'chat' ? chatTitle(resource.link.target) : '')
+      if (resource.link.kind === 'chat') return `- ${linkMarkdown(resource.link, label)}${resource.detail ? ` (${resource.detail})` : ''}`
+      return `- ${label ? `${label}: ` : ''}${resource.link.target}`
+    })].join('\n'))
+  }
+  if (isSuggestedTodo({ suggestedByThreadId: todo.suggestedByThreadId ?? null })) {
+    parts.push('As you go, add decisions and updates to this task with todo_update.')
+  }
+  return parts.join('\n\n')
+}
+
+/** What a task page lists under Resources: the chat that suggested it first, then its own, each link once. */
+export function todoResources(todo: Partial<Pick<TodoItem, 'suggestedByThreadId' | 'resources'>>): TodoResource[] {
+  const own = todo.resources ?? []
+  const suggestedBy = todo.suggestedByThreadId
+  if (!suggestedBy || own.some((resource) => resource.link.kind === 'chat' && resource.link.target === suggestedBy)) return own
+  return [{ label: null, detail: null, link: { kind: 'chat', target: suggestedBy } }, ...own]
+}
+
+function clockTime(date: Date): string {
+  const hours = date.getHours()
+  return `${(hours % 12 || 12).toString()}:${date.getMinutes().toString().padStart(2, '0')} ${hours < 12 ? 'am' : 'pm'}`
+}
+
+/**
+ * When something on a task page happened, as a phrase that follows "Noticed" or "Added":
+ * "8:24 am" today, "yesterday, 8:24 am", "Tue, 8:24 am" this week, else "8 Dec" (with
+ * the year when it is not this year's). '' for no time.
+ */
+export function taskTimeLabel(iso: string | null | undefined, now: Date): string {
+  const time = Date.parse(iso ?? '')
+  if (!Number.isFinite(time)) return ''
+  const date = new Date(time)
+  const days = localDay(now) - localDay(date)
+  if (days <= 0) return clockTime(date)
+  if (days === 1) return `yesterday, ${clockTime(date)}`
+  if (days < 7) return `${DAY_NAMES[date.getDay()]}, ${clockTime(date)}`
+  const day = `${date.getDate().toString()} ${MONTH_NAMES[date.getMonth()]}`
+  return date.getFullYear() === now.getFullYear() ? day : `${day} ${date.getFullYear().toString()}`
+}
+
+/** A chat as Resources names it under its title: "Claude Code, 11 Dec" or "Codex, 11 Dec". */
+export function chatResourceDetail(threadId: string, createdAtIso: string | null | undefined, now: Date): string {
+  const agent = threadId.startsWith('claude-') ? 'Claude Code' : 'Codex'
+  const time = Date.parse(createdAtIso ?? '')
+  if (!Number.isFinite(time)) return agent
+  const date = new Date(time)
+  const day = `${date.getDate().toString()} ${MONTH_NAMES[date.getMonth()]}`
+  return `${agent}, ${date.getFullYear() === now.getFullYear() ? day : `${day} ${date.getFullYear().toString()}`}`
+}
+
+/** The small glyph a link to a to-do carries in a reply: open, started as a chat, or done. */
+export type TodoLinkState = 'open' | 'started' | 'done' | 'missing'
+
+export function todoLinkState(todo: Pick<TodoItem, 'threadId' | 'completedAtIso'> | null | undefined): TodoLinkState {
+  if (!todo) return 'missing'
+  if (todo.completedAtIso) return 'done'
+  return todo.threadId ? 'started' : 'open'
 }
 
 /** The ids that are new in `next`: to-dos a chat or another device added while the list was showing. */

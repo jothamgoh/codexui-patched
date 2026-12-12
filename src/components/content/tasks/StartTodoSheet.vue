@@ -8,7 +8,7 @@
             multiline
             label="First message"
             placeholder="What should the chat do?"
-            :rows="4"
+            :rows="messageRows"
             :disabled="busy"
             @busy-change="dictating = $event"
           />
@@ -63,9 +63,10 @@ import HostFolderPicker from '../HostFolderPicker.vue'
 type FolderOption = { value: string; label: string }
 
 /**
- * "Start as a chat", for a to-do: the first message (its text and note, editable), where the
- * chat starts (the to-do's folder, else the last one used), and Start. The chat starts the way
- * the new-chat screen starts one; `startChat` answers with its id.
+ * "Start as a chat", for a to-do: the first message (its whole brief: text, description, steps,
+ * updates and resources, editable), where the chat starts (the to-do's folder, else the last one
+ * used), and Start. The chat starts the way the new-chat screen starts one; `startChat` answers
+ * with its id.
  */
 const props = defineProps<{
   todo: TodoItem | null
@@ -74,6 +75,8 @@ const props = defineProps<{
   defaultCwd: string
   homeDirectory: string
   startChat: (text: string, cwd: string) => Promise<string>
+  /** Names the chats the brief links to. */
+  chatTitle?: (threadId: string) => string
 }>()
 
 const emit = defineEmits<{
@@ -92,11 +95,17 @@ const browserOpen = ref(false)
 
 watch(() => props.todo?.id, () => {
   const todo = props.todo
-  message.value = todo ? todoChatMessage(todo) : ''
+  message.value = todo ? todoChatMessage(todo, props.chatTitle) : ''
   cwd.value = todo?.cwd?.trim() || props.defaultCwd.trim()
   error.value = ''
   folderNote.value = ''
 }, { immediate: true })
+
+/** A brief gets room to read; a plain to-do, a few lines. */
+const messageRows = computed(() => {
+  const lines = message.value.split('\n').reduce((total, line) => total + Math.max(1, Math.ceil(line.length / 40)), 0)
+  return Math.min(12, Math.max(4, lines))
+})
 
 const folderLabel = computed(() => {
   if (!cwd.value) return 'Choose a folder'
@@ -168,6 +177,7 @@ async function start(): Promise<void> {
 
 .start-message :deep([data-dictation-target]) {
   min-height: 112px;
+  max-height: 46dvh;
   padding: 6px 48px 6px 6px;
   border: 0;
   background: transparent;

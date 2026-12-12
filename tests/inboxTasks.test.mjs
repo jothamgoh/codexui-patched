@@ -25,9 +25,14 @@ const {
   finishedChatState,
   isMarkedDone,
   matchesSearch,
+  chatResourceDetail,
+  isSuggestedTodo,
   sortOpenTodos,
+  taskTimeLabel,
   todoChatMessage,
   todoDue,
+  todoLinkState,
+  todoResources,
   weekendChoiceLabel,
 } = await loadModule('../src/utils/inboxTasks.ts')
 const { approvalReply, choiceReply, inboxAnswerFor } = await loadModule('../src/utils/inboxAnswers.ts')
@@ -114,6 +119,75 @@ test("a chat started from a to-do gets the to-do's text, then its note", () => {
   assert.equal(todoChatMessage({ text: ' Check the backup log ', note: 'Confirm last night ran.' }), 'Check the backup log\n\nConfirm last night ran.')
   assert.equal(todoChatMessage({ text: 'Check the backup log', note: null }), 'Check the backup log')
   assert.equal(todoChatMessage({ text: 'Same', note: 'Same' }), 'Same')
+})
+
+const REVIEW_CHAT = 'claude-0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0'
+
+/** A suggested task as the Nagano example in Duet has it. */
+const suggestedTask = {
+  text: 'Book the Nagano rental car',
+  note: "Your Madarao stay runs 23 to 30 Jan. Once you start, I'll compare winter cars and pickup points, and leave the booking to you.",
+  suggestedByThreadId: REVIEW_CHAT,
+  steps: ['Compare winter cars with snow tyres for 23 to 30 Jan', 'Pick the best pickup point', 'Book the car once you choose one'],
+  updates: [
+    { text: 'Stay booked for 23 to 30 Jan, two guests (mail, 2 Dec)', source: 'Finance Tracker', atIso: '2026-12-12T00:24:00.000Z', link: { kind: 'url', target: 'https://example.com/stay' } },
+    { text: 'Mac Mini review listed the car as unbooked (11 Dec)', source: 'Mac Mini session', atIso: '2026-12-12T00:24:00.000Z', link: { kind: 'chat', target: REVIEW_CHAT } },
+    { text: 'Prefers an automatic', source: null, atIso: '2026-12-12T00:24:00.000Z', link: null },
+  ],
+  resources: [
+    { label: null, detail: null, link: { kind: 'chat', target: REVIEW_CHAT } },
+    { label: 'Trip plan', detail: null, link: { kind: 'file', target: '/work/trip/plan.md' } },
+    { label: 'Tabirai [JP]', detail: 'Rental cars', link: { kind: 'url', target: 'https://example.com/cars' } },
+  ],
+}
+
+test("a chat started from a suggested task gets its whole brief, its chats as in-app links", () => {
+  const titles = { [REVIEW_CHAT]: 'Mac Mini [workspace] review' }
+  assert.equal(todoChatMessage(suggestedTask, (threadId) => titles[threadId] ?? ''), [
+    'Book the Nagano rental car',
+    suggestedTask.note,
+    ['Suggested steps:', '1. Compare winter cars with snow tyres for 23 to 30 Jan', '2. Pick the best pickup point', '3. Book the car once you choose one'].join('\n'),
+    [
+      'Decisions and updates so far:',
+      '- Stay booked for 23 to 30 Jan, two guests (mail, 2 Dec) · Finance Tracker (https://example.com/stay)',
+      `- Mac Mini review listed the car as unbooked (11 Dec) · Mac Mini session ([Mac Mini \\[workspace\\] review](#/thread/${REVIEW_CHAT}))`,
+      '- Prefers an automatic',
+    ].join('\n'),
+    ['Resources:', `- [Mac Mini \\[workspace\\] review](#/thread/${REVIEW_CHAT})`, '- Trip plan: /work/trip/plan.md', '- Tabirai [JP]: https://example.com/cars'].join('\n'),
+    'As you go, add decisions and updates to this task with todo_update.',
+  ].join('\n\n'))
+  assert.match(todoChatMessage(suggestedTask), new RegExp(`- \\[chat\\]\\(#/thread/${REVIEW_CHAT}\\)`, 'u'), 'an unknown chat is still a link')
+  assert.equal(todoChatMessage({ ...suggestedTask, suggestedByThreadId: null, steps: [], updates: [], resources: [] }), `Book the Nagano rental car\n\n${suggestedTask.note}`, "Jo's own to-do stays its text and note")
+})
+
+test('Resources lead with the chat that suggested the task, listed once', () => {
+  assert.deepEqual(todoResources(suggestedTask).map((resource) => resource.link.target), [REVIEW_CHAT, '/work/trip/plan.md', 'https://example.com/cars'])
+  const fromAnotherChat = todoResources({ suggestedByThreadId: 'chat-9', resources: suggestedTask.resources.slice(1) })
+  assert.deepEqual(fromAnotherChat[0], { label: null, detail: null, link: { kind: 'chat', target: 'chat-9' } })
+  assert.deepEqual(todoResources({ suggestedByThreadId: null, resources: [] }), [])
+  assert.equal(isSuggestedTodo({ suggestedByThreadId: REVIEW_CHAT }), true)
+  assert.equal(isSuggestedTodo({ suggestedByThreadId: null }), false)
+})
+
+test("task pages say when things happened as Duet does, and name a chat's agent and day", () => {
+  const now = new Date(NOW)
+  assert.equal(taskTimeLabel(new Date(2026, 11, 12, 8, 24).toISOString(), now), '8:24 am')
+  assert.equal(taskTimeLabel(new Date(2026, 11, 12, 0, 5).toISOString(), now), '12:05 am')
+  assert.equal(taskTimeLabel(new Date(2026, 11, 11, 18, 40).toISOString(), now), 'yesterday, 6:40 pm')
+  assert.equal(taskTimeLabel(new Date(2026, 11, 8, 9, 0).toISOString(), now), 'Tue, 9:00 am')
+  assert.equal(taskTimeLabel(new Date(2026, 10, 30, 9, 0).toISOString(), now), '30 Nov')
+  assert.equal(taskTimeLabel(new Date(2025, 11, 30, 9, 0).toISOString(), now), '30 Dec 2025')
+  assert.equal(taskTimeLabel(null, now), '')
+  assert.equal(chatResourceDetail(REVIEW_CHAT, new Date(2026, 11, 11, 9).toISOString(), now), 'Claude Code, 11 Dec')
+  assert.equal(chatResourceDetail('019b0d3e-4c2a-7c51-9d3e-0123456789ab', new Date(2025, 0, 3, 9).toISOString(), now), 'Codex, 3 Jan 2025')
+  assert.equal(chatResourceDetail('019b0d3e-4c2a-7c51-9d3e-0123456789ab', undefined, now), 'Codex')
+})
+
+test("a task link's glyph follows its to-do: open, started, done, or gone", () => {
+  assert.equal(todoLinkState({ threadId: null, completedAtIso: null }), 'open')
+  assert.equal(todoLinkState({ threadId: 'chat-1', completedAtIso: null }), 'started')
+  assert.equal(todoLinkState({ threadId: 'chat-1', completedAtIso: minutesAgo(5) }), 'done')
+  assert.equal(todoLinkState(undefined), 'missing')
 })
 
 test('to-dos that appear in a live update are the arrivals', () => {

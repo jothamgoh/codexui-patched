@@ -143,7 +143,8 @@ async function setUp(t) {
     },
   })
 
-  const mailbox = new ChatMailbox({ rpc, isReplying: (threadId) => chats.replying.has(threadId), settleDelayMs: 0, retryIntervalMs: 60_000 })
+  // A wake while the mailbox sends to the same chat waits for its retry, as in the server, only sooner.
+  const mailbox = new ChatMailbox({ rpc, isReplying: (threadId) => chats.replying.has(threadId), settleDelayMs: 0, retryIntervalMs: 20 })
   const notes = new TaskNoteStore({ stateFilePath: files.notes })
   const follower = new TaskFollower({
     todos,
@@ -181,14 +182,16 @@ async function setUp(t) {
   scheduler.addOwner(taskSchedules.owner)
   tool.useRepeats(taskSchedules.repeats)
   cleanups.push(async () => {
+    // Notes still waiting go out on the mailbox's next retry, and are marked sent after: let those
+    // writes land before anything stops.
+    await eventually(async () => assert.deepEqual(await notes.ready(), []))
     follower.stop()
     mailbox.stop()
     scheduler.dispose()
     await Promise.race([scheduler.settled(), delay(500)])
-    // Notes are marked sent after they go out: let those writes land.
-    await eventually(async () => assert.deepEqual(await notes.ready(), []))
   })
   await follower.start()
+  await mailbox.start()
   await scheduler.start()
 
   /** A turn event as the bridge hands it on: the scheduler first, then the mailbox, then the follower. */

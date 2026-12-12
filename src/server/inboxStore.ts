@@ -16,13 +16,12 @@ import {
   type OpenInboxItem,
   type ResolvedInboxItem,
 } from '../types/inbox'
+import { deliveryAfterSend } from './chatMailbox'
 
 /** Answered and replaced cards kept as history, besides every open card and every answer still on its way. */
 export const MAX_CLOSED_ITEMS = 50
 /** Stops a looping agent from flooding the inbox. */
 export const MAX_OPEN_ITEMS_PER_CHAT = 20
-/** Failed sends before an answer shows as undeliverable and waits for the user to retry. */
-export const MAX_DELIVERY_ATTEMPTS = 5
 const MAX_COMMENT_LENGTH = 8_000
 const MAX_SNOOZE_MS = 30 * 24 * 60 * 60_000
 
@@ -278,13 +277,7 @@ export class InboxStore {
     const { snapshot } = await this.mutate((items, nowIso) => ({
       items: items.map((entry): InboxItem => {
         if (!ids.includes(entry.id) || entry.status !== 'resolved' || entry.delivery.state !== 'waiting') return entry
-        const attempts = entry.delivery.attempts + 1
-        const delivery: InboxDelivery = !error
-          ? { state: 'delivered', deliveredAtIso: nowIso }
-          : attempts >= MAX_DELIVERY_ATTEMPTS
-            ? { state: 'failed', attempts, lastError: error }
-            : { state: 'waiting', attempts, lastError: error }
-        return { ...entry, updatedAtIso: nowIso, delivery }
+        return { ...entry, updatedAtIso: nowIso, delivery: deliveryAfterSend(entry.delivery, error, nowIso) }
       }),
       result: null,
     }))

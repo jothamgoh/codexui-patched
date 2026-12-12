@@ -3,6 +3,7 @@
  * review, cleared in batches. Each card links back to the chat that posted it,
  * and the user's answer goes back to that chat as a message.
  */
+import type { MailDelivery } from './mailbox'
 
 /** Proposed new work is not a card: chats add it to the to-do list as a suggested task with `todo_update`. */
 export const INBOX_KINDS = ['decision', 'review', 'fyi'] as const
@@ -34,14 +35,8 @@ export type InboxResolution = {
   resolvedAtIso: string
 }
 
-/** Getting the answer back to the chat that posted the card. */
-export type InboxDelivery =
-  /** Nothing to send: an acknowledged FYI. */
-  | { state: 'none' }
-  /** Held until the chat finishes its current reply, or retried after an error. */
-  | { state: 'waiting'; attempts: number; lastError: string }
-  | { state: 'delivered'; deliveredAtIso: string }
-  | { state: 'failed'; attempts: number; lastError: string }
+/** Getting the answer back to the chat that posted the card; nothing to send for an acknowledged FYI. */
+export type InboxDelivery = { state: 'none' } | MailDelivery
 
 export type InboxItemFields = {
   id: string

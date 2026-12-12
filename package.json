@@ -64,7 +64,7 @@
     "test:restart-resume": "node --test tests/restartResume.test.mjs",
     "test:pinned-threads": "node --test tests/pinnedThreads.test.mjs tests/pinnedThreadsStore.test.mjs tests/threadMetadataStore.test.mjs",
     "test:chat-tasks": "node --test tests/threadDoneStore.test.mjs tests/todoStore.test.mjs tests/chatTaskRoutes.test.mjs tests/todoTool.test.mjs tests/taskLinks.test.mjs tests/chatLinks.test.mjs",
-    "test:inbox": "node --test tests/inbox.test.mjs",
+    "test:inbox": "node --test tests/inbox.test.mjs tests/chatMailbox.test.mjs",
     "test:thread-pagination": "node --test tests/threadPagination.test.mjs",
     "test:thread-scroll": "node --test tests/threadScroll.test.mjs tests/desktopMessageHistory.test.mjs",
     "test:web-push": "node --test tests/webPushDelivery.test.mjs tests/webPushOutcomes.test.mjs",

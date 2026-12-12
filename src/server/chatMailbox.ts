@@ -1,0 +1,170 @@
+import type { MailDelivery, WaitingMailDelivery } from '../types/mailbox'
+
+type Rpc = (method: string, params: unknown) => Promise<unknown>
+
+/** One part of a message CodexUI sends a chat for the user: an [Inbox] answer or a [Task] note. */
+export type MailPart = {
+  id: string
+  /** The chat it goes to. */
+  threadId: string
+  text: string
+  /** Parts for one chat go out in this order. */
+  atIso: string
+}
+
+/**
+ * Where parts come from. Each source keeps its parts, and their delivery, in its own store; the
+ * mailbox asks for the ones still waiting and reports how each send went.
+ */
+export type MailSource = {
+  /** Every part waiting to go out, to any chat. */
+  waiting: () => Promise<MailPart[]>
+  /** One send of these parts: '' when the chat took the message, else why it did not. */
+  record: (parts: MailPart[], error: string) => Promise<void>
+}
+
+/** Failed sends before a part stops retrying. */
+export const MAX_DELIVERY_ATTEMPTS = 5
+
+/** A waiting part's delivery after one send: delivered, waiting to retry, or failed for good. */
+export function deliveryAfterSend(delivery: WaitingMailDelivery, error: string, nowIso: string): MailDelivery {
+  if (!error) return { state: 'delivered', deliveredAtIso: nowIso }
+  const attempts = delivery.attempts + 1
+  return attempts >= MAX_DELIVERY_ATTEMPTS
+    ? { state: 'failed', attempts, lastError: error }
+    : { state: 'waiting', attempts, lastError: error }
+}
+
+type ChatMailboxOptions = {
+  /** Reaches Codex and Claude chats alike. */
+  rpc: Rpc
+  /** Whether the chat has a reply running now; its mail waits until the reply ends. */
+  isReplying: (threadId: string) => boolean
+  retryIntervalMs?: number
+  /** Pause after a reply ends before sending, so a chat that carries on by itself starts first. */
+  settleDelayMs?: number
+}
+
+const DEFAULT_RETRY_INTERVAL_MS = 30_000
+const DEFAULT_SETTLE_DELAY_MS = 1_500
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}
+
+function readThreadId(params: unknown): string {
+  const record = asRecord(params)
+  const value = record?.threadId ?? asRecord(record?.thread)?.id
+  return typeof value === 'string' ? value.trim() : ''
+}
+
+/**
+ * Sends chats the messages CodexUI writes for the user. Whatever is waiting for one chat goes out
+ * as one message, its parts separated by a blank line, once that chat is not mid-reply: after its
+ * reply ends, when a source has something new, and every 30 seconds for what a failure or a
+ * restart left waiting.
+ */
+export class ChatMailbox {
+  private readonly rpc: Rpc
+  private readonly isReplying: (threadId: string) => boolean
+  private readonly retryIntervalMs: number
+  private readonly settleDelayMs: number
+  private readonly sources: MailSource[] = []
+  /** Chats that may have mail waiting; a send that finds none forgets the chat. */
+  private readonly waitingThreadIds = new Set<string>()
+  private readonly sendingThreadIds = new Set<string>()
+  private retryTimer: ReturnType<typeof setInterval> | null = null
+
+  constructor(options: ChatMailboxOptions) {
+    this.rpc = options.rpc
+    this.isReplying = options.isReplying
+    this.retryIntervalMs = options.retryIntervalMs ?? DEFAULT_RETRY_INTERVAL_MS
+    this.settleDelayMs = options.settleDelayMs ?? DEFAULT_SETTLE_DELAY_MS
+  }
+
+  addSource(source: MailSource): void {
+    this.sources.push(source)
+  }
+
+  /** Retries waiting mail on a timer, including what a restart left behind. */
+  async start(): Promise<void> {
+    if (this.retryTimer) return
+    await this.findWaiting()
+    this.retryTimer = setInterval(() => void this.retry(), this.retryIntervalMs)
+    this.retryTimer.unref?.()
+  }
+
+  stop(): void {
+    if (this.retryTimer) clearInterval(this.retryTimer)
+    this.retryTimer = null
+  }
+
+  /** A source has something new for this chat: it goes out now unless the chat is mid-reply. */
+  wake(threadId: string): void {
+    this.waitingThreadIds.add(threadId)
+    void this.send(threadId)
+  }
+
+  /** A finished reply frees its chat for the mail waiting on it. */
+  handleNotification(notification: { method: string; params: unknown }): void {
+    if (notification.method !== 'turn/completed') return
+    const threadId = readThreadId(notification.params)
+    if (!threadId || !this.waitingThreadIds.has(threadId)) return
+    const timer = setTimeout(() => void this.send(threadId), this.settleDelayMs)
+    timer.unref?.()
+  }
+
+  private async retry(): Promise<void> {
+    try {
+      await this.findWaiting()
+    } catch (caught) {
+      console.warn('[mailbox] Could not read waiting mail:', errorMessage(caught))
+    }
+    for (const threadId of [...this.waitingThreadIds]) void this.send(threadId)
+  }
+
+  private async findWaiting(): Promise<void> {
+    for (const source of this.sources) {
+      for (const part of await source.waiting()) this.waitingThreadIds.add(part.threadId)
+    }
+  }
+
+  /** Sends everything waiting for one chat as one message, unless the chat is mid-reply. */
+  private async send(threadId: string): Promise<void> {
+    if (this.sendingThreadIds.has(threadId) || this.isReplying(threadId)) return
+    this.sendingThreadIds.add(threadId)
+    try {
+      const batches = await Promise.all(this.sources.map(async (source) => ({
+        source,
+        parts: (await source.waiting()).filter((part) => part.threadId === threadId),
+      })))
+      const parts = batches.flatMap((batch) => batch.parts).sort((left, right) => left.atIso.localeCompare(right.atIso))
+      if (parts.length === 0) {
+        this.waitingThreadIds.delete(threadId)
+        return
+      }
+      const error = await this.deliver(threadId, parts.map((part) => part.text).join('\n\n'))
+      await Promise.all(batches.filter((batch) => batch.parts.length > 0).map((batch) => batch.source.record(batch.parts, error)))
+    } catch (caught) {
+      console.warn(`[mailbox] Could not send mail to ${threadId}:`, errorMessage(caught))
+    } finally {
+      this.sendingThreadIds.delete(threadId)
+    }
+  }
+
+  /** '' when the chat took the message, else why it did not. */
+  private async deliver(threadId: string, text: string): Promise<string> {
+    try {
+      // A saved chat may not be loaded yet; native clients resume before starting a turn.
+      await this.rpc('thread/resume', { threadId }).catch(() => undefined)
+      await this.rpc('turn/start', { threadId, input: [{ type: 'text', text }] })
+      return ''
+    } catch (caught) {
+      return errorMessage(caught) || 'The chat did not take the message.'
+    }
+  }
+}

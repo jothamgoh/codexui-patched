@@ -1,0 +1,153 @@
+import assert from 'node:assert/strict'
+import { fileURLToPath } from 'node:url'
+import test from 'node:test'
+import { build } from 'esbuild'
+
+async function loadModule(path) {
+  const { outputFiles } = await build({
+    entryPoints: [fileURLToPath(new URL(path, import.meta.url))],
+    bundle: true,
+    write: false,
+    format: 'esm',
+    platform: 'node',
+    logLevel: 'silent',
+  })
+  return import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].contents).toString('base64')}`)
+}
+
+const { ChatMailbox, MAX_DELIVERY_ATTEMPTS, deliveryAfterSend } = await loadModule('../src/server/chatMailbox.ts')
+
+const NOW = '2026-12-12T09:00:00.000Z'
+
+/** A source that keeps its parts in memory and records each send as a store would. */
+function memorySource() {
+  const parts = []
+  return {
+    parts,
+    add: (part) => parts.push({ ...part, delivery: { state: 'waiting', attempts: 0, lastError: '' } }),
+    state: (id) => parts.find((part) => part.id === id).delivery,
+    mail: {
+      waiting: async () => parts.filter((part) => part.delivery.state === 'waiting').map(({ id, threadId, text, atIso }) => ({ id, threadId, text, atIso })),
+      record: async (sent, error) => {
+        for (const { id } of sent) {
+          const part = parts.find((entry) => entry.id === id)
+          part.delivery = deliveryAfterSend(part.delivery, error, NOW)
+        }
+      },
+    },
+  }
+}
+
+/** Chats behind a fake rpc: turn/start takes messages until told to fail. */
+function fakeChats() {
+  const calls = []
+  const failures = []
+  const replying = new Set()
+  return {
+    calls,
+    failures,
+    replying,
+    rpc: async (method, params) => {
+      calls.push({ method, params })
+      if (method === 'turn/start' && failures.length > 0) throw new Error(failures.shift())
+      return { turn: { id: `turn-${String(calls.length)}` } }
+    },
+    sent: () => calls.filter((call) => call.method === 'turn/start').map((call) => ({ threadId: call.params.threadId, text: call.params.input[0].text })),
+  }
+}
+
+function setUp(options = {}) {
+  const chats = fakeChats()
+  const mailbox = new ChatMailbox({ rpc: chats.rpc, isReplying: (threadId) => chats.replying.has(threadId), settleDelayMs: 0, retryIntervalMs: 60_000, ...options })
+  const answers = memorySource()
+  const notes = memorySource()
+  mailbox.addSource(answers.mail)
+  mailbox.addSource(notes.mail)
+  return { chats, mailbox, answers, notes }
+}
+
+async function eventually(check) {
+  let lastError
+  for (let attempt = 0; attempt < 200; attempt += 1) {
+    try {
+      return await check()
+    } catch (error) {
+      lastError = error
+    }
+    await new Promise((resolve) => setTimeout(resolve, 5))
+  }
+  throw lastError
+}
+
+const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+const completed = (threadId) => ({ method: 'turn/completed', params: { threadId, turn: { id: 'turn-x', status: 'completed' } } })
+
+test('mail for an idle chat goes out at once: one message, every source, in time order', async () => {
+  const { chats, mailbox, answers, notes } = setUp()
+  answers.add({ id: 'a2', threadId: 'chat-c', text: '[Inbox] Second', atIso: '2026-12-12T08:02:00.000Z' })
+  notes.add({ id: 'n1', threadId: 'chat-c', text: '[Task] First', atIso: '2026-12-12T08:01:00.000Z' })
+  notes.add({ id: 'n3', threadId: 'chat-other', text: '[Task] Elsewhere', atIso: '2026-12-12T08:00:00.000Z' })
+  mailbox.wake('chat-c')
+  await eventually(() => assert.equal(answers.state('a2').state, 'delivered'))
+  assert.deepEqual(chats.calls.map((call) => `${call.method} ${call.params.threadId}`), ['thread/resume chat-c', 'turn/start chat-c'])
+  assert.deepEqual(chats.sent(), [{ threadId: 'chat-c', text: '[Task] First\n\n[Inbox] Second' }])
+  assert.equal(notes.state('n1').state, 'delivered')
+  assert.equal(notes.state('n3').state, 'waiting', "another chat's mail waits for that chat")
+})
+
+test('mail for a busy chat waits for its reply to end; another chat ending sends nothing', async () => {
+  const { chats, mailbox, notes } = setUp()
+  chats.replying.add('chat-c')
+  notes.add({ id: 'n1', threadId: 'chat-c', text: '[Task] One', atIso: NOW })
+  mailbox.wake('chat-c')
+  await delay(20)
+  assert.deepEqual(chats.sent(), [], 'nothing goes to a chat mid-reply')
+  notes.add({ id: 'n2', threadId: 'chat-c', text: '[Task] Two', atIso: NOW })
+  mailbox.wake('chat-c')
+
+  mailbox.handleNotification(completed('chat-other'))
+  chats.replying.delete('chat-c')
+  await delay(20)
+  assert.deepEqual(chats.sent(), [], "another chat's reply ending sends nothing")
+
+  mailbox.handleNotification(completed('chat-c'))
+  await eventually(() => assert.equal(chats.sent().length, 1))
+  assert.equal(chats.sent()[0].text, '[Task] One\n\n[Task] Two')
+})
+
+test('a refused send is retried after the next reply and on the timer, and stops after the limit', async (t) => {
+  const { chats, mailbox, notes } = setUp({ retryIntervalMs: 15 })
+  chats.failures.push(...Array.from({ length: MAX_DELIVERY_ATTEMPTS + 1 }, () => 'Session is busy in another app'))
+  notes.add({ id: 'n1', threadId: 'chat-c', text: '[Task] One', atIso: NOW })
+  mailbox.wake('chat-c')
+  await eventually(() => assert.equal(notes.state('n1').attempts, 1))
+  mailbox.handleNotification(completed('chat-c'))
+  await eventually(() => assert.equal(notes.state('n1').attempts, 2))
+
+  t.after(() => mailbox.stop())
+  await mailbox.start()
+  await eventually(() => assert.equal(notes.state('n1').state, 'failed'))
+  assert.deepEqual(notes.state('n1'), { state: 'failed', attempts: MAX_DELIVERY_ATTEMPTS, lastError: 'Session is busy in another app' })
+  await delay(60)
+  assert.equal(chats.sent().length, MAX_DELIVERY_ATTEMPTS, 'a part that failed for good is not sent again')
+})
+
+test('mail a restart left waiting goes out once the new mailbox starts', async (t) => {
+  const { chats, mailbox, answers } = setUp({ retryIntervalMs: 10 })
+  answers.add({ id: 'a1', threadId: 'chat-c', text: '[Inbox] Left over', atIso: NOW })
+  t.after(() => mailbox.stop())
+  await mailbox.start()
+  await eventually(() => assert.equal(answers.state('a1').state, 'delivered'))
+  assert.deepEqual(chats.sent(), [{ threadId: 'chat-c', text: '[Inbox] Left over' }])
+})
+
+test('one chat gets one send at a time', async () => {
+  const { chats, mailbox, notes } = setUp()
+  notes.add({ id: 'n1', threadId: 'chat-c', text: '[Task] One', atIso: NOW })
+  mailbox.wake('chat-c')
+  mailbox.wake('chat-c')
+  mailbox.wake('chat-c')
+  await eventually(() => assert.equal(notes.state('n1').state, 'delivered'))
+  await delay(20)
+  assert.equal(chats.sent().length, 1)
+})

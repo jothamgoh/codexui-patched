@@ -50,7 +50,9 @@ const {
   parseInboxReplies,
   snoozedInboxItems,
   waitingInboxItems,
+  ChatMailbox,
 } = await loadModules(
+  '../src/server/chatMailbox.ts',
   '../src/server/inboxStore.ts',
   '../src/server/inboxService.ts',
   '../src/server/inboxTool.ts',
@@ -117,20 +119,23 @@ function fakeChats() {
   }
 }
 
-function setUpService(store, overrides = {}) {
+/** The inbox with its answers going out through a mailbox to the fake chats. */
+function setUpService(store, mailboxOptions = {}) {
   const chats = fakeChats()
   const published = []
-  const service = new InboxService({
-    store,
+  const mailbox = new ChatMailbox({
     rpc: chats.rpc,
-    publish: (method, params) => published.push({ method, params }),
     isReplying: (threadId) => chats.replying.has(threadId),
     settleDelayMs: 0,
     retryIntervalMs: 60_000,
-    ...overrides,
+    ...mailboxOptions,
   })
-  return { service, chats, published }
+  const service = new InboxService({ store, rpc: chats.rpc, publish: (method, params) => published.push({ method, params }), mailbox })
+  return { service, mailbox, chats, published }
 }
+
+/** An inbox whose mail goes nowhere, for tests about posting. */
+const idleMailbox = () => new ChatMailbox({ rpc: async () => ({}), isReplying: () => false })
 
 /** Retries an assertion for up to a second while background sends finish. */
 async function eventually(check) {
@@ -334,7 +339,7 @@ test('the tool posts a card from its chat, names the chat, and tells open pages'
 
 test('a chat whose details cannot be read still posts its card', async (t) => {
   const { store } = await setUpStore(t)
-  const service = new InboxService({ store, rpc: async () => { throw new Error('thread not found') }, publish() {}, isReplying: () => false })
+  const service = new InboxService({ store, rpc: async () => { throw new Error('thread not found') }, publish() {}, mailbox: idleMailbox() })
   await createInboxTool(service).run('thread-x', { kind: 'decision', title: 'Pick one', summary: 's' })
   const [item] = (await store.read()).items
   assert.deepEqual({ threadId: item.threadId, threadTitle: item.threadTitle, cwd: item.cwd }, { threadId: 'thread-x', threadTitle: '', cwd: '' })
@@ -407,7 +412,7 @@ test('an answer goes to its idle chat at once, is marked delivered, and alerts n
 
 test('answers for a busy chat wait for its reply to end, then go out together in the order given', async (t) => {
   const { store, advance } = await setUpStore(t)
-  const { service, chats } = setUpService(store)
+  const { service, mailbox, chats } = setUpService(store)
   const first = (await store.post(draft({ title: 'First' }))).item
   const second = (await store.post(draft({ title: 'Second' }))).item
   chats.replying.add('thread-a')
@@ -418,12 +423,12 @@ test('answers for a busy chat wait for its reply to end, then go out together in
   assert.deepEqual(chats.sent(), [], 'nothing is sent while the chat is replying')
   assert.equal((await itemById(store, first.id)).delivery.state, 'waiting')
 
-  service.handleNotification({ method: 'turn/completed', params: { threadId: 'thread-b', turn: { id: 'turn-8' } } })
+  mailbox.handleNotification({ method: 'turn/completed', params: { threadId: 'thread-b', turn: { id: 'turn-8' } } })
   chats.replying.delete('thread-a')
   await delay(30)
   assert.deepEqual(chats.sent(), [], "another chat's reply ending sends nothing")
 
-  service.handleNotification({ method: 'turn/completed', params: { threadId: 'thread-a', turn: { id: 'turn-9' } } })
+  mailbox.handleNotification({ method: 'turn/completed', params: { threadId: 'thread-a', turn: { id: 'turn-9' } } })
   await eventually(() => assert.equal(chats.sent().length, 1))
   const replies = parseInboxReplies(chats.sent()[0].text)
   assert.deepEqual(replies.map((reply) => reply.cardId), [first.id, second.id])
@@ -433,16 +438,16 @@ test('answers for a busy chat wait for its reply to end, then go out together in
 
 test('a failed send is retried after the next reply, and after the limit waits for the user to retry', async (t) => {
   const { store } = await setUpStore(t)
-  const { service, chats } = setUpService(store)
+  const { service, mailbox, chats } = setUpService(store)
   const { item } = await store.post(draft())
   chats.failures.push(...Array.from({ length: MAX_DELIVERY_ATTEMPTS }, () => 'Session is busy in another app'))
   await service.answer(item.id, { verdict: 'approve' })
   for (let attempt = 1; attempt <= MAX_DELIVERY_ATTEMPTS; attempt += 1) {
-    if (attempt > 1) service.handleNotification({ method: 'turn/completed', params: { threadId: 'thread-a' } })
+    if (attempt > 1) mailbox.handleNotification({ method: 'turn/completed', params: { threadId: 'thread-a' } })
     await eventually(async () => assert.equal((await itemById(store, item.id)).delivery.attempts, attempt))
   }
   assert.deepEqual((await itemById(store, item.id)).delivery, { state: 'failed', attempts: MAX_DELIVERY_ATTEMPTS, lastError: 'Session is busy in another app' })
-  service.handleNotification({ method: 'turn/completed', params: { threadId: 'thread-a' } })
+  mailbox.handleNotification({ method: 'turn/completed', params: { threadId: 'thread-a' } })
   await delay(30)
   assert.equal(chats.sent().length, MAX_DELIVERY_ATTEMPTS, 'a failed answer waits for the user')
   await service.retryDelivery(item.id)
@@ -455,9 +460,9 @@ test('answers a restart left waiting go out once the new server starts', async (
   const { item } = await store.post(draft())
   await store.resolve(item.id, { verdict: 'reject', comment: 'Not now.' })
 
-  const { service, chats } = setUpService(new InboxStore({ stateFilePath }), { retryIntervalMs: 10 })
-  t.after(() => service.stop())
-  await service.start()
+  const { mailbox, chats } = setUpService(new InboxStore({ stateFilePath }), { retryIntervalMs: 10 })
+  t.after(() => mailbox.stop())
+  await mailbox.start()
   await eventually(async () => assert.equal((await itemById(store, item.id)).delivery.state, 'delivered'))
   assert.deepEqual(chats.sent(), [{ threadId: 'thread-a', text: `[Inbox] Rejected your review “Add dark mode toggle” (card ${item.id}).\nNot now.` }])
 })
@@ -471,7 +476,8 @@ test('answers reach Claude chats through Claude and other chats through Codex', 
   const codex = backend()
   const claude = backend()
   const chats = new BackendRouter(codex, claude)
-  const service = new InboxService({ store, rpc: (method, params) => chats.rpc(method, params), publish() {}, isReplying: () => false })
+  const mailbox = new ChatMailbox({ rpc: (method, params) => chats.rpc(method, params), isReplying: () => false, settleDelayMs: 0 })
+  const service = new InboxService({ store, rpc: (method, params) => chats.rpc(method, params), publish() {}, mailbox })
   const claudeCard = (await store.post(draft({ threadId: 'claude-0d1e2f3a' }))).item
   const codexCard = (await store.post(draft({ threadId: '01a2b3c4-5d6e' }))).item
   await service.answer(claudeCard.id, { verdict: 'approve' })

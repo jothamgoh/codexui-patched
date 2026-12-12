@@ -47,6 +47,7 @@ import { createClaudeAutomationTool } from './claudeAutomationTool'
 import { createClaudeTodoTool } from './claudeTodoTool'
 import { createTodoTool, TODO_DYNAMIC_TOOL_SPEC, TODO_TOOL_INSTRUCTIONS } from './todoTool'
 import { TODO_TOOL_NAME, TODOS_UPDATED_METHOD } from '../api/chatTasks'
+import { ChatMailbox } from './chatMailbox'
 import { createClaudeInboxTool } from './claudeInboxTool'
 import { createInboxRoutes } from './inboxRoutes'
 import { InboxService } from './inboxService'
@@ -1689,12 +1690,16 @@ function getSharedBridgeState(): SharedBridgeState {
       return typeof thread?.cwd === 'string' && thread.cwd.trim() ? thread.cwd : null
     },
   })
+  const mailbox = new ChatMailbox({
+    // Inbox answers go back to Codex and Claude chats alike.
+    rpc: (method, params) => chatBackends.rpc(method, params),
+    isReplying: (threadId) => activeTurns.replyThreadIds().includes(threadId),
+  })
   const inbox = new InboxService({
     store: new InboxStore({ stateFilePath: join(getCodexHomeDir(), INBOX_STATE_FILENAME) }),
-    // Cards come from Codex and Claude chats alike, and answers go back the same way.
     rpc: (method, params) => chatBackends.rpc(method, params),
     publish: (method, params) => appServer.publishLocalNotification(method, params),
-    isReplying: (threadId) => activeTurns.replyThreadIds().includes(threadId),
+    mailbox,
   })
   const inboxTool = createInboxTool(inbox)
   const claude = new ClaudeBackend(join(getCodexHomeDir(), 'codexui-claude-threads.json'), {
@@ -1741,10 +1746,10 @@ function getSharedBridgeState(): SharedBridgeState {
   claude.onNotification((notification) => activeTurns.observe(notification))
   appServer.onNotification((notification) => activeTurns.observe(notification))
   // After the turn tracker, so a finished reply already counts as over.
-  claude.onNotification((notification) => inbox.handleNotification(notification))
-  appServer.onNotification((notification) => inbox.handleNotification(notification))
-  void inbox.start().catch((error) => {
-    console.warn('[inbox] Failed to start:', getErrorMessage(error, 'Unknown inbox error'))
+  claude.onNotification((notification) => mailbox.handleNotification(notification))
+  appServer.onNotification((notification) => mailbox.handleNotification(notification))
+  void mailbox.start().catch((error) => {
+    console.warn('[mailbox] Failed to start:', getErrorMessage(error, 'Unknown mailbox error'))
   })
   const interrupted = takeInterruptedTurns(join(getCodexHomeDir(), INTERRUPTED_TURNS_FILE))
   if (interrupted.length > 0) {

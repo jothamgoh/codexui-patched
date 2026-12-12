@@ -881,7 +881,7 @@ export function buildInbox(input: InboxInput): InboxSection[] {
   const unreadReady = activity.unreadActivity.filter((item) => item.projectBoard || !isDone(item.threadId, item.completedAt))
   if (filter === 'unread') {
     const ready = withCards(
-      unreadReady.filter((item) => item.projectBoard || !coveredByCard(item.threadId, item.completedAt)).map((item) => recentRow(item, true, 'ready')),
+      unreadReady.filter((item) => !coveredByCard(item.threadId, item.completedAt)).map((item) => recentRow(item, true, 'ready')),
       reviewCards.filter((card) => !openedCards.has(card.id)),
     )
     return [
@@ -934,7 +934,7 @@ export function buildInbox(input: InboxInput): InboxSection[] {
       continue
     }
     // A card the chat posted stands for it, so the same thing is not listed twice.
-    if (!item.projectBoard && coveredByCard(item.threadId, item.completedAt)) continue
+    if (coveredByCard(item.threadId, item.completedAt)) continue
     const lately = now - timestampOrZero(activityAt(item.threadId, item.completedAt)) <= REVIEW_WINDOW_MS
     if (unread || (!item.projectBoard && lately)) ready.push(recentRow(item, unread, 'ready'))
     else earlierItems.push(item)

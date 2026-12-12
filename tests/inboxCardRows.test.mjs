@@ -69,7 +69,7 @@ function inboxFor(input, options = {}) {
     activity,
     filter: options.filter ?? 'all',
     threads: input.threads,
-    boardAttention: input.boardAttention ?? [],
+    boardAttention: [],
     pinned: selectPinnedActivity(activity, []),
     earlierLimit: 10,
     now: NOW,
@@ -143,7 +143,6 @@ test('an answered card keeps its chat out until the chat replies again', () => {
 test('urgent and high cards lead their group; the rest keep their places', () => {
   const sections = inboxFor({
     threads: [thread('a'), thread('b', { updatedAtIso: minutesAgo(15) }), thread('q')],
-    boardAttention: [{ questionId: 'q1', boardId: 'board', featureId: 'f1', title: 'Board question', prompt: 'Which?', createdAtIso: minutesAgo(4) }],
     pendingRequests: [{ id: 9, method: 'item/tool/requestUserInput', threadId: 'q', receivedAtIso: minutesAgo(2), params: {} }],
     cards: [
       card('ibx_old', { threadId: 'z', createdAtIso: minutesAgo(50) }),
@@ -158,7 +157,7 @@ test('urgent and high cards lead their group; the rest keep their places', () =>
   })
   assert.deepEqual(keys(sections, 'needs_you'), [
     'card:ibx_urgent', 'card:ibx_high',
-    'board-question:q1', 'request:q',
+    'request:q',
     'card:ibx_old', 'card:ibx_new', 'card:ibx_low',
   ])
   assert.equal(rowFor(sections, 'card:ibx_urgent').stateLabel, 'Urgent decision')

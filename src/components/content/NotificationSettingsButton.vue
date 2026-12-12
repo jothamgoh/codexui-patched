@@ -441,7 +441,6 @@ function openNeedsYouPill(): void {
 
 /** A chat whose card stands for it is not counted again as unread. */
 const unreadChats = computed(() => unreadActivity.value.filter((item) => {
-  if (item.projectBoard) return true
   const updatedAt = props.threads.find((thread) => thread.id === item.threadId)?.updatedAtIso ?? ''
   return !isCoveredByCard(inboxCards.items.value, item.threadId, Date.parse(updatedAt) > Date.parse(item.completedAt) ? updatedAt : item.completedAt)
 }))

@@ -1,0 +1,278 @@
+import type { UiProjectGroup, UiThread } from '../types/codex'
+import {
+  activityThreadTitle,
+  chatStatusReader,
+  INBOX_STATE_LABELS,
+  isThreadInBackground,
+  runningStepFor,
+  type ChatActivityInput,
+  type InboxTone,
+} from './notificationActivity'
+import { formatTimeAgo } from './relativeTime'
+
+/**
+ * The Chats list, in the order Claude Duet's Sessions screen uses: the chats that need Jo, the
+ * ones replying now, his pinned chats, the latest chats across folders, then the rest in their
+ * folders. Each chat is listed once. The phone's Chats tab and the desktop sidebar both show it.
+ */
+
+/** How many chats Recent lists before the rest go into their folders. */
+export const RECENT_CHAT_LIMIT = 6
+
+export type ChatRowState =
+  | 'needs_ok'
+  | 'needs_answer'
+  | 'decision'
+  | 'working'
+  | 'background'
+  | 'failed'
+  | 'done'
+  | 'finished'
+
+/** What a chat is beyond one of Jo's own: a started task's chat, a channel's, or another chat's helper. */
+export type ChatRowKind = 'chat' | 'task' | 'channel' | 'helper'
+
+export type ChatRow = {
+  threadId: string
+  title: string
+  /** The chat; null for one known only by what it asks (a helper waiting on Jo, say). */
+  thread: UiThread | null
+  state: ChatRowState
+  /** What it waits on or is doing: the command to approve, the question, the card, the reply's step. */
+  detail: string
+  /** When it last changed, or when its request came. */
+  at: string
+  unread: boolean
+  pinned: boolean
+  /** Its folder; '' for a channel's chat and for a chat the list does not know. */
+  projectName: string
+  kind: ChatRowKind
+  /** A helper's parent chat, by its title. */
+  parentTitle: string
+  /** Its helpers, listed under the row. */
+  helpers: UiThread[]
+}
+
+export type ChatsFolderCounts = { needsYou: number; running: number; unread: number }
+
+export type ChatsFolder = {
+  projectName: string
+  /** The folder's chats that no section above lists, in the folder's order. */
+  rows: ChatRow[]
+  /** About every chat in the folder, wherever it is listed. */
+  counts: ChatsFolderCounts
+  total: number
+}
+
+export type ChatsView = {
+  needsYou: ChatRow[]
+  running: ChatRow[]
+  pinned: ChatRow[]
+  recent: ChatRow[]
+  folders: ChatsFolder[]
+}
+
+/** 'folders' puts the chats no section lists into their folders; 'newest' lists them all under Recent. */
+export type ChatsOrganize = 'folders' | 'newest'
+
+export type ChatsFilter = 'all' | 'running' | 'unread'
+
+export type ChatsViewInput = {
+  /** How each chat is doing, as the bell and the Tasks screen read it. */
+  chats: ChatActivityInput
+  /** The folders and their chats, in the sidebar's order. */
+  groups: UiProjectGroup[]
+  /** In their saved order. */
+  pinnedThreadIds: string[]
+  /** Pinned chats no folder lists, loaded on their own. */
+  pinnedThreads?: Record<string, UiThread>
+  /** Each chat's open decision card. */
+  decisions?: Record<string, { title: string; at: string }>
+  /** Channels' chats, by the channel's name. They show only while they need Jo or reply. */
+  channelNames?: Record<string, string>
+  /** Started tasks' chats. */
+  taskThreadIds?: Iterable<string>
+  organize?: ChatsOrganize
+  recentLimit?: number
+}
+
+function timestampOrZero(value: string): number {
+  const timestamp = Date.parse(value)
+  return Number.isFinite(timestamp) ? timestamp : 0
+}
+
+function newestFirst(left: Pick<ChatRow, 'at'>, right: Pick<ChatRow, 'at'>): number {
+  return timestampOrZero(right.at) - timestampOrZero(left.at)
+}
+
+export function buildChatsView(input: ChatsViewInput): ChatsView {
+  const { chats } = input
+  const { activity } = chats
+  const { childIds, ownerByChildId, helpersByOwnerId } = activity.threadHelpers
+  const status = chatStatusReader(chats)
+  const channelNames = input.channelNames ?? {}
+  const taskIds = new Set(input.taskThreadIds ?? [])
+  const pinnedIds = new Set(input.pinnedThreadIds)
+  const organize = input.organize ?? 'folders'
+
+  const threadById = new Map<string, UiThread>()
+  for (const group of input.groups) for (const thread of group.threads) threadById.set(thread.id, thread)
+  for (const thread of chats.threads) threadById.set(thread.id, thread)
+  for (const [threadId, thread] of Object.entries(input.pinnedThreads ?? {})) if (!threadById.has(threadId)) threadById.set(threadId, thread)
+
+  const isChannel = (threadId: string) => channelNames[threadId] !== undefined
+  const titleOf = (threadId: string, fallback: string) => {
+    const thread = threadById.get(threadId)
+    return channelNames[threadId] || (thread ? activityThreadTitle(thread) : fallback)
+  }
+  const kindOf = (threadId: string): ChatRowKind =>
+    childIds.has(threadId) ? 'helper' : isChannel(threadId) ? 'channel' : taskIds.has(threadId) ? 'task' : 'chat'
+  const row = (threadId: string, fields: Pick<ChatRow, 'state' | 'detail' | 'at'> & { unread?: boolean; fallbackTitle?: string }): ChatRow => {
+    const thread = threadById.get(threadId) ?? null
+    const parentId = ownerByChildId[threadId]
+    return {
+      threadId,
+      title: titleOf(threadId, fields.fallbackTitle || `Chat ${threadId.slice(0, 8)}`),
+      thread,
+      state: fields.state,
+      detail: fields.detail,
+      at: fields.at,
+      unread: fields.unread ?? false,
+      pinned: pinnedIds.has(threadId),
+      projectName: isChannel(threadId) ? '' : thread?.projectName ?? '',
+      kind: kindOf(threadId),
+      parentTitle: parentId ? titleOf(parentId, '') : '',
+      helpers: helpersByOwnerId[threadId] ?? [],
+    }
+  }
+  /** A chat that is not waiting on Jo or replying: finished, failed or marked done. */
+  const restingRows = new Map<string, ChatRow>()
+  const restingRow = (thread: UiThread): ChatRow => {
+    const known = restingRows.get(thread.id)
+    if (known) return known
+    const chatStatus = status(thread.id, titleOf(thread.id, ''))
+    const state: ChatRowState = chatStatus.state === 'done' ? 'done' : chatStatus.state === 'failed' ? 'failed' : 'finished'
+    const resting = row(thread.id, { state, detail: '', at: thread.updatedAtIso || thread.createdAtIso, unread: chatStatus.unread })
+    restingRows.set(thread.id, resting)
+    return resting
+  }
+
+  // Needs you: a request (approval or question), else an open decision from a chat that has finished replying.
+  const needsYou: ChatRow[] = activity.requestAttention.map((item) => row(item.threadId, {
+    state: item.label === 'Approval needed' ? 'needs_ok' : 'needs_answer',
+    detail: item.detail,
+    at: item.receivedAtIso,
+    fallbackTitle: item.title,
+  }))
+  const waitingIds = new Set(needsYou.map((entry) => entry.threadId))
+  for (const [threadId, card] of Object.entries(input.decisions ?? {})) {
+    if (waitingIds.has(threadId) || threadById.get(threadId)?.inProgress) continue
+    needsYou.push(row(threadId, { state: 'decision', detail: card.title, at: card.at }))
+    waitingIds.add(threadId)
+  }
+  needsYou.sort(newestFirst)
+
+  const running = activity.runningThreads
+    .filter((thread) => !waitingIds.has(thread.id))
+    .map((thread) => row(thread.id, {
+      state: isThreadInBackground(thread) && !activity.hasWorkingHelpers(thread.id) ? 'background' : 'working',
+      detail: runningStepFor(activity, chats.liveSteps ?? {}, thread),
+      at: thread.updatedAtIso,
+    }))
+    .sort(newestFirst)
+  const runningIds = new Set(running.map((entry) => entry.threadId))
+  const listed = new Set([...waitingIds, ...runningIds])
+
+  const pinned: ChatRow[] = []
+  for (const threadId of input.pinnedThreadIds) {
+    const thread = threadById.get(threadId)
+    if (!thread || listed.has(threadId) || childIds.has(threadId)) continue
+    pinned.push(restingRow(thread))
+    listed.add(threadId)
+  }
+
+  // Helpers show under their parent, and a channel's chat lives in its channel, so neither is listed below.
+  const listable = (thread: UiThread) => !childIds.has(thread.id) && !isChannel(thread.id)
+  const seen = new Set<string>()
+  const rest = input.groups.flatMap((group) => group.threads).filter((thread) => {
+    if (!listable(thread) || listed.has(thread.id) || seen.has(thread.id)) return false
+    seen.add(thread.id)
+    return true
+  }).sort((left, right) => timestampOrZero(right.updatedAtIso || right.createdAtIso) - timestampOrZero(left.updatedAtIso || left.createdAtIso))
+  const recent = (organize === 'newest' ? rest : rest.slice(0, input.recentLimit ?? RECENT_CHAT_LIMIT)).map(restingRow)
+  for (const entry of recent) listed.add(entry.threadId)
+
+  const folders: ChatsFolder[] = organize === 'newest' ? [] : input.groups.map((group) => {
+    const threads = group.threads.filter(listable)
+    const counts: ChatsFolderCounts = { needsYou: 0, running: 0, unread: 0 }
+    const rows: ChatRow[] = []
+    for (const thread of threads) {
+      if (waitingIds.has(thread.id)) counts.needsYou += 1
+      else if (runningIds.has(thread.id)) counts.running += 1
+      else {
+        const resting = restingRow(thread)
+        if (resting.unread) counts.unread += 1
+        if (!listed.has(thread.id)) rows.push(resting)
+      }
+    }
+    return { projectName: group.projectName, rows, counts, total: threads.length }
+  })
+
+  return { needsYou, running, pinned, recent, folders }
+}
+
+/**
+ * The rows a filter keeps, newest first: the chats replying now, or the ones with news. `keepIds`
+ * holds chats read while the unread filter was on, so they don't vanish as they are read.
+ */
+export function filterChatRows(view: ChatsView, filter: Exclude<ChatsFilter, 'all'>, keepIds: ReadonlySet<string> = new Set()): ChatRow[] {
+  if (filter === 'running') return view.running
+  return [...view.pinned, ...view.recent, ...view.folders.flatMap((folder) => folder.rows)]
+    .filter((entry) => entry.unread || keepIds.has(entry.threadId))
+    .sort(newestFirst)
+}
+
+export type ChatRowLine = { state: string; tone: InboxTone; detail: string }
+
+/** The words under a chat's title, Duet's way: "Needs your OK · npm test", "Running wc -l", "Finished 2 h ago". */
+export function chatRowLine(row: Pick<ChatRow, 'state' | 'detail' | 'at'>, now: number): ChatRowLine {
+  const ago = (word: string) => [word, formatTimeAgo(row.at, now)].filter(Boolean).join(' ')
+  switch (row.state) {
+    case 'needs_ok':
+    case 'needs_answer':
+      return { state: INBOX_STATE_LABELS[row.state], tone: 'attention', detail: row.detail }
+    case 'decision':
+      return { state: 'Decision', tone: 'attention', detail: row.detail }
+    case 'working':
+      return { state: row.detail || 'Working', tone: 'working', detail: '' }
+    case 'background':
+      return { state: row.detail || 'Background task running', tone: 'working', detail: '' }
+    case 'failed':
+      return { state: ago('Failed'), tone: 'danger', detail: '' }
+    case 'done':
+      return { state: ago('Done'), tone: 'quiet', detail: '' }
+    case 'finished':
+      return { state: ago('Finished'), tone: 'quiet', detail: '' }
+  }
+}
+
+/** A folder's counts, Duet's way, each in its state's colour: "1 needs you", "2 running", "3 unread". */
+export function folderCountParts(counts: ChatsFolderCounts): Array<{ text: string; tone: InboxTone }> {
+  const parts: Array<{ text: string; tone: InboxTone }> = []
+  if (counts.needsYou) parts.push({ text: `${counts.needsYou.toString()} ${counts.needsYou === 1 ? 'needs' : 'need'} you`, tone: 'attention' })
+  if (counts.running) parts.push({ text: `${counts.running.toString()} running`, tone: 'working' })
+  if (counts.unread) parts.push({ text: `${counts.unread.toString()} unread`, tone: 'quiet' })
+  return parts
+}
+
+/** "1 needs you · 2 running · 3 unread"; '' when the folder has none. */
+export function folderCountsLine(counts: ChatsFolderCounts): string {
+  return folderCountParts(counts).map((part) => part.text).join(' · ')
+}
+
+/** `full` with the ids in `subset` put into `subset`'s order, in the places they held. */
+export function mergeSubsetOrder(full: readonly string[], subset: readonly string[]): string[] {
+  const moved = new Set(subset)
+  const queue = [...subset]
+  return full.map((threadId) => moved.has(threadId) ? queue.shift() ?? threadId : threadId)
+}

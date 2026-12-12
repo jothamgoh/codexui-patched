@@ -40,8 +40,9 @@ of your computer to this repository.
 
 - **Chat with Codex from anywhere.** Start a task on a laptop and check it from
   your phone.
-- **Work across projects.** Choose a folder, keep chats grouped by project, pin
-  important threads, and search old conversations.
+- **Work across projects.** The chat list leads with the chats that need you
+  and the ones running now, then your pinned and latest chats; the rest stay in
+  their folders. Search finds old conversations.
 - **Show the work as it happens.** Follow plans, tool calls, terminal commands,
   file changes, approvals, and results in real time.
 - **Handle long conversations.** Older messages load as you scroll without

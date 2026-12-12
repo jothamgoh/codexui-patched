@@ -45,8 +45,9 @@
         </template>
 
         <nav v-if="showSidebarContent" class="sidebar-primary-nav" aria-label="Primary">
-          <button class="sidebar-primary-link" type="button" @click="onStartNewThreadFromToolbar">
-            <IconTablerFilePencil class="sidebar-primary-link-icon" />
+          <button class="sidebar-primary-link" :class="{ 'is-new-chat-card': isMobile }" type="button" @click="onStartNewThreadFromToolbar">
+            <Plus v-if="isMobile" class="sidebar-primary-link-icon" aria-hidden="true" />
+            <IconTablerFilePencil v-else class="sidebar-primary-link-icon" />
             <span>New chat</span>
           </button>
         </nav>
@@ -54,9 +55,11 @@
         <SidebarThreadTree :groups="sidebarProjectGroups" :project-display-name-by-id="projectDisplayNameById"
           v-if="showSidebarContent"
           :pinned-thread-ids="pinnedThreadIds"
-          :waiting-thread-ids="waitingThreadIds"
+          :chat-activity="taskStates.chatActivity.value"
+          :decisions="openDecisionByThreadId"
+          :channel-names="channelNameByThreadId"
+          :task-thread-ids="taskChatThreadIds"
           :selected-thread-id="selectedThreadId" :is-loading="isLoadingThreads"
-          search-query=""
           :show-shortcut-hints="isCommandKeyHeld"
           @select="onSelectThread"
           @shortcut-threads-change="onShortcutThreadsChange"
@@ -613,7 +616,7 @@
 
 <script setup lang="ts">
 import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
-import { ArrowLeft, Blocks, CalendarClock, Check, ChevronDown, ChevronRight, Ellipsis, ListChecks, Menu, Search } from '@lucide/vue'
+import { ArrowLeft, Blocks, CalendarClock, Check, ChevronDown, ChevronRight, Ellipsis, ListChecks, Menu, Plus, Search } from '@lucide/vue'
 import { useRoute, useRouter, type RouteLocationRaw } from 'vue-router'
 import DesktopLayout from './components/layout/DesktopLayout.vue'
 import SidebarThreadTree from './components/sidebar/SidebarThreadTree.vue'
@@ -829,19 +832,29 @@ const composerDraftStore = useComposerDraftStore()
 const pendingRequestThreadIds = computed(() => new Set(pendingServerRequests.value.map((request) => request.threadId).filter(Boolean)))
 const inboxCards = useInboxCards()
 const clockNow = useRelativeTimeClock()
+/** Each chat's most pressing open decision card, which the Chats list puts under Needs you. */
+const openDecisionByThreadId = computed(() => {
+  const decisions: Record<string, { title: string; at: string }> = {}
+  for (const card of shownInboxCards(inboxCards.items.value, clockNow.value, inboxCards.answeringIds.value)) {
+    if (card.kind === 'decision' && card.threadId && !decisions[card.threadId]) decisions[card.threadId] = { title: card.title, at: card.createdAtIso }
+  }
+  return decisions
+})
 /**
- * Chats that finished their reply and wait on a decision Jo has not made yet: the sidebar and the
- * chat's header say they need him. A chat still replying says it is working.
+ * Chats that finished their reply and wait on a decision Jo has not made yet: the chat's header
+ * says they need him. A chat still replying says it is working.
  */
 const decisionCardThreadIds = computed(() => {
   const replying = new Set(notificationThreads.value.flatMap((thread) => thread.inProgress ? [thread.id] : []))
-  return shownInboxCards(inboxCards.items.value, clockNow.value, inboxCards.answeringIds.value)
-    .flatMap((card) => card.kind === 'decision' && !replying.has(card.threadId) ? [card.threadId] : [])
+  return Object.keys(openDecisionByThreadId.value).filter((threadId) => !replying.has(threadId))
 })
-const waitingThreadIds = computed(() => [...new Set([...pendingRequestThreadIds.value, ...decisionCardThreadIds.value])])
+/** Channels' chats, by the channel's name. */
+const channelNameByThreadId = computed(() => Object.fromEntries(channelList.value.flatMap((channel) => channel.threadId ? [[channel.threadId, channel.name]] : [])))
+/** Started tasks' chats; a chat that took a task on itself (runHere) stays one of Jo's chats. */
+const taskChatThreadIds = computed(() => todosForTasks.value.flatMap((todo) => todo.threadId && !todo.runHere ? [todo.threadId] : []))
 // A chat blocked on the user's answer is not working.
 // A channel's chat lives under Channels, not among the chats; a deleted channel's chat comes back here.
-const channelThreadIds = computed(() => new Set(channelList.value.flatMap((channel) => channel.threadId ? [channel.threadId] : [])))
+const channelThreadIds = computed(() => new Set(Object.keys(channelNameByThreadId.value)))
 const sidebarProjectGroups = computed<UiProjectGroup[]>(() => projectGroups.value.map((group) => ({
   ...group,
   threads: group.threads
@@ -1022,6 +1035,9 @@ function refreshHelperActivity() {
   ]
   void helperActivity.refresh(roots, pendingServerRequests.value.map((request) => request.threadId))
 }
+// The Chats tab lists the helpers of the chats at work under them: look them up as it opens (once
+// the chats are listed, so it knows which are at work), as the bell does.
+watch(() => isChatsRoute.value && projectGroups.value.length > 0, (ready) => { if (ready) refreshHelperActivity() }, { immediate: true })
 const selectedHelperParentId = computed(() => {
   const parentId = threadHelpers.value.ownerByChildId[selectedThreadId.value]
     || threadSourceById.value[selectedThreadId.value]?.parentThreadId || selectedThread.value?.parentThreadId || ''
@@ -2949,6 +2965,27 @@ async function submitFirstMessageForNewThread(
 .sidebar-root.is-phone-page {
   min-height: 0;
   padding: 4px 10px 16px;
+}
+
+/* Duet's "+ New session": a card of its own at the top of the Chats tab. */
+.sidebar-root.is-phone-page .sidebar-primary-link.is-new-chat-card {
+  min-height: 60px;
+  margin-top: 6px;
+  padding: 0 18px;
+  gap: 14px;
+  border-radius: 18px;
+  background: var(--surface-card);
+  font-size: 17px;
+}
+
+.sidebar-root.is-phone-page .sidebar-primary-link.is-new-chat-card:active {
+  background: var(--surface-hover);
+}
+
+.sidebar-root.is-phone-page .is-new-chat-card .sidebar-primary-link-icon {
+  width: 24px;
+  height: 24px;
+  color: var(--text-primary);
 }
 
 /* The Chat tab's title: the channel's icon and name, with ▾ for the channels on a phone. */

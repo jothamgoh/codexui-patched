@@ -1,0 +1,605 @@
+<template>
+  <div class="chat-row" :class="{ 'is-phone': isMobile, 'is-swiping': gestures.offset.value !== 0 || swipeOpen }">
+    <template v-if="canSwipe">
+      <div class="chat-row-swipe is-pin" :class="{ 'is-shown': gestures.offset.value > 0 }" aria-hidden="true">
+        <IconTablerPin />
+        <span>{{ row.pinned ? 'Unpin' : 'Pin' }}</span>
+      </div>
+      <button
+        class="chat-row-swipe is-archive"
+        :class="{ 'is-shown': gestures.offset.value < 0 || swipeOpen }"
+        type="button"
+        :tabindex="swipeOpen ? 0 : -1"
+        :aria-hidden="!swipeOpen"
+        @click="emit('archive')"
+      >
+        <IconTablerArchive />
+        <span>Archive</span>
+      </button>
+    </template>
+    <SidebarMenuRow
+      v-bind="$attrs"
+      class="thread-row"
+      :data-thread-id="row.threadId"
+      :data-active="active"
+      :data-pinned="row.pinned"
+      :data-state="row.state"
+      :force-right-hover="false"
+      :style="faceStyle"
+      @mouseleave="emit('leave')"
+      @touchstart="onTouchStart"
+      @touchmove="gestures.onTouchMove"
+      @touchend="gestures.onTouchEnd"
+      @touchcancel="gestures.reset"
+    >
+      <template #left>
+        <span class="thread-left-stack">
+          <BackgroundWorkMark v-if="row.state === 'background'" class="thread-status-indicator is-background" />
+          <InboxGlyph v-else class="thread-status-indicator" :class="`is-${row.state}`" :state="GLYPHS[row.state]" />
+          <button v-if="actions" class="thread-pin-button" type="button" :title="row.pinned ? 'Unpin' : 'Pin'" :aria-label="row.pinned ? `Unpin ${row.title}` : `Pin ${row.title}`" @click="emit('pin')">
+            <IconTablerPin class="thread-icon" />
+          </button>
+        </span>
+      </template>
+      <div v-if="renaming" class="thread-rename-input">
+        <DictationField
+          v-model="renameDraft"
+          label="Chat name"
+          :data-thread-rename-input="row.threadId"
+          autocomplete="off"
+          enterkeyhint="done"
+          @blur="emit('rename-blur')"
+          @keydown.enter.prevent="emit('rename-commit')"
+          @keydown.escape.prevent="emit('rename-cancel')"
+          @busy-change="emit('rename-busy', $event)"
+        />
+      </div>
+      <button
+        v-else
+        class="thread-main-button"
+        type="button"
+        :title="tooltip"
+        :aria-label="accessibleName"
+        @click="onClick"
+        @contextmenu="gestures.onContextMenu"
+        @keydown="emit('keydown', $event)"
+      >
+        <span class="thread-row-title-wrap">
+          <span class="thread-row-title">{{ row.title }}</span>
+          <!-- A pinned chat listed under Needs you or Running says it is still pinned. -->
+          <IconTablerPin v-if="row.pinned && LIVE_STATES.has(row.state)" class="thread-row-pinned-mark" aria-label="Pinned" />
+          <IconTablerGitFork v-if="row.thread?.hasWorktree" class="thread-row-worktree-icon" title="Worktree thread" />
+        </span>
+        <span class="thread-row-sub">
+          <span class="thread-row-line">
+            <span class="thread-row-state" :data-tone="line.tone">{{ line.state }}</span>
+            <template v-if="line.detail"><span class="thread-row-sep" aria-hidden="true"> · </span><span>{{ line.detail }}</span></template>
+            <template v-if="where"><span class="thread-row-sep" aria-hidden="true"> · </span><span class="thread-row-where">{{ where }}</span></template>
+          </span>
+          <span v-for="tag in tags" :key="tag" class="thread-row-tag" :title="TAG_TITLES[tag]">{{ tag }}</span>
+        </span>
+      </button>
+      <template #right>
+        <kbd v-if="shortcut" class="thread-shortcut-hint">{{ shortcut }}</kbd>
+        <span v-else-if="row.unread" class="thread-unread-dot" aria-label="Unread" />
+        <button v-if="isMobile && actions" type="button" class="thread-row-more" :aria-label="`Actions for ${row.title}`" @click.stop="emit('menu')">
+          <IconTablerDots class="thread-icon" />
+        </button>
+        <span v-else-if="isMobile" class="thread-row-more" aria-hidden="true" />
+      </template>
+      <template v-if="!isMobile && actions" #right-hover>
+        <span class="thread-row-actions">
+          <button class="thread-rename-button" type="button" title="Edit chat name" @click="emit('rename')">
+            <IconTablerFilePencil class="thread-icon" />
+          </button>
+          <button
+            class="thread-archive-button"
+            :data-confirm="archiveConfirm"
+            type="button"
+            title="Archive"
+            @click="emit('archive')"
+          >
+            <span v-if="archiveConfirm">confirm</span>
+            <IconTablerArchive v-else class="thread-icon" />
+          </button>
+        </span>
+      </template>
+    </SidebarMenuRow>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { computed } from 'vue'
+import { useMobile } from '../../composables/useMobile'
+import type { ChatRow, ChatRowLine, ChatRowState } from '../../utils/chatsView'
+import { isClaudeThreadId } from '../../utils/chatProvider'
+import type { InboxState } from '../../utils/notificationActivity'
+import BackgroundWorkMark from '../content/BackgroundWorkMark.vue'
+import DictationField from '../content/DictationField.vue'
+import InboxGlyph from '../content/inbox/InboxGlyph.vue'
+import { useRowGestures } from '../content/inbox/useRowGestures'
+import IconTablerArchive from '../icons/IconTablerArchive.vue'
+import IconTablerDots from '../icons/IconTablerDots.vue'
+import IconTablerFilePencil from '../icons/IconTablerFilePencil.vue'
+import IconTablerGitFork from '../icons/IconTablerGitFork.vue'
+import IconTablerPin from '../icons/IconTablerPin.vue'
+import SidebarMenuRow from './SidebarMenuRow.vue'
+
+/**
+ * One chat in the Chats list: its state's mark, its title with what kind of chat it is, and a line
+ * in Duet's words ("Needs your OK · Run the tests", "Running wc -l", "Finished 2 h ago · web-app").
+ * With a mouse, rename, archive and pin show on hover. On a phone, the ⋯ button or a long press
+ * opens its actions, a swipe to the right pins it, and a swipe to the left shows Archive.
+ */
+defineOptions({ inheritAttrs: false })
+
+const props = defineProps<{
+  row: ChatRow
+  line: ChatRowLine
+  /** Where the chat lives, after its line: its folder, or a helper's parent chat. '' in its own folder. */
+  where: string
+  active: boolean
+  /** "⌘3" while ⌘ is held. */
+  shortcut: string
+  /** Rename, pin and archive; a channel's chat and a helper have none here. */
+  actions: boolean
+  renaming: boolean
+  /** With a mouse, Archive waits for a second click. */
+  archiveConfirm: boolean
+  /** On a phone, Archive shows after a swipe to the left. */
+  swipeOpen: boolean
+}>()
+
+const renameDraft = defineModel<string>('renameDraft', { default: '' })
+
+const emit = defineEmits<{
+  open: []
+  pin: []
+  rename: []
+  'rename-commit': []
+  'rename-cancel': []
+  'rename-blur': []
+  'rename-busy': [busy: boolean]
+  archive: []
+  menu: []
+  'swipe-open': []
+  'swipe-close': []
+  leave: []
+  keydown: [event: KeyboardEvent]
+}>()
+
+const { isMobile } = useMobile()
+
+/** The inbox's marks: amber when the chat needs Jo, a turning ring while it replies, grey once it rests. */
+const GLYPHS: Record<ChatRowState, InboxState> = {
+  needs_ok: 'needs_ok',
+  needs_answer: 'needs_answer',
+  decision: 'needs_answer',
+  working: 'working',
+  background: 'working',
+  failed: 'failed',
+  done: 'done',
+  finished: 'finished',
+}
+
+const LIVE_STATES: ReadonlySet<ChatRowState> = new Set(['needs_ok', 'needs_answer', 'decision', 'working', 'background'])
+
+const TAG_TITLES: Record<string, string> = {
+  Task: 'A started task’s chat',
+  Channel: 'The channel’s chat',
+  Helper: 'A helper of another chat',
+  Claude: 'Claude Code chat',
+}
+
+const tags = computed(() => [
+  props.row.kind === 'task' ? 'Task' : props.row.kind === 'channel' ? 'Channel' : props.row.kind === 'helper' ? 'Helper' : '',
+  isClaudeThreadId(props.row.threadId) ? 'Claude' : '',
+].filter(Boolean))
+
+/** Read aloud as "Ship the payments cache, Needs your OK: Run the tests, payments-api, Task, Claude". */
+const accessibleName = computed(() => [
+  props.row.title,
+  props.row.unread ? 'unread' : '',
+  props.row.pinned ? 'pinned' : '',
+  [props.line.state, props.line.detail].filter(Boolean).join(': '),
+  props.where,
+  ...tags.value,
+].filter(Boolean).join(', '))
+
+const tooltip = computed(() => {
+  const preview = (props.row.thread?.preview ?? '').replace(/\s+/g, ' ').trim()
+  return preview && preview !== props.row.title ? `${props.row.title}\n${preview}` : props.row.title
+})
+
+const canSwipe = computed(() => isMobile.value && props.actions && !props.renaming)
+const REVEAL_PX = 96
+let ignoreClickUntil = 0
+
+const gestures = useRowGestures({
+  canLongPress: () => canSwipe.value,
+  canSwipe: (direction) => canSwipe.value && (direction === 'right' || !props.swipeOpen),
+  onLongPress: () => emit('menu'),
+  onSwipe: (direction) => direction === 'left' ? emit('swipe-open') : emit('pin'),
+})
+
+const faceStyle = computed(() => {
+  const offset = gestures.offset.value
+  if (offset !== 0) return { transform: `translateX(${offset.toString()}px)`, transition: 'none' }
+  return props.swipeOpen ? { transform: `translateX(-${REVEAL_PX.toString()}px)` } : undefined
+})
+
+/** A touch on a row whose Archive shows puts the row back, and opens nothing. */
+function onTouchStart(event: TouchEvent): void {
+  if (props.swipeOpen) {
+    ignoreClickUntil = Date.now() + 450
+    emit('swipe-close')
+    return
+  }
+  gestures.onTouchStart(event)
+}
+
+function onClick(): void {
+  if (gestures.swallowsClick() || Date.now() < ignoreClickUntil) return
+  emit('open')
+}
+</script>
+
+<style scoped>
+@reference "tailwindcss";
+
+.chat-row {
+  position: relative;
+}
+
+.chat-row.is-phone {
+  -webkit-touch-callout: none;
+}
+
+.chat-row.is-swiping {
+  overflow: hidden;
+}
+
+.thread-row {
+  position: relative;
+  min-height: 2.75rem;
+  border-radius: 12px;
+  transition: transform 180ms ease, background-color 150ms ease, box-shadow 150ms ease;
+}
+
+.chat-row.is-phone .thread-row {
+  touch-action: pan-y;
+}
+
+.thread-row:hover {
+  background: var(--sidebar-row-hover);
+}
+
+.thread-row[draggable='true'] {
+  @apply cursor-grab;
+}
+
+.thread-row[data-thread-dragging='true'] {
+  @apply opacity-50;
+}
+
+.thread-row[data-thread-drop-position='before'] {
+  box-shadow: inset 0 2px 0 var(--accent);
+}
+
+.thread-row[data-thread-drop-position='after'] {
+  box-shadow: inset 0 -2px 0 var(--accent);
+}
+
+.thread-row[data-active='true'] {
+  background: var(--sidebar-row-active);
+  box-shadow: var(--sidebar-row-active-shadow);
+}
+
+.thread-row[data-active='true'] .thread-row-title {
+  @apply font-medium;
+}
+
+.thread-left-stack {
+  @apply relative flex h-4 w-4 items-center justify-center;
+}
+
+.thread-status-indicator {
+  @apply shrink-0;
+}
+
+span.thread-status-indicator,
+span.thread-status-indicator :deep(svg) {
+  width: 16px;
+  height: 16px;
+}
+
+span.thread-status-indicator.is-background {
+  width: 10px;
+  height: 10px;
+  color: var(--status-working);
+}
+
+/* In the sidebar a resting chat needs no mark; the pin takes its place on hover. */
+.chat-row:not(.is-phone) .thread-row:is([data-state='finished'], [data-state='done']) .thread-status-indicator {
+  visibility: hidden;
+}
+
+.thread-pin-button {
+  @apply pointer-events-none absolute inset-0 flex h-4 w-4 items-center justify-center rounded opacity-0 transition;
+  color: var(--text-tertiary);
+}
+
+.thread-pin-button:hover {
+  color: var(--text-primary);
+}
+
+.thread-row[data-pinned='true'] .thread-pin-button {
+  color: var(--accent);
+}
+
+.thread-row:hover .thread-pin-button,
+.thread-row:focus-within .thread-pin-button {
+  @apply pointer-events-auto opacity-100;
+}
+
+.thread-row:hover .thread-status-indicator,
+.thread-row:focus-within .thread-status-indicator {
+  @apply opacity-0;
+}
+
+.chat-row.is-phone .thread-pin-button {
+  display: none;
+}
+
+.chat-row.is-phone .thread-row:is(:hover, :focus-within) .thread-status-indicator {
+  opacity: 1;
+}
+
+.thread-main-button {
+  @apply flex min-h-5 w-full min-w-0 flex-col items-stretch rounded px-0 py-1 text-left;
+}
+
+.thread-row-title-wrap {
+  @apply inline-flex min-w-0 items-center gap-1.5;
+}
+
+.thread-row-title {
+  @apply block truncate whitespace-nowrap text-sm font-normal leading-5;
+  color: var(--text-primary);
+}
+
+.thread-row[data-state='needs_ok'] .thread-row-title,
+.thread-row[data-state='needs_answer'] .thread-row-title,
+.thread-row[data-state='decision'] .thread-row-title {
+  @apply font-semibold;
+}
+
+.thread-row-worktree-icon,
+.thread-row-pinned-mark {
+  @apply h-3 w-3 shrink-0;
+  color: var(--text-tertiary);
+}
+
+/* The state line, then what kind of chat it is (Task, Channel, Helper) and who runs it (Claude). */
+.thread-row-sub {
+  @apply flex min-w-0 items-center gap-1.5;
+}
+
+/* One line, faded out at the end like Duet's rather than cut with an ellipsis. */
+.thread-row-line {
+  @apply block min-w-0 flex-1 overflow-hidden whitespace-nowrap text-xs leading-[18px];
+  color: var(--text-tertiary);
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 24px), transparent);
+  mask-image: linear-gradient(to right, #000 calc(100% - 24px), transparent);
+}
+
+.thread-row-tag {
+  @apply shrink-0 text-[9px] font-medium uppercase leading-[14px] tracking-wide;
+  color: var(--text-faint);
+}
+
+.thread-row-state[data-tone='attention'] {
+  color: var(--status-attention);
+  font-weight: 600;
+}
+
+.thread-row-state[data-tone='working'] {
+  color: var(--status-working);
+}
+
+.thread-row-state[data-tone='danger'] {
+  color: var(--status-danger);
+}
+
+.thread-shortcut-hint {
+  @apply inline-flex h-5 min-w-8 shrink-0 items-center justify-center rounded-md border-0 px-1 font-sans text-[10.5px] font-medium leading-none;
+  background: var(--surface-hover);
+  color: var(--text-tertiary);
+}
+
+.thread-unread-dot {
+  @apply inline-block size-2 shrink-0 rounded-full;
+  background: var(--status-unread);
+}
+
+.thread-row-actions {
+  @apply flex items-center gap-0.5;
+}
+
+.thread-rename-button,
+.thread-archive-button {
+  @apply flex h-6 w-6 items-center justify-center rounded-full p-0 text-xs;
+  color: var(--text-tertiary);
+}
+
+.thread-rename-button:hover,
+.thread-archive-button:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.thread-rename-button .thread-icon,
+.thread-archive-button .thread-icon {
+  @apply h-3.5 w-3.5;
+}
+
+.thread-archive-button[data-confirm='true'] {
+  @apply h-6 w-auto px-2 font-medium;
+  background: color-mix(in srgb, var(--status-danger) 12%, transparent);
+  color: var(--status-danger);
+}
+
+.thread-rename-input {
+  @apply w-full min-w-0 py-1;
+}
+
+.thread-rename-input :deep([data-dictation-target]) {
+  @apply h-auto w-full min-w-0 rounded-lg border py-0.5 pl-2 pr-8 text-sm leading-5 outline-none;
+  background: var(--surface-card);
+  border-color: var(--accent);
+  color: var(--text-primary);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+/* The mic sits at the field's right, centred on its one line. */
+.thread-rename-input :deep(.dictation-field-mic) {
+  top: 50%;
+  right: 2px;
+  width: 26px;
+  height: 26px;
+  transform: translateY(-50%);
+}
+
+@media (pointer: coarse) {
+  .thread-rename-input :deep([data-dictation-target]) {
+    @apply pr-12;
+  }
+
+  .thread-rename-input :deep(.dictation-field-mic) {
+    width: 44px;
+    height: 44px;
+  }
+}
+
+.thread-row-more {
+  @apply flex h-8 w-8 shrink-0 items-center justify-center rounded-full;
+  margin-left: 2px;
+  color: var(--text-faint);
+}
+
+.thread-row-more:active {
+  background: var(--surface-hover);
+}
+
+.thread-row :deep(.sidebar-menu-row-right-default) {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.thread-icon {
+  @apply h-4 w-4;
+}
+
+/* Phones: Duet's rows, larger, inside the section's card (SidebarThreadTree draws the card). */
+.chat-row.is-phone .thread-row {
+  min-height: 64px;
+  gap: 14px;
+  padding: 10px 8px 10px 16px;
+  border-radius: 0;
+  background: var(--surface-card);
+}
+
+.chat-row.is-phone .thread-row:hover {
+  background: var(--surface-card);
+}
+
+.chat-row.is-phone .thread-row:active,
+.chat-row.is-phone .thread-row[data-active='true'] {
+  background: var(--surface-hover);
+  box-shadow: none;
+}
+
+.chat-row.is-phone .thread-left-stack,
+.chat-row.is-phone span.thread-status-indicator,
+.chat-row.is-phone span.thread-status-indicator :deep(svg) {
+  width: 20px;
+  height: 20px;
+}
+
+.chat-row.is-phone span.thread-status-indicator.is-background {
+  width: 12px;
+  height: 12px;
+}
+
+.chat-row.is-phone .thread-row-title-wrap {
+  @apply w-full items-start;
+}
+
+.chat-row.is-phone .thread-row-title {
+  display: -webkit-box;
+  overflow: hidden;
+  white-space: normal;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  font-size: 16px;
+  line-height: 22px;
+  overflow-wrap: anywhere;
+}
+
+.chat-row.is-phone .thread-row-tag {
+  font-size: 10px;
+}
+
+.chat-row.is-phone .thread-row-worktree-icon,
+.chat-row.is-phone .thread-row-pinned-mark {
+  @apply mt-1.5;
+}
+
+.chat-row.is-phone .thread-row-sub {
+  margin-top: 2px;
+  gap: 8px;
+}
+
+.chat-row.is-phone .thread-row-line {
+  font-size: 14px;
+  line-height: 19px;
+}
+
+.chat-row-swipe {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 15px;
+  font-weight: 600;
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+
+.chat-row-swipe.is-shown {
+  opacity: 1;
+}
+
+.chat-row-swipe svg {
+  width: 18px;
+  height: 18px;
+}
+
+.chat-row-swipe.is-pin {
+  justify-content: flex-start;
+  padding-left: 20px;
+  background: color-mix(in srgb, var(--accent) 22%, var(--surface-card));
+  color: var(--accent-strong);
+}
+
+.chat-row-swipe.is-archive {
+  left: auto;
+  width: 96px;
+  justify-content: center;
+  background: var(--status-danger);
+  color: #fff;
+}
+</style>

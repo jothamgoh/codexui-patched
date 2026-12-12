@@ -573,6 +573,9 @@ import ChatHeaderSubtitle from './components/content/chrome/ChatHeaderSubtitle.v
 import UsageLimitBanner from './components/content/chrome/UsageLimitBanner.vue'
 import HeaderRoundButton from './components/content/chrome/HeaderRoundButton.vue'
 import { useThreadDone } from './composables/useThreadDone'
+import { useInboxCards } from './composables/useInboxCards'
+import { useRelativeTimeClock } from './composables/useRelativeTimeClock'
+import { shownInboxCards } from './utils/notificationActivity'
 import { refreshProviderHealth } from './composables/useProviderHealth'
 import BottomSheet from './components/ui/sheet/BottomSheet.vue'
 import { useChatDetailsSheet } from './composables/useChatDetailsSheet'
@@ -793,7 +796,12 @@ const {
 const composerDraftStore = useComposerDraftStore()
 const boardActivity = computed(() => collectProjectBoardActivity(projectBoardSnapshot.value))
 const pendingRequestThreadIds = computed(() => new Set(pendingServerRequests.value.map((request) => request.threadId).filter(Boolean)))
-const waitingThreadIds = computed(() => [...pendingRequestThreadIds.value])
+const inboxCards = useInboxCards()
+const clockNow = useRelativeTimeClock()
+/** Chats waiting on a decision Jo has not made yet; the sidebar marks them as needing him. */
+const decisionCardThreadIds = computed(() => shownInboxCards(inboxCards.items.value, clockNow.value, inboxCards.answeringIds.value)
+  .flatMap((card) => card.kind === 'decision' ? [card.threadId] : []))
+const waitingThreadIds = computed(() => [...new Set([...pendingRequestThreadIds.value, ...decisionCardThreadIds.value])])
 const boardThreads = computed(() => Object.fromEntries(boardActivity.value.filter((item) => item.threadId).map((item) => [item.threadId, {
   boardId: item.boardId, featureId: item.featureId, title: item.title,
   status: (pendingRequestThreadIds.value.has(item.threadId) ? 'needs_input' : item.runKind === 'follow_up' ? item.featureStatus : item.status === 'running' || item.status === 'paused' ? 'working' : item.status) as ProjectBoardStatus,

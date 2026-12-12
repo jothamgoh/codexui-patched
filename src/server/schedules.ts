@@ -214,12 +214,14 @@ export function removeSchedules(state: SchedulesState, ids: ReadonlySet<string>)
 /** A run as the scheduler claims it: open (waiting), or settled at once (skipped, missed). */
 export type RunDraft = Pick<ScheduleRun, 'scheduleId' | 'occurrenceIso' | 'trigger' | 'status' | 'reason' | 'deadlineIso'>
 
-/** Adds a run, unless one already claims its occurrence: null then, and nothing changes. */
+/** Adds a run, numbered after its schedule's last, unless one already claims its occurrence: null then, and nothing changes. */
 export function claimRun(state: SchedulesState, draft: RunDraft, nowIso: string): StateChange<ScheduleRun> | null {
   if (state.runs.some((run) => run.scheduleId === draft.scheduleId && run.occurrenceIso === draft.occurrenceIso)) return null
+  const last = state.runs.reduce((highest, run) => (run.scheduleId === draft.scheduleId ? Math.max(highest, run.number) : highest), 0)
   const run: ScheduleRun = {
     ...draft,
     id: shortId('run'),
+    number: last + 1,
     reason: draft.reason.slice(0, MAX_REASON_LENGTH),
     threadId: null,
     turnId: null,
@@ -339,6 +341,7 @@ function readStoredRun(value: unknown): ScheduleRun | null {
     scheduleId,
     occurrenceIso,
     trigger: record.trigger === 'manual' ? 'manual' : 'schedule',
+    number: typeof record.number === 'number' && Number.isInteger(record.number) && record.number > 0 ? record.number : 0,
     status: record.status,
     reason: storedString(record.reason),
     threadId: storedString(record.threadId) || null,

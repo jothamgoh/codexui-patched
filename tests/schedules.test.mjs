@@ -57,6 +57,7 @@ function settledRun(scheduleId, hour, fields = {}) {
     scheduleId,
     occurrenceIso,
     trigger: 'schedule',
+    number: 1,
     status: 'finished',
     reason: '',
     threadId: null,
@@ -164,6 +165,25 @@ test('an owner has one schedule; deleting a schedule deletes its runs; a claim i
   state = claimRun(claimed.state, { ...draft, scheduleId: other.id }, NOW.toISOString()).state
   const removed = removeSchedules(state, new Set([first.id]))
   assert.deepEqual([removed.schedules.map((schedule) => schedule.id), removed.runs.map((run) => run.scheduleId)], [[other.id], [other.id]])
+})
+
+test("each claim is numbered after its schedule's last, missed and skipped ones too, and the count outlives pruning", () => {
+  const first = parseNewSchedule({ owner: TASK, rule: DAILY }, context)
+  const other = parseNewSchedule({ owner: { kind: 'task', todoId: 'todo-2' }, rule: DAILY }, context)
+  let state = addSchedule(addSchedule(emptySchedulesState(), first), other)
+  const draft = (scheduleId, day, status) => ({ scheduleId, occurrenceIso: `2026-12-${String(14 + day)}T01:00:00.000Z`, trigger: 'schedule', status, reason: '', deadlineIso: `2026-12-${String(14 + day)}T05:00:00.000Z` })
+  const numbers = []
+  for (const [scheduleId, day, status] of [[first.id, 0, 'waiting'], [first.id, 1, 'missed'], [other.id, 0, 'waiting'], [first.id, 2, 'skipped']]) {
+    const claimed = claimRun(state, draft(scheduleId, day, status), NOW.toISOString())
+    state = claimed.state
+    numbers.push(claimed.result.number)
+  }
+  assert.deepEqual(numbers, [1, 2, 1, 3])
+
+  // Pruning leaves a schedule its latest claim at least: the next one carries on from there.
+  const pruned = { ...state, runs: [settledRun(first.id, 5, { number: 41 })] }
+  assert.equal(claimRun(pruned, draft(first.id, 3, 'waiting'), NOW.toISOString()).result.number, 42)
+  assert.equal(pruneRuns([settledRun(first.id, 5, { number: 41 }), ...Array.from({ length: MAX_SETTLED_RUNS + 5 }, (_, hour) => settledRun(other.id, 10 + hour))])[0].number, 41)
 })
 
 test("pruning keeps open runs, the newest settled ones, and each schedule's latest claims", () => {

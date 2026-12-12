@@ -237,12 +237,10 @@ export function createTaskSchedules(options: TaskSchedulesOptions): { owner: Sch
 
   const findTodo = async (todoId: string): Promise<TodoItem | null> => (await todos.list()).find((todo) => todo.id === todoId) ?? null
 
-  /** A run's [Repeat] part: which run it is counts the schedule's runs that reached their chat. */
-  const noteFor = async (schedule: Schedule, run: ScheduleRun, todo: TodoItem, text: string): Promise<RepeatNote> => {
-    const { runs } = await scheduler.read()
-    const before = runs.filter((entry) => entry.scheduleId === schedule.id && entry.id !== run.id && entry.startedAtIso).length
-    return { todoId: todo.id, title: taskNoteTitle(todo.text), when: ruleWords(schedule.rule, timeZone()), run: before + 1, text }
-  }
+  /** A run's [Repeat] part, numbered as the run log numbers it. */
+  const noteFor = (schedule: Schedule, run: ScheduleRun, todo: TodoItem, text: string): RepeatNote => (
+    { todoId: todo.id, title: taskNoteTitle(todo.text), when: ruleWords(schedule.rule, timeZone()), run: run.number, text }
+  )
 
   /** Every run opens its task again; one open already stays as it is. */
   const reopen = async (todo: TodoItem): Promise<void> => {
@@ -278,7 +276,7 @@ export function createTaskSchedules(options: TaskSchedulesOptions): { owner: Sch
           ...(follower ? { follow: todo.follow } : {}),
           ...(schedule.chat === 'fresh' ? { fresh: true } : {}),
           ...(schedule.effort ? { effort: schedule.effort } : {}),
-          lead: repeatPartText(await noteFor(schedule, run, todo, schedule.prompt ?? '')),
+          lead: repeatPartText(noteFor(schedule, run, todo, schedule.prompt ?? '')),
         },
       }
     },
@@ -286,7 +284,7 @@ export function createTaskSchedules(options: TaskSchedulesOptions): { owner: Sch
       const todo = await findTodo(todoIdOf(schedule))
       // A deleted task's schedule goes with it.
       if (!todo) return null
-      return repeatPartBody(await noteFor(schedule, run, todo, `${schedule.prompt ?? AGAIN}\n\n${TASK_BRIEF_LIFECYCLE}`))
+      return repeatPartBody(noteFor(schedule, run, todo, `${schedule.prompt ?? AGAIN}\n\n${TASK_BRIEF_LIFECYCLE}`))
     },
   }
 

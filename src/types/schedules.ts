@@ -54,6 +54,11 @@ export type ScheduleRun = {
   /** The occurrence it runs; with scheduleId, the claim: no occurrence runs twice. A run started by hand has the time Jo asked. */
   occurrenceIso: string
   trigger: 'schedule' | 'manual'
+  /**
+   * Its place among its schedule's runs, from 1: each claim takes the next, whatever came of it. A
+   * schedule's latest claim outlives pruning, so the count carries on; 0 for runs from before it.
+   */
+  number: number
   status: ScheduleRunStatus
   /** Why it was skipped, missed, failed or interrupted; '' otherwise. */
   reason: string

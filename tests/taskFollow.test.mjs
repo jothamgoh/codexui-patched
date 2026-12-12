@@ -504,3 +504,15 @@ test("a chat ending its own followed task through todo_update hears nothing abou
   ))
   await eventually(() => assert.match(chats.sent('chat-c')[0] ?? '', /^\[Task\] “Done by its own chat” was marked done/u))
 })
+
+test('a task a chat works on here sends no notes, even to another chat that follows it', async (t) => {
+  const { chats, reply, todos, storedNotes } = await setUp(t)
+  const { todo } = await todos.create({ text: 'Draft the itinerary', note: null, cwd: null, dueAtIso: null, suggestedByThreadId: 'chat-c' })
+  await todos.update(todo.id, { threadId: 'chat-main', runHere: true }, 'chat-main')
+  reply('chat-main', 'Drafted day one.')
+  await delay(SETTLE_MS * 3)
+  await todos.update(todo.id, { completed: true })
+  await delay(SETTLE_MS * 2)
+  assert.deepEqual(await storedNotes(), [], "the chat's replies are about everything it does, not this task")
+  assert.deepEqual(chats.sent(), [])
+})

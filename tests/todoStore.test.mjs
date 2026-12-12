@@ -385,8 +385,11 @@ test('a done to-do says who ticked it off; doing it again keeps when and by whom
   assert.equal('completedBy' in reopened, false, 'an open to-do names nobody')
   const reloaded = new TodoStore({ stateFilePath })
   assert.deepEqual((await reloaded.list()).map((todo) => [todo.text, todo.completedBy ?? null]), [['Book the car', null], ['Renew the domain', { kind: 'user' }]])
-  await reloaded.update(byChat.id, { completed: false })
-  assert.equal(heard.length, 6, 'reopening an open one saves nothing')
+  const saved = await readFile(stateFilePath, 'utf8')
+  const reopenedAgain = await store.update(byChat.id, { completed: false })
+  assert.equal(heard.length, 6, 'reopening an open one tells nobody')
+  assert.equal(reopenedAgain.todo.updatedAtIso, reopened.updatedAtIso)
+  assert.equal(await readFile(stateFilePath, 'utf8'), saved, 'and saves nothing')
 })
 
 test('to-dos done before who did it was kept name nobody; a stored name that makes no sense is dropped', async (t) => {

@@ -9,6 +9,7 @@ import { readInputRequestNotification, type InputRequestNotification } from '../
 import { readTurnContinuation, type TurnContinuation } from '../utils/turnContinuation'
 import { CLAUDE_SIGN_IN_EXPIRED_METHOD, claudeSignInExpiredPush, type ClaudeSignInExpired } from './claudeSignInAlert.js'
 import { INBOX_ALERT_METHOD, inboxCardPush } from './inboxAlert.js'
+import { readScheduleAlert, SCHEDULE_ALERT_METHOD } from './scheduleAlert.js'
 import type { InboxItem } from '../types/inbox'
 import type { HeldPush } from './notificationDigests.js'
 import type { CustomNotification, RecordedTurn, RecordOptions } from './webPushTurnNotifier.js'
@@ -323,6 +324,22 @@ export function createTurnNotificationRouter(
       void options.webPushTurnNotifier.sendScheduledNotification?.(push).catch(warn('web-push'))
       // Like questions, the message names the chat and leaves the card itself in the app.
       void options.telegramTurnNotifier.sendScheduledMessage?.(push.title, push.url).catch(warn('telegram'))
+      return
+    }
+    if (notification.method === SCHEDULE_ALERT_METHOD) {
+      // A scheduled run that failed with no reply to alert for it, or the day's limit of runs. It
+      // goes out as inbox alerts do, but asks nothing of the user, so quiet hours hold it.
+      const alert = readScheduleAlert(notification.params)
+      if (!alert) return
+      if (quietNow()) {
+        options.quietHours?.hold({ id: alert.tag, kind: 'alert', title: alert.title, url: alert.url, atIso: notification.atIso || new Date().toISOString() })
+        return
+      }
+      const warn = (channel: string) => (error: unknown) => {
+        console.warn(`[${channel}] Failed to send a schedule alert:`, error instanceof Error ? error.message : error)
+      }
+      void options.webPushTurnNotifier.sendScheduledNotification?.(alert).catch(warn('web-push'))
+      void options.telegramTurnNotifier.sendScheduledMessage?.(alert.body ? `${alert.title} · ${alert.body}` : alert.title, alert.url).catch(warn('telegram'))
       return
     }
     if (notification.method === 'item/completed') rememberReply(notification)

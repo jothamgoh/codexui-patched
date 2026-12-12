@@ -18,7 +18,10 @@ export type MailPart = {
 export type MailTurn = {
   /** '' when the chat did not take the message, or named no turn. */
   id: string
-  /** The message also carried other sources' parts, so the reply answers more than this source's. */
+  /**
+   * The reply answers more than this source's parts: the message carried other sources' parts too,
+   * or the user wrote to the chat while it went out (a running reply takes both messages).
+   */
   shared: boolean
 }
 
@@ -33,6 +36,8 @@ export type MailSource = {
   record: (parts: MailPart[], error: string, turn: MailTurn) => Promise<void>
   /** A reply to a message made only of quiet parts alerts the user only if it fails (see turnAlerts.ts). */
   quiet?: boolean
+  /** The user wrote to the chat: a reply this source's message started answers them too from now on. */
+  userWrote?: (threadId: string) => void
 }
 
 /** Failed sends before a part stops retrying. */
@@ -59,6 +64,8 @@ type ChatMailboxOptions = {
 
 const DEFAULT_RETRY_INTERVAL_MS = 30_000
 const DEFAULT_SETTLE_DELAY_MS = 1_500
+/** Chats whose user writes are counted; the ones written to longest ago are forgotten past this. */
+const MAX_REMEMBERED_CHATS = 500
 
 function asRecord(value: unknown): Record<string, unknown> | null {
   return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null
@@ -97,6 +104,8 @@ export class ChatMailbox {
   private readonly sendingThreadIds = new Set<string>()
   /** The reply, by chat, that a message of quiet parts started and nobody has written into since. */
   private readonly quietTurnIds = new Map<string, string>()
+  /** How often the user wrote to each chat, so a send can tell whether they wrote while it went out. */
+  private readonly userWrites = new Map<string, number>()
   private retryTimer: ReturnType<typeof setInterval> | null = null
 
   constructor(options: ChatMailboxOptions) {
@@ -147,9 +156,21 @@ export class ChatMailbox {
     timer.unref?.()
   }
 
-  /** The user wrote to the chat, into a reply quiet mail started: that reply alerts as usual. */
+  /** The user wrote to the chat, perhaps into a reply mail started: that reply alerts as usual. */
   userWrote(threadId: string): void {
     this.quietTurnIds.delete(threadId)
+    const writes = (this.userWrites.get(threadId) ?? 0) + 1
+    this.userWrites.delete(threadId)
+    this.userWrites.set(threadId, writes)
+    const oldest = this.userWrites.keys().next().value
+    if (this.userWrites.size > MAX_REMEMBERED_CHATS && oldest !== undefined) this.userWrites.delete(oldest)
+    for (const source of this.sources) {
+      try {
+        source.userWrote?.(threadId)
+      } catch (caught) {
+        console.warn('[mailbox] A source could not hear that the user wrote:', errorMessage(caught))
+      }
+    }
   }
 
   private async retry(): Promise<void> {
@@ -171,6 +192,7 @@ export class ChatMailbox {
   private async send(threadId: string): Promise<void> {
     if (this.sendingThreadIds.has(threadId) || this.isReplying(threadId)) return
     this.sendingThreadIds.add(threadId)
+    const writesBefore = this.userWrites.get(threadId) ?? 0
     try {
       const batches = await Promise.all(this.sources.map(async (source) => ({
         source,
@@ -183,8 +205,10 @@ export class ChatMailbox {
       }
       const sending = batches.filter((batch) => batch.parts.length > 0)
       const { error, turnId } = await this.deliver(threadId, parts.map((part) => part.text).join(CHAT_MAIL_SEPARATOR))
-      if (!error && turnId && sending.every((batch) => batch.source.quiet)) this.quietTurnIds.set(threadId, turnId)
-      const turn: MailTurn = { id: turnId, shared: sending.length > 1 }
+      // The user wrote since this send began: a running reply took their message and this one.
+      const userJoined = (this.userWrites.get(threadId) ?? 0) !== writesBefore
+      if (!error && turnId && !userJoined && sending.every((batch) => batch.source.quiet)) this.quietTurnIds.set(threadId, turnId)
+      const turn: MailTurn = { id: turnId, shared: sending.length > 1 || userJoined }
       await Promise.all(sending.map((batch) => batch.source.record(batch.parts, error, turn)))
     } catch (caught) {
       console.warn(`[mailbox] Could not send mail to ${threadId}:`, errorMessage(caught))

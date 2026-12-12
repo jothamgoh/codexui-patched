@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import type { NotificationSchedule } from '../api/notificationSettings'
 import { DEFAULT_AUTOMATION_TIME_ZONE } from '../types/automations'
 
@@ -13,6 +15,9 @@ const DEFAULT_NOTIFICATION_SCHEDULE: NotificationSchedule = {
 }
 
 const CLOCK_TIME = /^([01]\d|2[0-3]):([0-5]\d)(?::[0-5]\d(?:\.\d+)?)?$/u
+
+/** Where the settings live, in CODEX_HOME, with the pushes quiet hours hold (notificationScheduler.ts). */
+export const NOTIFICATION_SCHEDULE_STATE_FILE = 'codexui-notification-schedule.json'
 
 /** A settings change the caller has to fix; the message says what is wrong. */
 export class ScheduleInputError extends Error {}
@@ -79,6 +84,18 @@ function readTime(section: Record<string, unknown>, name: string, field: string,
   const time = normalizeClockTime(section[field])
   if (!time) throw new ScheduleInputError(`${name}.${field} must be a time such as 08:00.`)
   return time
+}
+
+/**
+ * The home time zone, which schedules run on: the quiet-hours setting's, read from `codexHome` each
+ * time, so a change applies at once; the default when there is none.
+ */
+export function readHomeTimeZone(codexHome: string): string {
+  try {
+    return readStoredSchedule(asRecord(JSON.parse(readFileSync(join(codexHome, NOTIFICATION_SCHEDULE_STATE_FILE), 'utf8')))?.schedule).timeZone
+  } catch {
+    return DEFAULT_NOTIFICATION_SCHEDULE.timeZone
+  }
 }
 
 /** The settings with a request's changes; fields it leaves out stay. Throws ScheduleInputError. */

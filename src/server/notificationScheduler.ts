@@ -7,7 +7,7 @@ import { basename, dirname, join } from 'node:path'
 import { NOTIFICATION_SCHEDULE_PATH, type NotificationSchedule } from '../api/notificationSettings'
 import { activityThreadTitle } from '../utils/notificationActivity'
 import { composeAwaySummary, type HeldPush } from './notificationDigests'
-import { applySchedulePatch, isQuietAt, minuteOfDay, readStoredSchedule, ScheduleInputError } from './notificationSchedule'
+import { applySchedulePatch, isQuietAt, minuteOfDay, NOTIFICATION_SCHEDULE_STATE_FILE, readStoredSchedule, ScheduleInputError } from './notificationSchedule'
 import { flagThreads } from './voice/voiceContext'
 import { collectVoiceSnapshot, type VoiceBridgeSources, type VoicePushSink } from './voice/voiceRoutes'
 import type { CustomNotification } from './webPushTurnNotifier'
@@ -18,7 +18,6 @@ import type { CustomNotification } from './webPushTurnNotifier'
  * one state file next to the other CodexUI state, so a restart loses neither.
  */
 
-const STATE_FILE_NAME = 'codexui-notification-schedule.json'
 const STATE_VERSION = 1
 const MAX_HELD_PUSHES = 200
 const MAX_BODY_BYTES = 16 * 1024
@@ -253,7 +252,7 @@ export function createServerNotificationScheduler({ bridge, webPush, telegram }:
   const codexHome = process.env.CODEX_HOME?.trim() || join(homedir(), '.codex')
   const warn = (label: string) => (error: unknown) => console.warn(`${label}: ${errorMessage(error)}`)
   return createNotificationScheduler({
-    stateFilePath: join(codexHome, STATE_FILE_NAME),
+    stateFilePath: join(codexHome, NOTIFICATION_SCHEDULE_STATE_FILE),
     readChatTitles: async () => {
       const snapshot = await collectVoiceSnapshot(bridge.voice, webPush)
       return Object.fromEntries(flagThreads(snapshot).map((thread) => [thread.id, activityThreadTitle(thread)]))

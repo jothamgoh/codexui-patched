@@ -65,7 +65,17 @@
         @keydown="emit('keydown', $event)"
       >
         <span class="thread-row-title-wrap">
-          <span class="thread-row-title">{{ row.title }}</span>
+          <!--
+            Phones: what kind of chat it is sits at the end of the title's first line, as a Tasks row's
+            time does: an empty float keeps its room there, so the title's second line and the state
+            line keep the row's width, and the tags are placed over that room from outside the
+            line-clamped title (inside it, WebKit adds a stray ellipsis once the row is laid out again).
+          -->
+          <span v-if="isMobile" class="thread-row-title-box">
+            <span class="thread-row-title"><span class="thread-row-title-text"><span v-if="tags.length > 0" class="thread-row-tags-room" :style="{ width: `${tagsWidth}px` }" />{{ row.title }}</span></span>
+            <span v-if="tags.length > 0" ref="tagsRef" class="thread-row-tags" data-thread-row-tags><span v-for="tag in tags" :key="tag" class="thread-row-tag" :title="TAG_TITLES[tag]">{{ tag }}</span></span>
+          </span>
+          <span v-else class="thread-row-title">{{ row.title }}</span>
           <!-- A pinned chat listed under Needs you or Running says it is still pinned. -->
           <IconTablerPin v-if="row.pinned && LIVE_STATES.has(row.state)" class="thread-row-pinned-mark" aria-label="Pinned" />
           <IconTablerGitFork v-if="row.thread?.hasWorktree" class="thread-row-worktree-icon" title="Chat in a worktree" />
@@ -76,7 +86,9 @@
             <template v-if="line.detail"><span class="thread-row-sep" aria-hidden="true"> · </span><span>{{ line.detail }}</span></template>
             <template v-if="where"><span class="thread-row-sep" aria-hidden="true"> · </span><span class="thread-row-where">{{ where }}</span></template>
           </span>
-          <span v-for="tag in tags" :key="tag" class="thread-row-tag" :title="TAG_TITLES[tag]">{{ tag }}</span>
+          <template v-if="!isMobile">
+            <span v-for="tag in tags" :key="tag" class="thread-row-tag" :title="TAG_TITLES[tag]">{{ tag }}</span>
+          </template>
         </span>
       </button>
       <template #right>
@@ -109,7 +121,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useMobile } from '../../composables/useMobile'
 import type { ChatRow, ChatRowLine, ChatRowState } from '../../utils/chatsView'
 import { isClaudeThreadId } from '../../utils/chatProvider'
@@ -210,6 +222,15 @@ const tooltip = computed(() => {
   const preview = (props.row.thread?.preview ?? '').replace(/\s+/g, ' ').trim()
   return preview && preview !== props.row.title ? `${props.row.title}\n${preview}` : props.row.title
 })
+
+/** The tags' width on a phone, for the room the title's first line keeps for them; measured, as fonts differ. */
+const tagsRef = ref<HTMLElement | null>(null)
+const tagsWidth = ref(0)
+function measureTags(): void {
+  tagsWidth.value = tagsRef.value?.offsetWidth ?? 0
+}
+watch([tagsRef, () => tags.value.join('|')], () => void nextTick(measureTags), { flush: 'post' })
+onMounted(() => { void document.fonts?.ready.then(measureTags) })
 
 const canSwipe = computed(() => isMobile.value && props.actions && !props.renaming)
 const REVEAL_PX = 96
@@ -548,8 +569,45 @@ span.thread-status-indicator.is-background {
   overflow-wrap: anywhere;
 }
 
+/*
+ * The tags sit at the right of the title's first line: the first line wraps beside the room kept
+ * for them, the second runs the row's full width, and so does the state line under the title.
+ */
+.thread-row-title-box {
+  position: relative;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.thread-row-title-text {
+  display: block;
+}
+
+/* Exactly one title line tall, so the second line runs the full width. */
+.thread-row-tags-room {
+  float: right;
+  height: 22px;
+}
+
+/* Over the room, nudged down onto the title's baseline. */
+.thread-row-tags {
+  position: absolute;
+  top: 2px;
+  right: 0;
+  padding-left: 10px;
+  font-size: 10px;
+  line-height: 22px;
+  white-space: nowrap;
+}
+
+.thread-row-tags .thread-row-tag + .thread-row-tag {
+  margin-left: 8px;
+}
+
 .chat-row.is-phone .thread-row-tag {
   font-size: 10px;
+  font-weight: 500;
+  line-height: 22px;
 }
 
 .chat-row.is-phone .thread-row-worktree-icon,

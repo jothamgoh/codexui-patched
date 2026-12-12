@@ -70,7 +70,11 @@ const emit = defineEmits<{ open: [cardId: string] }>()
   overflow-wrap: anywhere;
 }
 
+/* A 44 px target around a one-line link, without moving the text. */
 .inbox-reply-headline.is-link {
+  min-height: 44px;
+  margin: -10px 0;
+  padding: 10px 0;
   -webkit-tap-highlight-color: transparent;
 }
 

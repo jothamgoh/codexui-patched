@@ -457,12 +457,12 @@ function onSummaryClick(event: MouseEvent): void {
 
 .card-sheet-close {
   display: inline-flex;
-  width: 40px;
-  height: 40px;
+  width: 44px;
+  height: 44px;
   flex: none;
   align-items: center;
   justify-content: center;
-  margin-right: -8px;
+  margin: -2px -10px -2px 0;
   border-radius: var(--radius-pill);
   color: var(--text-primary);
 }
@@ -544,7 +544,8 @@ function onSummaryClick(event: MouseEvent): void {
 }
 
 .card-sheet-notice-action {
-  min-height: 36px;
+  min-height: 44px;
+  margin-block: -8px;
   margin-left: auto;
   color: var(--text-primary);
   font-weight: 600;

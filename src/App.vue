@@ -180,6 +180,7 @@
           :hide-title="isNewChatRoute"
           :title-clickable="isChatRoute || isChannelRoute || isTaskRoute || isTasksRoute"
           :title-hint="isChannelRoute || isTasksRoute ? 'Channels' : isTaskRoute ? 'Task details' : 'Chat details'"
+          :hide-title-chevron="isTasksRoute"
           @title-click="onTitleClick"
         >
           <template #leading>

@@ -17,7 +17,7 @@
           ><slot name="title">{{ title }}</slot></button>
           <template v-else><slot name="title">{{ title }}</slot></template>
         </h1>
-        <ChevronDown v-if="titleClickable && !isMobile" class="content-title-chevron" aria-hidden="true" />
+        <ChevronDown v-if="titleClickable && !isMobile && !hideTitleChevron" class="content-title-chevron" aria-hidden="true" />
         <div v-if="$slots.meta" class="content-meta">
           <slot name="meta" />
         </div>
@@ -42,11 +42,14 @@ withDefaults(defineProps<{
   /** The title (and its pill) is a button, for a chat's details. */
   titleClickable?: boolean
   titleHint?: string
+  /** The line under the title carries its own ▾, as Tasks' channel does. */
+  hideTitleChevron?: boolean
 }>(), {
   overlay: false,
   hideTitle: false,
   titleClickable: false,
   titleHint: '',
+  hideTitleChevron: false,
 })
 
 const emit = defineEmits<{ 'title-click': [] }>()

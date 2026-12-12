@@ -65,6 +65,8 @@
       >
         <span class="thread-row-title-wrap">
           <span class="thread-row-title">{{ row.title }}</span>
+          <!-- A pinned chat listed under Needs you or Running says it is still pinned. -->
+          <IconTablerPin v-if="row.pinned && LIVE_STATES.has(row.state)" class="thread-row-pinned-mark" aria-label="Pinned" />
           <IconTablerGitFork v-if="row.thread?.hasWorktree" class="thread-row-worktree-icon" title="Worktree thread" />
         </span>
         <span class="thread-row-sub">
@@ -179,6 +181,8 @@ const GLYPHS: Record<ChatRowState, InboxState> = {
   finished: 'finished',
 }
 
+const LIVE_STATES: ReadonlySet<ChatRowState> = new Set(['needs_ok', 'needs_answer', 'decision', 'working', 'background'])
+
 const TAG_TITLES: Record<string, string> = {
   Task: 'A started task’s chat',
   Channel: 'The channel’s chat',
@@ -248,7 +252,7 @@ function onClick(): void {
   position: relative;
   min-height: 2.75rem;
   border-radius: 12px;
-  transition: transform 180ms ease;
+  transition: transform 180ms ease, background-color 150ms ease, box-shadow 150ms ease;
 }
 
 .chat-row.is-phone .thread-row {
@@ -359,7 +363,8 @@ span.thread-status-indicator.is-background {
   @apply font-semibold;
 }
 
-.thread-row-worktree-icon {
+.thread-row-worktree-icon,
+.thread-row-pinned-mark {
   @apply h-3 w-3 shrink-0;
   color: var(--text-tertiary);
 }
@@ -536,8 +541,9 @@ span.thread-status-indicator.is-background {
   font-size: 10px;
 }
 
-.chat-row.is-phone .thread-row-worktree-icon {
-  @apply mt-1;
+.chat-row.is-phone .thread-row-worktree-icon,
+.chat-row.is-phone .thread-row-pinned-mark {
+  @apply mt-1.5;
 }
 
 .chat-row.is-phone .thread-row-sub {

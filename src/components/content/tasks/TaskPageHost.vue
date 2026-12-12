@@ -49,6 +49,7 @@ import { taskRoute } from '../../../utils/appRoutes'
 import { plainErrorText } from '../../../utils/plainErrors'
 import { nextRunLine, taskPageAction } from '../../../utils/schedulesView'
 import { appLinkFromClick } from '../chat/appLinks'
+import { showLatestMessage } from '../chat/latestMessage'
 import { copyText } from '../chat/clipboard'
 import StartTodoSheet from './StartTodoSheet.vue'
 import type { TaskEdit } from './TaskBrief.vue'
@@ -129,9 +130,13 @@ function openChat(): void {
   else openStarted(item.id)
 }
 
-/** A started task's conversation, in place of its page. */
+/** A started task's conversation, in place of its page; already there, its newest message. */
 function openStarted(todoId: string): void {
   closeTaskPage()
+  if (route.name === 'task' && route.params.todoId === todoId) {
+    showLatestMessage(todos.value.find((item) => item.id === todoId)?.threadId ?? '')
+    return
+  }
   void whenScreenDrawn().then((drawn) => { if (drawn) void router.push(taskRoute(todoId)) })
 }
 

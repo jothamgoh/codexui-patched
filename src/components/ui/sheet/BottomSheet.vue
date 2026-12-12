@@ -23,11 +23,17 @@ const props = withDefaults(defineProps<{
   maxHeight?: string
   /** How wide the centred dialog is on a wide screen, as a CSS length. */
   width?: string
+  /**
+   * Closing puts focus back on what opened the sheet, which scrolls it into view. False when the
+   * sheet closes to take Jo somewhere else, such as to the newest message of the chat behind it.
+   */
+  returnFocus?: boolean
 }>(), {
   hideHeader: false,
   description: '',
   maxHeight: '88dvh',
   width: '480px',
+  returnFocus: true,
 })
 
 const emit = defineEmits<{ 'update:open': [value: boolean] }>()
@@ -80,6 +86,7 @@ watch(() => props.open, (open) => {
         :data-dismissed="dismissedByDrag || undefined"
         v-bind="description ? {} : { 'aria-describedby': undefined }"
         @open-auto-focus.prevent
+        @close-auto-focus="(event: Event) => { if (!returnFocus) event.preventDefault() }"
       >
         <div class="bottom-sheet-grab">
           <span class="bottom-sheet-handle" aria-hidden="true" />

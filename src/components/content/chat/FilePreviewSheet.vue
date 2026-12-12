@@ -117,10 +117,19 @@ watch(() => props.file, async (file) => {
 function onOpenChange(open: boolean): void {
   if (!open) emit('close')
 }
+
+/** Open chat leaves the preview for the chat: focus stays off the row that opened it, which would scroll back to it. */
+const returnFocus = ref(true)
+watch(() => props.file, (file) => { if (file) returnFocus.value = true })
+
+function openChat(result: MadeAskResult): void {
+  returnFocus.value = false
+  emit('openChat', result)
+}
 </script>
 
 <template>
-  <BottomSheet :open="file !== null" :title="title" hide-header max-height="92dvh" width="760px" @update:open="onOpenChange">
+  <BottomSheet :open="file !== null" :title="title" hide-header max-height="92dvh" width="760px" :return-focus="returnFocus" @update:open="onOpenChange">
     <div class="file-preview" :class="{ 'has-ask': askScope }" data-file-preview>
       <header class="file-preview-header">
         <button type="button" class="file-preview-close" aria-label="Close" @click="emit('close')">
@@ -167,7 +176,7 @@ function onOpenChange(open: boolean): void {
         <p v-if="asked" class="file-preview-asked" role="status">
           <CircleCheck class="file-preview-asked-icon" aria-hidden="true" />
           <span class="file-preview-asked-text">{{ askedLine }}</span>
-          <button type="button" class="file-preview-open-chat" @click="emit('openChat', asked)">Open chat</button>
+          <button type="button" class="file-preview-open-chat" @click="openChat(asked)">Open chat</button>
         </p>
         <p v-if="askError" class="file-preview-ask-error" role="alert">{{ askError }}</p>
         <form class="file-preview-ask-row" @submit.prevent="void sendChange()">

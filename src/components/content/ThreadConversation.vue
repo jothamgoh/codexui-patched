@@ -930,6 +930,7 @@ import { handleCodeBlockClick, type CodeBlockContent } from './chat/markdownBloc
 import { clearChatMarkdownCache, renderChatMarkdown as renderMarkdown, toRenderableImageUrl } from './chat/chatMarkdown'
 import { quickRepliesForAsync, quickRepliesForRequest } from './chat/quickReplies'
 import { isApprovalRequest, placeRequests, QUESTION_METHOD } from './chat/pinnedRequests'
+import { latestMessageRequest } from './chat/latestMessage'
 import { replyOptions } from './chat/replyOptions'
 import MadeFileCard from './chat/MadeFileCard.vue'
 import DayGreeting from './chat/DayGreeting.vue'
@@ -2844,6 +2845,11 @@ function onScrollToBottomClick(): void {
   enforceBottomState()
   scheduleBottomLock(2)
 }
+
+// "Open chat" for this chat while it shows: its newest message, as the ↓ button does.
+watch(latestMessageRequest, (request) => {
+  if (request?.threadId === props.activeThreadId) void nextTick(onScrollToBottomClick)
+})
 
 function onConversationViewportResize(): void {
   const container = conversationListRef.value

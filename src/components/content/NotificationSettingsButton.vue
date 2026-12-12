@@ -104,7 +104,7 @@
       @started="onTodoStarted"
     />
   </InboxScreen>
-  <NeedsYouPill :agent="needsYouPill?.agent ?? 'Claude'" :title="needsYouPill?.title ?? ''" @open="needsYouPill && openThread(needsYouPill.threadId)" />
+  <ChatPip :pip="shownPip" @open="openThread" @dismiss="chatPip.dismiss" />
 </template>
 
 <script setup lang="ts">
@@ -153,13 +153,14 @@ import {
 } from '../../utils/notificationActivity'
 import { planPanelVoiceLanding, type ActivityFocus, type ActivityLanding } from '../../utils/voiceLanding'
 import type { VoiceCommandResponse } from '../../api/voice'
+import ChatPip from './inbox/ChatPip.vue'
 import InboxRowActions from './inbox/InboxRowActions.vue'
 import InboxScreen, { type InboxRowAnswer } from './inbox/InboxScreen.vue'
 import InboxSettings, { refreshNotificationSettings } from './inbox/InboxSettings.vue'
 import InboxTrigger from './inbox/InboxTrigger.vue'
-import NeedsYouPill from './inbox/NeedsYouPill.vue'
 import StartTodoSheet from './tasks/StartTodoSheet.vue'
 import TodoSheet from './tasks/TodoSheet.vue'
+import { useChatPip } from './inbox/useChatPip'
 
 type ManualThreadUnreadOverride = {
   unread: boolean
@@ -397,16 +398,13 @@ const detailTodo = computed(() => todos.value.find((todo) => todo.id === detailT
 const detailRow = computed(() => allRows.value.find((row) => row.todo?.item.id === detailTodoId.value && row.todo.started) ?? null)
 const startingTodo = computed(() => todos.value.find((todo) => todo.id === startingTodoId.value) ?? null)
 
-/** In a chat, the newest other chat waiting for an approval or an answer. */
-const needsYouPill = computed(() => {
-  if (isOpen.value || route.name !== 'thread') return null
-  const waiting = requestAttention.value
-    .filter((item) => item.threadId !== props.activeThreadId)
-    .reduce<typeof requestAttention.value[number] | undefined>((newest, item) =>
-      !newest || Date.parse(item.receivedAtIso) > Date.parse(newest.receivedAtIso) ? item : newest, undefined)
-  if (!waiting) return null
-  return { threadId: waiting.threadId, title: waiting.title, agent: isClaudeThreadId(waiting.threadId) ? 'Claude' as const : 'Codex' as const }
+/** The floating card for a chat at work or waiting, on the home screen and in other chats. */
+const chatPip = useChatPip({
+  activity,
+  threads: computed(() => props.threads),
+  activeThreadId: computed(() => props.activeThreadId),
 })
+const shownPip = computed(() => !isOpen.value && (route.name === 'home' || route.name === 'thread') ? chatPip.card.value : null)
 const unreadAttentionCount = computed(() => unreadActivity.value.length)
 const totalAttentionCount = computed(() => unreadAttentionCount.value + needsYouCount.value)
 const activitySummary = computed(() => {

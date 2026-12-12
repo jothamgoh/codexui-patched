@@ -17,6 +17,7 @@ async function loadModule(path) {
 const { normalizeThreadMessagesV2 } = await loadModule('../src/api/normalizers/v2.ts')
 const { claudePlanFromMessages, codexPlan, isPlanCurrent, planPillLabel, planProgress } = await loadModule('../src/components/content/chat/plan.ts')
 const { firstNewRowId, formatStreamTime, timeLabelsByRowId, turnTimesFrom } = await loadModule('../src/components/content/chat/streamMarks.ts')
+const { greetingAt, greetingsByRowId } = await loadModule('../src/components/content/chat/dayGreeting.ts')
 const { readCodexPlanUpdate } = await loadModule('../src/utils/conversationMessages.ts')
 
 const at = (iso) => Date.parse(iso)
@@ -243,4 +244,24 @@ test('to-do due dates read like Duet', async () => {
   assert.equal(formatDue(new Date(2026, 11, 14, 9, 0).toISOString(), now), 'Mon 14 Dec')
   assert.equal(formatDue(new Date(2027, 0, 4, 9, 0).toISOString(), now), '4 Jan 2027')
   assert.equal(formatDue(null, now), '')
+})
+
+test("a channel's first reply of each day opens with the greeting for when its turn started", () => {
+  const at = (day, hour, minute = 0) => new Date(2026, 11, day, hour, minute).getTime()
+  const times = new Map([
+    ['t1', { startedAtMs: at(11, 21, 40), completedAtMs: at(11, 21, 44) }],
+    ['t2', { startedAtMs: at(11, 21, 52), completedAtMs: at(11, 21, 53) }],
+    ['t3', { startedAtMs: at(12, 8, 5), completedAtMs: at(12, 8, 7) }],
+    ['t4', { startedAtMs: at(12, 14, 0), completedAtMs: at(12, 14, 1) }],
+  ])
+  const row = (id, role, turnId, text = 'Some words.') => ({ id, role, text, turnId })
+  const rows = [
+    row('u1', 'user', 't1'), row('a1', 'assistant', 't1'),
+    row('u2', 'user', 't2'), row('a2', 'assistant', 't2'),
+    row('u3', 'user', 't3'), row('w3', 'system', 't3', ''), row('a3', 'assistant', 't3'),
+    row('u4', 'user', 't4'), row('a4', 'assistant', 't4'),
+    row('x', 'assistant', 'unknown-turn'),
+  ]
+  assert.deepEqual([...greetingsByRowId(rows, times)], [['a1', 'Good evening'], ['a3', 'Good morning']])
+  assert.deepEqual([5, 11, 12, 17, 18, 4].map((hour) => greetingAt(at(12, hour))), ['Good morning', 'Good morning', 'Good afternoon', 'Good afternoon', 'Good evening', 'Good evening'])
 })

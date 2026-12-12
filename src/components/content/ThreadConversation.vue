@@ -100,6 +100,12 @@
             <InboxPostRow :call="message.inboxPost" @open="openInboxCard" />
           </div>
           <div v-else class="message-stack" :data-role="message.role">
+            <DayGreeting
+              v-if="chatChannel && greetings.has(message.id)"
+              :greeting="greetings.get(message.id)!"
+              :icon="chatChannel.icon"
+              :color="chatChannel.color"
+            />
             <TaskNotificationNote v-if="isTaskNotification(message)" :text="message.text" />
             <ChatMailNote
               v-else-if="taskMailFor(message).length > 0"
@@ -932,6 +938,9 @@ import { clearChatMarkdownCache, renderChatMarkdown as renderMarkdown, toRendera
 import { quickRepliesForAsync, quickRepliesForRequest } from './chat/quickReplies'
 import { replyOptions } from './chat/replyOptions'
 import MadeFileCard from './chat/MadeFileCard.vue'
+import DayGreeting from './chat/DayGreeting.vue'
+import { greetingsByRowId } from './chat/dayGreeting'
+import { useChannels } from '../../composables/useChannels'
 import FilePreviewSheet, { type FilePreview } from './chat/FilePreviewSheet.vue'
 import InboxImageViewer from './inbox/InboxImageViewer.vue'
 import { madeCardsByMessage, madeItemForPath } from './chat/madeFiles'
@@ -1523,6 +1532,10 @@ async function openReviewForFile(file: ChangedFile): Promise<void> {
 const agentName = computed(() => isClaudeThreadId(props.activeThreadId) ? 'Claude' : 'Codex')
 
 const turnTimes = computed(() => turnTimesFrom(sourceMessages.value))
+/** The channel whose chat this is: its first reply of each day opens with a greeting. */
+const { channelForThread } = useChannels()
+const chatChannel = computed(() => channelForThread(props.activeThreadId))
+const greetings = computed(() => (chatChannel.value ? greetingsByRowId(streamMessages.value, turnTimes.value) : new Map<string, string>()))
 const timeLabels = computed(() => timeLabelsByRowId(streamMessages.value, turnTimes.value))
 /** The row the orange "New" line goes above, fixed for this visit by what Jo had read when it began. */
 const newDividerRowId = computed(() => {

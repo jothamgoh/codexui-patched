@@ -2,8 +2,8 @@
 import { computed } from 'vue'
 import { RouterLink } from 'vue-router'
 import {
-  Ban, Bot, Check, ChevronRight, CircleX, FileText, Globe, History, List, ListChecks, ListTree,
-  MessageCircleQuestion, Search, SquareTerminal, TriangleAlert, Wrench,
+  AppWindow, Ban, Bot, Check, ChevronRight, CircleX, FileText, Globe, History, List, ListChecks, ListTree,
+  MessageCircleQuestion, Monitor, Search, SquareTerminal, TriangleAlert, Wrench,
 } from '@lucide/vue'
 import type { UiMessage } from '../../../types/codex'
 import {
@@ -34,6 +34,8 @@ const CATEGORY_ICONS: Record<WorkStepCategory, unknown> = {
   read: FileText,
   search: Search,
   web: Globe,
+  browser: AppWindow,
+  computer: Monitor,
   plan: ListChecks,
   tool: Wrench,
   other: ListTree,
@@ -71,8 +73,16 @@ function showSummaryLine(segment: WorkSegment): boolean {
   return true
 }
 
+/** A summary line's icon: the browser or the computer when the segment mostly drove it, else the clock. */
+function lineIcon(segment: WorkSegment): unknown {
+  return segment.drove ? CATEGORY_ICONS[segment.drove] : History
+}
+
+/** A step's own icon; a group of steps shows a list, except a run in the browser or on the computer. */
 function entryIcon(entry: WorkEntry): unknown {
-  return entry.kind === 'steps' ? (entry.steps.length > 1 ? List : CATEGORY_ICONS[entry.category]) : Bot
+  if (entry.kind !== 'steps') return Bot
+  const run = entry.category === 'browser' || entry.category === 'computer'
+  return entry.steps.length > 1 && !run ? List : CATEGORY_ICONS[entry.category]
 }
 
 function openEntry(entry: WorkEntry): void {
@@ -136,7 +146,7 @@ function onPill(pill: WorkPill): void {
           data-work-line
           @click="emit('toggle', part.segment.key, $event.currentTarget as HTMLElement | null)"
         >
-          <History class="work-line-icon" aria-hidden="true" />
+          <component :is="lineIcon(part.segment)" class="work-line-icon" aria-hidden="true" />
           <span class="work-line-text">{{ segmentSummary(part.segment) }}</span>
           <ChevronRight
             v-if="hasContent(part.segment)"

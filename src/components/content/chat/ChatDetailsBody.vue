@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { nextTick, ref } from 'vue'
-import { Check, Copy, FileDiff, Globe, MoreVertical, Pencil, RotateCcw, SquareTerminal, X } from '@lucide/vue'
+import { AppWindow, Check, Copy, FileDiff, Globe, Monitor, MoreVertical, Pencil, RotateCcw, SquareTerminal, X } from '@lucide/vue'
 import { DropdownMenuContent, DropdownMenuItem, DropdownMenuPortal, DropdownMenuRoot, DropdownMenuTrigger } from 'reka-ui'
 import DictationField from '../DictationField.vue'
 import type { ChangedFile, Decision, WorkSummary } from './chatDetails'
@@ -146,6 +146,8 @@ function folderOf(path: string): string {
         <li v-if="view.workSummary" class="details-step details-step--tools">
           <span class="step-glyph step-glyph--icon" aria-hidden="true">
             <SquareTerminal v-if="view.workSummary.kind === 'command'" />
+            <AppWindow v-else-if="view.workSummary.kind === 'browser'" />
+            <Monitor v-else-if="view.workSummary.kind === 'computer'" />
             <Globe v-else />
           </span>
           <span class="details-step-text">{{ view.workSummary.text }}</span>

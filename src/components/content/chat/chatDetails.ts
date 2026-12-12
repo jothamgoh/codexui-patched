@@ -111,11 +111,11 @@ export function formatSpan(ms: number): string {
   return rest ? `${String(hours)} h ${String(rest)} min` : `${String(hours)} h`
 }
 
-export type WorkSummary = { kind: 'command' | 'web' | 'tool'; text: string }
+export type WorkSummary = { kind: 'command' | 'web' | 'browser' | 'computer' | 'tool'; text: string }
 
 /** One line for the tools a turn used, as Duet's "Used the cloud browser · 1 min": "Ran 11 commands · 2 min". */
 export function workSummaryFor(turnMessages: readonly UiMessage[], times: TurnTimes | undefined, nowMs = Date.now()): WorkSummary | null {
-  const counts = { command: 0, web: 0, read: 0, search: 0, tool: 0 }
+  const counts = { browser: 0, computer: 0, command: 0, web: 0, read: 0, search: 0, tool: 0 }
   let helpers = 0
   for (const message of turnMessages) {
     if (message.subAgentActivity) {
@@ -128,6 +128,8 @@ export function workSummaryFor(turnMessages: readonly UiMessage[], times: TurnTi
     counts[step.category] += 1
   }
   const parts = [
+    counts.browser ? 'Used the browser' : '',
+    counts.computer ? 'Used the computer' : '',
     counts.command ? `Ran ${plural(counts.command, 'command')}` : '',
     counts.web ? (counts.web === 1 ? 'Searched the web' : `Searched the web ${String(counts.web)} times`) : '',
     counts.read ? `Read ${plural(counts.read, 'file')}` : '',
@@ -137,7 +139,7 @@ export function workSummaryFor(turnMessages: readonly UiMessage[], times: TurnTi
   ].filter(Boolean).slice(0, 2)
   if (parts.length === 0) return null
   if (times) parts.push(formatSpan((times.completedAtMs ?? nowMs) - times.startedAtMs))
-  const kind = counts.command ? 'command' : counts.web ? 'web' : 'tool'
+  const kind = counts.browser ? 'browser' : counts.computer ? 'computer' : counts.command ? 'command' : counts.web ? 'web' : 'tool'
   return { kind, text: parts.join(' · ') }
 }
 

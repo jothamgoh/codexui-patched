@@ -1,5 +1,6 @@
 import type { ToolCallData, UiMessage } from '../../../types/codex'
 import { describeFinishedCommand, summarizeShellCommand } from '../../../api/toolCallPresentation'
+import { browserStep, spanLabel } from './browserSteps'
 
 /**
  * The conversation, modelled on Claude Duet's session view: user messages
@@ -8,7 +9,7 @@ import { describeFinishedCommand, summarizeShellCommand } from '../../../api/too
  * is collapsed: failures, declined commands, questions and answered approvals.
  */
 
-export type WorkStepCategory = 'command' | 'read' | 'search' | 'web' | 'plan' | 'tool' | 'other'
+export type WorkStepCategory = 'command' | 'read' | 'search' | 'web' | 'browser' | 'computer' | 'plan' | 'tool' | 'other'
 export type WorkStepStatus = 'running' | 'done' | 'failed' | 'declined' | 'interrupted'
 
 export type WorkStep = {
@@ -54,6 +55,8 @@ export type WorkSegment = {
   helpers: number
   /** "Worked for 1m 5s", on the first segment of a turn's first log. */
   duration: string
+  /** What most of its steps drove, which its summary leads with: "Used the browser for 4m 0s". */
+  drove: 'browser' | 'computer' | null
 }
 
 export type WorkPart = { kind: 'segment'; segment: WorkSegment } | { kind: 'pill'; pill: WorkPill }
@@ -122,6 +125,8 @@ export function toolCategory(message: UiMessage): WorkStepCategory {
   if (!toolCall) return 'other'
   if (toolCall.kind === 'web') return 'web'
   if (toolCall.kind === 'collab') return 'tool'
+  const driven = browserStep(message)
+  if (driven) return driven.kind
   const label = toolCall.label.trim().toLowerCase()
   if (READ_TOOLS.has(label)) return 'read'
   if (SEARCH_TOOLS.has(label)) return 'search'
@@ -168,6 +173,12 @@ function toolLabel(message: UiMessage, category: WorkStepCategory, running: bool
     case 'plan':
       if (name === 'check plan') return 'Checked the plan'
       return `${running ? 'Updating' : 'Updated'} the plan${detail ? ` · ${detail}` : ''}`
+    case 'browser':
+    case 'computer': {
+      const driven = browserStep(message)
+      if (driven) return running ? driven.running : driven.done
+      return detail ? `${toolCall.label} · ${detail}` : toolCall.label
+    }
     default:
       return detail ? `${toolCall.label} · ${detail}` : toolCall.label
   }
@@ -329,6 +340,15 @@ function groupEntries(items: Folded[]): WorkEntry[] {
   return entries
 }
 
+/** The browser or the computer, when most of a segment's steps drove it. */
+function droveMostly(items: Folded[]): WorkSegment['drove'] {
+  const steps = items.flatMap((item) => (item.kind === 'step' ? [item.step.category] : []))
+  for (const kind of ['browser', 'computer'] as const) {
+    if (steps.filter((category) => category === kind).length * 2 > steps.length) return kind
+  }
+  return null
+}
+
 function toSegment(key: string, items: Folded[], duration: string): WorkSegment {
   return {
     key,
@@ -337,6 +357,7 @@ function toSegment(key: string, items: Folded[], duration: string): WorkSegment 
     replies: items.filter((item) => item.kind === 'narration').length,
     helpers: items.filter((item) => item.kind === 'helper').length,
     duration,
+    drove: droveMostly(items),
   }
 }
 
@@ -363,8 +384,18 @@ function buildParts(runKey: string, items: Folded[], duration: string): WorkPart
   return parts
 }
 
-/** Summary line of a segment: "Worked for 1m 5s · 15 steps · 9 replies". */
+/**
+ * Summary line of a segment: "Worked for 1m 5s · 15 steps · 9 replies". One that mostly drove the
+ * browser or the computer says so instead, as Duet's "Used the cloud browser · 4 mins":
+ * "Used the browser for 4m 0s · 9 steps".
+ */
 export function segmentSummary(segment: WorkSegment): string {
+  if (segment.drove) {
+    // As short as Duet's line: what it used, for how long, and how many steps.
+    const used = `Used the ${segment.drove}`
+    const lead = segment.duration.startsWith('Worked for ') ? `${used} for ${segment.duration.slice('Worked for '.length)}` : used
+    return [lead, segment.steps ? plural(segment.steps, 'step') : ''].filter(Boolean).join(' · ')
+  }
   return [
     segment.duration,
     segment.steps ? plural(segment.steps, 'step') : '',
@@ -378,15 +409,24 @@ const GROUP_TITLES: Record<WorkStepCategory, (count: number) => string> = {
   read: (count) => `Read ${plural(count, 'file')}`,
   search: (count) => `Searched ${count} times`,
   web: (count) => `Searched the web${count > 1 ? ` ${count} times` : ''}`,
+  browser: () => 'Used the browser',
+  computer: () => 'Used the computer',
   plan: (count) => `Updated the plan${count > 1 ? ` ${count} times` : ''}`,
   tool: (count) => `Used ${plural(count, 'tool')}`,
   other: (count) => plural(count, 'other step'),
 }
 
-/** The row for a group of steps: one step shows its own label, several show a count. */
+/**
+ * The row for a group of steps: one step shows its own label, several show a count. A run in the
+ * browser or on the computer says how long it took when the chat recorded it, as Duet's
+ * "Used the cloud browser · 3 mins".
+ */
 export function stepGroupTitle(category: WorkStepCategory, steps: WorkStep[]): string {
   if (steps.length === 1) return steps[0]!.label
-  return GROUP_TITLES[category](steps.length)
+  const title = GROUP_TITLES[category](steps.length)
+  if (category !== 'browser' && category !== 'computer') return title
+  const span = spanLabel(steps[0]!.message.startedAtMs, steps.at(-1)!.message.completedAtMs)
+  return span ? `${title} · ${span}` : title
 }
 
 function placeApprovals(runs: WorkRun[], approvals: AnsweredApproval[]): AnsweredApproval[] {
@@ -586,6 +626,7 @@ export function liveActivityLabel(turnMessages: UiMessage[], overlayLabel: strin
     if (step.category === 'command') return `Running: ${step.label}`
     if (step.category === 'web') return isUrl(step.message.toolCall?.detail ?? '') ? 'Reading a page' : 'Searching the web'
     if (step.category === 'tool') return `Using ${step.message.toolCall?.label ?? 'a tool'}`
+    // Browser and computer steps say what they are doing: "Opening trip.com", "Checking the pairing screen".
     return step.label
   }
   const trimmed = overlayLabel.trim()

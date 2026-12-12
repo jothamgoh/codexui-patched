@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import {
-  ArrowLeft, Check, Copy, FileText, Globe, ListChecks, ListTree, Search, SquareTerminal, TriangleAlert, Wrench, X,
+  AppWindow, ArrowLeft, Check, Copy, FileText, Globe, ListChecks, ListTree, Monitor, Search, SquareTerminal, TriangleAlert, Wrench, X,
 } from '@lucide/vue'
 import BottomSheet from '@/components/ui/sheet/BottomSheet.vue'
 import type { UiMessage } from '../../../types/codex'
@@ -23,6 +23,8 @@ const CATEGORY_ICONS: Record<WorkStepCategory, unknown> = {
   read: FileText,
   search: Search,
   web: Globe,
+  browser: AppWindow,
+  computer: Monitor,
   plan: ListChecks,
   tool: Wrench,
   other: ListTree,

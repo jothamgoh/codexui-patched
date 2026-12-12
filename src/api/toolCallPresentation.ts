@@ -384,6 +384,9 @@ const REGULAR_VERBS = new Set([
   'compute', 'calculate', 'estimate', 'resolve', 'fix', 'unpack', 'tail', 'note', 'mark', 'scrape', 'bump',
   'boot', 'bootstrap', 'reboot', 'kickstart', 'refresh', 'repair', 'register', 'sign', 'mirror', 'hash',
   'decode', 'encode', 'encrypt', 'decrypt', 'match', 'prune', 'echo', 'focus',
+  // What a chat does in a browser or an app.
+  'type', 'click', 'scroll', 'press', 'navigate', 'visit', 'browse', 'fill', 'select', 'pick', 'hover', 'zoom',
+  'enter', 'pair', 'play', 'pause', 'resume', 'tap', 'drag',
 ])
 
 function pastTense(verb: string): string | null {
@@ -397,6 +400,23 @@ function pastTense(verb: string): string | null {
   }
   if (!past) return null
   return verb[0] === verb[0]?.toUpperCase() ? `${past[0]!.toUpperCase()}${past.slice(1)}` : past
+}
+
+/**
+ * A step titled as it happens, in the past tense once it is done: "Checking the pairing screen"
+ * becomes "Checked the pairing screen", "Running the tests" "Ran the tests". A title whose verb
+ * is unknown is kept as it is.
+ */
+export function describeFinishedActivity(title: string): string {
+  const match = title.match(/^([A-Za-z]+)ing\b(.*)$/su)
+  if (!match) return describeFinishedCommand(title)
+  const stem = match[1]!
+  // open-ing, close-ing (the e dropped), run-n-ing (the consonant doubled).
+  for (const verb of [stem, `${stem}e`, /(.)\1$/u.test(stem) ? stem.slice(0, -1) : '']) {
+    const past = verb ? pastTense(verb) : null
+    if (past) return `${past}${match[2]}`
+  }
+  return title
 }
 
 /** A finished command's description in the past tense: "List launchd jobs" becomes "Listed launchd jobs". */

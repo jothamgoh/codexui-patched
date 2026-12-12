@@ -65,6 +65,81 @@ test('puts the leading verb of a finished command description in the past tense,
   assert.equal(describeFinishedCommand('Git status of the repo'), 'Git status of the repo', 'a noun is left alone')
 })
 
+const minute = 60_000
+const T0 = Date.UTC(2026, 11, 11, 13, 40)
+/** A browser or computer-use call as a Claude chat's history records it, `at` minutes in. */
+const mcpItem = (id, server, tool, args, at, { status = 'completed', took = 0.3 } = {}) => ({
+  type: 'mcpToolCall', id, server, tool, arguments: args, status,
+  result: status === 'completed' ? { content: [{ type: 'text', text: 'ok' }] } : null, error: null,
+  startedAtMs: T0 + at * minute, ...(status === 'completed' ? { completedAtMs: T0 + (at + took) * minute } : {}),
+})
+const historyOf = (items, status = 'completed') => normalizeThreadMessagesV2({ thread: { cwd: '/w', turns: [{ id: 't1', status, items: [
+  { type: 'userMessage', id: 'u1', content: [{ type: 'text', text: 'Compare the rental cars' }] },
+  ...items,
+] }] } })
+
+test('a run in the browser reads as Duet words it, with what each step did and how long the run took', () => {
+  const messages = historyOf([
+    { type: 'agentMessage', id: 'n1', text: "I'm checking who supplies the Fit.", phase: 'commentary' },
+    mcpItem('b1', 'claude-in-chrome', 'tabs_context_mcp', {}, 0),
+    mcpItem('b2', 'claude-in-chrome', 'navigate', { url: 'https://www.trip.com/carhire/nagano-station', tabId: 1 }, 0.4),
+    mcpItem('b3', 'claude-in-chrome', 'computer', { action: 'screenshot', tabId: 1 }, 1),
+    mcpItem('b4', 'claude-in-chrome', 'get_page_text', { tabId: 1 }, 1.5),
+    mcpItem('b5', 'claude-in-chrome', 'find', { query: 'Fit price for 23 to 30 Jan', tabId: 1 }, 2.4),
+    mcpItem('b6', 'agent-browser', 'browser_navigate', { url: 'https://www.booking.com/cars/city/jp/nagano.html' }, 3.2),
+    { type: 'agentMessage', id: 'a1', text: 'The JR Fit is the one.', phase: 'final_answer' },
+  ])
+  assert.equal(messages[2].startedAtMs, T0, 'the history keeps when a call started')
+  const steps = messages.map(workStepFor).filter(Boolean)
+  assert.deepEqual(steps.map((step) => `${step.category}: ${step.label}`), [
+    'browser: Checked the open tabs',
+    'browser: Opened trip.com',
+    'browser: Took a screenshot',
+    'browser: Read the page',
+    'browser: Looked for “Fit price for 23 to 30 Jan”',
+    'browser: Opened booking.com',
+  ])
+  assert.equal(stepGroupTitle('browser', steps), 'Used the browser · 4 mins', 'from the first call to the last one returning')
+  assert.equal(stepGroupTitle('browser', steps.slice(0, 2)), 'Used the browser · 42 secs')
+  assert.equal(stepGroupTitle('browser', steps.slice(1, 2)), 'Opened trip.com', 'one step says what it did')
+
+  const { rows, runs } = conversation([...messages.slice(0, -1), worked('t1', 'Worked for 4m 0s'), messages.at(-1)])
+  const [part] = runs.get(rows[1].id).parts
+  assert.equal(segmentSummary(part.segment), 'Used the browser for 4m 0s · 6 steps', 'a log that mostly drove the browser says so, as briefly as Duet')
+  assert.deepEqual(part.segment.entries.map((entry) => entry.kind === 'steps' ? `${entry.category} × ${entry.steps.length}` : entry.kind), ['narration', 'browser × 6'])
+})
+
+test('computer use reads its titles, in the past tense once done, and the live pill says what it is doing', () => {
+  const cua = (id, title, at, options) => mcpItem(id, 'cua repl', 'js', { title, code: 'await app.snapshot()' }, at, options)
+  const messages = historyOf([
+    cua('c1', 'Opening the Watch app', 0),
+    cua('c2', 'Checking the pairing screen', 1),
+    cua('c3', 'Closing the app', 2.5),
+    { type: 'commandExecution', id: 'x1', command: 'ls', description: 'List the logs', cwd: '/w', status: 'completed', aggregatedOutput: '', exitCode: 0 },
+  ])
+  const steps = messages.map(workStepFor).filter(Boolean)
+  assert.deepEqual(steps.map((step) => step.label), ['Opened the Watch app', 'Checked the pairing screen', 'Closed the app', 'Listed the logs'])
+  assert.equal(stepGroupTitle('computer', steps.slice(0, 3)), 'Used the computer · 3 mins')
+  const { rows, runs } = conversation(messages)
+  assert.equal(segmentSummary(runs.get(rows[1].id).parts[0].segment), 'Used the computer · 4 steps', 'three of four steps drove the computer')
+
+  const running = historyOf([cua('c1', 'Opening the Watch app', 0), cua('c2', 'Checking the pairing screen', 1, { status: 'inProgress' })], 'inProgress')
+  assert.equal(liveActivityLabel(running.slice(1), 'Running command'), 'Checking the pairing screen')
+  const browsing = historyOf([mcpItem('b1', 'claude-in-chrome', 'navigate', { url: 'https://www.moneysmart.sg/travel-insurance' }, 0, { status: 'inProgress' })], 'inProgress')
+  assert.equal(liveActivityLabel(browsing.slice(1), 'Running command'), 'Opening moneysmart.sg')
+})
+
+test('other tools keep their names, and a call without timing gives no duration', () => {
+  const messages = historyOf([
+    mcpItem('m1', 'github', 'get_pull_request', {}, 0),
+    { ...mcpItem('b1', 'playwright', 'browser_click', { element: 'Select' }, 1), startedAtMs: undefined },
+    { ...mcpItem('b2', 'playwright', 'browser_snapshot', {}, 2), completedAtMs: undefined },
+  ])
+  const steps = messages.map(workStepFor).filter(Boolean)
+  assert.deepEqual(steps.map((step) => `${step.category}: ${step.label}`), ['tool: Get pull request · github', 'browser: Clicked on the page', 'browser: Read the page'])
+  assert.equal(stepGroupTitle('browser', steps.slice(1)), 'Used the browser')
+})
+
 test('keeps the Bash description on commands read from history', () => {
   const [message] = normalizeThreadMessagesV2({ thread: { cwd: '/w', turns: [{ id: 't1', status: 'completed', items: [
     { type: 'commandExecution', id: 'c1', command: 'ls', description: 'List files', cwd: '/w', status: 'completed', aggregatedOutput: '', exitCode: 0 },

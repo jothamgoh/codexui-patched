@@ -3995,6 +3995,11 @@ onBeforeUnmount(() => {
   margin: 0 0 0.75em;
 }
 
+/* No line ends on a lone word, as Duet keeps a reply's last two words together. */
+.message-card .message-markdown-content :deep(:is(p, li, blockquote)) {
+  text-wrap: pretty;
+}
+
 .message-card .message-markdown-content :deep(:is(ul, ol)) {
   margin: 0 0 0.75em;
   padding-left: 1.35em;
@@ -4005,8 +4010,11 @@ onBeforeUnmount(() => {
   padding-left: 0.15em;
 }
 
+/* Duet's list numbers: grey and semibold, lined up by their stops. */
 .message-card .message-markdown-content :deep(li::marker) {
   color: var(--text-secondary);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }
 
 .message-card .message-markdown-content :deep(:is(h1, h2, h3, h4)) {
@@ -4059,6 +4067,11 @@ onBeforeUnmount(() => {
   font-size: 0.75rem;
 }
 
+/* The answers a reply offers, under it as in Duet. */
+.reply-choices {
+  margin-top: 4px;
+}
+
 .conversation-root .scroll-bottom-button {
   width: 40px;
   height: 40px;
@@ -4067,11 +4080,6 @@ onBeforeUnmount(() => {
   box-shadow: var(--shadow-float);
   color: var(--text-primary);
   backdrop-filter: blur(16px);
-/* The answers a reply offers, under it as in Duet. */
-.reply-choices {
-  margin-top: 4px;
-}
-
 }
 
 .conversation-root .scroll-bottom-button:hover {

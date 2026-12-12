@@ -40,9 +40,17 @@ export function installCodeBlockHeaders(md: MarkdownIt): void {
   md.renderer.rules.code_block = (tokens, idx, options, env, self) => withHeader('', codeBlock(tokens, idx, options, env, self))
 }
 
-/** Wraps each table in a card that scrolls sideways when the table is too wide for the column. */
+/**
+ * Wraps each table in a card that scrolls sideways when the table is too wide for the column. A
+ * comparison, whose top-left cell is empty ("| | Honda Fit | Toyota Yaris |"), marks its first
+ * column as the row labels.
+ */
 export function installTableCards(md: MarkdownIt): void {
-  md.renderer.rules.table_open = (tokens, idx, options, _env, self) => `<div class="md-table">${self.renderToken(tokens, idx, options)}`
+  md.renderer.rules.table_open = (tokens, idx, options, _env, self) => {
+    const firstHeader = tokens.slice(idx).findIndex((token) => token.type === 'th_open')
+    const labelled = firstHeader >= 0 && tokens[idx + firstHeader + 1]?.type === 'inline' && !tokens[idx + firstHeader + 1]!.content.trim()
+    return `<div class="md-table${labelled ? ' md-table--labelled' : ''}">${self.renderToken(tokens, idx, options)}`
+  }
   md.renderer.rules.table_close = (tokens, idx, options, _env, self) => `${self.renderToken(tokens, idx, options)}</div>`
 }
 

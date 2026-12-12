@@ -84,13 +84,22 @@ html body .conversation-root .md-code-block pre code {
 /*
  * Tables are bordered cards whose cells wrap. Each column keeps a minimum
  * width, so only a table with many columns grows wider than the reply and
- * scrolls sideways inside its card.
+ * scrolls sideways inside its card, with a shade at the side where more of it
+ * is (the shades scroll with the content and uncover the ones fixed to the
+ * card's edges). As in Duet, the header row is filled.
  */
 .conversation-root .md-table {
+  --md-table-bg: var(--content-bg);
+  --md-table-shade: color-mix(in srgb, var(--text-primary) 16%, transparent);
   margin: 0.85em 0;
   overflow-x: auto;
   border: 1px solid var(--border-strong);
   border-radius: 14px;
+  background:
+    linear-gradient(to right, var(--md-table-bg) 40%, transparent) left / 28px 100% no-repeat local,
+    linear-gradient(to left, var(--md-table-bg) 40%, transparent) right / 28px 100% no-repeat local,
+    linear-gradient(to right, var(--md-table-shade), transparent) left / 14px 100% no-repeat scroll,
+    linear-gradient(to left, var(--md-table-shade), transparent) right / 14px 100% no-repeat scroll;
   scrollbar-width: thin;
   -webkit-overflow-scrolling: touch;
 }
@@ -139,7 +148,14 @@ html body .conversation-root .md-table :is(th, td) code {
 }
 
 html body .conversation-root .md-table th {
+  background: color-mix(in srgb, var(--text-primary) 5%, transparent);
   font-weight: 600;
+}
+
+/* A comparison's row labels: "Boot, seats up", "Length". */
+html body .conversation-root .md-table--labelled td:first-child {
+  color: var(--text-secondary);
+  font-weight: 550;
 }
 
 html body .conversation-root .md-table tbody tr:last-child td {

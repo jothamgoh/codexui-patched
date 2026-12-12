@@ -23,6 +23,8 @@ export const MAX_TODO_LINK_LENGTH = 2048
 
 export type NewTodo = Pick<TodoItem, 'text' | 'note' | 'cwd' | 'dueAtIso'> & {
   suggestedByThreadId?: string | null
+  /** The channel it belongs to; null or left out for Everything only. */
+  channelId?: string | null
   /** Defaults to true for a suggested to-do. */
   follow?: boolean
   steps?: string[]
@@ -235,6 +237,7 @@ function normalizeTodo(value: unknown): TodoItem | null {
   const text = storedString(record?.text)
   const createdAtIso = storedString(record?.createdAtIso)
   if (!record || !id || !text || !createdAtIso) return null
+  const channelId = storedString(record.channelId)
   return {
     id,
     text,
@@ -252,6 +255,8 @@ function normalizeTodo(value: unknown): TodoItem | null {
     steps: storedEntries(record.steps, (entry) => parseSteps([entry])).slice(0, MAX_TODO_STEPS),
     updates: storedEntries(record.updates, storedUpdate).slice(-MAX_TODO_UPDATES),
     resources: storedEntries(record.resources, (entry) => parseResources([entry])).slice(-MAX_TODO_RESOURCES),
+    // Left out for Everything, as on to-dos saved before channels.
+    ...(channelId ? { channelId } : {}),
   }
 }
 
@@ -263,6 +268,12 @@ function stampUpdates(updates: TodoUpdateDraft[], nowIso: string): TodoUpdate[] 
 /** Lists compare by content, so a patch that repeats them saves nothing. */
 function sameValue(left: unknown, right: unknown): boolean {
   return left === right || (Array.isArray(left) && Array.isArray(right) && JSON.stringify(left) === JSON.stringify(right))
+}
+
+/** A to-do in a channel, or without one (Everything only) when `channelId` is null. */
+function inChannel(todo: TodoItem, channelId: string | null): TodoItem {
+  const { channelId: _previous, ...rest } = todo
+  return channelId ? { ...rest, channelId } : rest
 }
 
 function timeOf(iso: string | null): number {
@@ -339,6 +350,7 @@ export class TodoStore {
         steps: input.steps ?? [],
         updates: stampUpdates(input.updates ?? [], nowIso),
         resources: input.resources ?? [],
+        ...(input.channelId ? { channelId: input.channelId } : {}),
       }
       const todos = capTodos([todo, ...current])
       await this.write(todos)
@@ -379,6 +391,20 @@ export class TodoStore {
       await this.write(todos)
       this.notify({ before: existing, after: todo, todos, actorThreadId })
       return { todo, todos }
+    })
+  }
+
+  /** Moves a removed channel's to-dos to Everything in one write; null when it had none. */
+  clearChannel(channelId: string): Promise<TodoItem[] | null> {
+    return this.enqueue(async () => {
+      const current = await this.load()
+      const moved = current.filter((todo) => todo.channelId === channelId)
+      if (moved.length === 0) return null
+      const nowIso = this.now().toISOString()
+      const todos = current.map((todo) => todo.channelId === channelId ? { ...inChannel(todo, null), updatedAtIso: nowIso } : todo)
+      await this.write(todos)
+      for (const before of moved) this.notify({ before, after: todos.find((todo) => todo.id === before.id) ?? null, todos, actorThreadId: null })
+      return todos
     })
   }
 

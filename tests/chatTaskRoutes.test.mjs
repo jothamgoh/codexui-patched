@@ -30,7 +30,7 @@ const NOW = '2026-12-12T09:00:00.000Z'
  * routes leave alone answer 404 `{ unhandled: true }`; thrown errors answer 500, as the bridge's
  * catch-all does with its own status.
  */
-async function startServer(t) {
+async function startServer(t, { channelIds } = {}) {
   const directory = await mkdtemp(join(tmpdir(), 'codexui-chat-tasks-'))
   const files = { threadDone: join(directory, 'codexui-thread-done.json'), todos: join(directory, 'codexui-todos.json') }
   const events = []
@@ -38,6 +38,7 @@ async function startServer(t) {
     threadDone: new ThreadDoneStore({ stateFilePath: files.threadDone, now: () => new Date(NOW) }),
     todos: new TodoStore({ stateFilePath: files.todos, now: () => new Date(NOW) }),
     emitLocalNotification: (method, params) => events.push({ method, params }),
+    ...(channelIds ? { channelExists: async (channelId) => channelIds.includes(channelId) } : {}),
   })
   const server = createServer((req, res) => {
     route(req, res, new URL(req.url, 'http://localhost')).then(
@@ -248,6 +249,29 @@ test('a corrupt to-do file fails the request and stays as it was', async (t) => 
   assert.equal((await call('GET', '/codex-api/todos')).status, 500)
   assert.equal(await readFile(files.todos, 'utf8'), '{"todos": "lost"}')
   assert.deepEqual(events, [])
+})
+
+test("POST /codex-api/todos puts a to-do in a channel that exists, or in Everything", async (t) => {
+  const { call, events, files } = await startServer(t, { channelIds: ['ch_0123456789ab'] })
+
+  const inChannel = await call('POST', '/codex-api/todos', { text: 'Book the car', channelId: ' ch_0123456789ab ' })
+  assert.equal(inChannel.status, 200)
+  assert.equal(inChannel.body.data.todo.channelId, 'ch_0123456789ab')
+  for (const channelId of [null, '', 'everything']) {
+    const { body } = await call('POST', '/codex-api/todos', { text: `Everything ${String(channelId)}`, channelId })
+    assert.equal('channelId' in body.data.todo, false, `channelId ${JSON.stringify(channelId)} is Everything`)
+  }
+  const saved = JSON.parse(await readFile(files.todos, 'utf8')).todos
+  assert.deepEqual(saved.map((todo) => todo.channelId ?? null), [null, null, null, 'ch_0123456789ab'])
+
+  const published = events.length
+  assert.deepEqual(await call('POST', '/codex-api/todos', { text: 'Gone', channelId: 'ch_deleted0000' }), { status: 400, body: { error: 'This channel no longer exists.' } })
+  assert.deepEqual(await call('POST', '/codex-api/todos', { text: 'Odd', channelId: 7 }), { status: 400, body: { error: 'channelId must be a channel id or null.' } })
+  assert.equal(events.length, published)
+  assert.equal(JSON.parse(await readFile(files.todos, 'utf8')).todos.length, 4)
+
+  const { call: callWithoutChannels } = await startServer(t)
+  assert.deepEqual(await callWithoutChannels('POST', '/codex-api/todos', { text: 'x', channelId: 'ch_0123456789ab' }), { status: 400, body: { error: 'This channel no longer exists.' } })
 })
 
 test('leaves every other request to the rest of the bridge', async (t) => {

@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { MAX_THREAD_DONE_BATCH, THREAD_DONE_UPDATED_METHOD, TODOS_UPDATED_METHOD } from '../api/chatTasks'
+import { EVERYTHING_CHANNEL_ID } from '../types/channels'
 import type { ThreadDoneStore } from './threadDoneStore'
 import { parseNewTodo, parseTodoPatch, TodoInputError, type TodoStore } from './todoStore'
 
@@ -7,6 +8,8 @@ type ChatTaskRouteOptions = {
   threadDone: ThreadDoneStore
   todos: TodoStore
   emitLocalNotification: (method: string, params: unknown) => void
+  /** Whether a channel has this id, for a to-do added in a channel's Tasks view. */
+  channelExists?: (channelId: string) => Promise<boolean>
 }
 
 const TODO_PATH = /^\/codex-api\/todos\/([^/]+)$/u
@@ -55,6 +58,16 @@ function readThreadDonePatch(value: unknown): { threadIds: string[]; done: boole
   return { threadIds: [...new Set(threadIds)], done }
 }
 
+/** A new to-do's channel: null for Everything, else a channel that exists. */
+async function readChannelId(value: unknown, channelExists: ((channelId: string) => Promise<boolean>) | undefined): Promise<string | null> {
+  if (value === undefined || value === null) return null
+  if (typeof value !== 'string') throw new TodoInputError('channelId must be a channel id or null.')
+  const channelId = value.trim()
+  if (!channelId || channelId === EVERYTHING_CHANNEL_ID) return null
+  if (!channelExists || !(await channelExists(channelId))) throw new TodoInputError('This channel no longer exists.')
+  return channelId
+}
+
 /** The parsed body, or undefined when it is empty or not JSON. */
 async function readJsonBody(req: IncomingMessage): Promise<unknown> {
   const chunks: Uint8Array[] = []
@@ -71,7 +84,7 @@ async function readJsonBody(req: IncomingMessage): Promise<unknown> {
  * broadcasts it to open pages. Resolves false for any other request.
  */
 export function createChatTaskRoutes(options: ChatTaskRouteOptions) {
-  const { threadDone, todos, emitLocalNotification } = options
+  const { threadDone, todos, emitLocalNotification, channelExists } = options
 
   const handleTodoRoute = async (req: IncomingMessage, res: ServerResponse, url: URL): Promise<boolean> => {
     if (url.pathname === '/codex-api/todos' && req.method === 'GET') {
@@ -79,7 +92,9 @@ export function createChatTaskRoutes(options: ChatTaskRouteOptions) {
       return true
     }
     if (url.pathname === '/codex-api/todos' && req.method === 'POST') {
-      const change = await todos.create(parseNewTodo(await readJsonBody(req)))
+      const body = await readJsonBody(req)
+      const input = parseNewTodo(body)
+      const change = await todos.create({ ...input, channelId: await readChannelId(asRecord(body)?.channelId, channelExists) })
       emitLocalNotification(TODOS_UPDATED_METHOD, { todos: change.todos })
       sendJson(res, 200, { data: change })
       return true

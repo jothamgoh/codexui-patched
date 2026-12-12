@@ -31,7 +31,78 @@ async function loadModules(...paths) {
   return import(pathToFileURL(outfile).href)
 }
 
-const { ClaudeBackend } = await loadModules('../src/server/claudeBackend.ts')
+const { createClaudeChats, ClaudeUnavailableError, CLAUDE_SIGNED_OUT_MESSAGE, ClaudeBackend, CLAUDE_HOST_DOWN_MESSAGE } = await loadModules(
+  '../src/server/claudeChats.ts',
+  '../src/server/claudeBackend.ts',
+  '../src/server/claudeProcessHost.ts',
+)
+
+/** A Claude backend behind a fake: records each rpc, answers thread/start with a new chat. */
+function fakeClaude({ status = async () => ({ connected: true }), failTurn = false } = {}) {
+  const calls = []
+  return {
+    calls,
+    claude: {
+      readProviderStatus: status,
+      isListedChat: async (threadId) => threadId === 'claude-listed',
+      rpc: async (method, params) => {
+        calls.push({ method, params })
+        if (method === 'thread/start') return { thread: { id: 'claude-new' } }
+        if (method === 'turn/start' && failTurn) throw new Error('Claude Code closed before the message was sent. Send it again.')
+        return {}
+      },
+    },
+  }
+}
+
+test('CodexUI starts its own chats as Claude chats on the default model, named, with any first message', async () => {
+  const { calls, claude } = fakeClaude()
+  const titles = []
+  const chats = createClaudeChats({ claude, saveTitle: async (threadId, name) => { titles.push({ threadId, name }) }, defaults: () => ({ model: 'claude-default', effort: 'high' }) })
+
+  assert.equal(await chats.start({ cwd: '/work/trip', name: 'Japan trip' }), 'claude-new')
+  assert.deepEqual(calls, [
+    { method: 'thread/start', params: { model: 'claude-default', cwd: '/work/trip', effort: 'high' } },
+    { method: 'thread/name/set', params: { threadId: 'claude-new', name: 'Japan trip' } },
+  ])
+  assert.deepEqual(titles, [{ threadId: 'claude-new', name: 'Japan trip' }], 'the name is kept where pages read chat names')
+
+  calls.length = 0
+  await chats.start({ cwd: '/work/trip', name: 'Book the car', message: 'Book the car\n\nCompare winter cars.' })
+  assert.deepEqual(calls.map((call) => call.method), ['thread/start', 'thread/name/set', 'turn/start'])
+  assert.deepEqual(calls[2].params, { threadId: 'claude-new', input: [{ type: 'text', text: 'Book the car\n\nCompare winter cars.' }] })
+
+  const effortless = createClaudeChats({ claude, saveTitle: async () => {}, defaults: () => ({ model: 'claude-model:fable', effort: '' }) })
+  calls.length = 0
+  await effortless.start({ cwd: '/work', name: 'x' })
+  assert.deepEqual(calls[0].params, { model: 'claude-model:fable', cwd: '/work' })
+
+  assert.equal(await chats.exists('claude-listed'), true)
+  assert.equal(await chats.exists('claude-archived'), false)
+  assert.equal(await chats.exists('019a2b3c-4d5e-6f70-8192-a3b4c5d6e7f8'), false, 'a Codex chat is never a channel chat')
+})
+
+test('a chat that cannot take its first message is deleted again', async () => {
+  const { calls, claude } = fakeClaude({ failTurn: true })
+  const chats = createClaudeChats({ claude, saveTitle: async () => {}, defaults: () => ({ model: 'claude-default', effort: '' }) })
+  await assert.rejects(chats.start({ cwd: '/work', name: 'Book it', message: 'Go' }), /closed before the message was sent/u)
+  assert.deepEqual(calls.map((call) => call.method), ['thread/start', 'thread/name/set', 'turn/start', 'thread/delete'])
+})
+
+test("when Claude can't run, starting a chat says so in words the page can show", async () => {
+  const cases = [
+    [async () => ({ connected: false }), CLAUDE_SIGNED_OUT_MESSAGE],
+    [async () => { throw new Error(CLAUDE_HOST_DOWN_MESSAGE) }, CLAUDE_HOST_DOWN_MESSAGE],
+    [async () => { throw new Error('Claude Code did not respond.') }, "Claude isn't available on this CodexUI right now: Claude Code did not respond."],
+  ]
+  for (const [status, message] of cases) {
+    const { calls, claude } = fakeClaude({ status })
+    const chats = createClaudeChats({ claude, saveTitle: async () => {}, defaults: () => ({ model: 'claude-default', effort: '' }) })
+    await assert.rejects(chats.start({ cwd: '/work', name: 'x' }), (error) => error instanceof ClaudeUnavailableError && error.message === message)
+    assert.deepEqual(calls, [], 'no chat is started')
+  }
+  assert.equal(CLAUDE_SIGNED_OUT_MESSAGE, "Claude isn't signed in on this CodexUI. Sign in to Claude under Accounts, then try again.")
+})
 
 /**
  * A Claude backend whose SDK is faked: each Claude Code process it would start is recorded with

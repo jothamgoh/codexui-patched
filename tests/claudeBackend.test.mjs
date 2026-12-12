@@ -829,12 +829,14 @@ async function withSavedClaudeChat(run, { startProcess = true } = {}) {
 
 const exists = (path) => stat(path).then(() => true, () => false)
 
-test('deleting a Claude chat erases its transcript, subagent folder and saved settings', async () => {
+test('deleting a Claude chat erases its transcript, the copy kept before a tool refresh, subagent folder and saved settings', async () => {
   await withSavedClaudeChat(async ({ backend, threadId, transcriptPath, sessionFolder, deleted, processClosed, saved }) => {
     assert.ok(await saved(), 'precondition: CodexUI saved the chat')
+    await writeFile(`${transcriptPath}.before-tool-refresh`, 'the chat before CodexUI refreshed its tools\n')
     await backend.rpc('thread/delete', { threadId })
     assert.equal(processClosed(), true, 'its idle Claude Code process is closed first')
     assert.equal(await exists(transcriptPath), false)
+    assert.equal(await exists(`${transcriptPath}.before-tool-refresh`), false)
     assert.equal(await exists(sessionFolder), false)
     for (let attempt = 0; attempt < 50 && await saved() !== undefined; attempt += 1) await new Promise((resolve) => setTimeout(resolve, 10))
     assert.equal(await saved(), undefined, 'the saved settings are gone')
@@ -1030,6 +1032,35 @@ test('forgets kept definitions only of the tools named, and leaves other transcr
     assert.equal(await forgetKeptToolDefinitions(join(directory, 'missing.jsonl'), 'mcp__codexui__'), false)
   } finally {
     await rm(directory, { recursive: true, force: true })
+  }
+})
+
+test("keeps a chat's transcript as it was before the first tool refresh, once, where Claude Code does not list it", async () => {
+  const configDir = await mkdtemp(join(tmpdir(), 'codexui-claude-transcript-backup-'))
+  const sessionId = '66666666-5555-4444-3333-222222222222'
+  const path = join(configDir, 'projects', '-work-project', `${sessionId}.jsonl`)
+  const backup = `${path}.before-tool-refresh`
+  await mkdir(dirname(path), { recursive: true })
+  const kept = (uuid, parentUuid) => JSON.stringify(entry(uuid, parentUuid, { type: 'attachment', attachment: { type: 'deferred_tools_record', entries: [{ name: 'mcp__codexui__todo_update', defer_loading: true }] } }))
+  const original = `${[...fixture.map((row) => JSON.stringify(row)), kept('k1', 'u2')].join('\n')}\n`
+  await writeFile(path, original, { mode: 0o600 })
+  const configured = process.env.CLAUDE_CONFIG_DIR
+  try {
+    assert.equal(await forgetKeptToolDefinitions(path, 'mcp__codexui__'), true)
+    assert.deepEqual(await readFile(backup), Buffer.from(original), 'the copy holds the bytes from before the first rewrite')
+    assert.equal((await stat(backup)).mode & 0o777, 0o600, 'only its owner can read the copy')
+
+    await appendFile(path, `${kept('k2', 'k1')}\n`)
+    assert.equal(await forgetKeptToolDefinitions(path, 'mcp__codexui__'), true)
+    assert.deepEqual(await readFile(backup), Buffer.from(original), 'a later rewrite leaves the first copy as it is')
+
+    process.env.CLAUDE_CONFIG_DIR = configDir
+    const { listSessions } = await import('@anthropic-ai/claude-agent-sdk')
+    assert.deepEqual((await listSessions()).map((info) => info.sessionId), [sessionId], 'Claude Code lists the chat once, never its copy')
+  } finally {
+    if (configured === undefined) delete process.env.CLAUDE_CONFIG_DIR
+    else process.env.CLAUDE_CONFIG_DIR = configured
+    await rm(configDir, { recursive: true, force: true })
   }
 })
 

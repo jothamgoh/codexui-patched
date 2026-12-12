@@ -85,6 +85,8 @@ const SKILL_PATH_PREFIX = 'claude-command:'
 /** The in-process MCP server that offers CodexUI's own tools (ClaudeHostTool) to Claude chats. */
 const HOST_TOOL_SERVER = 'codexui'
 const HOST_TOOL_PREFIX = `mcp__${HOST_TOOL_SERVER}__`
+/** Beside a transcript, its bytes from before CodexUI first rewrote it. Claude Code reads only `*.jsonl`. */
+const TRANSCRIPT_BACKUP_SUFFIX = '.before-tool-refresh'
 const RUNTIME_CACHE_MS = 10 * 60_000
 const CLAUDE_SDK_USAGE_POLL_MS = 15 * 60_000
 const LIST_CACHE_MS = 2_500
@@ -632,7 +634,8 @@ function withoutKeptTools(line: string, toolPrefix: string): string | null {
  * answers whether the file changed. Claude Code saves the definition it first sends for a tool
  * found with tool search in a `deferred_tools_record` row, and a resumed chat sends that saved one
  * however the tool has changed since. Each row keeps its place in the conversation; only those
- * entries go. A transcript that changes meanwhile is left as it is.
+ * entries go. The first rewrite keeps the file as it was beside it, never overwritten. A transcript
+ * that changes meanwhile is left as it is.
  */
 export async function forgetKeptToolDefinitions(path: string, toolPrefix: string): Promise<boolean> {
   const before = await stat(path).catch(() => null)
@@ -643,12 +646,17 @@ export async function forgetKeptToolDefinitions(path: string, toolPrefix: string
     return found
   })
   if (!found) return false
-  const lines = (await readFile(path, 'utf8')).split('\n').map((line) => withoutKeptTools(line, toolPrefix) ?? line)
+  const original = await readFile(path)
+  const lines = original.toString('utf8').split('\n').map((line) => withoutKeptTools(line, toolPrefix) ?? line)
+  const mode = before.mode & 0o777
   const temporary = `${path}.${randomUUID()}.tmp`
-  await writeFile(temporary, lines.join('\n'), { mode: before.mode & 0o777 })
+  await writeFile(temporary, lines.join('\n'), { mode })
   try {
     const now = await stat(path)
     if (now.size !== before.size || now.mtimeMs !== before.mtimeMs) return false
+    await writeFile(`${path}${TRANSCRIPT_BACKUP_SUFFIX}`, original, { flag: 'wx', mode }).catch((error: unknown) => {
+      if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error
+    })
     await rename(temporary, path)
     return true
   } finally {
@@ -2022,6 +2030,7 @@ export class ClaudeBackend {
     const path = await this.findTranscriptPath(sessionId, stored?.cwd ?? '')
     if (path) {
       await rm(join(dirname(path), sessionId), { recursive: true, force: true })
+      await rm(`${path}${TRANSCRIPT_BACKUP_SUFFIX}`, { force: true })
       await rm(path, { force: true })
       this.transcriptCache.delete(path)
     }

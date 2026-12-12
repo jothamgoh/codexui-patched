@@ -43,7 +43,10 @@ the user is talking to right now asks in its reply instead.
   `automation_update` and `todo_update`. Its description carries the
   instructions. The server's tools load with every request, not behind tool
   search, and the session records neither them nor the prompt, so each reply
-  gets the tools as CodexUI has them now, in older chats too.
+  gets the tools as CodexUI has them now. An older chat whose session still
+  keeps a copy of them has it removed when it next resumes, once; the
+  transcript from before that stays beside it as
+  `<session>.jsonl.before-tool-refresh` until the chat is deleted.
 
 ## Alerts
 

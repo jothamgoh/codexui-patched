@@ -23,8 +23,9 @@ When a channel cannot open its chat, for example while Claude is signed out,
 the Chat tab says why in the server's words and offers Chats (on a wide
 screen, a new chat) and Try again.
 
-A channel's chat lives under its channel: it is left out of the chat list, and
-a link to it opens the channel.
+A channel's chat lives under its channel: the chat list shows it only while it
+needs the user or is replying (under Needs you or Running, marked Channel), and
+opening it, or a link to it, opens the channel.
 
 ## The channel's chat
 

@@ -290,7 +290,7 @@ let requestToken = 0
 const isDockedReview = useMediaQuery('(min-width: 1280px) and (pointer: fine)')
 
 const sourceOptions = computed<Array<{ value: ReviewPanelSource; label: string }>>(() => [
-  { value: 'last-turn', label: 'Last Turn' },
+  { value: 'last-turn', label: 'Last reply' },
   { value: 'uncommitted', label: 'Uncommitted' },
   { value: 'unstaged', label: 'Unstaged' },
   { value: 'staged', label: 'Staged' },
@@ -331,7 +331,7 @@ const fileCountLabel = computed(() => {
 })
 
 const sourceDescription = computed(() => {
-  if (selectedSource.value === 'last-turn') return 'Changes from the most recent Codex turn'
+  if (selectedSource.value === 'last-turn') return 'Changes from the latest reply'
   if (selectedSource.value === 'unstaged') return 'Working tree changes that aren’t staged'
   if (selectedSource.value === 'staged') return 'Changes currently staged for commit'
   if (selectedSource.value === 'branch') return 'Changes on this branch compared with a base branch'
@@ -339,7 +339,7 @@ const sourceDescription = computed(() => {
 })
 
 const emptyStateTitle = computed(() => {
-  if (selectedSource.value === 'last-turn') return 'No latest turn changes'
+  if (selectedSource.value === 'last-turn') return 'No changes in the latest reply'
   if (selectedSource.value === 'unstaged') return 'No unstaged changes'
   if (selectedSource.value === 'staged') return 'No staged changes'
   if (selectedSource.value === 'branch') return selectedBaseBranch.value ? 'No branch changes' : 'Select a branch'
@@ -347,7 +347,7 @@ const emptyStateTitle = computed(() => {
 })
 
 const emptyStateDescription = computed(() => {
-  if (selectedSource.value === 'last-turn') return 'The latest saved turn has no file changes to review.'
+  if (selectedSource.value === 'last-turn') return 'The latest reply changed no files.'
   if (selectedSource.value === 'unstaged') return 'Working tree edits will appear here.'
   if (selectedSource.value === 'staged') return 'Stage a change to review it here.'
   if (selectedSource.value === 'branch') {
@@ -477,7 +477,7 @@ async function refreshReview(): Promise<void> {
     if (token !== requestToken) return
     loadedChanges.value = null
     omittedUntrackedFiles.value = 0
-    loadError.value = error instanceof Error ? error.message : 'Review failed to load.'
+    loadError.value = error instanceof Error ? error.message : 'Couldn’t load the changes.'
   } finally {
     if (token === requestToken) isLoading.value = false
   }

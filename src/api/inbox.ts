@@ -23,10 +23,10 @@ async function requestSnapshot(path: string, init?: RequestInit): Promise<InboxS
   const payload = await response.json().catch(() => null) as unknown
   if (!response.ok) {
     const message = asRecord(payload)?.error
-    throw new Error(typeof message === 'string' ? message : `Inbox request failed (${String(response.status)})`)
+    throw new Error(typeof message === 'string' ? message : `Couldn’t update the cards (error ${String(response.status)})`)
   }
   const snapshot = asRecord(payload)?.data
-  if (!isInboxSnapshot(snapshot)) throw new Error('Inbox response was invalid.')
+  if (!isInboxSnapshot(snapshot)) throw new Error('The server sent back something unexpected about the cards.')
   return snapshot
 }
 

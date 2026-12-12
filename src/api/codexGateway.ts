@@ -279,7 +279,7 @@ async function callRpc<T>(method: string, params?: unknown): Promise<T> {
   try {
     return await rpcCall<T>(method, params)
   } catch (error) {
-    throw normalizeCodexApiError(error, `RPC ${method} failed`, method)
+    throw normalizeCodexApiError(error, `Something went wrong on the server (${method}). Try again.`, method)
   }
 }
 

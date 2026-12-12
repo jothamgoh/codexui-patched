@@ -22,7 +22,7 @@ export async function callBridgeEndpoint<T>(
     })
   } catch (error) {
     throw new CodexApiError(
-      error instanceof Error ? error.message : `${method} failed before request was sent`,
+      `Couldn’t reach CodexUI (${method}). Check your connection, then try again.`,
       { code: 'network_error', method },
     )
   }
@@ -36,7 +36,7 @@ export async function callBridgeEndpoint<T>(
 
   if (!response.ok) {
     throw new CodexApiError(
-      extractErrorMessage(payload, `${method} failed with HTTP ${response.status}`),
+      extractErrorMessage(payload, `Something went wrong on the server (error ${response.status}, ${method}). Try again.`),
       { code: 'http_error', method, status: response.status },
     )
   }
@@ -51,7 +51,7 @@ export async function callBridgeEndpoint<T>(
 
   const envelope = asRecord(payload)
   if (!envelope || !('result' in envelope)) {
-    throw new CodexApiError(`${method} returned a malformed envelope`, {
+    throw new CodexApiError(`The server sent back something unexpected (${method}). Try again.`, {
       code: 'invalid_response',
       method,
       status: response.status,

@@ -5,7 +5,7 @@
       <p class="api-panel-count">{{ methods.length }} methods</p>
     </header>
 
-    <p v-if="isLoading" class="api-panel-loading">Loading method catalog...</p>
+    <p v-if="isLoading" class="api-panel-loading">Loading the method list…</p>
 
     <ul v-else class="api-method-list">
       <li v-for="method in methods" :key="method" class="api-method-item">

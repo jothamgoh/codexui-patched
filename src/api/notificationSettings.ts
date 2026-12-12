@@ -18,7 +18,7 @@ async function callTelegramApi<T>(init?: RequestInit): Promise<T> {
   }
 
   if (!response.ok) {
-    throw new Error(payload?.error || `Telegram request failed with HTTP ${response.status.toString()}`)
+    throw new Error(payload?.error || `Couldn’t reach the Telegram setting (error ${response.status.toString()})`)
   }
   if (!payload?.data) {
     throw new Error('Notification server returned an invalid response')
@@ -61,7 +61,7 @@ export const NOTIFICATION_SCHEDULE_PATH = '/codex-api/notifications/schedule'
 
 async function readScheduleResponse(response: Response): Promise<NotificationSchedule> {
   const payload = await response.json().catch(() => null) as NotificationApiResponse<NotificationSchedule> | null
-  if (!response.ok) throw new Error(payload?.error || `Notification schedule request failed with HTTP ${response.status.toString()}`)
+  if (!response.ok) throw new Error(payload?.error || `Couldn’t reach the quiet hours setting (error ${response.status.toString()})`)
   if (!payload?.data) throw new Error('Notification server returned an invalid response')
   return payload.data
 }

@@ -27,7 +27,7 @@
         <div class="sdm-body">
           <p v-if="skill.description" class="sdm-desc">{{ skill.description }}</p>
 
-          <div v-if="isLoadingReadme" class="sdm-readme-loading">Loading skill contents...</div>
+          <div v-if="isLoadingReadme" class="sdm-readme-loading">Loading the skill…</div>
           <div v-else-if="readmeContent" class="sdm-readme" v-html="renderedReadme"></div>
 
           <a class="sdm-link" :href="skill.url" target="_blank" rel="noopener noreferrer">View on GitHub</a>

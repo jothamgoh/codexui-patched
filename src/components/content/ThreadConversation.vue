@@ -1002,7 +1002,7 @@ type ResponseAnnotationMarker = {
 function compactReasoningPreview(text: string): string {
   const normalized = text.replace(/\s+/g, ' ').trim()
   if (normalized.length <= LIVE_REASONING_PREVIEW_MAX_CHARS) return normalized
-  return `${normalized.slice(0, LIVE_REASONING_PREVIEW_MAX_CHARS).trimEnd()}...`
+  return `${normalized.slice(0, LIVE_REASONING_PREVIEW_MAX_CHARS).trimEnd()}…`
 }
 
 function shouldRenderMessageCard(message: UiMessage): boolean {

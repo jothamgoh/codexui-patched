@@ -545,7 +545,7 @@ function pickThreadName(summary: Thread): string {
 
 function toThreadTitle(summary: Thread): string {
   const named = pickThreadName(summary)
-  return named.length > 0 ? named : 'Untitled thread'
+  return named.length > 0 ? named : 'Untitled chat'
 }
 
 function normalizeThreadRuntimeStatus(value: unknown): UiThread['runtimeStatus'] {

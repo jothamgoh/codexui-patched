@@ -1227,7 +1227,7 @@ function toOptimisticThreadTitle(message: string): string {
     .map((line) => line.trim())
     .find((line) => line.length > 0)
 
-  if (!firstLine) return 'Untitled thread'
+  if (!firstLine) return 'Untitled chat'
   return firstLine.slice(0, 80)
 }
 

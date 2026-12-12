@@ -41,7 +41,7 @@ export async function rpcCall<T>(method: string, params?: unknown): Promise<T> {
     })
   } catch (error) {
     throw new CodexApiError(
-      error instanceof Error ? error.message : `RPC ${method} failed before request was sent`,
+      `Couldn’t reach CodexUI (${method}). Check your connection, then try again.`,
       { code: 'network_error', method },
     )
   }
@@ -55,7 +55,7 @@ export async function rpcCall<T>(method: string, params?: unknown): Promise<T> {
 
   if (!response.ok) {
     throw new CodexApiError(
-      extractErrorMessage(payload, `RPC ${method} failed with HTTP ${response.status}`),
+      extractErrorMessage(payload, `Something went wrong on the server (error ${response.status}, ${method}). Try again.`),
       {
         code: 'http_error',
         method,
@@ -66,7 +66,7 @@ export async function rpcCall<T>(method: string, params?: unknown): Promise<T> {
 
   const envelope = payload as RpcEnvelope<T> | null
   if (!envelope || typeof envelope !== 'object' || !('result' in envelope)) {
-    throw new CodexApiError(`RPC ${method} returned malformed envelope`, {
+    throw new CodexApiError(`The server sent back something unexpected (${method}). Try again.`, {
       code: 'invalid_response',
       method,
       status: response.status,
@@ -87,7 +87,7 @@ export async function fetchRpcMethodCatalog(): Promise<string[]> {
 
   if (!response.ok) {
     throw new CodexApiError(
-      extractErrorMessage(payload, `Method catalog failed with HTTP ${response.status}`),
+      extractErrorMessage(payload, `Couldn’t load the method list (error ${response.status})`),
       {
         code: 'http_error',
         method: 'meta/methods',
@@ -112,7 +112,7 @@ export async function fetchRpcNotificationCatalog(): Promise<string[]> {
 
   if (!response.ok) {
     throw new CodexApiError(
-      extractErrorMessage(payload, `Notification catalog failed with HTTP ${response.status}`),
+      extractErrorMessage(payload, `Couldn’t load the notification list (error ${response.status})`),
       {
         code: 'http_error',
         method: 'meta/notifications',
@@ -359,7 +359,7 @@ export async function respondServerRequest(body: ServerRequestReplyBody): Promis
 
   if (!response.ok) {
     throw new CodexApiError(
-      extractErrorMessage(payload, `Server request reply failed with HTTP ${response.status}`),
+      extractErrorMessage(payload, `Couldn’t send your answer (error ${response.status})`),
       {
         code: 'http_error',
         method: 'server-requests/respond',
@@ -381,7 +381,7 @@ export async function fetchPendingServerRequests(): Promise<unknown[]> {
 
   if (!response.ok) {
     throw new CodexApiError(
-      extractErrorMessage(payload, `Pending server requests failed with HTTP ${response.status}`),
+      extractErrorMessage(payload, `Couldn’t check for questions and approvals (error ${response.status})`),
       {
         code: 'http_error',
         method: 'server-requests/pending',

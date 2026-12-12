@@ -344,9 +344,9 @@ const filesTruncationMessage = computed(() => {
 const actionDisabledReason = computed(() => {
   if (actionBusy.value) return ''
   if (props.disabled) {
-    return `Wait for the current turn to finish before ${isUndone.value ? 'reapplying' : 'undoing'} changes.`
+    return `Wait for the reply to finish before ${isUndone.value ? 'reapplying' : 'undoing'} changes.`
   }
-  if (!props.threadId || !props.turnId) return 'Undo is unavailable because this change is no longer attached to a turn.'
+  if (!props.threadId || !props.turnId) return 'Undo isn’t available, because this change no longer belongs to a reply.'
   if (props.changes.patchBatches.length === 0) return 'Undo is unavailable because no reversible patch was provided.'
   if (props.changes.actionUnavailableReason) return props.changes.actionUnavailableReason
   return ''

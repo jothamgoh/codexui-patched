@@ -13,7 +13,7 @@
           v-model="query"
           class="skills-hub-search"
           type="text"
-          placeholder="Search skills... (e.g. flight, docker, react)"
+          placeholder="Search skills, such as flight, docker or react"
           @input="onSearchInput"
         />
         <span v-if="totalCount > 0" class="skills-hub-count">{{ totalCount }} skills</span>
@@ -41,7 +41,7 @@
     </div>
 
     <div class="skills-hub-section">
-      <div v-if="isLoading" class="skills-hub-loading">Loading skills...</div>
+      <div v-if="isLoading" class="skills-hub-loading">Loading skills…</div>
       <div v-else-if="error" class="skills-hub-error" role="alert">
         <p class="skills-hub-error-title">Couldn't load community skills</p>
         <p class="skills-hub-error-detail">The skills feed didn't answer ({{ error }}). Your installed skills still work.</p>

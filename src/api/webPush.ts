@@ -53,7 +53,7 @@ async function callPushApi<T>(path: string, init?: RequestInit): Promise<T> {
   }
 
   if (!response.ok) {
-    throw new Error(payload?.error || `Notification request failed with HTTP ${response.status.toString()}`)
+    throw new Error(payload?.error || `Couldn’t reach the alert settings (error ${response.status.toString()})`)
   }
   if (!payload?.data) {
     throw new Error('Notification server returned an invalid response')

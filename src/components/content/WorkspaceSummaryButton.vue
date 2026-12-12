@@ -227,7 +227,7 @@ const uncommittedFileCount = computed(() => {
 })
 
 const branchSubtext = computed(() => {
-  if (props.threadInProgress) return 'Wait for the current turn to finish before switching'
+  if (props.threadInProgress) return 'Wait for the reply to finish before switching'
   if (status.value?.countsTruncated) {
     return uncommittedFileCount.value > 0
       ? `Uncommitted: ${uncommittedFileCount.value.toString()}+ files`
@@ -335,7 +335,7 @@ function openBranchDialog(): void {
   summaryOpen.value = false
   branchQuery.value = ''
   branchActionMessage.value = props.threadInProgress
-    ? 'Wait for the current Codex turn to finish before switching branches.'
+    ? 'Wait for the reply to finish before switching branches.'
     : ''
   branchActionTone.value = props.threadInProgress ? 'error' : ''
   branchBlockedPaths.value = []

@@ -4,6 +4,8 @@
 
 ## Finishing a change
 
+Words people see in the app, and the instructions that shape what chats write, follow `documentation/WRITING.md`.
+
 This repository is public. Unless the user asks for a local-only experiment, take each finished change all the way:
 
 1. Run `npm test`, `npm run build`, and `gitleaks dir --redact .` when Gitleaks is installed.

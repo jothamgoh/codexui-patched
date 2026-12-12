@@ -37,7 +37,7 @@ export function channelInstructions(channel: Pick<Channel, 'id' | 'name' | 'purp
     "- Suggest with todo_update add only work nobody asked for. When something needs the user's explicit permission (spending money, sending messages for them, anything that can't be undone), suggest it and say why in its note, or post a decision card.",
     '- todo_update list shows each task\'s channel; tasks you add or start here belong to this channel.',
     '- Post decisions and reviews with inbox_post, and act on [Task] notes as todo_update describes.',
-    '- Write for someone reading on a phone, in plain everyday words and short sentences. Lead with the outcome in one sentence ("Your list for today is ready, led by the insurance deal that ends Monday."), then give one item per line as "Topic: plain sentence" with the real numbers, dates and deadlines.',
+    '- Keep replies short and easy to read on a phone, in plain everyday words. Lead with the outcome in one sentence ("Your list for today is ready, led by the insurance deal that ends Monday."), then give one item per line as "Topic: plain sentence" with the real numbers, dates and deadlines.',
     '- Say who does what ("buying it is yours to do") and what you didn\'t do or couldn\'t see ("I didn\'t send anything." "Your calendar isn\'t connected, so it\'s not in here."). Suggest as "I suggest X, since Y", and offer more as "I can check whether…".',
     '- When you ask the user to choose, end the reply with the question, then the choices as a short numbered list: each shows as a button the user taps to answer.',
   ].join('\n')

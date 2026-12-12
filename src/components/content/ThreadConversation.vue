@@ -483,6 +483,10 @@
       </li>
       <li ref="bottomAnchorRef" class="conversation-bottom-anchor" />
     </ul>
+    <!-- Duet's chip under the header: what the chat is doing, while its own pill is scrolled away. -->
+    <Transition name="status-chip">
+      <p v-if="statusChipLabel" class="conversation-status-chip" data-status-chip role="status">{{ statusChipLabel }}</p>
+    </Transition>
     <!-- Duet's ↓: back to the bottom, with an orange dot while something new is below. -->
     <Transition name="scroll-bottom-button">
       <button
@@ -1647,6 +1651,14 @@ const activityPillLabel = computed(() => {
   while (start > 0 && messages[start - 1]!.role !== 'user') start -= 1
   return liveActivityLabel(messages.slice(start), overlay.activityLabel)
 })
+
+/**
+ * The chip under the header, as Duet's "Reading a page": the working chat's current step, shown
+ * once Jo has scrolled up from the pill that says it at the end of the feed.
+ */
+const statusChipLabel = computed(() => (props.liveOverlay && !props.liveOverlay.background && showScrollToBottom.value
+  ? activityPillLabel.value
+  : ''))
 
 function workRunFor(message: UiMessage): WorkRun | null {
   if (message.messageType !== WORK_LOG_MESSAGE_TYPE) return null
@@ -4117,6 +4129,48 @@ onBeforeUnmount(() => {
 
 .message-delivery-status {
   font-size: 0.75rem;
+}
+
+/* Centred under the header, floating over the feed as Duet's status chip does. */
+.conversation-status-chip {
+  position: absolute;
+  top: calc(var(--phone-header-space, 0px) + 8px);
+  left: 50%;
+  z-index: 12;
+  max-width: min(calc(100% - 96px), 320px);
+  margin: 0;
+  overflow: hidden;
+  padding: 4px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-pill);
+  background: var(--surface-elevated);
+  box-shadow: var(--shadow-float);
+  color: var(--text-primary);
+  font-size: 0.8125rem;
+  font-weight: 560;
+  line-height: 1.35;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+.status-chip-enter-active,
+.status-chip-leave-active {
+  transition: opacity 180ms ease, transform 180ms ease;
+}
+
+.status-chip-enter-from,
+.status-chip-leave-to {
+  opacity: 0;
+  transform: translate(-50%, -4px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .status-chip-enter-active,
+  .status-chip-leave-active {
+    transition: none;
+  }
 }
 
 /* Files a turn made, 8px under its reply as Duet's file cards. */

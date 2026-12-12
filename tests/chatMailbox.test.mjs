@@ -23,13 +23,17 @@ const NOW = '2026-12-12T09:00:00.000Z'
 /** A source that keeps its parts in memory and records each send as a store would. */
 function memorySource() {
   const parts = []
+  /** Each send as the source heard it: its parts, the error, and the reply it started. */
+  const sends = []
   return {
     parts,
+    sends,
     add: (part) => parts.push({ ...part, delivery: { state: 'waiting', attempts: 0, lastError: '' } }),
     state: (id) => parts.find((part) => part.id === id).delivery,
     mail: {
       waiting: async () => parts.filter((part) => part.delivery.state === 'waiting').map(({ id, threadId, text, atIso }) => ({ id, threadId, text, atIso })),
-      record: async (sent, error) => {
+      record: async (sent, error, turn) => {
+        sends.push({ ids: sent.map((part) => part.id), error, turn })
         for (const { id } of sent) {
           const part = parts.find((entry) => entry.id === id)
           part.delivery = deliveryAfterSend(part.delivery, error, NOW)
@@ -178,4 +182,28 @@ test('the reply to a message of quiet parts only is marked on its completion; an
 
   notes.add({ id: 'n3', threadId: 'chat-c', text: '[Task] Three', atIso: NOW })
   assert.equal(await replyTo('chat-c', { userWrites: true }), false, 'the user wrote into the reply')
+})
+
+test("each source hears which reply its send started, and whether another source's parts went with it", async () => {
+  const { chats, mailbox, answers, notes } = setUp()
+  notes.add({ id: 'n1', threadId: 'chat-c', text: '[Task] Alone', atIso: NOW })
+  mailbox.wake('chat-c')
+  await eventually(() => assert.equal(notes.sends.length, 1))
+  // thread/resume is call 1, turn/start call 2: the fake names the turn after the call.
+  assert.deepEqual(notes.sends[0], { ids: ['n1'], error: '', turn: { id: 'turn-2', shared: false } })
+
+  notes.add({ id: 'n2', threadId: 'chat-c', text: '[Task] With an answer', atIso: NOW })
+  notes.add({ id: 'n3', threadId: 'chat-c', text: '[Task] And another', atIso: NOW })
+  answers.add({ id: 'a1', threadId: 'chat-c', text: '[Inbox] Approved', atIso: NOW })
+  mailbox.wake('chat-c')
+  await eventually(() => assert.equal(answers.sends.length, 1))
+  await eventually(() => assert.equal(notes.sends.length, 2))
+  assert.deepEqual(notes.sends[1], { ids: ['n2', 'n3'], error: '', turn: { id: 'turn-4', shared: true } })
+  assert.deepEqual(answers.sends[0], { ids: ['a1'], error: '', turn: { id: 'turn-4', shared: true } })
+
+  chats.failures.push('Session is busy in another app')
+  notes.add({ id: 'n4', threadId: 'chat-c', text: '[Task] Refused', atIso: NOW })
+  mailbox.wake('chat-c')
+  await eventually(() => assert.equal(notes.sends.length, 3))
+  assert.deepEqual(notes.sends[2], { ids: ['n4'], error: 'Session is busy in another app', turn: { id: '', shared: false } })
 })

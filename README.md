@@ -57,6 +57,9 @@ of your computer to this repository.
 - **Get notified.** Use the Activity Center, browser push notifications, or
   optional Telegram alerts when work finishes. Quiet hours hold alerts
   overnight for one summary while questions and approvals still come through.
+- **Answer chats from one inbox.** Chats post decisions, reviews with proof
+  and FYIs as inbox cards, and your answer goes back to the chat that asked.
+  See the [Inbox guide](documentation/INBOX.md).
 - **Use voice and attachments.** Dictate a prompt or attach local files and
   images.
 - **Keep a draft in each chat.** Switch between chats without losing unsent

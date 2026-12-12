@@ -88,6 +88,9 @@
               @open="openTodoList"
             />
           </div>
+          <div v-else-if="message.inboxPost" class="message-stack" data-role="system">
+            <InboxPostRow :call="message.inboxPost" @open="openInboxCard" />
+          </div>
           <div v-else class="message-stack" :data-role="message.role">
             <TaskNotificationNote v-if="isTaskNotification(message)" :text="message.text" />
             <article
@@ -241,6 +244,11 @@
                     @pointerdown="onResponseSelectionPointerDown($event)"
                     @pointerup="onResponseSelectionPointerUp($event, message)"
                     @keyup="onResponseSelectionKeyUp($event, message)"
+                  />
+                  <InboxReplyNote
+                    v-else-if="inboxRepliesFor(message).length > 0"
+                    :replies="inboxRepliesFor(message)"
+                    @open="openInboxCard"
                   />
                   <div
                     v-else-if="message.text.length > 0"
@@ -817,7 +825,6 @@
 <script setup lang="ts">
 import '@fontsource-variable/inter'
 import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, toRef, watch } from 'vue'
-import markdownit from 'markdown-it'
 import ConversationItem from './ConversationItem.vue'
 import SubAgentActivityCard from './SubAgentActivityCard.vue'
 import RequestUserInputCard from './RequestUserInputCard.vue'
@@ -880,7 +887,8 @@ import ActivityPill from './chat/ActivityPill.vue'
 import ApprovalCard from './chat/ApprovalCard.vue'
 import QuickReplies from './chat/QuickReplies.vue'
 import CodeBlockSheet from './chat/CodeBlockSheet.vue'
-import { handleCodeBlockClick, installCodeBlockHeaders, installTableCards, type CodeBlockContent } from './chat/markdownBlocks'
+import { handleCodeBlockClick, type CodeBlockContent } from './chat/markdownBlocks'
+import { clearChatMarkdownCache, renderChatMarkdown as renderMarkdown, toRenderableImageUrl } from './chat/chatMarkdown'
 import { quickRepliesForAsync, quickRepliesForRequest } from './chat/quickReplies'
 import { isClaudeThreadId } from '../../utils/chatProvider'
 import MessageMenuSheet from './chat/MessageMenuSheet.vue'
@@ -892,6 +900,10 @@ import PlanPill from './chat/PlanPill.vue'
 import ChatDetailsSheet from './chat/ChatDetailsSheet.vue'
 import type { AvailableModel } from '../../api/codexGateway'
 import TodoToolRow from './chat/TodoToolRow.vue'
+import InboxPostRow from './chat/InboxPostRow.vue'
+import InboxReplyNote from './chat/InboxReplyNote.vue'
+import { useInboxCards } from '../../composables/useInboxCards'
+import { parseInboxReplies, type InboxReply } from '../../utils/inbox'
 import { useChatTodos } from './chat/useChatTodos'
 import type { ChangedFile } from './chat/chatDetails'
 import { firstNewRowId, timeLabelsByRowId, turnTimesFrom } from './chat/streamMarks'
@@ -905,12 +917,6 @@ import {
 import { useMobile } from '../../composables/useMobile'
 import { OPEN_CHAT_CONTEXT_KEY, THREAD_MESSAGES_KEY } from '../../utils/conversationMessages'
 
-const md = markdownit({
-  html: false,
-  linkify: true,
-  typographer: true,
-  breaks: true,
-})
 const LIVE_REASONING_PREVIEW_MAX_CHARS = 180
 
 type CapturedResponseSelection = {
@@ -926,56 +932,6 @@ type ResponseAnnotationMarker = {
   left: number
   top: number
   annotation: ResponseTextAnnotation
-}
-
-const defaultImageRenderer = md.renderer.rules.image ?? ((tokens, idx, options, _env, self) =>
-  self.renderToken(tokens, idx, options))
-const defaultLinkOpenRenderer = md.renderer.rules.link_open ?? ((tokens, idx, options, _env, self) =>
-  self.renderToken(tokens, idx, options))
-
-md.renderer.rules.image = (tokens, idx, options, env, self) => {
-  const token = tokens[idx]
-  const srcIndex = token.attrIndex('src')
-  if (srcIndex >= 0) {
-    token.attrs![srcIndex]![1] = toRenderableImageUrl(token.attrs![srcIndex]![1] ?? '')
-  }
-  token.attrSet('loading', 'lazy')
-  return defaultImageRenderer(tokens, idx, options, env, self)
-}
-
-md.renderer.rules.link_open = (tokens, idx, options, env, self) => {
-  const token = tokens[idx]
-  token.attrSet('target', '_blank')
-  token.attrSet('rel', 'noreferrer noopener')
-  return defaultLinkOpenRenderer(tokens, idx, options, env, self)
-}
-
-installCodeBlockHeaders(md)
-installTableCards(md)
-
-const markdownCache = new Map<string, string>()
-let markdownCacheSize = 0
-function renderMarkdown(text: string): string {
-  if (!text) return ''
-  const cached = markdownCache.get(text)
-  if (cached !== undefined) return cached
-  const rendered = md.render(normalizeMarkdownText(text))
-  const size = text.length + rendered.length
-  if (size <= 500_000) {
-    while (markdownCache.size >= 100 || markdownCacheSize + size > 2_000_000) {
-      const oldest = markdownCache.keys().next().value
-      if (oldest === undefined) break
-      markdownCacheSize -= oldest.length + markdownCache.get(oldest)!.length
-      markdownCache.delete(oldest)
-    }
-    markdownCache.set(text, rendered)
-    markdownCacheSize += size
-  }
-  return rendered
-}
-
-function normalizeMarkdownText(text: string): string {
-  return text.replace(/\\(`+)([^`\n]*?)\\\1/gu, '$1$2$1')
 }
 
 function compactReasoningPreview(text: string): string {
@@ -1574,6 +1530,13 @@ function isTaskNotification(message: UiMessage): boolean {
   return message.role === 'user' && message.text.trimStart().startsWith('<task-notification>')
 }
 
+const { openCard: openInboxCard } = useInboxCards()
+
+/** Jo's answers from the inbox, which reach the chat as "[Inbox] …" messages. */
+function inboxRepliesFor(message: UiMessage): InboxReply[] {
+  return message.role === 'user' ? parseInboxReplies(message.text) : []
+}
+
 const messageMenu = useMessageMenu({
   canFork: canForkMessage,
   canRollback: canRollbackMessage,
@@ -2160,32 +2123,6 @@ function syncCoarsePointerPreference(event?: MediaQueryListEvent): void {
   hasCoarsePointer.value = event?.matches ?? coarsePointerMediaQuery?.matches ?? false
 }
 
-function toRenderableImageUrl(value: string): string {
-  const normalized = value.trim()
-  if (!normalized) return ''
-  if (
-    normalized.startsWith('data:') ||
-    normalized.startsWith('blob:') ||
-    normalized.startsWith('http://') ||
-    normalized.startsWith('https://') ||
-    normalized.startsWith('/codex-local-image?')
-  ) {
-    return normalized
-  }
-
-  if (normalized.startsWith('file://')) {
-    return `/codex-local-image?path=${encodeURIComponent(normalized)}`
-  }
-
-  const looksLikeUnixAbsolute = normalized.startsWith('/')
-  const looksLikeWindowsAbsolute = /^[A-Za-z]:[\\/]/u.test(normalized)
-  if (looksLikeUnixAbsolute || looksLikeWindowsAbsolute) {
-    return `/codex-local-image?path=${encodeURIComponent(normalized)}`
-  }
-
-  return normalized
-}
-
 function asRecord(value: unknown): Record<string, unknown> | null {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
     ? (value as Record<string, unknown>)
@@ -2678,8 +2615,7 @@ watch(
     workSheetView.value = null
     messageMenu.reset()
     expandedCode.value = null
-    markdownCache.clear()
-    markdownCacheSize = 0
+    clearChatMarkdownCache()
     expandedCommandIds.value = new Set()
     collapsingCommandIds.value = new Set()
     prevCommandStatuses.value = {}

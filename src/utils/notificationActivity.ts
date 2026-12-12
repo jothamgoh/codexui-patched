@@ -1,5 +1,8 @@
 import type { TodoItem } from '../api/chatTasks'
 import type { UiServerRequest, UiThread } from '../types/codex'
+import type { InboxItem, OpenInboxItem, ResolvedInboxItem } from '../types/inbox'
+import { waitingInboxItems } from './inbox'
+import { inboxCardLine, inboxCardThumbnail, inboxDeliveryView, inboxRowKindLabel, isPressingInboxItem, orderedInboxOptions, type InboxOptionView } from './inboxCards'
 import { finishedChatState, isMarkedDone, matchesSearch, REVIEW_WINDOW_MS, searchText, sortOpenTodos, todoDue, type TodoDue } from './inboxTasks'
 import { inputRequestSummary, readInputRequestDetail } from './inputRequestNotifications'
 import { compactNotificationText } from './notificationText'
@@ -334,6 +337,7 @@ export type InboxState =
   | 'failed'
   | 'done'
   | 'finished'
+  | 'paused'
   | 'todo'
   | 'started'
 
@@ -345,6 +349,7 @@ export const INBOX_STATE_LABELS: Record<InboxState, string> = {
   failed: 'Failed',
   done: 'Done',
   finished: 'Finished',
+  paused: 'Paused',
   todo: 'To do',
   started: 'Started',
 }
@@ -360,6 +365,7 @@ export const INBOX_STATE_TONES: Record<InboxState, InboxTone> = {
   failed: 'danger',
   done: 'quiet',
   finished: 'quiet',
+  paused: 'quiet',
   todo: 'quiet',
   started: 'quiet',
 }
@@ -371,6 +377,17 @@ export type InboxRowTarget =
   | { kind: 'thread'; threadId: string }
   | { kind: 'recent'; item: RecentActivityItem }
   | { kind: 'todo'; todo: TodoItem }
+  /** A card a chat posted: an open one, or an answer that could not be delivered. */
+  | { kind: 'card'; card: InboxItem }
+
+/** What a card's row shows besides its text. */
+export type InboxCardRow = {
+  item: InboxItem
+  /** A decision's options, the recommended one first, to answer from the row; empty otherwise. */
+  options: InboxOptionView[]
+  /** The picture a review shows under its row. */
+  thumbnail: { src: string; label: string } | null
+}
 
 /** What a to-do row shows besides its text. */
 export type InboxTodo = {
@@ -409,6 +426,7 @@ export type InboxRow = {
   /** The waiting request a Needs-you row may answer in place. */
   requestId?: number
   todo?: InboxTodo
+  card?: InboxCardRow
 }
 
 export type InboxSection = {
@@ -439,6 +457,42 @@ export type InboxInput = {
   latestByThreadId?: Record<string, LatestReply>
   /** The last reply of finished chats with no outcome of their own, looked up for rows' `lookupThreadId`. */
   lookedUpOutcomes?: Record<string, LatestReply>
+  /** The cards chats posted: the inbox snapshot's items. */
+  cards?: readonly InboxItem[]
+  /** Cards Jo has opened or answered on this device; the rest show an unread dot. */
+  openedCardIds?: ReadonlySet<string>
+  /** Cards whose answer is on its way (waiting out its Undo, or being sent); they leave the list at once. */
+  answeringCardIds?: ReadonlySet<string>
+}
+
+function wholeSecondsOf(iso: string): number {
+  const time = Date.parse(iso)
+  return Number.isFinite(time) ? Math.floor(time / 1000) : Number.NaN
+}
+
+/**
+ * Whether a chat's own finished row should stay out of the inbox because a card stands for it:
+ * the chat has an open card (snoozed ones too), or Jo answered one of its cards after the chat's
+ * last activity. Once the chat has replied again, its row is news again.
+ */
+export function isCoveredByCard(cards: readonly InboxItem[], threadId: string, activityAtIso: string): boolean {
+  const activityAt = wholeSecondsOf(activityAtIso)
+  return cards.some((card) => {
+    if (card.threadId !== threadId) return false
+    if (card.status === 'open') return true
+    if (card.status !== 'resolved') return false
+    return !Number.isFinite(activityAt) || wholeSecondsOf(card.resolution.resolvedAtIso) >= activityAt
+  })
+}
+
+/** Open cards on show now (not snoozed, not being answered), most pressing first. */
+export function shownInboxCards(cards: readonly InboxItem[], now: number, answering: ReadonlySet<string> = new Set()): OpenInboxItem[] {
+  return waitingInboxItems(cards, now).filter((card) => !answering.has(card.id))
+}
+
+/** Answers that could not reach their chat: they need Jo to retry. */
+export function undeliveredInboxCards(cards: readonly InboxItem[], answering: ReadonlySet<string> = new Set()): ResolvedInboxItem[] {
+  return cards.filter((card): card is ResolvedInboxItem => card.status === 'resolved' && card.delivery.state === 'failed' && !answering.has(card.id))
 }
 
 /** The server's stand-ins when a reply had no text; they say nothing the state word does not. */
@@ -539,6 +593,27 @@ export function readLiveStep(notification: { method: string; params: unknown }):
   return step === null ? null : { threadId, step }
 }
 
+/** How many of a chat's helpers are at work; one waiting on Jo counts under Needs you instead. */
+export function workingHelperCount(activity: Pick<NotificationActivity, 'threadHelpers' | 'waitingThreadIds'>, threadId: string): number {
+  return activity.threadHelpers.helpersByOwnerId[threadId]?.filter((helper) => helper.inProgress && !activity.waitingThreadIds.has(helper.id)).length ?? 0
+}
+
+/** "2 helpers working" beside a reply in progress, "Waiting on 2 helpers" once it has ended; '' for none. */
+export function helpersStepLabel(count: number, replying: boolean): string {
+  if (count === 0) return ''
+  const helpers = `${count.toString()} ${count === 1 ? 'helper' : 'helpers'}`
+  return replying ? `${helpers} working` : `Waiting on ${helpers}`
+}
+
+/**
+ * What a running chat is doing when no live step says so: its helpers at work, or Claude's
+ * background work that outlived the reply. The inbox's Working rows and the floating card share it.
+ */
+export function quietRunningStep(activity: Pick<NotificationActivity, 'threadHelpers' | 'waitingThreadIds'>, thread: UiThread): string {
+  return helpersStepLabel(workingHelperCount(activity, thread.id), thread.inProgress)
+    || (isThreadInBackground(thread) ? 'Background task running' : '')
+}
+
 /** A finished notification's state: failed, else ready for review or not. */
 function recentState(item: Pick<RecentActivityItem, 'status'>, ready: boolean): InboxState {
   if (item.status === 'failed') return 'failed'
@@ -590,18 +665,9 @@ export function buildInbox(input: InboxInput): InboxSection[] {
   }
   const isDone = (threadId: string, at: string) => isMarkedDone(doneAtByThreadId[threadId], activityAt(threadId, at))
 
-  const workingHelpers = (threadId: string) =>
-    activity.threadHelpers.helpersByOwnerId[threadId]?.filter((helper) => helper.inProgress && !activity.waitingThreadIds.has(helper.id)).length ?? 0
-  const helpersStep = (threadId: string, replying: boolean): string => {
-    const count = workingHelpers(threadId)
-    if (count === 0) return ''
-    const helpers = `${count.toString()} ${count === 1 ? 'helper' : 'helpers'}`
-    return replying ? `${helpers} working` : `Waiting on ${helpers}`
-  }
-  const runningStep = (thread: UiThread): string => {
-    if (thread.inProgress) return steps[thread.id] || helpersStep(thread.id, true)
-    return helpersStep(thread.id, false) || (isThreadInBackground(thread) ? 'Background task running' : '')
-  }
+  const workingHelpers = (threadId: string) => workingHelperCount(activity, threadId)
+  const helpersStep = (threadId: string, replying: boolean): string => helpersStepLabel(workingHelpers(threadId), replying)
+  const runningStep = (thread: UiThread): string => (thread.inProgress && steps[thread.id]) || quietRunningStep(activity, thread)
   const requestByThread = new Map(activity.requestAttention.map((item) => [item.threadId, item]))
   const requestState = (item: RequestAttentionItem): InboxState => item.label === 'Approval needed' ? 'needs_ok' : 'needs_answer'
   const row = (fields: Omit<InboxRow, 'stateLabel' | 'pinned' | 'unread' | 'ownerThreadId' | 'context'> & Partial<Pick<InboxRow, 'stateLabel' | 'unread' | 'ownerThreadId' | 'context'>>, threadId: string): InboxRow => ({
@@ -612,6 +678,53 @@ export function buildInbox(input: InboxInput): InboxSection[] {
     pinned: pinnedIds.has(threadId),
     ...fields,
   })
+
+  const cards = input.cards ?? []
+  const openedCards = input.openedCardIds ?? new Set<string>()
+  const shownCards = shownInboxCards(cards, now, input.answeringCardIds)
+  const cardChatTitle = (card: InboxItem) => {
+    const thread = threadById.get(card.threadId)
+    return thread ? activityThreadTitle(thread) : normalizeActivityLabel(card.threadTitle) || 'A chat'
+  }
+  /** A card's row: decisions need an answer (amber), reviews wait for review (green), an FYI is quiet. */
+  const cardRow = (card: OpenInboxItem): InboxRow => row({
+    key: `card:${card.id}`,
+    title: normalizeActivityLabel(card.title) || 'Untitled card',
+    state: card.kind === 'decision' ? 'needs_answer' : card.kind === 'fyi' ? 'finished' : 'ready',
+    stateLabel: inboxRowKindLabel(card),
+    update: inboxCardLine(card),
+    context: cardChatTitle(card),
+    at: card.createdAtIso,
+    unread: !openedCards.has(card.id),
+    target: { kind: 'card', card },
+    ownerThreadId: '',
+    card: {
+      item: card,
+      options: card.kind === 'decision' ? orderedInboxOptions(card.options, card.recommendation) : [],
+      thumbnail: inboxCardThumbnail(card),
+    },
+  }, '')
+  const undeliveredRow = (card: ResolvedInboxItem): InboxRow => row({
+    key: `card:${card.id}`,
+    title: normalizeActivityLabel(card.title) || 'Untitled card',
+    state: 'failed',
+    stateLabel: inboxDeliveryView(card.delivery).text,
+    update: compactNotificationText(card.delivery.state === 'failed' ? card.delivery.lastError : '', '', 220),
+    context: cardChatTitle(card),
+    at: card.resolution.resolvedAtIso,
+    target: { kind: 'card', card },
+    ownerThreadId: '',
+    card: { item: card, options: [], thumbnail: null },
+  }, '')
+  const decisionCards = shownCards.filter((card) => card.kind === 'decision')
+  const reviewCards = shownCards.filter((card) => card.kind !== 'decision')
+  /** Rows newest first, pressing cards ahead of everything. */
+  const withCards = (rows: InboxRow[], cardsToAdd: OpenInboxItem[]): InboxRow[] => [
+    ...cardsToAdd.filter(isPressingInboxItem).map(cardRow),
+    ...[...rows, ...cardsToAdd.filter((card) => !isPressingInboxItem(card)).map(cardRow)]
+      .sort((left, right) => timestampOrZero(right.at) - timestampOrZero(left.at)),
+  ]
+  const coveredByCard = (threadId: string, at: string) => isCoveredByCard(cards, threadId, activityAt(threadId, at))
 
   const todos = input.todos ?? []
   const openTodos = sortOpenTodos(todos.filter((todo) => !todo.completedAtIso))
@@ -651,15 +764,20 @@ export function buildInbox(input: InboxInput): InboxSection[] {
     }, todo.threadId ?? '')
   }
 
-  const needsYou: InboxRow[] = activity.requestAttention.map((item) => row({
-    key: `request:${item.threadId}`,
-    title: item.title,
-    state: requestState(item),
-    update: inboxLatestUpdate({ live: item.detail, outcome: outcome(item.threadId), preview: preview(item.threadId), title: item.title }),
-    at: item.receivedAtIso,
-    target: { kind: 'thread', threadId: item.threadId },
-    requestId: item.requestId,
-  }, item.threadId))
+  const needsYou: InboxRow[] = [
+    ...decisionCards.filter(isPressingInboxItem).map(cardRow),
+    ...activity.requestAttention.map((item) => row({
+      key: `request:${item.threadId}`,
+      title: item.title,
+      state: requestState(item),
+      update: inboxLatestUpdate({ live: item.detail, outcome: outcome(item.threadId), preview: preview(item.threadId), title: item.title }),
+      at: item.receivedAtIso,
+      target: { kind: 'thread', threadId: item.threadId },
+      requestId: item.requestId,
+    }, item.threadId)),
+    ...decisionCards.filter((card) => !isPressingInboxItem(card)).map(cardRow),
+    ...undeliveredInboxCards(cards, input.answeringCardIds).map(undeliveredRow),
+  ]
 
   /** A finished chat's row in Ready for review, Earlier or Done. */
   const recentRow = (item: RecentActivityItem, unread: boolean, group: 'ready' | 'earlier' | 'done'): InboxRow => row({
@@ -679,7 +797,10 @@ export function buildInbox(input: InboxInput): InboxSection[] {
 
   const unreadReady = activity.unreadActivity.filter((item) => !isDone(item.threadId, item.completedAt))
   if (filter === 'unread') {
-    const ready = unreadReady.map((item) => recentRow(item, true, 'ready'))
+    const ready = withCards(
+      unreadReady.filter((item) => !coveredByCard(item.threadId, item.completedAt)).map((item) => recentRow(item, true, 'ready')),
+      reviewCards.filter((card) => !openedCards.has(card.id)),
+    )
     return [
       { id: 'needs_you', rows: needsYou, total: needsYou.length },
       { id: 'ready', rows: ready, total: ready.length },
@@ -711,6 +832,8 @@ export function buildInbox(input: InboxInput): InboxSection[] {
       if (!completedTodoThreadIds.has(item.threadId)) doneEntries.push({ row: recentRow(item, false, 'done'), doneAt: doneAtByThreadId[item.threadId] ?? '' })
       continue
     }
+    // A card the chat posted stands for it, so the same thing is not listed twice.
+    if (coveredByCard(item.threadId, item.completedAt)) continue
     const lately = now - timestampOrZero(activityAt(item.threadId, item.completedAt)) <= REVIEW_WINDOW_MS
     if (unread || lately) ready.push(recentRow(item, unread, 'ready'))
     else earlierItems.push(item)
@@ -759,7 +882,7 @@ export function buildInbox(input: InboxInput): InboxSection[] {
     { id: 'todo', rows: openTodos.map(todoRow), total: openTodos.length },
     { id: 'needs_you', rows: needsYou, total: needsYou.length },
     { id: 'working', rows: working, total: working.length },
-    { id: 'ready', rows: ready, total: ready.length },
+    { id: 'ready', rows: withCards(ready, reviewCards), total: ready.length + reviewCards.length },
     { id: 'pinned', rows: pinned, total: pinned.length },
     { id: 'earlier', rows: earlierItems.slice(0, input.earlierLimit).map((item) => recentRow(item, false, 'earlier')), total: earlierItems.length },
     { id: 'done', rows: done, total: done.length },
@@ -773,7 +896,7 @@ export function buildInbox(input: InboxInput): InboxSection[] {
 export function searchInbox(sections: InboxSection[], query: string): InboxSection[] {
   if (!searchText(query)) return sections
   return sections.map((section) => {
-    const rows = section.rows.filter((entry) => matchesSearch(query, [entry.title, entry.update, entry.context, entry.item?.body, entry.todo?.item.note, entry.todo?.item.text]))
+    const rows = section.rows.filter((entry) => matchesSearch(query, [entry.title, entry.update, entry.context, entry.item?.body, entry.todo?.item.note, entry.todo?.item.text, entry.card?.item.summary]))
     return { ...section, rows, total: rows.length }
   })
 }

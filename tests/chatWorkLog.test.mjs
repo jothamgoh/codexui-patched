@@ -225,6 +225,12 @@ test('to-do tool calls stay out of work logs and follow their turn\'s reply', ()
   assert.deepEqual(steps.flatMap((entry) => entry.kind === 'steps' ? entry.steps.map((step) => step.id) : []), ['c1', 'c2'])
 })
 
+test('inbox cards a chat posted follow their turn\'s reply, like to-do calls', () => {
+  const card = { id: 'ib1', role: 'system', text: 'Which cache?', messageType: 'dynamicToolCall', turnId: 't1', turnIndex: 0, inboxPost: { cardId: 'ibx_1', kind: 'decision', title: 'Which cache?', status: 'completed', resultText: '' } }
+  const result = conversation([user('u1', 't1'), command('c1', 't1'), card, command('c2', 't1'), say('a1', 't1', 'I asked you in the inbox.', 'final_answer')])
+  assert.deepEqual(result.rows.map((row) => row.id), ['u1', 'work:c1', 'a1', 'ib1'])
+})
+
 test('plan updates do not show as work log steps', () => {
   const plan = { ...tool('p1', 't1', { label: 'Update plan', detail: '2 of 5 done' }), planUpdate: { kind: 'replace', steps: [] } }
   const result = conversation([user('u1', 't1'), command('c1', 't1'), plan, say('a1', 't1', 'Done.', 'final_answer')])

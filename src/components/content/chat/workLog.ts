@@ -387,11 +387,11 @@ export function buildFoldedConversation(input: FoldedConversationInput): FoldedC
     rows.push(message)
   }
 
-  const todoCalls: UiMessage[] = []
+  const toolRows: UiMessage[] = []
   for (const message of messages) {
-    // Chats manage Jo's to-dos through a tool; what it did shows as its own row after the reply.
-    if (message.todoTool) {
-      todoCalls.push(message)
+    // Chats manage Jo's to-dos and post inbox cards through tools; each call shows as its own row after the reply.
+    if (message.todoTool || message.inboxPost) {
+      toolRows.push(message)
       continue
     }
     // Plan updates show as the plan pill and in the chat details, not as steps.
@@ -464,11 +464,11 @@ export function buildFoldedConversation(input: FoldedConversationInput): FoldedC
   }
 
   const unplacedApprovals = placeApprovals(runs, input.answeredApprovals)
-  return { rows: withTodoCalls(rows, todoCalls), runs: new Map(runs.map((run) => [run.key, run])), unplacedApprovals }
+  return { rows: withToolRows(rows, toolRows), runs: new Map(runs.map((run) => [run.key, run])), unplacedApprovals }
 }
 
-/** Puts each to-do tool call after its turn's last row (its reply), before the turn's changes card. */
-function withTodoCalls(rows: UiMessage[], calls: UiMessage[]): UiMessage[] {
+/** Puts each to-do or inbox tool call after its turn's last row (its reply), before the turn's changes card. */
+function withToolRows(rows: UiMessage[], calls: UiMessage[]): UiMessage[] {
   if (calls.length === 0) return rows
   const result = [...rows]
   for (const call of calls) {

@@ -1,0 +1,160 @@
+import { access } from 'node:fs/promises'
+import { basename, isAbsolute } from 'node:path'
+import { INBOX_TOOL_NAME } from '../api/inbox'
+import { INBOX_KINDS, INBOX_PRIORITIES, type InboxEvidence } from '../types/inbox'
+import type { InboxPostRequest, InboxService } from './inboxService'
+
+const MAX_TITLE_LENGTH = 120
+const MAX_SUMMARY_LENGTH = 8_000
+const MAX_RECOMMENDATION_LENGTH = 1_000
+const MAX_LABEL_LENGTH = 200
+const MAX_OPTIONS = 6
+const MAX_EVIDENCE = 12
+
+export const INBOX_DYNAMIC_TOOL_SPEC = {
+  name: INBOX_TOOL_NAME,
+  description:
+    "Put a card in the user's CodexUI inbox, which they clear from any device, often their phone. Their answer comes back later as a new message in this chat starting with [Inbox]. The call returns at once: don't wait or poll for the answer; carry on with other work, or end your turn if you can't.",
+  inputSchema: {
+    type: 'object',
+    additionalProperties: false,
+    required: ['kind', 'title', 'summary'],
+    properties: {
+      kind: {
+        type: 'string',
+        enum: [...INBOX_KINDS],
+        description: 'decision: a choice only the user can make. review: finished work that needs sign-off, with proof. fyi: news, no answer needed.',
+      },
+      title: { type: 'string', description: 'A short headline, under 80 characters.' },
+      summary: {
+        type: 'string',
+        description: 'Markdown the user can decide from without opening this chat: what you ask or what changed, how you checked it, and the trade-offs.',
+      },
+      recommendation: { type: 'string', description: 'What you would do and why, in a sentence or two.' },
+      options: { type: 'array', items: { type: 'string' }, description: 'For a decision: 2 to 6 short choices. Leave it out to ask for a typed answer.' },
+      evidence: {
+        type: 'array',
+        description: 'Proof: files on this computer by absolute path (images show inline) and http(s) links, such as a pull request or CI run.',
+        items: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            label: { type: 'string', description: 'What it shows.' },
+            path: { type: 'string', description: 'Absolute path of a file on this computer.' },
+            url: { type: 'string', description: 'An http(s) link.' },
+          },
+        },
+      },
+      priority: {
+        type: 'string',
+        enum: [...INBOX_PRIORITIES],
+        description: "normal unless set. urgent only when work is blocked or something is broken for users; low for what can wait days. Low cards and fyis don't alert the user's devices.",
+      },
+      replacesItemId: { type: 'string', description: 'The id of an open card this chat posted earlier, to replace it with this one.' },
+    },
+  },
+} satisfies Record<string, unknown>
+
+export const INBOX_TOOL_INSTRUCTIONS =
+  'Post inbox cards with inbox_post sparingly, for asks the user should be able to clear without reading this chat: a decision only they can make (keep working on what you can, or stop), a review of finished work that needs sign-off, with proof such as screenshots (absolute paths) and links, or an fyi with news that needs no answer. While they are chatting with you here, ask in your reply instead. A card asks for an answer that comes back to this chat; todo_update holds things the user does themselves. To propose new work, add a suggested task with todo_update instead of posting a card.'
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null
+}
+
+function readText(value: unknown): string {
+  return typeof value === 'string' ? value.trim() : ''
+}
+
+/** One line: the answer message puts titles and choices on its first line. */
+function readLine(value: unknown): string {
+  return readText(value).replace(/\s+/gu, ' ')
+}
+
+function clamp(text: string, maxLength: number): string {
+  return text.length > maxLength ? `${text.slice(0, maxLength - 1)}…` : text
+}
+
+function isOneOf<T extends string>(values: readonly T[], value: unknown): value is T {
+  return typeof value === 'string' && (values as readonly string[]).includes(value)
+}
+
+function readEvidence(value: unknown, index: number): InboxEvidence {
+  const record = asRecord(value)
+  const path = readText(record?.path)
+  const url = readText(record?.url)
+  const where = `evidence[${String(index)}]`
+  if (Boolean(path) === Boolean(url)) throw new Error(`${where} needs exactly one of path or url.`)
+  if (path) {
+    if (!isAbsolute(path)) throw new Error(`${where}.path must be an absolute path.`)
+    return { label: clamp(readLine(record?.label) || basename(path), MAX_LABEL_LENGTH), path }
+  }
+  let parsed: URL
+  try {
+    parsed = new URL(url)
+  } catch {
+    throw new Error(`${where}.url is not a valid URL.`)
+  }
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') throw new Error(`${where}.url must be an http(s) link.`)
+  return { label: clamp(readLine(record?.label) || parsed.host, MAX_LABEL_LENGTH), url: parsed.toString() }
+}
+
+/** The card a call describes. Each error says how to fix the call. */
+export function parseInboxPostArguments(value: unknown): InboxPostRequest {
+  const args = asRecord(value) ?? {}
+  if (!isOneOf(INBOX_KINDS, args.kind)) throw new Error(`kind must be one of ${INBOX_KINDS.join(', ')}.`)
+  const title = readLine(args.title)
+  const summary = readText(args.summary)
+  if (!title) throw new Error('title is required.')
+  if (!summary) throw new Error('summary is required.')
+  if (args.priority !== undefined && !isOneOf(INBOX_PRIORITIES, args.priority)) {
+    throw new Error(`priority must be one of ${INBOX_PRIORITIES.join(', ')}.`)
+  }
+  const options = args.kind === 'decision' && Array.isArray(args.options)
+    ? [...new Set(args.options.map(readLine).filter(Boolean).map((option) => clamp(option, MAX_LABEL_LENGTH)))]
+    : []
+  if (options.length === 1) throw new Error('Give a decision at least two options, or none to ask for a typed answer.')
+  if (options.length > MAX_OPTIONS) throw new Error(`Give a decision at most ${String(MAX_OPTIONS)} options.`)
+  const evidence = Array.isArray(args.evidence) ? args.evidence : []
+  if (evidence.length > MAX_EVIDENCE) throw new Error(`Attach at most ${String(MAX_EVIDENCE)} pieces of evidence.`)
+  return {
+    kind: args.kind,
+    priority: isOneOf(INBOX_PRIORITIES, args.priority) ? args.priority : 'normal',
+    title: clamp(title, MAX_TITLE_LENGTH),
+    summary: clamp(summary, MAX_SUMMARY_LENGTH),
+    recommendation: clamp(readText(args.recommendation), MAX_RECOMMENDATION_LENGTH),
+    options,
+    evidence: evidence.map(readEvidence),
+    replacesItemId: readText(args.replacesItemId),
+  }
+}
+
+export type InboxTool = ReturnType<typeof createInboxTool>
+
+/** The inbox_post tool, for Codex chats as a dynamic tool and for Claude chats through claudeInboxTool.ts. */
+export function createInboxTool(inbox: Pick<InboxService, 'post'>) {
+  /** Carries out one call from the chat `threadId` and answers with what to tell the model. */
+  const run = async (threadId: string, args: Record<string, unknown>): Promise<string> => {
+    if (!threadId) throw new Error('inbox_post could not tell which chat called it.')
+    const request = parseInboxPostArguments(args)
+    const missing: string[] = []
+    for (const entry of request.evidence) {
+      if ('path' in entry) await access(entry.path).catch(() => missing.push(entry.path))
+    }
+    if (missing.length > 0) throw new Error(`These evidence files do not exist: ${missing.join(', ')}`)
+    const { item, replacedId } = await inbox.post(threadId, request)
+    const replaced = replacedId
+      ? ` It replaces ${replacedId}.`
+      : request.replacesItemId ? ` ${request.replacesItemId} was not an open card from this chat, so nothing was replaced.` : ''
+    return `Posted to the user's inbox as ${item.id}.${replaced} Their answer will arrive later as a message in this chat starting with [Inbox]; don't wait or poll for it.`
+  }
+
+  /** The item/tool/call handler: { threadId, arguments } in, a dynamic tool result out. */
+  const handleDynamicToolCall = async (params: unknown) => {
+    const record = asRecord(params)
+    const text = await run(typeof record?.threadId === 'string' ? record.threadId : '', asRecord(record?.arguments) ?? {})
+    return { contentItems: [{ type: 'inputText' as const, text }], success: true }
+  }
+
+  return { run, handleDynamicToolCall }
+}

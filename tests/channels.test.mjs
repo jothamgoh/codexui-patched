@@ -278,6 +278,30 @@ test('deleting a channel keeps its chat and moves its tasks to Everything', asyn
   assert.deepEqual(events.map((event) => event.method), ['codexui/todos/updated', UPDATED, UPDATED, UPDATED], 'no to-do broadcast when none moved')
 })
 
+test('a deleted channel is reported once it is gone, so what it owned goes too; a failure there still deletes it', async (t) => {
+  const { create, store, todos, chats } = await setUp(t)
+  const heard = []
+  const service = new ChannelService({
+    store,
+    todos,
+    chats,
+    checkFolder: async (path) => path,
+    publish() {},
+    removed: async (channelId) => {
+      heard.push({ channelId, stillThere: (await store.read()).channels.some((channel) => channel.id === channelId) })
+      if (heard.length === 2) throw new Error('the scheduler runs in another process')
+    },
+  })
+  const trip = await create({ name: 'Japan trip' })
+  const work = await create({ name: 'Work', icon: 'briefcase' })
+  await service.remove(trip.id)
+  const snapshot = await service.remove(work.id)
+  assert.deepEqual(heard, [{ channelId: trip.id, stillThere: false }, { channelId: work.id, stillThere: false }])
+  assert.deepEqual(snapshot.channels.map((channel) => channel.id), ['everything'])
+  await assert.rejects(service.remove(work.id), { message: 'This channel no longer exists.' })
+  assert.equal(heard.length, 2, 'a channel that was not there is not reported')
+})
+
 test("opening a channel makes its Claude chat once, in the channel's folder and named after it", async (t) => {
   const { call, create, events, chats, home, projects } = await setUp(t)
 

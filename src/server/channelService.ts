@@ -13,6 +13,8 @@ type ChannelServiceOptions = {
   checkFolder: (path: string) => Promise<string>
   /** Tells open pages what changed: the channels, and to-dos a removed channel left. */
   publish: (method: string, params: unknown) => void
+  /** Hears that a channel was removed, once it is gone, so what it owned goes too, such as its check-in. */
+  removed?: (channelId: string) => Promise<void>
 }
 
 type ChannelChat = { threadId: string; snapshot: ChannelsSnapshot }
@@ -53,6 +55,7 @@ export class ChannelService {
   private readonly chats: ChannelServiceOptions['chats']
   private readonly checkFolder: (path: string) => Promise<string>
   private readonly publish: (method: string, params: unknown) => void
+  private readonly removed: ChannelServiceOptions['removed']
   /** Chats being made, by channel, so two opens at once make one chat. */
   private readonly ensuring = new Map<string, Promise<ChannelChat>>()
 
@@ -62,6 +65,7 @@ export class ChannelService {
     this.chats = options.chats
     this.checkFolder = options.checkFolder
     this.publish = options.publish
+    this.removed = options.removed
   }
 
   read(): Promise<ChannelsSnapshot> {
@@ -94,7 +98,10 @@ export class ChannelService {
     return snapshot
   }
 
-  /** Keeps the channel's chat, which becomes an ordinary chat, and moves its tasks to Everything. */
+  /**
+   * Keeps the channel's chat, which becomes an ordinary chat, and moves its tasks to Everything.
+   * What else it owned, such as its check-in, goes with it.
+   */
   async remove(id: string): Promise<ChannelsSnapshot> {
     if (id === EVERYTHING_CHANNEL_ID) return (await this.store.remove(id)).snapshot
     if (!(await this.store.read()).channels.some((channel) => channel.id === id)) {
@@ -104,6 +111,11 @@ export class ChannelService {
     if (todos) this.publish(TODOS_UPDATED_METHOD, { todos })
     const { snapshot } = await this.store.remove(id)
     this.publishChannels(snapshot)
+    try {
+      await this.removed?.(id)
+    } catch (error) {
+      warn(error)
+    }
     return snapshot
   }
 

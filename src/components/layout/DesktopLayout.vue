@@ -35,6 +35,7 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { useCloseOnLeave } from '../../composables/useCloseOnLeave'
 import { useMobile } from '../../composables/useMobile'
 import { keepFieldAboveKeyboard, measureKeyboardLayout, raisesKeyboard } from '../../utils/keyboardViewport'
 
@@ -51,11 +52,15 @@ const props = withDefaults(
   },
 )
 
-defineEmits<{
+const emit = defineEmits<{
   'close-sidebar': []
 }>()
 
 const { isMobile } = useMobile()
+
+// Phones: the channels drawer covers the screen it opened on, as a sheet does, and leaving that
+// screen, as a push notification does, closes it.
+useCloseOnLeave(() => isMobile.value && !props.isSidebarCollapsed, () => emit('close-sidebar'))
 
 const SIDEBAR_WIDTH_KEY = 'codex-web-local.sidebar-width.v1'
 const MIN_SIDEBAR_WIDTH = 260

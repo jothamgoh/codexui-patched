@@ -17,13 +17,17 @@
 <script setup lang="ts">
 import { DialogContent, DialogOverlay, DialogPortal, DialogRoot, DialogTitle } from 'reka-ui'
 import { X } from '@lucide/vue'
+import { useCloseOnLeave } from '../../../composables/useCloseOnLeave'
 
 /**
  * A card's picture at full size over everything, as the chat opens a message's image: a tap
- * outside it, the close button or Escape puts it away and leaves the card open.
+ * outside it, the close button or Escape puts it away and leaves the card open. Leaving the screen
+ * it opened on puts it away too.
  */
-defineProps<{ image: { src: string; label: string } | null }>()
+const props = defineProps<{ image: { src: string; label: string } | null }>()
 const emit = defineEmits<{ (event: 'close'): void }>()
+
+useCloseOnLeave(() => props.image !== null, () => emit('close'))
 </script>
 
 <style scoped>

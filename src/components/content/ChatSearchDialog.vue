@@ -102,6 +102,7 @@
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { Clock3, Folder, Pin, Search, X } from '@lucide/vue'
 import { searchThreads, type ThreadSearchResult } from '../../api/codexGateway'
+import { useCloseOnLeave } from '../../composables/useCloseOnLeave'
 import { useRelativeTimeClock } from '../../composables/useRelativeTimeClock'
 import type { UiThread } from '../../types/codex'
 import { compactNotificationText } from '../../utils/notificationText'
@@ -129,6 +130,9 @@ const emit = defineEmits<{
   close: []
   select: [thread: UiThread]
 }>()
+
+// Search covers the screen it opened on; leaving that screen, as a push notification does, closes it.
+useCloseOnLeave(() => props.open, () => emit('close'))
 
 const query = ref('')
 const remoteResults = ref<ThreadSearchResult[]>([])

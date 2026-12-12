@@ -10,7 +10,7 @@ const LINK_DESCRIPTION = 'An http(s) URL, an absolute file path, or a chat id.'
 export const TODO_DYNAMIC_TOOL_SPEC = {
   name: TODO_TOOL_NAME,
   description:
-    "Add, list, complete, reopen, update or delete the user's to-dos, shown in CodexUI's inbox. Each opens as a task page the user can start as a chat, so add is also how you propose new work: suggest it as a task instead of starting it. Write text as an action (\"Book the Nagano rental car\"); note as why it matters now, then what you will do once the user starts it (\"…Once you start, I'll compare winter cars and pickup points, and leave the booking to you.\"); 2 to 5 steps; updates as the facts and decisions behind it, each with its source and a date in the text; resources as the chats, files and links it came from. Then name the task in your reply with the markdown link the result gives, followed by a short paragraph: what you found, what you suggest, and \"Once you start this task, I'll … and report back.\"",
+    "Add, list, complete, reopen, update or delete the user's to-dos, shown in CodexUI's inbox. Each opens as a task page the user can start as a chat, so add is also how you propose new work: add a suggested task instead of starting the work or posting an inbox card. Write text as an action (\"Book the Nagano rental car\"); note as why it matters now, then what you will do once the user starts it (\"…Once you start, I'll compare winter cars and pickup points, and leave the booking to you.\"); 2 to 5 steps; updates as the facts and decisions behind it, each with its source and a date in the text; resources as the chats, files and links it came from. Then name the task in your reply with the markdown link the result gives, followed by a short paragraph: what you found, what you suggest, and \"Once you start this task, I'll … and report back.\"",
   inputSchema: {
     type: 'object',
     additionalProperties: false,
@@ -69,7 +69,7 @@ export const TODO_DYNAMIC_TOOL_SPEC = {
 } satisfies Record<string, unknown>
 
 export const TODO_TOOL_INSTRUCTIONS =
-  "You can manage the user's to-dos with todo_update. Add one when the user asks you to remember something or to do it later, when work is left that only the user can do, such as signing in on a device, or to propose work you could do once the user says go. Proposals are to-dos, not inbox cards: if you also have inbox_post, keep it for decisions, reviews and FYIs that answer back to this chat. Don't add to-dos for your own working steps. Interpret dates in Singapore time (Asia/Singapore, GMT+8). When the date was ambiguous, pick one and tell the user which date you chose."
+  "You can manage the user's to-dos with todo_update. Add one when the user asks you to remember something or to do it later, when work is left that only the user can do, such as signing in on a device, or to propose new work you could do once the user says go, as a suggested task. Proposals are suggested tasks, not inbox cards: inbox_post is for decisions, reviews and FYIs whose answer comes back to this chat. Don't add to-dos for your own working steps. Interpret dates in Singapore time (Asia/Singapore, GMT+8). When the date was ambiguous, pick one and tell the user which date you chose."
 
 const LIST_LIMIT = 50
 

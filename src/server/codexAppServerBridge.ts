@@ -55,6 +55,7 @@ import { createClaudeTodoTool } from './claudeTodoTool'
 import { createTodoTool } from './todoTool'
 import { TODO_TOOL_NAME, TODOS_UPDATED_METHOD } from '../api/chatTasks'
 import { ChatMailbox } from './chatMailbox'
+import { createUserMessageSender, type SendUserMessage } from './userMessage'
 import { TaskFollower } from './taskFollower'
 import { TaskNoteStore } from './taskNoteStore'
 import { createClaudeInboxTool } from './claudeInboxTool'
@@ -1705,6 +1706,8 @@ type SharedBridgeState = {
   inbox: InboxService
   /** Sends inbox answers and task notes; told when the user writes to a chat. */
   mailbox: ChatMailbox
+  /** Sends a chat the user's message as the composer does, steering a reply that is running. */
+  sendUserMessage: SendUserMessage
   activeTurns: ActiveTurnTracker
   /** The inbox's lookup of last replies; its caches outlive a re-created middleware. */
   threadOutcomes: ThreadOutcomeReader
@@ -1737,6 +1740,7 @@ function getSharedBridgeState(): SharedBridgeState {
     rpc: (method, params) => chatBackends.rpc(method, params),
     isReplying: (threadId) => activeTurns.replyThreadIds().includes(threadId),
   })
+  const sendUserMessage = createUserMessageSender({ rpc: (method, params) => chatBackends.rpc(method, params), mailbox })
   const inbox = new InboxService({
     store: new InboxStore({ stateFilePath: join(getCodexHomeDir(), INBOX_STATE_FILENAME) }),
     rpc: (method, params) => chatBackends.rpc(method, params),
@@ -1885,6 +1889,7 @@ function getSharedBridgeState(): SharedBridgeState {
     automationService: scheduledTasks,
     inbox,
     mailbox,
+    sendUserMessage,
     activeTurns,
     threadOutcomes,
     channels,
@@ -2950,20 +2955,7 @@ export function createCodexBridgeMiddleware(): CodexBridgeMiddleware {
   middleware.watch = {
     ...middleware.voice,
     readThread: async (threadId: string) => asRecord(asRecord(await appServer.rpc('thread/read', { threadId, includeTurns: true }))?.thread),
-    sendComposerMessage: async (threadId: string, text: string) => {
-      shared.mailbox.userWrote(threadId)
-      // As the composer does: resume the chat, then turn/start with its model, which
-      // steers a reply that is still running (Claude and Codex alike).
-      const resumed = asRecord(await resumeThreadLite(appServer, threadId))
-      const model = typeof resumed?.model === 'string' ? resumed.model.trim() : ''
-      const effort = typeof resumed?.reasoningEffort === 'string' ? resumed.reasoningEffort.trim() : ''
-      await appServer.rpc('turn/start', {
-        threadId,
-        input: [{ type: 'text', text }],
-        ...(model ? { model } : {}),
-        ...(effort ? { effort } : {}),
-      })
-    },
+    sendComposerMessage: shared.sendUserMessage,
     interruptTurn: async (threadId: string, turnId: string) => {
       await appServer.rpc('turn/interrupt', { threadId, turnId })
     },

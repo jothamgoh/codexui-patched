@@ -65,7 +65,14 @@ async function eventually(check) {
  */
 async function setUp(t) {
   const directory = await realpath(await mkdtemp(join(tmpdir(), 'codexui-task-chats-')))
-  t.after(() => rm(directory, { recursive: true, force: true }))
+  // node:test runs after-hooks in the order they were added, so one hook stops everything a test
+  // started, newest first, before the folder its state files live in is removed.
+  const cleanups = []
+  t.after(async () => {
+    for (const cleanup of cleanups.reverse()) await cleanup()
+    mailbox.stop()
+    await rm(directory, { recursive: true, force: true })
+  })
   const folders = { main: join(directory, 'main'), travel: join(directory, 'travel'), project: join(directory, 'project') }
   for (const folder of Object.values(folders)) await mkdir(folder)
   const files = { todos: join(directory, 'codexui-todos.json'), messages: join(directory, 'codexui-task-messages.json'), notes: join(directory, 'codexui-task-notes.json') }
@@ -111,7 +118,7 @@ async function setUp(t) {
       chatTitle: async (threadId) => titles[threadId] ?? '',
     },
   })
-  return { store, messages, mailbox, chats, channels, titles, started, control, published, tool, folders, files, directory }
+  return { store, messages, mailbox, chats, channels, titles, started, control, published, tool, folders, files, directory, cleanups }
 }
 
 test("a channel's chat adds tasks to its channel; Everything's chat and every other chat add them to Everything", async (t) => {
@@ -146,7 +153,7 @@ test("list names each task's channel; a task whose channel is gone is in Everyth
 })
 
 test('start runs a new task now as a Claude chat with its brief; the chat that started it follows it and hears back', async (t) => {
-  const { store, tool, started, published, folders, chats, mailbox, files } = await setUp(t)
+  const { store, tool, started, published, folders, chats, mailbox, files, cleanups } = await setUp(t)
 
   const reply = await tool.run(TRAVEL_CHAT, {
     action: 'start',
@@ -171,9 +178,10 @@ test('start runs a new task now as a Claude chat with its brief; the chat that s
   assert.deepEqual(published.at(-1), await store.list())
 
   // The task's chat finishes a reply: the channel's chat gets the [Task] note.
+  const notes = new TaskNoteStore({ stateFilePath: files.notes })
   const follower = new TaskFollower({
     todos: store,
-    notes: new TaskNoteStore({ stateFilePath: files.notes }),
+    notes,
     mailbox,
     isWorking: () => false,
     chatsWaitingOnUser: async () => new Set(),
@@ -181,7 +189,7 @@ test('start runs a new task now as a Claude chat with its brief; the chat that s
     settleMs: 0,
   })
   await follower.start()
-  t.after(() => follower.stop())
+  cleanups.push(() => follower.stop())
   follower.handleNotification({
     method: 'turn/completed',
     params: { threadId: 'claude-task-1', turn: { id: 'turn-a', status: 'completed', items: [{ type: 'agentMessage', text: 'The JR Fit at the station is best.' }] } },
@@ -190,6 +198,8 @@ test('start runs a new task now as a Claude chat with its brief; the chat that s
     threadId: TRAVEL_CHAT,
     text: `[Task] “Book the Nagano rental car” finished a reply (task ${todo.id}, chat claude-task-1):\nThe JR Fit at the station is best.`,
   }]))
+  // The send is recorded after it goes out: let that write land before the test ends.
+  await eventually(async () => assert.equal((await notes.ready()).every((note) => note.delivery.state !== 'waiting'), true))
 })
 
 test('start runs an existing task; the chat that starts it follows it, and a chat that suggested it stays linked', async (t) => {
@@ -304,7 +314,7 @@ test("message sends a follow-up to the task's chat through the mailbox, headed w
 })
 
 test('a message waiting for a busy task chat survives a restart', async (t) => {
-  const { store, tool, chats, files } = await setUp(t)
+  const { store, tool, chats, files, cleanups } = await setUp(t)
   await tool.run(TRAVEL_CHAT, { action: 'start', text: 'Book the car' }, 'turn-1')
   const [todo] = await store.list()
   chats.replying.add('claude-task-1')
@@ -322,9 +332,10 @@ test('a message waiting for a busy task chat survives a restart', async (t) => {
   })
   restarted.addSource(taskMessageMail(new TaskMessageStore({ stateFilePath: files.messages })))
   await restarted.start()
-  t.after(() => restarted.stop())
+  cleanups.push(() => restarted.stop())
   await eventually(() => assert.deepEqual(sent, [{ threadId: 'claude-task-1', text: '[From channel “Travel”] Prefer a 4WD.' }]))
-  assert.deepEqual(await new TaskMessageStore({ stateFilePath: files.messages }).waiting(), [])
+  // The send is recorded after it goes out: wait for that write rather than racing it.
+  await eventually(async () => assert.deepEqual(await new TaskMessageStore({ stateFilePath: files.messages }).waiting(), []))
 })
 
 test('a chat that messages a task nobody follows follows it from then on; message says what it cannot send', async (t) => {

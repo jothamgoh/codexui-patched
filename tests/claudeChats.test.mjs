@@ -118,7 +118,7 @@ test("when Claude can't run, starting a chat says so in words the page can show"
   const cases = [
     [async () => ({ connected: false }), CLAUDE_SIGNED_OUT_MESSAGE],
     [async () => { throw new Error(CLAUDE_HOST_DOWN_MESSAGE) }, CLAUDE_HOST_DOWN_MESSAGE],
-    [async () => { throw new Error('Claude Code did not respond.') }, "Claude isn't available on this CodexUI right now: Claude Code did not respond."],
+    [async () => { throw new Error('Claude Code did not respond.') }, "Claude can't run on this computer right now: Claude Code did not respond."],
   ]
   for (const [status, message] of cases) {
     const { calls, claude } = fakeClaude({ status })
@@ -126,7 +126,7 @@ test("when Claude can't run, starting a chat says so in words the page can show"
     await assert.rejects(chats.start({ cwd: '/work', name: 'x' }), (error) => error instanceof ClaudeUnavailableError && error.message === message)
     assert.deepEqual(calls, [], 'no chat is started')
   }
-  assert.equal(CLAUDE_SIGNED_OUT_MESSAGE, "Claude isn't signed in on this CodexUI. Sign in to Claude under Accounts, then try again.")
+  assert.equal(CLAUDE_SIGNED_OUT_MESSAGE, "Claude isn't signed in on this computer. Sign in under Accounts, then try again.")
 })
 
 /**

@@ -1,5 +1,7 @@
 import { TODOS_UPDATED_METHOD } from '../api/chatTasks'
 import { RUN_PART_HEADS, SCHEDULES_UPDATED_METHOD, type Schedule, type ScheduleOwner, type ScheduleRun, type SchedulesSnapshot } from '../types/schedules'
+import { failedReplyTitle } from '../utils/notificationText'
+import { plainErrorText } from '../utils/plainErrors'
 import { RUN_TURN_TAG, type RunTurnTag } from '../utils/turnAlerts'
 import { deliveryAfterSend, type ChatMailbox, type MailPart, type MailSource, type MailTurn } from './chatMailbox'
 import type { ProcessLease } from './processLease'
@@ -549,7 +551,7 @@ export class Scheduler {
   private async alertFailure(schedule: Schedule, run: ScheduleRun): Promise<void> {
     const label = await this.labelOf(schedule, run.id)
     if (schedule.notify === 'never') return
-    this.alert({ title: `${label.title} failed`, body: run.reason, url: label.url, tag: `codexui-schedule-run:${run.id}` })
+    this.alert({ title: failedReplyTitle(label.title), body: plainErrorText(run.reason), url: label.url, tag: `codexui-schedule-run:${run.id}` })
   }
 
   /** Forgets what the scheduler kept about a run while it was open. */

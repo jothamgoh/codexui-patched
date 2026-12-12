@@ -2,7 +2,7 @@ import type { ReasoningEffort } from '../types/codex'
 import { isClaudeThreadId, type ClaudeBackend } from './claudeBackend'
 import { CLAUDE_HOST_DOWN_MESSAGE } from './claudeProcessHost'
 
-export const CLAUDE_SIGNED_OUT_MESSAGE = "Claude isn't signed in on this CodexUI. Sign in to Claude under Accounts, then try again."
+export const CLAUDE_SIGNED_OUT_MESSAGE = "Claude isn't signed in on this computer. Sign in under Accounts, then try again."
 
 /** Claude can't start a chat now; the message says why, for the user to read as is. */
 export class ClaudeUnavailableError extends Error {}
@@ -39,7 +39,7 @@ export function createClaudeChats(options: ClaudeChatsOptions) {
       connected = (await claude.readProviderStatus()).connected
     } catch (error) {
       const reason = errorMessage(error)
-      throw new ClaudeUnavailableError(reason === CLAUDE_HOST_DOWN_MESSAGE ? reason : `Claude isn't available on this CodexUI right now: ${reason}`)
+      throw new ClaudeUnavailableError(reason === CLAUDE_HOST_DOWN_MESSAGE ? reason : `Claude can't run on this computer right now: ${reason}`)
     }
     if (!connected) throw new ClaudeUnavailableError(CLAUDE_SIGNED_OUT_MESSAGE)
   }

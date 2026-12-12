@@ -328,7 +328,7 @@ test('the tool posts a card from its chat, names the chat, and tells open pages'
   })
   assert.equal(result.success, true)
   const [item] = (await store.read()).items
-  assert.equal(result.contentItems[0].text, `Posted to the user's inbox as ${item.id}. Their answer will arrive later as a message in this chat starting with [Inbox]; don't wait or poll for it.`)
+  assert.equal(result.contentItems[0].text, `Posted to the user's Tasks list as ${item.id}. Their answer will arrive later as a message in this chat starting with [Inbox]; don't wait or poll for it.`)
   assert.deepEqual({ threadId: item.threadId, threadTitle: item.threadTitle, cwd: item.cwd }, { threadId: 'thread-a', threadTitle: 'Dark mode chat', cwd: '/work/app' })
   assert.deepEqual(item.evidence, [{ label: 'After', path: shot }])
   assert.deepEqual(chats.calls.map((call) => call.method), ['thread/read'])
@@ -352,7 +352,7 @@ test("a card's text past its limits is cut at a word, never refused, and the ans
   const [item] = (await store.read()).items
   assert.equal(item.title, 'Which rental car should I get ready to book for the whole family trip to Madarao, from 23 to 30 January, with snow…')
   assert.ok(item.options[1].length <= 200 && item.options[1].endsWith('note…'), item.options[1])
-  assert.equal(answer, `Posted to the user's inbox as ${item.id}. Shortened to fit: options[1] to 200 characters and title to 120 characters, cut at a word and ending in "…". Their answer will arrive later as a message in this chat starting with [Inbox]; don't wait or poll for it.`)
+  assert.equal(answer, `Posted to the user's Tasks list as ${item.id}. Shortened to fit: options[1] to 200 characters and title to 120 characters, cut at a word and ending in "…". Their answer will arrive later as a message in this chat starting with [Inbox]; don't wait or poll for it.`)
 })
 
 test('a chat whose details cannot be read still posts its card', async (t) => {
@@ -394,6 +394,11 @@ test('the tool tells agents when to post, how cards differ from to-dos and repli
   assert.match(text, /don't wait or poll/u)
   assert.match(text, /Post a review when a \[Task\] note shows finished work the user should sign off\./u)
   assert.ok(text.length < 1_000, `keep it short (${String(text.length)} characters)`)
+  const { summary, title, recommendation } = INBOX_DYNAMIC_TOOL_SPEC.inputSchema.properties
+  assert.match(summary.description, /Lead with the outcome in one sentence, then one item per line as "Topic: plain sentence" with the real numbers and dates/u)
+  assert.match(summary.description, /what you didn't do or couldn't check/u)
+  assert.match(title.description, /The question or the outcome in plain words/u)
+  assert.match(recommendation.description, /I suggest the JR Fit, since/u)
 })
 
 test('Claude chats get the same tool, with the instructions in its description', async (t) => {
@@ -410,7 +415,7 @@ test('Claude chats get the same tool, with the instructions in its description',
 
   const reply = await claudeTool.handler({ threadId: 'claude-session-1', turnId: 'turn-1', model: 'claude-opus-5-5' }, { kind: 'decision', title: 'Pick a cache', summary: 's', options: ['Redis', 'Memory'] })
   const [item] = (await store.read()).items
-  assert.match(reply, new RegExp(`^Posted to the user's inbox as ${item.id}\\.`, 'u'))
+  assert.match(reply, new RegExp(`^Posted to the user's Tasks list as ${item.id}\\.`, 'u'))
   assert.equal(item.threadId, 'claude-session-1')
   assert.deepEqual(item.options, ['Redis', 'Memory'])
 })

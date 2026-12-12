@@ -432,7 +432,7 @@ test('a run whose reply has not ended after 6 hours fails and alerts, unless its
   await env.tickAt(scheduler, '2026-12-14T15:00:00.050')
   const runs = await env.runs()
   assert.deepEqual(runs.map((run) => [run.status, run.reason]), [['failed', 'Its reply had not ended after 6 hours.'], ['failed', 'Its reply had not ended after 6 hours.']])
-  assert.deepEqual(env.alerts(), [{ title: 'Repeat · Check the job boards failed', body: 'Its reply had not ended after 6 hours.', url: `/#/?todo=${loud.id}`, tag: `codexui-schedule-run:${runs[0].id}` }])
+  assert.deepEqual(env.alerts(), [{ title: 'Failed · Repeat · Check the job boards', body: 'Its reply had not ended after 6 hours.', url: `/#/?todo=${loud.id}`, tag: `codexui-schedule-run:${runs[0].id}` }])
   assert.equal(emit(completed(runs[0].threadId, runs[0].turnId)).codexuiRun, undefined, 'a reply ending after that is not the run any more')
 })
 
@@ -445,7 +445,7 @@ test("a run whose chat can't start fails and alerts; the router sends it as it s
   await env.tickAt(scheduler, '2026-12-14T09:00:00.050')
   const [run] = await env.runs()
   assert.deepEqual([run.status, run.reason], ['failed', "Claude isn't signed in on this CodexUI."])
-  const alert = { title: 'Repeat · Check the job boards failed', body: "Claude isn't signed in on this CodexUI.", url: `/#/?todo=${todo.id}`, tag: `codexui-schedule-run:${run.id}` }
+  const alert = { title: 'Failed · Repeat · Check the job boards', body: "Claude isn't signed in on this CodexUI.", url: `/#/?todo=${todo.id}`, tag: `codexui-schedule-run:${run.id}` }
   assert.deepEqual(env.alerts(), [alert])
 
   const quiet = { on: false }
@@ -472,7 +472,7 @@ test("a run whose chat can't start fails and alerts; the router sends it as it s
   listener({ ...published, atIso: '2026-12-14T01:00:00.000Z' })
   await delay(10)
   assert.deepEqual(pushes, [alert])
-  assert.deepEqual(telegram, [{ text: "Repeat · Check the job boards failed · Claude isn't signed in on this CodexUI.", path: `/#/?todo=${todo.id}` }])
+  assert.deepEqual(telegram, [{ text: "Failed · Repeat · Check the job boards · Claude isn't signed in on this CodexUI.", path: `/#/?todo=${todo.id}` }])
   quiet.on = true
   listener({ ...published, atIso: '2026-12-14T15:00:00.000Z' })
   await delay(10)
@@ -523,7 +523,7 @@ test('a message its chat refuses is retried, then fails and alerts after the las
   await eventually(async () => assert.equal((await env.runs())[0].status, 'failed'))
   const [run] = await env.runs()
   assert.deepEqual([run.reason, run.delivery], ["Its chat didn't take the message: Session is busy in another app", { state: 'failed', attempts: MAX_DELIVERY_ATTEMPTS, lastError: 'Session is busy in another app' }])
-  assert.deepEqual(env.alerts().map((alert) => [alert.title, alert.body]), [['Repeat · Water the plants failed', run.reason]])
+  assert.deepEqual(env.alerts().map((alert) => [alert.title, alert.body]), [['Failed · Repeat · Water the plants', run.reason]])
   await delay(40)
   assert.equal(env.chats.starts().length, MAX_DELIVERY_ATTEMPTS, 'a message that failed for good is not sent again')
 })

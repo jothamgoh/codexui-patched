@@ -207,6 +207,7 @@ export function todoChatMessage(todo: TodoBrief, chatTitle: (threadId: string) =
 /** How a chat started as a task runs it to the end: the brief's last lines. */
 export const TASK_BRIEF_LIFECYCLE = [
   'As you go, add decisions and updates to this task with todo_update.',
+  "Report as you would to someone reading on a phone: lead with the outcome, give the real numbers and dates, and say what's left for the user and what you didn't do.",
   'When its work is complete and nothing needs the user, mark the task done with todo_update complete; your own task needs no todoId.',
   "If the user should check the result first, such as a draft to approve, a purchase or anything that can't be undone, post a review card with inbox_post and leave the task open: approving the card marks it done.",
 ].join(' ')

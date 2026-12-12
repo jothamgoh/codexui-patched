@@ -171,7 +171,7 @@ test('start runs a new task now as a Claude chat with its brief; the chat that s
     name: 'Book the Nagano rental car',
     message: todoChatMessage(todo, (threadId) => (threadId === TRAVEL_CHAT ? 'Travel' : '')),
   }])
-  assert.match(started[0].message, /^Book the Nagano rental car\n\nYour Madarao stay runs 23 to 30 Jan\.\n\nSuggested steps:\n1\. Compare winter cars\n2\. Book the best one\n\nResources:\n- \[Travel\]\(#\/thread\/claude-22222222-2222-4222-8222-222222222222\)\n\nAs you go, add decisions and updates to this task with todo_update\. When its work is complete and nothing needs the user, mark the task done with todo_update complete; your own task needs no todoId\. If the user should check the result first/u)
+  assert.match(started[0].message, /^Book the Nagano rental car\n\nYour Madarao stay runs 23 to 30 Jan\.\n\nSuggested steps:\n1\. Compare winter cars\n2\. Book the best one\n\nResources:\n- \[Travel\]\(#\/thread\/claude-22222222-2222-4222-8222-222222222222\)\n\nAs you go, add decisions and updates to this task with todo_update\. Report as you would to someone reading on a phone: lead with the outcome, give the real numbers and dates, and say what's left for the user and what you didn't do\. When its work is complete and nothing needs the user, mark the task done with todo_update complete; your own task needs no todoId\. If the user should check the result first/u)
   assert.deepEqual(
     { threadId: todo.threadId, suggestedByThreadId: todo.suggestedByThreadId, follow: todo.follow, channelId: todo.channelId, cwd: todo.cwd },
     { threadId: 'claude-task-1', suggestedByThreadId: TRAVEL_CHAT, follow: true, channelId: TRAVEL, cwd: folders.travel },
@@ -321,7 +321,7 @@ test('todo_update start refuses while a check-in runs in the calling chat; other
   await assert.rejects(tool.handleDynamicToolCall({ threadId: TRAVEL_CHAT, turnId: 'turn-1', arguments: { action: 'start', text: 'From Codex' } }), refusal)
   assert.deepEqual(started, [])
   assert.deepEqual((await store.list()).map((todo) => [todo.text, todo.threadId]), [['Renew the passport', null]], 'nothing was added or started')
-  assert.match(await tool.run(TRAVEL_CHAT, { action: 'add', text: 'Book the car' }), /^Added to the user's to-dos: "Book the car"/u, 'add still suggests work')
+  assert.match(await tool.run(TRAVEL_CHAT, { action: 'add', text: 'Book the car' }), /^Added to the user's Tasks list: "Book the car"/u, 'add still suggests work')
 
   await tool.run(MAIN_CHAT, { action: 'start', text: 'Water the plants' }, 'turn-1')
   await tool.startTask({ threadId: TRAVEL_CHAT, todoId: passport.id })
@@ -348,7 +348,7 @@ test("start refuses what it can't run, says why, and leaves nothing half made", 
     message: `The task's folder, ${join(directory, 'missing')}, can't be used: This folder is unavailable. Choose another folder or check the path. Give it another with cwd.`,
   })
   await assert.rejects(tool.run('chat-without-folder', { action: 'start', text: 'Where?' }), { message: 'Give the task a folder to run in with cwd.' })
-  control.notReady = "Claude isn't signed in on this CodexUI. Sign in to Claude under Accounts, then try again."
+  control.notReady = "Claude isn't signed in on this computer. Sign in under Accounts, then try again."
   await assert.rejects(tool.run(TRAVEL_CHAT, { action: 'start', text: 'Book it' }), { message: control.notReady })
   control.notReady = ''
   await assert.rejects(tool.run('', { action: 'start', text: 'x' }), { message: 'start could not tell which chat called it.' })

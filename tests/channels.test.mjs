@@ -311,7 +311,7 @@ test("opening a channel makes its Claude chat once, in the channel's folder and 
 test("a channel's chat that can't start says why, as the page shows it", async (t) => {
   const { call, create, events, chats, directory } = await setUp(t)
   chats.failNext(new ClaudeUnavailableError(CLAUDE_SIGNED_OUT_MESSAGE))
-  assert.deepEqual(await call('POST', '/codex-api/channels/everything/chat'), { status: 503, body: { error: "Claude isn't signed in on this CodexUI. Sign in to Claude under Accounts, then try again." } })
+  assert.deepEqual(await call('POST', '/codex-api/channels/everything/chat'), { status: 503, body: { error: "Claude isn't signed in on this computer. Sign in under Accounts, then try again." } })
   assert.equal((await call('GET', '/codex-api/channels')).body.data.channels[0].threadId, null)
   assert.deepEqual(events, [])
 
@@ -355,7 +355,8 @@ test("a channel's instructions name it, carry its purpose, and say how it coordi
     "- Suggest with todo_update add only work nobody asked for. When something needs the user's explicit permission (spending money, sending messages for them, anything that can't be undone), suggest it and say why in its note, or post a decision card.",
     "- todo_update list shows each task's channel; tasks you add or start here belong to this channel.",
     '- Post decisions and reviews with inbox_post, and act on [Task] notes as todo_update describes.',
-    '- The user often reads on a phone: keep replies short and useful.',
+    '- Write for someone reading on a phone, in plain everyday words and short sentences. Lead with the outcome in one sentence ("Your list for today is ready, led by the insurance deal that ends Monday."), then give one item per line as "Topic: plain sentence" with the real numbers, dates and deadlines.',
+    '- Say who does what ("buying it is yours to do") and what you didn\'t do or couldn\'t see ("I didn\'t send anything." "Your calendar isn\'t connected, so it\'s not in here."). Suggest as "I suggest X, since Y", and offer more as "I can check whether…".',
     '- When you ask the user to choose, end the reply with the question, then the choices as a short numbered list: each shows as a button the user taps to answer.',
   ].join('\n'))
   const main = channelInstructions({ id: 'everything', name: 'Everything', purpose: '' })

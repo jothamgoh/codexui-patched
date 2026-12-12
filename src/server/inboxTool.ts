@@ -15,7 +15,7 @@ const MAX_EVIDENCE = 12
 export const INBOX_DYNAMIC_TOOL_SPEC = {
   name: INBOX_TOOL_NAME,
   description:
-    "Put a card in the user's CodexUI inbox, which they clear from any device, often their phone. Their answer comes back later as a new message in this chat starting with [Inbox]. The call returns at once: don't wait or poll for the answer; carry on with other work, or end your turn if you can't.",
+    "Post a card on the user's Tasks list in CodexUI, which they answer from any device, often their phone. Their answer comes back later as a new message in this chat starting with [Inbox]. The call returns at once: don't wait or poll for the answer; carry on with other work, or end your turn if you can't.",
   inputSchema: {
     type: 'object',
     additionalProperties: false,
@@ -26,12 +26,12 @@ export const INBOX_DYNAMIC_TOOL_SPEC = {
         enum: [...INBOX_KINDS],
         description: 'decision: a choice only the user can make. review: finished work that needs sign-off, with proof. fyi: news, no answer needed.',
       },
-      title: { type: 'string', description: 'A short headline, under 80 characters.' },
+      title: { type: 'string', description: 'The question or the outcome in plain words, under 80 characters: "Which car should I book for 23 to 30 Jan?", "Release notes for 2.4 are ready to publish".' },
       summary: {
         type: 'string',
-        description: 'Markdown the user can decide from without opening this chat: what you ask or what changed, how you checked it, and the trade-offs.',
+        description: 'Markdown the user can decide from on a phone, without opening this chat. Lead with the outcome in one sentence, then one item per line as "Topic: plain sentence" with the real numbers and dates: what you ask or what changed, how you checked it, the trade-offs, and what you didn\'t do or couldn\'t check.',
       },
-      recommendation: { type: 'string', description: 'What you would do and why, in a sentence or two.' },
+      recommendation: { type: 'string', description: 'What you suggest and why, in a sentence: "I suggest the JR Fit, since its counter is inside the station."' },
       options: { type: 'array', items: { type: 'string' }, description: 'For a decision: 2 to 6 short choices. Leave it out to ask for a typed answer.' },
       evidence: {
         type: 'array',
@@ -57,7 +57,7 @@ export const INBOX_DYNAMIC_TOOL_SPEC = {
 } satisfies Record<string, unknown>
 
 export const INBOX_TOOL_INSTRUCTIONS =
-  'Post inbox cards with inbox_post sparingly, for asks the user should be able to clear without reading this chat: a decision only they can make (keep working on what you can, or stop), a review of finished work that needs sign-off, with proof such as screenshots (absolute paths) and links, or an fyi with news that needs no answer. While they are chatting with you here, ask in your reply instead. A card asks for an answer that comes back to this chat; todo_update holds things the user does themselves. To propose new work, add a suggested task with todo_update instead of posting a card. Post a review when a [Task] note shows finished work the user should sign off.'
+  'Post cards with inbox_post sparingly, for asks the user should be able to clear without reading this chat: a decision only they can make (keep working on what you can, or stop), a review of finished work that needs sign-off, with proof such as screenshots (absolute paths) and links, or an fyi with news that needs no answer. While they are chatting with you here, ask in your reply instead. A card asks for an answer that comes back to this chat; todo_update holds the user\'s tasks. To propose new work, add a suggested task with todo_update instead of posting a card. Post a review when a [Task] note shows finished work the user should sign off.'
 
 function asRecord(value: unknown): Record<string, unknown> | null {
   return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null
@@ -151,7 +151,7 @@ export function createInboxTool(inbox: Pick<InboxService, 'post'>) {
     const replaced = replacedId
       ? ` It replaces ${replacedId}.`
       : request.replacesItemId ? ` ${request.replacesItemId} was not an open card from this chat, so nothing was replaced.` : ''
-    return `Posted to the user's inbox as ${item.id}.${replaced}${shortenedNote(shortened)} Their answer will arrive later as a message in this chat starting with [Inbox]; don't wait or poll for it.`
+    return `Posted to the user's Tasks list as ${item.id}.${replaced}${shortenedNote(shortened)} Their answer will arrive later as a message in this chat starting with [Inbox]; don't wait or poll for it.`
   }
 
   /** The item/tool/call handler: { threadId, arguments } in, a dynamic tool result out. */

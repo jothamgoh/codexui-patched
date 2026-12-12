@@ -49,8 +49,8 @@ test('a snapshot no newer than the one shown changes nothing, so opening a chat 
 })
 
 test('Claude signed out: a channel without a chat says why, in the server’s words', async () => {
-  chatAnswer = () => ({ status: 503, body: { error: "Claude isn't signed in on this CodexUI. Sign in to Claude under Accounts, then try again." } })
+  chatAnswer = () => ({ status: 503, body: { error: "Claude isn't signed in on this computer. Sign in under Accounts, then try again." } })
   const channels = useChannels()
   assert.equal(await channels.openChat('ch_trip'), '')
-  assert.deepEqual(channels.chatStates.value.ch_trip, { status: 'failed', error: "Claude isn't signed in on this CodexUI. Sign in to Claude under Accounts, then try again." })
+  assert.deepEqual(channels.chatStates.value.ch_trip, { status: 'failed', error: "Claude isn't signed in on this computer. Sign in under Accounts, then try again." })
 })

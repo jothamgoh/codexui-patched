@@ -38,12 +38,13 @@ make one chat.
   when it is a Claude model, else Claude's default), never a Codex chat. It
   starts in the channel's folder and is named after the channel.
 - When Claude is signed out or cannot run, the call answers 503 with a
-  message for the page, such as "Claude isn't signed in on this CodexUI."
+  message for the page, such as "Claude isn't signed in on this computer."
 - Renaming a channel renames its chat. A new folder applies to chats started
   later; an existing chat keeps the folder it started in.
 
 The chat's instructions are its system prompt: who it is, the channel's name
-and purpose, and how it coordinates the work. The Claude backend reads them at
+and purpose, how it coordinates the work, and how it writes for a phone, in
+the voice [WRITING.md](WRITING.md) sets out. The Claude backend reads them at
 the start of every reply. When the name or purpose changes, the next reply
 starts a new Claude Code process with the new prompt. The prompt is not
 recorded in the session (`snapshot: false`), so the change applies to a resumed

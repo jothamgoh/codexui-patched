@@ -24,7 +24,7 @@ const LINK_DESCRIPTION = 'An http(s) URL, an absolute file path, or a chat id.'
 export const TODO_DYNAMIC_TOOL_SPEC = {
   name: TODO_TOOL_NAME,
   description:
-    "Add, list, complete, reopen, update, delete, start or message the user's to-dos, shown in CodexUI's inbox. Each opens as a task page the user can start as a chat, so add is also how you propose new work: add a suggested task rather than doing work the user didn't ask for or posting an inbox card. A suggested task has text as an action (\"Book the Nagano rental car\"); a note saying why it matters now, then what you will do once the user starts it (\"…Once you start, I'll compare winter cars and pickup points, and leave the booking to you.\"); 2 to 5 steps; updates for the facts and decisions behind it, each with its source and a date (\"Stay booked for 23 to 30 Jan, two guests (mail, 2 Dec)\" from \"Finance Tracker\"); and resources for the chats, files and links it came from. Then name the task in your reply with the markdown link the result gives, followed by a short paragraph: what you found, what you suggest, and \"Once you start this task, I'll … and report back.\" start runs a task now, in a new Claude chat of its own that gets the task's brief as its first message: give todoId, or the fields add takes to create the task first. Work the user asked for is yours to run, not to suggest: start it in its own chat (at most 3 in one reply), work on it here with start and here: true, or add it with queue: true and a queueReason to start it yourself later. Suggest with add only work nobody asked for. When something needs the user's explicit permission (spending money, sending messages for them, anything that can't be undone), suggest it and say why in its note, or post a decision card. message sends text to a started task's chat once that chat is not replying, reopening the task first if it was done: use it when the user's follow-up belongs to that task. You follow the tasks you suggest or start: once one is started, this chat gets a [Task] note each time the task's chat finishes a reply, with the start of that reply, and when someone else marks the task done or deletes it. Notes can share a message with [Inbox] answers. On a note, check the outcome, then do one thing: add a decision or update to the task with update, post a review card with inbox_post when the user should sign off, or end your turn with a one-line remark. Don't repeat the outcome to the user at length: the task's chat already alerted them. list shows each task's state and channel; follow: false stops the notes.",
+    "Manage the tasks on the user's Tasks list in CodexUI: add, list, update, complete, reopen, delete, start or message one. Each opens as a task page the user can start as a chat, so add is how you propose work nobody asked for: a suggested task, not work done unasked and not an inbox card. Write it in plain words with the real numbers, dates and deadlines: text is one action (\"Book the Nagano rental car\"); the note says why it matters now, then what you'll do once the user starts it and what stays theirs (\"…Once you start, I'll compare winter cars and pickup points, and leave the booking to you.\"); 2 to 5 short steps; updates for the facts and decisions behind it, each with its source and date; resources for the chats, files and links it came from. Then link the task in your reply with the markdown link the result gives, and lead with the outcome: what you found, what you suggest and why, and \"Once you start this task, I'll … and report back.\" start runs a task now, in a new Claude chat whose first message is the task's brief: give todoId, or the fields add takes. message sends text to a started task's chat once that chat is not replying, reopening the task first if it was done. You follow the tasks you suggest or start: this chat gets a [Task] note each time the task's chat finishes a reply, with the start of that reply, and when someone else marks it done or deletes it; notes can share a message with [Inbox] answers. On a note, check the outcome, then do one thing: record a decision or update with update, post a review card with inbox_post when the user should sign off, or end your turn with one line that leads with the outcome. Don't repeat the outcome at length: the task's chat already alerted the user. list shows each task's state and channel; follow: false stops the notes.",
   inputSchema: {
     type: 'object',
     additionalProperties: false,
@@ -33,12 +33,12 @@ export const TODO_DYNAMIC_TOOL_SPEC = {
       action: { type: 'string', enum: [...TODO_ACTIONS] },
       todoId: {
         type: 'string',
-        description: 'The to-do to complete, reopen, update, delete, start or message, as add or list returned it. complete, reopen and update can leave it out to act on the task this chat was started as; start can leave it out to create the task first.',
+        description: 'The task to complete, reopen, update, delete, start or message, as add or list returned it. complete, reopen and update can leave it out to act on the task this chat was started as; start can leave it out to create the task first.',
       },
-      text: { type: 'string', description: 'What to do, as one short action.' },
+      text: { type: 'string', description: 'What to do, as one short action that names the real thing: "Book the Nagano rental car", not "Car booking".' },
       note: {
         type: 'string',
-        description: 'A plain to-do: one short line of context, for example "A check you set for Monday 14 Dec." A suggested task: why it matters now, then what you will do once the user starts it, in two to four sentences, under 1000 characters. An empty string clears it.',
+        description: 'A to-do the user does themselves: one short line of context, such as "The ICA appointment is Mon 14 Dec at 9:30 AM." A suggested task: why it matters now, with the real numbers and dates, then what you will do once the user starts it and what stays theirs, in two to four plain sentences, under 1000 characters. An empty string clears it.',
       },
       dueAtIso: {
         type: 'string',
@@ -58,7 +58,7 @@ export const TODO_DYNAMIC_TOOL_SPEC = {
           additionalProperties: false,
           required: ['text'],
           properties: {
-            text: { type: 'string', description: 'The fact or decision, with where and when in brackets: "Stay booked for 23 to 30 Jan, two guests (mail, 2 Dec)".' },
+            text: { type: 'string', description: 'The fact or decision in plain words, saying who did or decides what, with where and when in brackets: "Stay booked for 23 to 30 Jan, two guests (mail, 2 Dec)", "You chose the JR Fit; booking it is yours (chat, 12 Dec)".' },
             source: { type: 'string', description: 'Where it came from, as the user knows it: "Finance Tracker", "Mac Mini session".' },
             link: { type: 'string', description: LINK_DESCRIPTION },
           },
@@ -101,9 +101,9 @@ export const TODO_DYNAMIC_TOOL_SPEC = {
 } satisfies Record<string, unknown>
 
 export const TODO_TOOL_INSTRUCTIONS =
-  "You can manage the user's to-dos with todo_update. Add one when the user asks you to remember something or to do it later, when work is left that only the user can do, such as signing in on a device, or to propose new work you could do once the user says go, as a suggested task. Proposals are suggested tasks, not inbox cards: inbox_post is for decisions, reviews and FYIs whose answer comes back to this chat. Run work the user asked for yourself: start it in a chat of its own, work on it here (start with here: true), or queue it (add with queue: true and a queueReason) and start it once it can go; anything they didn't ask for is suggested with add, not started. Before add or start, list the to-dos: when an open task already covers the work, update it or message its chat instead of adding a near-duplicate. Send a follow-up that belongs to a started task to its chat with message. Don't add to-dos for your own working steps. "
+  "You can manage the user's tasks with todo_update. Add one when the user asks you to remember something or do it later, when work is left that only the user can do (their own to-do, such as signing in on a device), or to suggest work nobody asked for. Run work the user asked for yourself, don't suggest it: start it in a chat of its own (at most 3 in one reply), work on it here with start and here: true, or queue it with add, queue: true and a queueReason, and start it once it can go. When something needs the user's explicit permission (spending money, sending messages for them, anything that can't be undone), suggest it and say why in its note, or post a decision card. Before add or start, list the tasks: when an open task already covers the work, update it or message its chat instead of adding a near-duplicate. Send a follow-up that belongs to a started task to its chat with message. Don't add tasks for your own working steps. "
   + "When this chat was started as a task whose brief asks you to, finish it yourself: once its work is complete and nothing needs the user, mark it done with complete, which needs no todoId for your own task. When the user should check the result first, such as a draft to approve, a purchase or anything that can't be undone, post a review card with inbox_post and leave the task open: approving the card marks the task done, so post a review for the finished result and a decision for a question along the way. If the user writes to you after the task is done, it opens again: mark it done again once that is handled. "
-  + 'Interpret dates in Singapore time (Asia/Singapore, GMT+8). When the date was ambiguous, pick one and tell the user which date you chose.'
+  + 'Dates are Singapore time (Asia/Singapore, GMT+8); when a date was ambiguous, pick one and tell the user which date you chose.'
 
 const LIST_LIMIT = 50
 /** Replies whose starts are counted; the oldest are forgotten past this. */
@@ -226,7 +226,7 @@ function channelName(channels: Channel[], channelId: string | null | undefined):
 
 /** Each listed to-do with how it is going, for the chat `threadId`. */
 function describeTodos(todos: TodoItem[], progress: Map<string, TaskProgress>, threadId: string, channels: Channel[] | null): string {
-  if (todos.length === 0) return 'The user has no to-dos.'
+  if (todos.length === 0) return 'The user has no tasks.'
   const done = todos.filter((todo) => todo.completedAtIso).length
   return JSON.stringify({
     open: todos.length - done,
@@ -504,13 +504,13 @@ export function createTodoTool(options: TodoToolOptions) {
       const { todo, todos, duplicate } = await store.createUnlessDuplicate({ ...input, cwd, suggestedByThreadId: threadId || null, channelId, ...(queued ? { queued } : {}) }, threadId || null)
       const link = `Its task page is ${todoPageHref(todo.id)}; link it in your reply as ${todoMarkdownLink(todo.text, todo.id)}`
       if (duplicate) {
-        return `"${todo.text}" is on the user's to-dos already (to-do id ${todo.id}), so nothing was added: change that one with update instead of adding another. ${link}`
+        return `"${todo.text}" is on the user's Tasks list already (to-do id ${todo.id}), so nothing was added: change that one with update instead of adding another. ${link}`
       }
       publish(todos)
       if (queued) {
         return `Queued "${todo.text}" for you to start yourself (to-do id ${todo.id}): the user sees it as queued by this chat, not as a suggestion. Start it with start, or start and here: true to work on it here, once it can go.${shortenedNote(shortened)} ${link}`
       }
-      return `Added to the user's to-dos: "${todo.text}"${dueSuffix(todo)}. To-do id: ${todo.id}.${shortenedNote(shortened)} ${link}`
+      return `Added to the user's Tasks list: "${todo.text}"${dueSuffix(todo)}. To-do id: ${todo.id}.${shortenedNote(shortened)} ${link}`
     }
     if (action === 'start') return start(threadId, turnId, args)
     if (action === 'message') return message(threadId, args)
@@ -574,7 +574,7 @@ export function createTodoTool(options: TodoToolOptions) {
     if (was.done) return `"${todo.text}" is done already.`
     // Its own chat ran it: writing to that chat again opens it again (TaskLifecycle).
     return threadId && todo.threadId === threadId && isSuggestedTodo(todo) && !todo.runHere
-      ? `Marked done: "${todo.text}". It moved to Resolved in the user's tasks. If the user writes to you here again, it opens again: mark it done again once that is handled.`
+      ? `Marked done: "${todo.text}". It moved to Resolved on the user's Tasks list. If the user writes to you here again, it opens again: mark it done again once that is handled.`
       : `Marked done: "${todo.text}".`
   }
 

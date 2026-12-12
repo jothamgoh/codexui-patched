@@ -156,8 +156,8 @@ export class TaskFollower {
     if (!threadId) return
     switch (notification.method) {
       case 'turn/started':
+        // A note due now waits: fire finds the chat working, and this reply's end arms it again.
         this.replies.delete(threadId)
-        this.disarm(threadId)
         return
       case 'item/completed':
         this.rememberReply(threadId, params)
@@ -328,9 +328,4 @@ export class TaskFollower {
     run.timer.unref?.()
   }
 
-  private disarm(chatId: string): void {
-    const run = this.runs.get(chatId)
-    if (run?.timer) clearTimeout(run.timer)
-    if (run) run.timer = null
-  }
 }

@@ -68,7 +68,7 @@ function fakeChats() {
  * The follower as the server wires it: a to-do store, a note store, a mailbox with the inbox and the
  * follower as sources, and chats that reply when the test says so.
  */
-async function setUp(t, { directory: given } = {}) {
+async function setUp(t, { directory: given, settleMs = SETTLE_MS } = {}) {
   const directory = given ?? await mkdtemp(join(tmpdir(), 'codexui-follow-'))
   const chats = fakeChats()
   const replying = new Set()
@@ -89,8 +89,8 @@ async function setUp(t, { directory: given } = {}) {
     chatsWaitingOnUser: async () => new Set(waitingOnUser),
     readOutcomes: async (threadIds) => Object.fromEntries(threadIds.filter((threadId) => outcomes[threadId]).map((threadId) => [threadId, outcomes[threadId]])),
     publishTodos: (list) => published.push(list),
-    settleMs: SETTLE_MS,
-    continuationSettleMs: SETTLE_MS * 4,
+    settleMs,
+    continuationSettleMs: settleMs * 4,
   })
   t.after(async () => {
     follower.stop()
@@ -158,16 +158,17 @@ test("a started task's chat finishing a reply sends the suggesting chat one note
   assert.equal(chats.sent().length, 1, 'one note per finished reply')
 })
 
-test('replies in a row make one note, carrying the last one', async (t) => {
-  const { chats, reply, startTask } = await setUp(t)
+test('replies in a row make one note, carrying the last one, even when together they outlast the settle time', async (t) => {
+  const settleMs = 200
+  const { chats, reply, startTask } = await setUp(t, { settleMs })
   await startTask()
   reply('chat-t', 'Comparing cars now.')
-  await delay(SETTLE_MS / 2)
+  await delay(settleMs * 0.6)
   reply('chat-t', 'Tabirai has the best 4WD.')
-  await delay(SETTLE_MS / 2)
+  await delay(settleMs * 0.6)
   reply('chat-t', 'Booked the Tabirai 4WD.')
   await eventually(() => assert.equal(chats.sent().length, 1))
-  await delay(SETTLE_MS * 2)
+  await delay(settleMs * 2)
   assert.equal(chats.sent().length, 1)
   assert.match(chats.sent()[0], /finished a reply \(task [^)]+, chat chat-t\):\nBooked the Tabirai 4WD\.$/u)
 })
@@ -244,6 +245,9 @@ test('done by anyone sends the done note at once while the chat is idle, and end
   reply('chat-t', 'One more thing about the car.')
   await delay(SETTLE_MS * 3)
   assert.equal(chats.sent().length, 1, 'no notes once done')
+  await todos.delete(todo.id)
+  await delay(SETTLE_MS * 2)
+  assert.equal(chats.sent().length, 1, 'deleting a done task sends nothing more')
 })
 
 test("done while its chat replies waits for that reply's note: both go out as one message", async (t) => {

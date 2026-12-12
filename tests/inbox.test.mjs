@@ -594,6 +594,30 @@ test('a new card that needs an answer is handed to the notification router; FYIs
   assert.deepEqual(published.map((entry) => entry.method), [INBOX_UPDATED_METHOD, INBOX_UPDATED_METHOD])
 })
 
+test("while a check-in's reply runs in a chat, only its urgent cards alert; other chats' cards alert as usual", async (t) => {
+  const { store } = await setUpStore(t)
+  const published = []
+  const checkInChats = new Set(['thread-check-in'])
+  const service = new InboxService({
+    store,
+    rpc: async () => ({}),
+    publish: (method, params) => published.push({ method, params }),
+    mailbox: idleMailbox(),
+    isCheckInTurn: (threadId) => checkInChats.has(threadId),
+  })
+  const alerted = () => published.filter((entry) => entry.method === INBOX_ALERT_METHOD).map((entry) => entry.params.item.title)
+  await service.post('thread-check-in', draft({ kind: 'decision', title: 'Which hotel?', options: ['A', 'B'] }))
+  await service.post('thread-check-in', draft({ kind: 'review', title: 'Visa form', priority: 'high' }))
+  await service.post('thread-check-in', draft({ kind: 'decision', title: 'Pay the deposit today?', priority: 'urgent', options: ['Yes', 'No'] }))
+  await service.post('thread-a', draft({ kind: 'review', title: 'Dark mode' }))
+  assert.deepEqual(alerted(), ['Pay the deposit today?', 'Dark mode'])
+  assert.equal(published.filter((entry) => entry.method === INBOX_UPDATED_METHOD).length, 4, 'every card is still posted')
+
+  checkInChats.clear()
+  await service.post('thread-check-in', draft({ kind: 'decision', title: 'Which flight?', options: ['A', 'B'] }))
+  assert.deepEqual(alerted().at(-1), 'Which flight?', 'once the check-in is over, its chat alerts as usual')
+})
+
 test('a card alert says what is needed and from which chat, and opens the card', () => {
   const item = { ...draft({ kind: 'decision', title: 'Pick a database' }), id: 'ibx_0123456789ab', status: 'open', snoozedUntilIso: '' }
   assert.deepEqual(inboxCardPush(item), {

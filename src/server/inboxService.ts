@@ -18,6 +18,11 @@ type InboxServiceOptions = {
   mailbox: Pick<ChatMailbox, 'addSource' | 'wake'>
   /** Hears each answer once it is saved, such as an approval that ends the task whose chat asked. */
   answered?: (item: ResolvedInboxItem) => Promise<void>
+  /**
+   * Whether a check-in's reply runs in the chat now: only urgent cards it posts alert then, since
+   * the check-in's own push says what needs the user. Without it, none ever does.
+   */
+  isCheckInTurn?: (threadId: string) => boolean
 }
 
 /** A card as the posting chat describes it; the service adds which chat that is. */
@@ -70,6 +75,7 @@ export class InboxService {
   private readonly publish: (method: string, params: unknown) => void
   private readonly mailbox: Pick<ChatMailbox, 'wake'>
   private readonly answered: InboxServiceOptions['answered']
+  private readonly isCheckInTurn: (threadId: string) => boolean
 
   constructor(options: InboxServiceOptions) {
     this.store = options.store
@@ -77,6 +83,7 @@ export class InboxService {
     this.publish = options.publish
     this.mailbox = options.mailbox
     this.answered = options.answered
+    this.isCheckInTurn = options.isCheckInTurn ?? (() => false)
     options.mailbox.addSource(this.mail)
   }
 
@@ -97,12 +104,12 @@ export class InboxService {
     return this.store.read()
   }
 
-  /** Posts a card from the chat `threadId`, which receives the answer. */
+  /** Posts a card from the chat `threadId`, which receives the answer. A check-in's cards alert only when urgent. */
   async post(threadId: string, request: InboxPostRequest): Promise<{ item: OpenInboxItem; replacedId: string }> {
     const thread = await this.readThreadSummary(threadId)
     const { snapshot, item, replacedId } = await this.store.post({ ...request, threadId, threadTitle: thread.title, cwd: thread.cwd })
     this.publishSnapshot(snapshot)
-    if (shouldAlertInboxItem(item)) this.publish(INBOX_ALERT_METHOD, { item })
+    if (shouldAlertInboxItem(item) && (item.priority === 'urgent' || !this.isCheckInTurn(threadId))) this.publish(INBOX_ALERT_METHOD, { item })
     return { item, replacedId }
   }
 

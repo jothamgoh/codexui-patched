@@ -252,3 +252,19 @@ test("a scheduled run's reply alerts under the run's title, on devices and in th
   const later = await settle((current) => current.items.length === 3)
   assert.equal(later.items.find((item) => item.threadId === 'chat-night').title, 'Check-in · Home')
 })
+
+test("a scheduled run's own alert text, such as a check-in's first line, is the push's body; a failure still says its error", async (t) => {
+  const { open } = await setUp(t)
+  const { notifier, settle } = open()
+  const run = (body) => ({ codexuiRun: { notify: 'always', title: 'Check-in · Work', body } })
+
+  notifier.handleNotification(completed('chat-work', 1, reply('Two things need you.\n\n- [Book the car](#/?todo=td_1)\n- [Visa form](#/?todo=td_2)'), run('Two things need you.')))
+  notifier.handleNotification(completed('chat-home', 2, { status: 'failed', error: { message: 'Usage limit' } }, run('Half a reply')))
+  const data = await settle((current) => current.items.length === 2)
+  assert.deepEqual(data.items.map((item) => [item.threadId, item.title, item.body]).sort(), [
+    ['chat-home', 'Failed · Check-in · Work', 'Usage limit'],
+    ['chat-work', 'Check-in · Work', 'Two things need you.'],
+  ])
+  await waitFor(() => globalThis.__recordedPushes.length === 2)
+  assert.deepEqual(globalThis.__recordedPushes.map(({ title, body }) => [title, body]).sort(), [['Check-in · Work', 'Two things need you.'], ['Failed · Check-in · Work', 'Usage limit']])
+})

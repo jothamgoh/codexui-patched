@@ -18,7 +18,7 @@ async function loadModule(path) {
   return import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].contents).toString('base64')}`)
 }
 
-const { turnAlerts, isFollowUpTurn, FOLLOW_UP_TURN_FLAG, RUN_TURN_TAG, readRunTag, runAlertTitle } = await loadModule('../src/utils/turnAlerts.ts')
+const { turnAlerts, isFollowUpTurn, FOLLOW_UP_TURN_FLAG, RUN_TURN_TAG, readRunTag, runAlertTitle, runAlertBody } = await loadModule('../src/utils/turnAlerts.ts')
 const { createTelegramTurnNotifier } = await loadModule('../src/server/telegramTurnNotifier.ts')
 
 test('a reply to [Task] notes alerts only when it fails; scheduled replies keep their policy; others always alert', () => {
@@ -118,5 +118,25 @@ test("Telegram names a scheduled run's reply by the run's title, says when it fa
   assert.deepEqual(sent.sort(), [
     'Check-in · Work\nhttps://agents.example.test/#/thread/chat-check-in',
     'Failed · Repeat · Job radar\nhttps://agents.example.test/#/thread/chat-repeat',
+  ])
+})
+
+test("a run's tag may carry its own alert text, such as a check-in's first line; Telegram puts it after the title", async (t) => {
+  assert.deepEqual(
+    readRunTag({ [RUN_TURN_TAG]: { notify: 'always', title: 'Check-in · Work', body: ' Two things need you. ' } }),
+    { notify: 'always', title: 'Check-in · Work', body: 'Two things need you.' },
+  )
+  assert.equal(runAlertBody({ [RUN_TURN_TAG]: { notify: 'always', title: 'Check-in · Work', body: 'Two things need you.' } }), 'Two things need you.')
+  assert.equal(runAlertBody({ [RUN_TURN_TAG]: { notify: 'always', title: 'Repeat · Job radar', body: 42 } }), '')
+  assert.equal(runAlertBody({}), '')
+
+  const { telegram, sent } = await setUpTelegram(t)
+  const completed = (threadId, status, tag) => ({ method: 'turn/completed', params: { threadId, turn: { id: 'turn-1', status }, [RUN_TURN_TAG]: tag }, atIso: '2026-12-12T09:00:00.000Z' })
+  telegram.handleNotification(completed('chat-work', 'completed', { notify: 'always', title: 'Check-in · Work', body: 'Two things need you: the hotel and the visa form.' }))
+  telegram.handleNotification(completed('chat-home', 'failed', { notify: 'always', title: 'Check-in · Home', body: 'Half a reply' }))
+  await settle(sent, 2)
+  assert.deepEqual(sent.sort(), [
+    'Check-in · Work · Two things need you: the hotel and the visa form.\nhttps://agents.example.test/#/thread/chat-work',
+    'Failed · Check-in · Home\nhttps://agents.example.test/#/thread/chat-home',
   ])
 })

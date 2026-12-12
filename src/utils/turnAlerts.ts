@@ -11,13 +11,14 @@ export const FOLLOW_UP_TURN_FLAG = 'codexuiFollowUp'
 
 /**
  * Set on the `turn/completed` of the reply a scheduled run started, matched by turn id: when it
- * alerts, and the title it alerts under, such as "Check-in · Work".
+ * alerts, the title it alerts under, such as "Check-in · Work", and any text it alerts with in
+ * place of the reply's start, such as a check-in's first line.
  */
 export const RUN_TURN_TAG = 'codexuiRun'
 
 export const RUN_NOTIFY_SETTINGS = ['always', 'failure', 'never'] as const
 export type RunNotify = (typeof RUN_NOTIFY_SETTINGS)[number]
-export type RunTurnTag = { notify: RunNotify; title: string }
+export type RunTurnTag = { notify: RunNotify; title: string; body?: string }
 
 function asRecord(value: unknown): Record<string, unknown> | null {
   return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null
@@ -32,12 +33,18 @@ export function readRunTag(params: unknown): RunTurnTag | null {
   const tag = asRecord(asRecord(params)?.[RUN_TURN_TAG])
   const notify = RUN_NOTIFY_SETTINGS.find((setting) => setting === tag?.notify)
   if (!notify) return null
-  return { notify, title: typeof tag?.title === 'string' ? tag.title.trim() : '' }
+  const body = typeof tag?.body === 'string' ? tag.body.trim() : ''
+  return { notify, title: typeof tag?.title === 'string' ? tag.title.trim() : '', ...(body ? { body } : {}) }
 }
 
 /** The title a scheduled run's reply alerts under; '' for any other reply. */
 export function runAlertTitle(params: unknown): string {
   return readRunTag(params)?.title ?? ''
+}
+
+/** The text a scheduled run's finished reply alerts with in place of the reply's start; '' when it has none. */
+export function runAlertBody(params: unknown): string {
+  return readRunTag(params)?.body ?? ''
 }
 
 /** For a `turn/completed`'s params and its turn's status. */

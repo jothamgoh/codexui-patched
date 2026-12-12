@@ -2416,6 +2416,19 @@ watch(
   color: var(--text-tertiary);
 }
 
+/* An empty composer keeps its placeholder ("Message <a long channel name>") to one line, ending in "…". */
+.thread-composer-input:placeholder-shown {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.thread-composer-input:placeholder-shown::placeholder {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .thread-composer-input:focus {
   @apply ring-0;
 }

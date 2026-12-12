@@ -51,7 +51,7 @@ of your computer to this repository.
   then mention files, chats, or plugins directly in a message.
 - **Schedule work.** Create one-time or repeating tasks, pause them, run them
   now, and review their history.
-- **Get notified.** Use the Activity Center, browser push notifications, or
+- **Get notified.** Use Notifications (the bell), browser push notifications, or
   optional Telegram alerts when work finishes. Quiet hours hold alerts
   overnight for one summary while questions and approvals still come through.
 - **Answer chats from Tasks.** Chats post decisions, reviews with proof and
@@ -419,6 +419,7 @@ with:
 | File | What it explains |
 |---|---|
 | [`AGENTS.md`](AGENTS.md) | Rules for coding agents working on this repository |
+| [`documentation/WRITING.md`](documentation/WRITING.md) | How the app and its chats word things: plain words, lists ordered by what they need from you |
 | [`documentation/app-server-schemas/`](documentation/app-server-schemas/) | Generated Codex app-server protocol types that `src/api/` imports |
 | [`.env.example`](.env.example) | Every supported private setting |
 | [`SECURITY.md`](SECURITY.md) | The deployment trust boundary |

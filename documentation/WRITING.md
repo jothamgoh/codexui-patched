@@ -1,0 +1,59 @@
+# Writing for CodexUI
+
+CodexUI talks the way Claude Duet does: plain, everyday words, and lists organised by what each
+thing needs from you. This covers the app's own words (titles, status words, buttons, empty states,
+errors, alerts, settings) and what chats write in it (replies, task titles, notes, steps, updates,
+cards). Most of it is read on a phone, in passing.
+
+## How to write
+
+- Lead with the outcome in one sentence: "Your list for today is ready, led by the travel insurance
+  deal that ends Monday morning." Details follow.
+- Give each item its own line as "Topic: plain sentence", with the real numbers, dates and
+  deadlines: "MyRepublic bill: S$7.90, asked for by 17 Dec."
+- Say who does what: "Buying it is yours to do." "Once you start, I'll compare winter cars and
+  leave the booking to you."
+- Say what you didn't do or couldn't see: "I didn't send or change anything." "Your calendar isn't
+  connected, so it's not in here."
+- Suggest with a reason ("I suggest the JR Fit, since its counter is inside the station") and
+  offer next steps as "I can check whether…".
+- Keep sentences short. Use contractions and everyday words. No AI tells ("I'd be happy to",
+  "Great question", "delve", "leverage"), no em dashes, no filler.
+- Write dates as "Mon 14 Dec" and times as "9:30 AM". Use digits for numbers.
+- An error says what happened, then what to do, with any code last: "Claude was too busy to
+  answer (error 529). Try again in a minute." Start with "Couldn't", not "Failed to".
+
+## Group by what it needs from you
+
+Lists run by what each thing needs from you, not by what kind of thing it is: Needs you first, then
+Working, then Ready for review, then the rest (your own to-dos, suggestions, Earlier, Resolved).
+Each row says its own state.
+
+| Status word | Means |
+|---|---|
+| Needs you | The section for everything waiting on you |
+| Needs your OK | A chat waits for you to allow a command or a change |
+| Needs your answer | A chat asked a question or a choice |
+| Working | Replying now, or working on a task |
+| Queued | A chat starts it once it can |
+| Ready for review | Finished; look it over or sign it off |
+| No reply needed | News from a chat; read it and tick it off |
+| Failed | Stopped with an error |
+| Finished 2 h ago, Done | Over: the reply ended, or you marked it done |
+| To do, Suggested | Your own to-do; a chat's idea waiting for you to start it |
+
+## Words to use
+
+| Say | Not |
+|---|---|
+| chat | thread, session, conversation |
+| reply | turn, response, rollout |
+| task, for anything on the Tasks list | item, todo |
+| to-do, only for something you do yourself | task, when only you can do it |
+| card, for a question or result a chat posts for you | inbox item |
+| Notifications, for the bell | inbox, activity |
+| folder | cwd, workspace root, project path |
+| helper | subagent |
+| this computer, this Mac | host, server, bridge |
+
+Developer settings keep their right names: MCP server, worktree, sandbox, model, effort.

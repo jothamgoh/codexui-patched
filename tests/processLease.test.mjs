@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
+import { writeFileSync } from 'node:fs'
 import { mkdtemp, readdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -108,5 +109,23 @@ test("of two processes taking over an ended holder's lease at once, exactly one 
     assert.equal(taken.filter(Boolean).length, 1, `round ${String(round)}: ${JSON.stringify(taken)}`)
     assert.equal(await readFile(path, 'utf8'), `${String(pids[taken.indexOf(true)])}\n`)
   }
+  assert.deepEqual(await readdir(directory), ['codexui-scheduler.lock'])
+})
+
+test('a taker that read an ended holder before another process took the lease over leaves the new holder alone', async (t) => {
+  const { directory, path } = await tempLock(t)
+  const ended = await endedPid()
+  await writeFile(path, `${String(ended)}\n`)
+  const winner = 70_001
+  const slow = createProcessLease(path, {
+    pid: 70_002,
+    isAlive: (pid) => {
+      // While the slow taker finds the pid it read has ended, the winner takes the lease over.
+      if (pid === ended) writeFileSync(path, `${String(winner)}\n`)
+      return pid === winner
+    },
+  })
+  assert.equal(await slow.acquire(), false)
+  assert.equal(await readFile(path, 'utf8'), `${String(winner)}\n`, 'the winner keeps its lease')
   assert.deepEqual(await readdir(directory), ['codexui-scheduler.lock'])
 })

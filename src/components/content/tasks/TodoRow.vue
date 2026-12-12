@@ -17,7 +17,11 @@
       @touchend="gestures.onTouchEnd"
       @touchcancel="gestures.reset"
     >
+      <span v-if="idea" class="todo-row-idea" aria-hidden="true">
+        <Lightbulb />
+      </span>
       <button
+        v-else
         class="todo-row-check"
         type="button"
         role="checkbox"
@@ -46,7 +50,10 @@
             <span>{{ time }}</span>
           </span>
         </span>
-        <span v-if="lineParts.length > 0" class="todo-row-line">
+        <span v-if="idea && why" class="todo-row-why">
+          <template v-if="todo.due"><span :class="{ 'is-overdue': todo.due.overdue }">{{ todo.due.label }}</span> · </template>{{ why }}
+        </span>
+        <span v-else-if="lineParts.length > 0" class="todo-row-line">
           <template v-for="(part, index) in lineParts" :key="index">
             <span v-if="index > 0" class="todo-row-sep" aria-hidden="true"> · </span>
             <span :class="part.tone ? `is-${part.tone}` : undefined">{{ part.text }}</span>
@@ -54,7 +61,7 @@
         </span>
       </button>
       <button
-        v-if="!todo.started && !completed"
+        v-if="!todo.started && !completed && !idea"
         class="todo-row-start"
         type="button"
         :aria-label="`Start ${row.title} as a chat`"
@@ -69,15 +76,17 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
-import { Check, RotateCcw, Trash2 } from '@lucide/vue'
+import { Check, Lightbulb, RotateCcw, Trash2 } from '@lucide/vue'
+import { isSuggestedTodo } from '../../../utils/inboxTasks'
 import { INBOX_STATE_TONES, type InboxRow, type InboxTodo, type InboxTone } from '../../../utils/notificationActivity'
 import { useRowGestures } from '../inbox/useRowGestures'
 
 /**
  * A to-do in the inbox, as in Duet's Tasks list: a square tick box, the text, then its due
- * date and note on one line, and a Start pill. Once started, the line is its chat's state
- * and a tap opens the chat. A swipe to the left deletes it, a swipe to the right ticks it
- * off, and a long press opens its details.
+ * date and note on one line, and a Start pill. A task a chat suggested shows a lightbulb and
+ * the first lines of why it matters instead. Once started, the line is its chat's state. A tap
+ * or a long press opens its task page; a swipe to the left deletes it, a swipe to the right
+ * ticks it off.
  */
 const props = withDefaults(defineProps<{
   row: InboxRow
@@ -101,6 +110,9 @@ const emit = defineEmits<{
 
 const todo = computed(() => props.todo)
 const completed = computed(() => Boolean(todo.value.item.completedAtIso))
+/** A suggested task not started yet: Duet's lightbulb, and why it matters. */
+const idea = computed(() => isSuggestedTodo(todo.value.item) && !todo.value.started && !completed.value)
+const why = computed(() => todo.value.item.note?.replace(/\s+/gu, ' ').trim() ?? '')
 
 type LinePart = { text: string; tone?: InboxTone | 'overdue' }
 const lineParts = computed<LinePart[]>(() => {
@@ -116,7 +128,7 @@ const lineParts = computed<LinePart[]>(() => {
   return parts
 })
 
-const mainLabel = computed(() => todo.value.started && !completed.value ? `Open the chat for ${props.row.title}` : `Details for ${props.row.title}`)
+const mainLabel = computed(() => `${idea.value ? 'Suggested task' : 'Task'}: ${props.row.title}`)
 
 const gestures = useRowGestures({
   canLongPress: () => !props.saving,
@@ -212,6 +224,24 @@ function onClick(): void {
   background: var(--inbox-bg, var(--content-bg));
   touch-action: pan-y;
   transition: transform 180ms ease;
+}
+
+/* Duet's lightbulb, where a plain to-do has its tick box. */
+.todo-row-idea {
+  display: inline-flex;
+  width: 50px;
+  height: 46px;
+  flex: none;
+  align-items: flex-start;
+  justify-content: flex-end;
+  padding: 12px 13px 0 0;
+  color: var(--text-secondary);
+}
+
+.todo-row-idea svg {
+  width: 21px;
+  height: 21px;
+  stroke-width: 1.6;
 }
 
 /* A 44 px target around Duet's 22 px rounded square. */
@@ -338,6 +368,18 @@ function onClick(): void {
   white-space: nowrap;
   -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 36px), transparent);
   mask-image: linear-gradient(to right, #000 calc(100% - 36px), transparent);
+}
+
+.todo-row-why {
+  display: -webkit-box;
+  margin-top: 3px;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  color: var(--text-tertiary);
+  font-size: var(--inbox-line-size, 15px);
+  line-height: 20px;
+  overflow-wrap: anywhere;
 }
 
 .is-working {

@@ -157,6 +157,8 @@ test("a chat started from a suggested task gets its whole brief, its chats as in
     'As you go, add decisions and updates to this task with todo_update.',
   ].join('\n\n'))
   assert.match(todoChatMessage(suggestedTask), new RegExp(`- \\[chat\\]\\(#/thread/${REVIEW_CHAT}\\)`, 'u'), 'an unknown chat is still a link')
+  const untitled = todoChatMessage(suggestedTask, () => `I'm going to Madarao from 23 to 30 Jan, and my notes are in trip-plan.md here`)
+  assert.match(untitled, new RegExp(`- \\[I'm going to Madarao from 23 to 30 Jan, and my notes are in…\\]\\(#/thread/${REVIEW_CHAT}\\)`, 'u'), 'a chat named by its whole first message is cut short')
   assert.equal(todoChatMessage({ ...suggestedTask, suggestedByThreadId: null, steps: [], updates: [], resources: [] }), `Book the Nagano rental car\n\n${suggestedTask.note}`, "Jo's own to-do stays its text and note")
 })
 

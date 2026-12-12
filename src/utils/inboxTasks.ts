@@ -156,9 +156,13 @@ export function isSuggestedTodo(todo: Pick<TodoItem, 'suggestedByThreadId'>): bo
   return Boolean(todo.suggestedByThreadId)
 }
 
+/** A chat's name in a brief: its title, cut short when a chat never got a short one. */
+const BRIEF_CHAT_NAME_LENGTH = 60
+
 /** How a link reads in a message: a chat as an in-app link, anything else as itself. */
 function linkMarkdown(link: TodoLink, label: string): string {
-  const name = label.replace(/([\\[\]])/gu, '\\$1')
+  const short = label.length > BRIEF_CHAT_NAME_LENGTH ? `${label.slice(0, BRIEF_CHAT_NAME_LENGTH - 1).trimEnd()}…` : label
+  const name = short.replace(/([\\[\]])/gu, '\\$1')
   return link.kind === 'chat' ? `[${name || 'chat'}](${chatPageHref(link.target)})` : link.target
 }
 

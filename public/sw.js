@@ -33,7 +33,7 @@ async function showPushNotification(event) {
   } catch {
     payload = {
       title: 'Agents',
-      body: event.data?.text() || 'Codex finished responding',
+      body: event.data?.text() || 'Finished its reply',
     }
   }
 
@@ -50,7 +50,7 @@ async function showPushNotification(event) {
 
   try {
     await self.registration.showNotification(payload.title || 'Agents', {
-      body: payload.body || 'Codex finished responding',
+      body: payload.body || 'Finished its reply',
       tag: payload.tag || undefined,
       // A same-tag alert (every Send test, a repeated sign-in alert) replaces the
       // previous one silently in Chrome unless asked to alert again.

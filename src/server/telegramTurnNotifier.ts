@@ -3,6 +3,7 @@ import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { inputRequestNotificationCopy, type InputRequestNotification } from '../utils/inputRequestNotifications'
+import { failedReplyTitle } from '../utils/notificationText'
 import { runAlertTitle, turnAlerts } from '../utils/turnAlerts'
 
 type BridgeNotification = {
@@ -19,7 +20,7 @@ type TurnCompletedNotification = {
   threadUrl: string
   errorMessage: string
   durationMs: number | null
-  /** Replaces the default "codex complete" line. */
+  /** Replaces the line that names the chat ("Ready for review · …"). */
   message?: string
 }
 
@@ -183,7 +184,7 @@ function readTurnCompletedNotification(notification: BridgeNotification, publicB
   if (!threadId || !turnId) return null
   // A scheduled run's reply alerts under the run's title, such as "Check-in · Work".
   const runTitle = runAlertTitle(params)
-  const message = runTitle && (status === 'failed' ? `${runTitle} failed` : runTitle)
+  const message = runTitle && (status === 'failed' ? failedReplyTitle(runTitle) : runTitle)
   return { threadId, turnId, status, threadTitle, threadUrl, errorMessage, durationMs, ...(message ? { message } : {}) }
 }
 
@@ -202,8 +203,18 @@ function truncateMessage(text: string, maxLength: number): string {
   return `${text.slice(0, maxLength - 1)}…`
 }
 
+/**
+ * The line a finished reply sends when nothing else names it, as the bell files the chat: "Ready
+ * for review · Fix the upload test", or "Failed · …" for a reply that stopped with an error.
+ */
+function replyLine(notification: TurnCompletedNotification): string {
+  if (notification.status === 'failed') return failedReplyTitle(notification.threadTitle)
+  const title = notification.threadTitle.trim()
+  return title ? `Ready for review · ${title}` : 'A chat finished its reply'
+}
+
 function formatTelegramMessage(notification: TurnCompletedNotification): string {
-  const lines = [notification.message || 'codex complete']
+  const lines = [notification.message || replyLine(notification)]
   if (notification.threadUrl) lines.push(notification.threadUrl)
   return lines.join('\n')
 }

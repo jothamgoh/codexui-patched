@@ -92,6 +92,19 @@ test("Telegram sends nothing for a chat's reply to [Task] notes, unless that rep
   telegram.handleNotification(completed('chat-ordinary', 'completed'))
   await settle(sent, 2)
   assert.deepEqual(sent.map((text) => text.split('/#/thread/')[1]).sort(), ['chat-broken', 'chat-ordinary'])
+  assert.deepEqual(sent.map((text) => text.split('\n')[0]).sort(), ['A chat finished its reply', 'A reply failed'], 'an untitled chat is named plainly, never "codex complete"')
+})
+
+test('Telegram names the chat a reply finished or failed in, the way the bell files it', async (t) => {
+  const { telegram, sent } = await setUpTelegram(t)
+  const completed = (threadId, status, threadTitle) => ({ method: 'turn/completed', params: { threadId, threadTitle, turn: { id: 'turn-1', status } }, atIso: '2026-12-12T09:00:00.000Z' })
+  telegram.handleNotification(completed('chat-upload', 'completed', 'Fix the flaky upload test'))
+  telegram.handleNotification(completed('chat-login', 'failed', 'Fix the login redirect'))
+  await settle(sent, 2)
+  assert.deepEqual(sent.sort(), [
+    'Failed · Fix the login redirect\nhttps://agents.example.test/#/thread/chat-login',
+    'Ready for review · Fix the flaky upload test\nhttps://agents.example.test/#/thread/chat-upload',
+  ])
 })
 
 test("Telegram names a scheduled run's reply by the run's title, says when it failed, and keeps its notify setting", async (t) => {
@@ -104,6 +117,6 @@ test("Telegram names a scheduled run's reply by the run's title, says when it fa
   await settle(sent, 2)
   assert.deepEqual(sent.sort(), [
     'Check-in · Work\nhttps://agents.example.test/#/thread/chat-check-in',
-    'Repeat · Job radar failed\nhttps://agents.example.test/#/thread/chat-repeat',
+    'Failed · Repeat · Job radar\nhttps://agents.example.test/#/thread/chat-repeat',
   ])
 })

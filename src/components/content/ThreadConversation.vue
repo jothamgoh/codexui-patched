@@ -378,7 +378,7 @@
                   {{ liveOverlay.reasoningText }}
                 </p>
               </details>
-              <p v-if="liveOverlay.errorText" class="live-overlay-error">{{ liveOverlay.errorText }}</p>
+              <p v-if="liveOverlay.errorText" class="live-overlay-error">{{ plainErrorText(liveOverlay.errorText) }}</p>
             </article>
           </div>
         </div>
@@ -948,6 +948,7 @@ import { fileLinkFromClick } from './chat/appLinks'
 import { fetchChatMade } from '../../api/madeFiles'
 import type { MadeItem } from '../../types/made'
 import { isClaudeThreadId } from '../../utils/chatProvider'
+import { plainErrorText } from '../../utils/plainErrors'
 import MessageMenuSheet from './chat/MessageMenuSheet.vue'
 import { replyQuote, useMessageMenu } from './chat/useMessageMenu'
 import MessageActionsButton from './chat/MessageActionsButton.vue'

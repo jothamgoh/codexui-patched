@@ -122,8 +122,8 @@ test("a completion without text takes the chat's last reply, and only then", asy
 
   assert.equal(data.latestByThreadId.streamed.body, 'Fixed the login bug. All tests pass.')
   assert.equal(data.latestByThreadId['own-text'].body, 'Its own answer')
-  assert.equal(data.latestByThreadId.silent.body, 'Codex finished responding')
-  assert.deepEqual(data.items.map((item) => item.body).sort(), ['Codex finished responding', 'Fixed the login bug. All tests pass.', 'Its own answer'])
+  assert.equal(data.latestByThreadId.silent.body, 'Finished its reply')
+  assert.deepEqual(data.items.map((item) => item.body).sort(), ['Finished its reply', 'Fixed the login bug. All tests pass.', 'Its own answer'])
   await waitFor(() => globalThis.__recordedPushes.length === 3)
   assert.deepEqual(globalThis.__recordedPushes.map((push) => push.body).sort(), data.items.map((item) => item.body).sort(), 'the device alert says the same')
 })
@@ -242,9 +242,9 @@ test("a scheduled run's reply alerts under the run's title, on devices and in th
   assert.equal(notifier.handleNotification(completed('chat-quiet', 3, reply('All fine'), run('failure', 'Repeat · Backups'))), null)
   assert.equal(notifier.handleNotification(completed('chat-never', 4, { status: 'failed' }, run('never', 'Repeat · Silent'))), null)
   const data = await settle((current) => current.items.length === 2)
-  assert.deepEqual(data.items.map((item) => [item.threadId, item.title]).sort(), [['chat-check-in', 'Check-in · Work'], ['chat-repeat', 'Repeat · Job radar failed']])
+  assert.deepEqual(data.items.map((item) => [item.threadId, item.title]).sort(), [['chat-check-in', 'Check-in · Work'], ['chat-repeat', 'Failed · Repeat · Job radar']])
   await waitFor(() => globalThis.__recordedPushes.length === 2)
-  assert.deepEqual(globalThis.__recordedPushes.map(({ title, body }) => [title, body]).sort(), [['Check-in · Work', 'Two things need you.'], ['Repeat · Job radar failed', 'Usage limit']])
+  assert.deepEqual(globalThis.__recordedPushes.map(({ title, body }) => [title, body]).sort(), [['Check-in · Work', 'Two things need you.'], ['Failed · Repeat · Job radar', 'Usage limit']])
 
   // Quiet hours hold the alert under the same title.
   const held = notifier.handleNotification(completed('chat-night', 5, reply('One thing for the morning.'), run('always', 'Check-in · Home')), { silent: true })

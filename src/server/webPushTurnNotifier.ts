@@ -5,7 +5,7 @@ import { dirname, join, resolve } from 'node:path'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import webPush from 'web-push'
 import type { PushSubscription, WebPushError } from 'web-push'
-import { compactNotificationText } from '../utils/notificationText'
+import { compactNotificationText, failedReplyTitle, REPLY_FINISHED_TEXT, replyErrorText } from '../utils/notificationText'
 import { inputRequestNotificationCopy, type InputRequestNotification } from '../utils/inputRequestNotifications'
 import { runAlertTitle, turnAlerts } from '../utils/turnAlerts'
 
@@ -150,7 +150,7 @@ const NOTIFICATION_ICON = '/icons/app-192.png'
 /** Android draws the badge from its alpha alone, so it is a white mark on transparency. */
 const NOTIFICATION_BADGE = '/icons/badge-96.png'
 const DEFAULT_VAPID_SUBJECT = 'https://github.com/jothamgoh/codexui-patched'
-const DEFAULT_NOTIFICATION_BODY = 'Codex finished responding'
+const DEFAULT_NOTIFICATION_BODY = REPLY_FINISHED_TEXT
 const STATE_VERSION = 1
 const MAX_BODY_BYTES = 64 * 1024
 const MAX_NOTIFICATION_BODY_LENGTH = 180
@@ -426,7 +426,7 @@ function readCompletedTurn(notification: BridgeNotification): CompletedTurn | nu
     status,
     threadTitle,
     body: status === 'failed'
-      ? compactNotificationText(errorText, 'Turn failed', MAX_NOTIFICATION_BODY_LENGTH)
+      ? replyErrorText(errorText, MAX_NOTIFICATION_BODY_LENGTH)
       : compactNotificationText(
         assistantText,
         DEFAULT_NOTIFICATION_BODY,
@@ -436,10 +436,9 @@ function readCompletedTurn(notification: BridgeNotification): CompletedTurn | nu
   }
 }
 
+/** A finished reply's push is titled with its chat, its text below; a failed one says so first: "Failed · Fix the login redirect". */
 function buildCompletedTurnTitle(turn: CompletedTurn): string {
-  return turn.status === 'failed'
-    ? (turn.threadTitle ? `${turn.threadTitle} failed` : 'Turn failed')
-    : (turn.threadTitle || 'Agents')
+  return turn.status === 'failed' ? failedReplyTitle(turn.threadTitle) : (turn.threadTitle || 'Agents')
 }
 
 function buildPayload(turn: CompletedTurn, mode: NotificationMode): PushPayload {
@@ -469,8 +468,8 @@ export function buildInputRequestPayload(event: InputRequestNotification, thread
 
 function buildTestPayload(mode: NotificationMode, destination: string): PushPayload {
   return {
-    title: 'Agents notifications',
-    body: 'This device is ready for turn-complete alerts.',
+    title: 'Test alert',
+    body: 'This device will get an alert when a chat finishes or needs you.',
     url: normalizeDestination(destination),
     tag: 'codexui-test',
     mode,

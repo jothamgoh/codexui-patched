@@ -84,7 +84,8 @@ import {
   isWebPushLocallyEnabled,
   pageShowsOwnAlerts,
 } from './useWebPushNotifications'
-import { compactNotificationText } from '../utils/notificationText'
+import { compactNotificationText, failedReplyTitle, REPLY_FAILED_TEXT, REPLY_FINISHED_TEXT } from '../utils/notificationText'
+import { plainErrorText } from '../utils/plainErrors'
 import type { CodexThreadAudience } from '../utils/codexThreadSource'
 import { MAX_THREAD_REFERENCE_COUNT } from '../utils/threadReferences'
 import {
@@ -117,7 +118,7 @@ const FALLBACK_DEFAULT_MODEL_ID = 'gpt-6-astra'
 const DEFAULT_REASONING_EFFORT: ReasoningEffort = 'xhigh'
 const REASONING_EFFORT_OPTIONS: ReasoningEffort[] = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra']
 const GLOBAL_SERVER_REQUEST_SCOPE = '__global__'
-const BROWSER_TURN_NOTIFICATION_FALLBACK_BODY = 'Codex finished responding'
+const BROWSER_TURN_NOTIFICATION_FALLBACK_BODY = REPLY_FINISHED_TEXT
 const BROWSER_TURN_NOTIFICATION_BODY_MAX_LENGTH = 180
 const MAX_BROWSER_NOTIFIED_TURNS = 200
 const GOAL_CONTINUATION_DELAY_MS = 350
@@ -3182,10 +3183,8 @@ export function useDesktopState() {
       allThreads.value.find((thread) => thread.id === threadId)?.title ||
       ''
 
-    if (status === 'failed') {
-      return threadTitle ? `${threadTitle} failed` : 'Turn failed'
-    }
-    return threadTitle || 'Turn complete'
+    if (status === 'failed') return failedReplyTitle(threadTitle)
+    return threadTitle || 'A chat finished its reply'
   }
 
   function resolveNotificationThreadAudience(threadId: string): Promise<CodexThreadAudience> {
@@ -3255,7 +3254,7 @@ export function useDesktopState() {
     }
 
     const body = status === 'failed'
-      ? summarizeBrowserNotificationText(readTurnErrorMessage(notification), 'Turn failed')
+      ? summarizeBrowserNotificationText(plainErrorText(readTurnErrorMessage(notification)), REPLY_FAILED_TEXT)
       : summarizeBrowserNotificationText(
         readLatestAssistantMessageText(completedTurn.threadId),
         BROWSER_TURN_NOTIFICATION_FALLBACK_BODY,

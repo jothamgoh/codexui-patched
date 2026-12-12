@@ -3,7 +3,8 @@ import type { InboxItem, OpenInboxItem, ResolvedInboxItem } from '../types/inbox
 import { waitingInboxItems } from './inbox'
 import { finishedChatState, isMarkedDone, matchesSearch, REVIEW_WINDOW_MS, searchText } from './inboxTasks'
 import { inputRequestSummary, readInputRequestDetail } from './inputRequestNotifications'
-import { compactNotificationText } from './notificationText'
+import { compactNotificationText, REPLY_FAILED_TEXT, REPLY_FINISHED_TEXT } from './notificationText'
+import { plainErrorText } from './plainErrors'
 import { collectThreadHelpers, type ThreadSourceMap } from './threadHelpers'
 
 /**
@@ -197,7 +198,7 @@ export function selectNotificationActivity(input: NotificationActivityInput): No
       source: 'history',
       status: item.status,
       title: historyItemTitle(item, thread),
-      body: compactNotificationText(item.body, '', 220),
+      body: outcomeLine(item.body),
       completedAt: item.completedAt,
       isUnread: item.readAt === null || Boolean(thread && isThreadUnread(thread)),
     })
@@ -235,7 +236,7 @@ export function selectNotificationActivity(input: NotificationActivityInput): No
       source: 'history',
       status: item.status,
       title: historyItemTitle(item, thread),
-      body: compactNotificationText(item.body, '', 220),
+      body: outcomeLine(item.body),
       completedAt: item.completedAt,
       isUnread: true,
     })
@@ -445,8 +446,16 @@ export function undeliveredInboxCards(cards: readonly InboxItem[], answering: Re
   return cards.filter((card): card is ResolvedInboxItem => card.status === 'resolved' && card.delivery.state === 'failed' && !answering.has(card.id))
 }
 
-/** The server's stand-ins when a reply had no text; they say nothing the state word does not. */
-const PLACEHOLDER_OUTCOMES = new Set(['Codex finished responding', 'Turn failed'])
+/**
+ * The server's stand-ins when a reply had no text, with the ones it stored before; they say
+ * nothing the state word does not.
+ */
+const PLACEHOLDER_OUTCOMES = new Set([REPLY_FINISHED_TEXT, REPLY_FAILED_TEXT, 'Codex finished responding', 'Turn failed'])
+
+/** A reply's outcome as a row says it: one line, an error in plain words. */
+function outcomeLine(body: string): string {
+  return compactNotificationText(plainErrorText(body), '', 220)
+}
 
 /**
  * The line under an inbox row's title: the first of these that exists. Live state
@@ -588,11 +597,11 @@ function chatFacts(input: ChatActivityInput) {
   const unreadIds = new Set(activity.unreadActivity.map((item) => item.threadId))
 
   // Each chat's newest outcome: the server's latest reply when it is at least as new as the push history.
-  const outcomeByThread = new Map([...newestHistory].map(([threadId, item]) => [threadId, { text: compactNotificationText(item.body, '', 220), at: item.completedAt }]))
+  const outcomeByThread = new Map([...newestHistory].map(([threadId, item]) => [threadId, { text: outcomeLine(item.body), at: item.completedAt }]))
   for (const [threadId, latest] of Object.entries(input.latestByThreadId ?? {})) {
     const known = outcomeByThread.get(threadId)
     if (known && timestampOrZero(known.at) > timestampOrZero(latest.completedAt)) continue
-    outcomeByThread.set(threadId, { text: compactNotificationText(latest.body, '', 220), at: latest.completedAt })
+    outcomeByThread.set(threadId, { text: outcomeLine(latest.body), at: latest.completedAt })
   }
   const outcome = (threadId: string) => outcomeByThread.get(threadId)?.text ?? ''
   /**
@@ -600,7 +609,7 @@ function chatFacts(input: ChatActivityInput) {
    * outcome of its own (or only the server's no-text stand-in) asks for that lookup.
    */
   const finishedLine = (threadId: string, title: string, known = outcome(threadId)): Pick<InboxRow, 'update' | 'lookupThreadId'> => ({
-    update: inboxLatestUpdate({ outcome: known, lookup: compactNotificationText(input.lookedUpOutcomes?.[threadId]?.body ?? '', '', 220), title }),
+    update: inboxLatestUpdate({ outcome: known, lookup: outcomeLine(input.lookedUpOutcomes?.[threadId]?.body ?? ''), title }),
     ...(inboxLatestUpdate({ outcome: known, title }) ? {} : { lookupThreadId: threadId }),
   })
   // A chat's last activity: a newer reply than its notification counts.

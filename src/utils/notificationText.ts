@@ -1,6 +1,22 @@
 import markdownit from 'markdown-it'
 import type Token from 'markdown-it/lib/token.mjs'
 import { clipAtWord } from './clipText'
+import { plainErrorText } from './plainErrors'
+
+/** What a reply's alert says when the reply, or the error it stopped with, has no text. */
+export const REPLY_FINISHED_TEXT = 'Finished its reply'
+export const REPLY_FAILED_TEXT = 'Stopped with an error'
+
+/** "Failed · Fix the login redirect", or "A reply failed" for a chat with no title: as a card's push puts its need first. */
+export function failedReplyTitle(chatTitle: string): string {
+  const title = chatTitle.trim()
+  return title ? `Failed · ${title}` : 'A reply failed'
+}
+
+/** The error a reply stopped with, as an alert or a row says it: in plain words, on one line, at most `maxLength` characters. */
+export function replyErrorText(error: string, maxLength = 180): string {
+  return compactNotificationText(plainErrorText(error), REPLY_FAILED_TEXT, maxLength)
+}
 
 const markdown = markdownit({
   html: true,

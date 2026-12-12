@@ -1,5 +1,6 @@
 import { createRouter, createWebHashHistory } from 'vue-router'
 import { readCurrentChannelId } from '../composables/useChannels'
+import { EVERYTHING_CHANNEL_ID } from '../types/channels'
 import { landingRoute } from '../utils/appRoutes'
 
 const EmptyRouteView = {
@@ -50,10 +51,10 @@ const router = createRouter({
       name: 'skills',
       component: EmptyRouteView,
     },
+    // The old Scheduled tasks screen: its jobs are tasks that repeat now, in Everything's Tasks.
     {
       path: '/scheduled',
-      name: 'scheduled',
-      component: EmptyRouteView,
+      redirect: { name: 'tasks', query: { channel: EVERYTHING_CHANNEL_ID } },
     },
     {
       path: '/mcps',

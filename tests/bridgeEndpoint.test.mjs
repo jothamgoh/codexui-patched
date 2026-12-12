@@ -123,7 +123,7 @@ async function bridgeRouteHarness(path, dependencies) {
   assert.ok(route, `Missing production route ${path}`)
   const compiled = ts.transpileModule(`
     export function createHarness(dependencies) {
-      const { appServer, automationService, shared } = dependencies;
+      const { appServer, shared } = dependencies;
       const asRecord = (value) => value && typeof value === 'object' && !Array.isArray(value) ? value : null;
       const readNestedString = (payload, ...path) => { let value = payload; for (const key of path) value = asRecord(value)?.[key]; return typeof value === 'string' ? value : '' };
       const readJsonBody = async (request) => request.body;

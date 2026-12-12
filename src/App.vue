@@ -96,19 +96,6 @@
 
               <button
                 class="sidebar-primary-link"
-                :class="{ 'is-active': isScheduledRoute }"
-                type="button"
-                @click="openScheduledHub"
-              >
-                <CalendarClock class="sidebar-primary-link-icon" />
-                <span>Scheduled tasks</span>
-                <span v-if="automationUnreadRunCount" class="sidebar-primary-count">
-                  {{ automationUnreadRunCount }}
-                </span>
-              </button>
-
-              <button
-                class="sidebar-primary-link"
                 :class="{ 'is-active': isSkillsRoute }"
                 type="button"
                 @click="openSkillsHub"
@@ -311,26 +298,7 @@
         </ContentHeader>
 
         <section class="content-body">
-          <template v-if="isScheduledRoute">
-            <ScheduledTasksHub
-              :tasks="automationSnapshot.tasks"
-              :runs="automationSnapshot.runs"
-              :is-loading="isLoadingAutomations"
-              :error="automationError"
-              :threads="notificationThreads"
-              :default-cwd="newThreadCwd"
-              :models="availableModelIds"
-              :model-labels="modelLabelsById"
-              :current-thread-id="selectedThreadId"
-              @create="onCreateAutomation"
-              @update="onUpdateAutomation"
-              @delete="onDeleteAutomation"
-              @run="onRunAutomation"
-              @select-thread="onSelectThread"
-              @update-run="onUpdateAutomationRun"
-            />
-          </template>
-          <template v-else-if="isSkillsRoute">
+          <template v-if="isSkillsRoute">
             <SkillsHub @skills-changed="onSkillsChanged" />
           </template>
           <template v-else-if="isMcpRoute">
@@ -448,12 +416,9 @@
                   :thread-cwd="selectedThread?.cwd ?? ''"
                   :model-options="availableModels"
                   :thread-has-worktree="selectedThread?.hasWorktree === true"
-                  :automation-proposals="selectedAutomationProposals"
-                  :automation-tasks="automationSnapshot.tasks"
                   @update-scroll-state="onUpdateThreadScrollState"
                   @load-earlier="loadEarlierMessages()"
                   @respond-server-request="onRespondServerRequest"
-                  @resolve-automation-proposal="onResolveAutomationProposal"
                   @add-response-annotation="onAddResponseAnnotation"
                   @fork="onForkThread"
                   @rollback="onRollback"
@@ -617,7 +582,7 @@
 
 <script setup lang="ts">
 import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
-import { ArrowLeft, Blocks, CalendarClock, Check, ChevronDown, ChevronRight, Ellipsis, ListChecks, Menu, Plus, Search } from '@lucide/vue'
+import { ArrowLeft, Blocks, Check, ChevronDown, ChevronRight, Ellipsis, ListChecks, Menu, Plus, Search } from '@lucide/vue'
 import { useRoute, useRouter, type RouteLocationRaw } from 'vue-router'
 import DesktopLayout from './components/layout/DesktopLayout.vue'
 import SidebarThreadTree from './components/sidebar/SidebarThreadTree.vue'
@@ -694,7 +659,6 @@ import { useSheetDrag } from './composables/useSheetDrag'
 import { recedeScreen } from './utils/presentingScreen'
 import { showSnapshot, snapshotScreen, type ScreenSnapshot } from './utils/screenSnapshot'
 import { usePinnedThreads } from './composables/usePinnedThreads'
-import { useAutomations } from './composables/useAutomations'
 import { useTheme } from './composables/useTheme'
 import { useUiFontSize } from './composables/useUiFontSize'
 import {
@@ -706,7 +670,6 @@ import {
   type ThreadMentionParam,
 } from './api/codexGateway'
 import type { ReasoningEffort, ResponseTextAnnotation, ThreadScrollState, UiMessage, UiThread, UiProjectGroup } from './types/codex'
-import type { AutomationDraft } from './types/automations'
 
 import { h, type AsyncComponentLoader } from 'vue'
 import ScreenLoadState from './components/content/ScreenLoadState.vue'
@@ -718,7 +681,6 @@ function lazyScreen(loader: AsyncComponentLoader) {
 const SkillsHub = lazyScreen(() => import('./components/content/SkillsHub.vue'))
 const McpHub = lazyScreen(() => import('./components/content/McpHub.vue'))
 const PluginsHub = lazyScreen(() => import('./components/content/PluginsHub.vue'))
-const ScheduledTasksHub = lazyScreen(() => import('./components/content/ScheduledTasksHub.vue'))
 
 const SIDEBAR_COLLAPSED_STORAGE_KEY = 'codex-web-local.sidebar-collapsed.v1'
 const SIDEBAR_TOOLS_OPEN_STORAGE_KEY = 'codex-web-local.sidebar-tools-open.v1'
@@ -816,20 +778,6 @@ const {
   updatePinnedThread,
   dispose: disposePinnedThreads,
 } = usePinnedThreads()
-const {
-  snapshot: automationSnapshot,
-  isLoading: isLoadingAutomations,
-  error: automationError,
-  refresh: refreshAutomations,
-  start: startAutomations,
-  stop: stopAutomations,
-  create: createAutomation,
-  update: updateAutomation,
-  remove: removeAutomation,
-  runNow: runAutomationNow,
-  resolveProposal: resolveAutomationProposal,
-  updateRun: updateAutomationRun,
-} = useAutomations()
 const composerDraftStore = useComposerDraftStore()
 const pendingRequestThreadIds = computed(() => new Set(pendingServerRequests.value.map((request) => request.threadId).filter(Boolean)))
 const inboxCards = useInboxCards()
@@ -1072,7 +1020,6 @@ const shortcutThreadIds = computed(() => {
 })
 
 const isNewChatRoute = computed(() => route.name === 'new-chat')
-const isScheduledRoute = computed(() => route.name === 'scheduled')
 const isSkillsRoute = computed(() => route.name === 'skills')
 const isMcpRoute = computed(() => route.name === 'mcps')
 const isPluginsRoute = computed(() => route.name === 'plugins')
@@ -1096,7 +1043,6 @@ const selectedThreadProjectLabel = computed(() => {
   return projectDisplayNameById.value[thread.projectName] ?? thread.projectName
 })
 const contentTitle = computed(() => {
-  if (isScheduledRoute.value) return 'Scheduled tasks'
   if (isSkillsRoute.value) return 'Skills'
   if (isMcpRoute.value) return 'MCP servers'
   if (isPluginsRoute.value) return 'Plugins'
@@ -1272,8 +1218,6 @@ const composerProvider = computed<ChatProvider>(() => (isNewChatRoute.value || !
 const composerModelIds = computed(() => (isNewChatRoute.value || !selectedThreadId.value)
   ? availableModelIds.value
   : availableModelIds.value.filter((id) => providerForModelId(id, availableModels.value) === composerProvider.value))
-const modelLabelsById = computed(() =>
-  Object.fromEntries(availableModels.value.map((model) => [model.id, model.label])))
 const composerThreadMentions = computed<ThreadMentionParam[]>(() => {
   const mentions: ThreadMentionParam[] = []
   const seen = new Set<string>()
@@ -1290,16 +1234,6 @@ const composerThreadMentions = computed<ThreadMentionParam[]>(() => {
   }
   return mentions
 })
-const selectedAutomationProposals = computed(() =>
-  automationSnapshot.value.proposals.filter(
-    (proposal) => proposal.status !== 'dismissed' && proposal.threadId === selectedThreadId.value,
-  ).sort(
-    (a, b) => Date.parse(a.createdAtIso) - Date.parse(b.createdAtIso),
-  ),
-)
-const automationUnreadRunCount = computed(() =>
-  automationSnapshot.value.runs.filter((run) => run.unread && !run.archived).length,
-)
 const isSelectedThreadInProgress = computed(() => !isNewChatRoute.value && selectedThread.value?.inProgress === true)
 const newThreadFolderOptions = computed(() => {
   const options: Array<{ value: string; label: string }> = []
@@ -1332,7 +1266,6 @@ onMounted(() => {
   window.addEventListener('pageshow', onAppResume)
   document.addEventListener('visibilitychange', onAppResume)
   void initialize()
-  startAutomations()
   void loadHomeDirectory()
   void refreshDefaultProjectName()
 })
@@ -1344,7 +1277,6 @@ onUnmounted(() => {
   window.removeEventListener('pageshow', onAppResume)
   document.removeEventListener('visibilitychange', onAppResume)
   disposePinnedThreads()
-  stopAutomations()
   stopPolling()
 })
 
@@ -1356,7 +1288,6 @@ function onAppResume(): void {
   void refreshThreadReadState()
   void refreshFastModePreference()
   void refreshPinnedThreads()
-  void refreshAutomations()
 }
 
 function onSkillsChanged(): void {
@@ -1396,12 +1327,6 @@ function setSidebarToolsOpen(nextValue: boolean): void {
 function openSkillsHub(): void {
   setSidebarToolsOpen(true)
   void router.push({ name: 'skills' })
-  if (isMobile.value) setSidebarCollapsed(true)
-}
-
-function openScheduledHub(): void {
-  setSidebarToolsOpen(true)
-  void router.push({ name: 'scheduled' })
   if (isMobile.value) setSidebarCollapsed(true)
 }
 
@@ -1992,31 +1917,6 @@ function onRespondServerRequest(payload: { id: number; result?: unknown; error?:
   void respondToPendingServerRequest(payload)
 }
 
-function onCreateAutomation(draft: AutomationDraft): void {
-  void createAutomation(draft)
-}
-
-function onUpdateAutomation(id: string, changes: Partial<AutomationDraft>): void {
-  void updateAutomation(id, changes)
-}
-
-function onDeleteAutomation(id: string): void {
-  void removeAutomation(id)
-}
-
-function onRunAutomation(id: string): void {
-  requestBrowserTurnNotificationsPermission()
-  void runAutomationNow(id)
-}
-
-function onUpdateAutomationRun(id: string, changes: { unread?: boolean; archived?: boolean }): void {
-  void updateAutomationRun(id, changes)
-}
-
-function onResolveAutomationProposal(id: string, accept: boolean): void {
-  void resolveAutomationProposal(id, accept)
-}
-
 function setSidebarCollapsed(nextValue: boolean): void {
   if (isSidebarCollapsed.value === nextValue) return
   isSidebarCollapsed.value = nextValue
@@ -2518,7 +2418,7 @@ watch(
 )
 
 watch(
-  () => isScheduledRoute.value || isSkillsRoute.value || isMcpRoute.value || isPluginsRoute.value,
+  () => isSkillsRoute.value || isMcpRoute.value || isPluginsRoute.value,
   (isToolsRoute) => {
     if (isToolsRoute) setSidebarToolsOpen(true)
   },
@@ -2633,7 +2533,7 @@ async function submitFirstMessageForNewThread(
   color: var(--text-tertiary);
 }
 
-/* Unread scheduled runs read in Claude's orange. */
+/* A count beside a link, such as the tasks that need Jo (is-attention). */
 .sidebar-primary-count {
   @apply ml-auto min-w-5 rounded-full px-1.5 py-0.5 text-center text-[10.5px] font-semibold leading-none tabular-nums;
   background: var(--accent-soft);

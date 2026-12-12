@@ -49,8 +49,10 @@ of your computer to this repository.
   making the whole page heavy.
 - **Use Codex tools.** Browse installed skills, MCP connections, and plugins,
   then mention files, chats, or plugins directly in a message.
-- **Schedule work.** Create one-time or repeating tasks, pause them, run them
-  now, and review their history.
+- **Repeat tasks on a schedule.** Ask a chat, or use a task's Repeat control,
+  to run it again every day, weekday, week or hour, in its own chat or a new
+  one each time; a channel can check in on its tasks too. See the
+  [Schedules guide](documentation/SCHEDULES.md).
 - **Get notified.** Use Notifications (the bell), browser push notifications, or
   optional Telegram alerts when work finishes. Quiet hours hold alerts
   overnight for one summary while questions and approvals still come through.
@@ -346,7 +348,7 @@ Use a separate macOS account for each person. Give each account its own:
 - browser profile and connected services
 
 This prevents one person's chats, files, browser sessions, Gmail connections,
-skills, and scheduled tasks from silently appearing in another person's setup.
+skills, and repeating tasks from silently appearing in another person's setup.
 Sharing the same Homebrew installation is normally fine; the personal data
 above is what needs to remain separate.
 

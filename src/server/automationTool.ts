@@ -1,55 +1,34 @@
-/** The scheduled-task tool Codex chats get as a dynamic tool. AutomationService answers its calls. */
-export const AUTOMATION_DYNAMIC_TOOL_SPEC = {
-  name: 'automation_update',
-  description:
-    'Create, propose, edit, pause, resume, delete, or view scheduled tasks. Use suggest_create/suggest_update when the user has not explicitly confirmed the exact task. Use create/update/delete only after an explicit request or confirmation. When the user confirms an existing suggestion, call create/update with the same task details so the proposal becomes the confirmed task; do not propose it again.',
-  inputSchema: {
-    type: 'object',
-    additionalProperties: false,
-    required: ['action'],
-    properties: {
-      action: {
-        type: 'string',
-        enum: ['create', 'suggest_create', 'update', 'suggest_update', 'delete', 'view'],
-      },
-      automationId: { type: 'string' },
-      task: {
-        type: 'object',
-        additionalProperties: false,
-        properties: {
-          name: { type: 'string' },
-          prompt: { type: 'string' },
-          status: { type: 'string', enum: ['ACTIVE', 'PAUSED'] },
-          kind: { type: 'string', enum: ['heartbeat', 'cron'] },
-          scheduleType: {
-            type: 'string',
-            enum: ['recurring', 'once'],
-            description: 'Use recurring for an RRULE schedule or once for one exact run.',
-          },
-          rrule: {
-            type: 'string',
-            description: 'For recurring tasks, an RFC 5545 RRULE without the RRULE: prefix. Wall-clock hours and weekdays are Singapore time (Asia/Singapore, GMT+8), for example FREQ=DAILY;BYHOUR=9;BYMINUTE=0.',
-          },
-          runAtIso: {
-            type: 'string',
-            description: 'For one-time tasks, the exact future ISO 8601 date-time to run, including an offset.',
-          },
-          cwd: { type: 'string' },
-          targetThreadId: { type: 'string' },
-          executionEnvironment: { type: 'string', enum: ['local', 'worktree'] },
-          model: { type: 'string' },
-          reasoningEffort: {
-            type: 'string',
-            enum: ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'],
-          },
-          notificationPolicy: { type: 'string', enum: ['always', 'failure', 'never'] },
-          timezone: { type: 'string' },
-        },
-      },
-    },
-  },
-} satisfies Record<string, unknown>
+import type { ClaudeHostTool } from './claudeBackend'
 
-/** What a Codex chat with automation_update is told about it. */
-export const AUTOMATION_TOOL_INSTRUCTIONS =
-  'You can manage scheduled tasks with automation_update. For an unconfirmed or ambiguous schedule, propose it first. Existing-chat tasks use kind heartbeat and the current thread ID. New-chat project tasks use kind cron and a cwd. Use scheduleType recurring plus an RRULE for repeating work. Use scheduleType once plus runAtIso for a one-time task. Interpret RRULE wall-clock time and one-time requests in Singapore time (Asia/Singapore, GMT+8).'
+/**
+ * automation_update, the old Scheduled tasks screen's tool, is retired: tasks repeat with
+ * todo_update repeat instead. Older chats still have it. A Codex chat lists it among the dynamic
+ * tools it started with, and would wait for ever on a call nobody answers; a Claude chat's
+ * transcript holds tool search results naming it, so its definition stays on the codexui MCP
+ * server and only what it does changed. New Codex chats don't get it (CODEX_CHAT_TOOLS).
+ */
+
+export const RETIRED_AUTOMATION_TOOL_NAME = 'automation_update'
+
+/** What the tool says, for its description and as every call's answer. */
+export const RETIRED_AUTOMATION_TOOL_TEXT = 'Retired: set a repeat on a task with todo_update repeat, or start one now with todo_update start.'
+
+/** The answer to an older Codex chat's call, as a dynamic tool result: nothing was done. */
+export function answerRetiredAutomationTool(): { contentItems: Array<{ type: 'inputText'; text: string }>; success: boolean } {
+  return { contentItems: [{ type: 'inputText', text: RETIRED_AUTOMATION_TOOL_TEXT }], success: false }
+}
+
+/**
+ * The tool on Claude chats' codexui MCP server: it takes any arguments, and every call answers with
+ * the same sentence, as an error, since nothing was done.
+ */
+export function createRetiredAutomationTool(): ClaudeHostTool {
+  return {
+    name: RETIRED_AUTOMATION_TOOL_NAME,
+    description: RETIRED_AUTOMATION_TOOL_TEXT,
+    shape: {},
+    handler: async () => {
+      throw new Error(RETIRED_AUTOMATION_TOOL_TEXT)
+    },
+  }
+}

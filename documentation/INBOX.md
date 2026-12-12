@@ -35,13 +35,12 @@ the user is talking to right now asks in its reply instead.
 
 ## Who gets the tool
 
-- Every Codex chat started from CodexUI, including voice chats and the new
-  chats scheduled tasks start, gets `inbox_post` as a dynamic tool with its
-  instructions. Codex only accepts dynamic tools when a chat starts, so older
-  chats do not have it.
+- Every Codex chat started from CodexUI, including voice chats, gets
+  `inbox_post` as a dynamic tool with its instructions. Codex only accepts
+  dynamic tools when a chat starts, so older chats do not have it.
 - Claude chats get it from the in-process `codexui` MCP server, next to
-  `automation_update` and `todo_update`. Its description carries the
-  instructions. The server's tools load with every request, not behind tool
+  `todo_update` and the retired `automation_update` (see
+  [Schedules](SCHEDULES.md)). Its description carries the instructions. The server's tools load with every request, not behind tool
   search, and the session records neither them nor the prompt, so each reply
   gets the tools as CodexUI has them now. An older chat whose session still
   keeps a copy of them has it removed when it next resumes, once; the

@@ -2,7 +2,7 @@
 // saved under output/verify/<run>/ so `playwright` resolves from the repo.
 //   import { openSession } from '../../../scripts/verify/session.mjs'
 //   const s = await openSession({ run: 'my-run', mobile: true })
-//   await s.go('/scheduled'); await s.shot('01-list'); ...; await s.close()
+//   await s.go('/tasks'); await s.shot('01-list'); ...; await s.close()
 import { mkdir, writeFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { chromium, webkit, devices } from 'playwright'

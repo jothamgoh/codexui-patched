@@ -1,7 +1,7 @@
 import { TODO_TOOL_NAME, todoPageHref, type TodoItem, type TodoQueue, type TodoResource } from '../api/chatTasks'
-import { DEFAULT_AUTOMATION_TIME_ZONE } from '../types/automations'
 import { EVERYTHING_CHANNEL_ID, type Channel } from '../types/channels'
 import type { ReasoningEffort } from '../types/codex'
+import { DEFAULT_HOME_TIME_ZONE } from '../types/schedules'
 import { CHAT_MAIL_SEPARATOR } from '../utils/chatMail'
 import { shortenedNote, type Shortening } from '../utils/clipText'
 import { isSuggestedTodo, todoChatMessage } from '../utils/inboxTasks'
@@ -218,8 +218,8 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
-const DUE_DATE = new Intl.DateTimeFormat('en-GB', { timeZone: DEFAULT_AUTOMATION_TIME_ZONE, weekday: 'short', day: 'numeric', month: 'short' })
-const DUE_TIME = new Intl.DateTimeFormat('en-GB', { timeZone: DEFAULT_AUTOMATION_TIME_ZONE, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+const DUE_DATE = new Intl.DateTimeFormat('en-GB', { timeZone: DEFAULT_HOME_TIME_ZONE, weekday: 'short', day: 'numeric', month: 'short' })
+const DUE_TIME = new Intl.DateTimeFormat('en-GB', { timeZone: DEFAULT_HOME_TIME_ZONE, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
 
 /** "Mon 14 Dec", or "Mon 14 Dec, 09:00" when it isn't due at midnight, in Singapore time. */
 function dueLabel(dueAtIso: string): string {

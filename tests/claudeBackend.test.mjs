@@ -41,7 +41,7 @@ const { scanClaudeSessionRegistry } = await loadModule('../src/server/claudeSess
 const { withTurnMetadata, parseTurnFile, turnEndedRequest, isRelayResponse, serverCommand, CODEX_ACCESS_WRAPPER } = await loadModule('../src/server/cuaRelay.ts')
 const cuaRelayBundle = join(bundleDir, `${'../src/server/cuaRelay.ts'.replace(/[^a-z0-9]/giu, '_')}.mjs`)
 const { buildReviewChanges } = await loadModule('../src/utils/reviewDiff.ts')
-const { createClaudeAutomationTool } = await loadModule('../src/server/claudeAutomationTool.ts')
+const { createRetiredAutomationTool, RETIRED_AUTOMATION_TOOL_TEXT } = await loadModule('../src/server/automationTool.ts')
 
 function createBackends(rpc, claudeOverrides = {}) {
   const codex = {
@@ -1565,23 +1565,41 @@ test('reports a missing host instead of hanging', async () => {
   assert.match(failure.message, /nobody is logged in to this Mac/u)
 })
 
-test('gives Claude chats the scheduled-task tool with their own model for new chats', async () => {
-  const calls = []
-  const tool = createClaudeAutomationTool(() => async (params) => {
-    calls.push(params)
-    return { contentItems: [{ type: 'inputText', text: 'Created scheduled task "Digest".' }], success: true }
+test('Claude chats keep the retired automation_update on the codexui server: any arguments, and every call says what to use instead', async () => {
+  // Older chats' transcripts name it, from tool search, so its definition stays; only what it does changed.
+  const directory = await mkdtemp(join(tmpdir(), 'codexui-claude-retired-tool-'))
+  const backend = new ClaudeBackend(join(directory, 'threads.json'), { accountSwitcherPath: null, claudeConfigDir: directory, tools: [createRetiredAutomationTool()] })
+  backend.readRuntime = async () => ({ connected: true, account: {}, models: [] })
+  const sdk = await import('@anthropic-ai/claude-agent-sdk')
+  const servers = []
+  backend.sdk = async () => ({
+    tool: sdk.tool,
+    createSdkMcpServer: sdk.createSdkMcpServer,
+    query: ({ options }) => {
+      servers.push(options.mcpServers.codexui)
+      return { async *[Symbol.asyncIterator]() {}, close: () => {}, interrupt: async () => {} }
+    },
   })
-  assert.equal(tool.name, 'automation_update')
-  const context = { threadId: 'claude-s1', turnId: 'turn-1', model: 'claude-opus' }
-  const text = await tool.handler(context, { action: 'create', task: { kind: 'cron', cwd: '/work', prompt: 'Digest' } })
-  assert.equal(text, 'Created scheduled task "Digest".')
-  assert.deepEqual(calls[0], {
-    threadId: 'claude-s1',
-    turnId: 'turn-1',
-    arguments: { action: 'create', task: { kind: 'cron', cwd: '/work', prompt: 'Digest', model: 'claude-opus' } },
-  })
-  await tool.handler(context, { action: 'create', task: { kind: 'heartbeat', prompt: 'Check in' } })
-  assert.equal(calls[1].arguments.task.model, undefined)
+  const { Client } = await import('@modelcontextprotocol/sdk/client/index.js')
+  const { InMemoryTransport } = await import('@modelcontextprotocol/sdk/inMemory.js')
+  const client = new Client({ name: 'codexui-test', version: '1.0.0' })
+  try {
+    await backend.createRunner('claude-11111111-2222-3333-4444-777777777777', '11111111-2222-3333-4444-777777777777', { cwd: directory, model: 'claude-default', effort: null, createdAtMs: Date.now() }, directory, `claude-default||${directory}`)
+    const [clientSide, serverSide] = InMemoryTransport.createLinkedPair()
+    await servers[0].instance.connect(serverSide)
+    await client.connect(clientSide)
+    const { tools } = await client.listTools()
+    assert.deepEqual(tools.map((tool) => [tool.name, tool.description]), [['automation_update', 'Retired: set a repeat on a task with todo_update repeat, or start one now with todo_update start.']])
+    const schema = tools[0].inputSchema
+    assert.deepEqual([schema.type, schema.properties, schema.required, schema.additionalProperties], ['object', {}, undefined, undefined], 'no field is required and none is refused')
+    for (const args of [{}, { action: 'create', task: { name: 'Digest', rrule: 'FREQ=DAILY;BYHOUR=9;BYMINUTE=0' } }, { action: 'view' }]) {
+      assert.deepEqual(await client.callTool({ name: 'automation_update', arguments: args }), { content: [{ type: 'text', text: RETIRED_AUTOMATION_TOOL_TEXT }], isError: true }, JSON.stringify(args))
+    }
+  } finally {
+    await client.close()
+    backend.dispose()
+    await rm(directory, { recursive: true, force: true })
+  }
 })
 
 // ── Router ───────────────────────────────────────────────────────────────

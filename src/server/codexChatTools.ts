@@ -1,4 +1,3 @@
-import { AUTOMATION_DYNAMIC_TOOL_SPEC, AUTOMATION_TOOL_INSTRUCTIONS } from './automationTool'
 import { INBOX_DYNAMIC_TOOL_SPEC, INBOX_TOOL_INSTRUCTIONS } from './inboxTool'
 import { TODO_DYNAMIC_TOOL_SPEC, TODO_TOOL_INSTRUCTIONS } from './todoTool'
 
@@ -8,9 +7,11 @@ export type CodexChatTool = {
   instructions: string
 }
 
-/** The tools every Codex chat CodexUI starts gets: from the app, from voice, or for a scheduled task. */
+/**
+ * The tools every Codex chat CodexUI starts gets, from the app or from voice. Older chats also list
+ * the retired automation_update, which the bridge still answers (automationTool.ts).
+ */
 export const CODEX_CHAT_TOOLS: readonly CodexChatTool[] = [
-  { spec: AUTOMATION_DYNAMIC_TOOL_SPEC, instructions: AUTOMATION_TOOL_INSTRUCTIONS },
   { spec: TODO_DYNAMIC_TOOL_SPEC, instructions: TODO_TOOL_INSTRUCTIONS },
   { spec: INBOX_DYNAMIC_TOOL_SPEC, instructions: INBOX_TOOL_INSTRUCTIONS },
 ]

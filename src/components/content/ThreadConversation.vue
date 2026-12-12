@@ -3,7 +3,7 @@
     <p v-if="isLoading && pendingRequests.length === 0" class="conversation-loading">Loading messages…</p>
 
     <div
-      v-else-if="messages.length === 0 && pendingRequests.length === 0 && automationProposals.length === 0 && !liveOverlay && runningTasks.length === 0"
+      v-else-if="messages.length === 0 && pendingRequests.length === 0 && !liveOverlay && runningTasks.length === 0"
       class="conversation-empty"
     >
       <!-- A started task's details show even when its chat has nothing to show. -->
@@ -38,22 +38,6 @@
           <Circle v-else class="todo-origin-icon" aria-hidden="true" />
           <span class="todo-origin-text">Task: {{ chatTodo.text }}</span>
         </button>
-      </li>
-
-      <li
-        v-for="proposal in unanchoredResolvedAutomationProposals"
-        :key="`automation-proposal-fallback:${proposal.id}`"
-        class="conversation-item conversation-item-request"
-      >
-        <div class="message-row">
-          <div class="message-stack">
-            <AutomationProposalCard
-              :proposal="proposal"
-              :task="automationTaskForProposal(proposal)"
-              @resolve="onResolveAutomationProposal"
-            />
-          </div>
-        </div>
       </li>
 
       <template v-for="(message, messageIndex) in streamMessages" :key="message.id">
@@ -323,37 +307,7 @@
           </div>
         </div>
         </ConversationItem>
-        <li
-          v-for="proposal in automationProposalsAfterMessage(message)"
-          :key="`automation-proposal:${proposal.id}`"
-          class="conversation-item conversation-item-request"
-        >
-          <div class="message-row">
-            <div class="message-stack">
-              <AutomationProposalCard
-                :proposal="proposal"
-                :task="automationTaskForProposal(proposal)"
-                @resolve="onResolveAutomationProposal"
-              />
-            </div>
-          </div>
-        </li>
       </template>
-      <li
-        v-for="proposal in trailingAutomationProposals"
-        :key="`automation-proposal:${proposal.id}`"
-        class="conversation-item conversation-item-request"
-      >
-        <div class="message-row">
-          <div class="message-stack">
-            <AutomationProposalCard
-              :proposal="proposal"
-              :task="automationTaskForProposal(proposal)"
-              @resolve="onResolveAutomationProposal"
-            />
-          </div>
-        </div>
-      </li>
       <li v-if="liveOverlay && pendingRequests.length === 0" class="conversation-item conversation-item-overlay" data-role="assistant">
         <div class="message-row" data-role="assistant">
           <div class="message-stack" data-role="assistant">
@@ -898,7 +852,6 @@ import type {
   UiMessage,
   UiServerRequest,
 } from '../../types/codex'
-import type { AutomationProposal, AutomationTask } from '../../types/automations'
 import { Button } from '@/components/ui/button'
 import { Popover, PopoverAnchor, PopoverContent } from '@/components/ui/popover'
 import { Textarea } from '@/components/ui/textarea'
@@ -924,7 +877,6 @@ import IconTablerX from '../icons/IconTablerX.vue'
 import IconTablerChevronDown from '../icons/IconTablerChevronDown.vue'
 import IconTablerMicrophone from '../icons/IconTablerMicrophone.vue'
 import IconTablerGitFork from '../icons/IconTablerGitFork.vue'
-import AutomationProposalCard from './AutomationProposalCard.vue'
 import McpAppResult from './McpAppResult.vue'
 import ReviewChangesCard from './ReviewChangesCard.vue'
 import ConfirmSheet from './chat/ConfirmSheet.vue'
@@ -1156,8 +1108,6 @@ const props = defineProps<{
   isRollingBack?: boolean
   threadCwd?: string
   threadHasWorktree?: boolean
-  automationProposals: AutomationProposal[]
-  automationTasks: AutomationTask[]
   hasEarlierMessages?: boolean
   isLoadingEarlierMessages?: boolean
   earlierLoadError?: string
@@ -1170,18 +1120,8 @@ const emit = defineEmits<{
   rollback: [payload: { turnIndex: number }]
   fork: [payload: { turnIndex: number; target: 'workspace' | 'worktree' }]
   addResponseAnnotation: [annotation: ResponseTextAnnotation]
-  'resolve-automation-proposal': [id: string, accept: boolean]
   loadEarlier: []
 }>()
-
-function automationTaskForProposal(proposal: AutomationProposal): AutomationTask | undefined {
-  const taskId = proposal.resolvedAutomationId || proposal.automationId
-  return props.automationTasks.find((task) => task.id === taskId)
-}
-
-function onResolveAutomationProposal(id: string, accept: boolean): void {
-  emit('resolve-automation-proposal', id, accept)
-}
 
 const conversationRootRef = ref<HTMLElement | null>(null)
 const conversationListRef = ref<HTMLElement | null>(null)
@@ -1612,7 +1552,7 @@ function syncNewDividerPlace(list: HTMLElement): void {
   newDividerUnderJump.value = !newDividerBelow.value && line.bottom > bottom - JUMP_BUTTON_BAND_PX
 }
 
-const hasConversation = computed(() => props.messages.length > 0 || props.pendingRequests.length > 0 || props.automationProposals.length > 0 || Boolean(props.liveOverlay))
+const hasConversation = computed(() => props.messages.length > 0 || props.pendingRequests.length > 0 || Boolean(props.liveOverlay))
 const showJumpButton = computed(() => hasConversation.value && (Boolean(unseenReplyId.value) || showScrollToBottom.value) && !newDividerUnderJump.value)
 const jumpHasNews = computed(() => Boolean(unseenReplyId.value) || newDividerBelow.value)
 const jumpLabel = computed(() => unseenReplyId.value ? `Go to ${agentName.value}'s new reply` : newDividerBelow.value ? 'Go to what is new' : 'Scroll to bottom')
@@ -1812,36 +1752,6 @@ function onMessageContentResize(): void {
   scheduleResponseAnnotationMarkerUpdate()
 }
 
-const automationProposalsByAnchorMessageId = computed(() => {
-  const lastMessageIdByTurnId = new Map<string, string>()
-  for (const message of streamMessages.value) {
-    if (message.turnId) lastMessageIdByTurnId.set(message.turnId, message.id)
-  }
-
-  const proposalsByMessageId = new Map<string, AutomationProposal[]>()
-  for (const proposal of props.automationProposals) {
-    if (!proposal.turnId) continue
-    const messageId = lastMessageIdByTurnId.get(proposal.turnId)
-    if (!messageId) continue
-    const proposals = proposalsByMessageId.get(messageId)
-    if (proposals) proposals.push(proposal)
-    else proposalsByMessageId.set(messageId, [proposal])
-  }
-  return proposalsByMessageId
-})
-const anchoredAutomationProposalIds = computed(() => new Set(
-  [...automationProposalsByAnchorMessageId.value.values()].flat().map((proposal) => proposal.id),
-))
-const trailingAutomationProposals = computed(() => props.automationProposals.filter((proposal) =>
-  proposal.status === 'pending' && !anchoredAutomationProposalIds.value.has(proposal.id),
-))
-const unanchoredResolvedAutomationProposals = computed(() => props.automationProposals.filter((proposal) =>
-  proposal.status !== 'pending' && !anchoredAutomationProposalIds.value.has(proposal.id),
-))
-
-function automationProposalsAfterMessage(message: UiMessage): AutomationProposal[] {
-  return automationProposalsByAnchorMessageId.value.get(message.id) ?? []
-}
 const responseSelectionAnchor = computed(() => createSelectionAnchor(capturedResponseSelection.value))
 const responseAnnotationAnchor = computed(() => {
   if (useDockedResponseSelectionActions.value) {
@@ -2772,15 +2682,6 @@ watch(
     if (props.isLoading && props.pendingRequests.length === 0) return
     await scheduleContentScrollUpdate()
   },
-)
-
-watch(
-  () => props.automationProposals,
-  async () => {
-    if (props.isLoading) return
-    await scheduleContentScrollUpdate()
-  },
-  { deep: true },
 )
 
 watch(

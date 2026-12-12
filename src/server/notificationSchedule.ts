@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { NotificationSchedule } from '../api/notificationSettings'
-import { DEFAULT_AUTOMATION_TIME_ZONE } from '../types/automations'
+import { DEFAULT_HOME_TIME_ZONE } from '../types/schedules'
 
 /**
  * Quiet hours: when the server holds chat alerts back. They follow the wall clock in the schedule's
@@ -10,7 +10,7 @@ import { DEFAULT_AUTOMATION_TIME_ZONE } from '../types/automations'
  */
 
 const DEFAULT_NOTIFICATION_SCHEDULE: NotificationSchedule = {
-  timeZone: DEFAULT_AUTOMATION_TIME_ZONE,
+  timeZone: DEFAULT_HOME_TIME_ZONE,
   quietHours: { enabled: false, from: '23:00', to: '08:00' },
 }
 
@@ -129,7 +129,7 @@ const clockFormats = new Map<string, Intl.DateTimeFormat>()
 export function minuteOfDay(at: number | Date, timeZone: string): number {
   let format = clockFormats.get(timeZone)
   if (!format) {
-    // Gregorian calendar and Latin digits whatever the host locale, as automationStore does.
+    // Gregorian calendar and Latin digits whatever the host locale, as scheduleRules does.
     format = new Intl.DateTimeFormat('en-CA-u-ca-gregory-nu-latn', { timeZone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
     clockFormats.set(timeZone, format)
   }

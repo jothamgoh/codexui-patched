@@ -49,10 +49,7 @@ export function runAlertBody(params: unknown): string {
 
 /** For a `turn/completed`'s params and its turn's status. */
 export function turnAlerts(params: unknown, status: string): boolean {
-  const policy = readRunTag(params)?.notify
-    // The scheduled tasks the scheduler replaces tag their replies this way until they are removed.
-    ?? asRecord(asRecord(params)?.codexuiAutomation)?.notificationPolicy
-    ?? (isFollowUpTurn(params) ? 'failure' : 'always')
+  const policy = readRunTag(params)?.notify ?? (isFollowUpTurn(params) ? 'failure' : 'always')
   if (policy === 'never') return false
   return policy !== 'failure' || status === 'failed'
 }

@@ -401,7 +401,7 @@ export function stepsSummary(items: RawRecord[], status: TurnStatus = 'completed
         tools += 1
         break
       case 'dynamicToolCall':
-        // The web app hides CodexUI's own scheduled-task tool, so it is not a step here either.
+        // The web app hides calls of the retired automation_update, which older chats made, so they are no step here either.
         if (item.tool !== 'automation_update') tools += 1
         break
       default:

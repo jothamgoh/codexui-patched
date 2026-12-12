@@ -21,7 +21,7 @@ async function loadModule(path) {
 const { TodoStore } = await loadModule('../src/server/todoStore.ts')
 const { createTodoTool, TODO_DYNAMIC_TOOL_SPEC, TODO_TOOL_INSTRUCTIONS } = await loadModule('../src/server/todoTool.ts')
 const { createClaudeTodoTool } = await loadModule('../src/server/claudeTodoTool.ts')
-const { AutomationService, AUTOMATION_DYNAMIC_TOOL_SPEC } = await loadModule('../src/server/automationService.ts')
+const { withCodexChatTools } = await loadModule('../src/server/codexChatTools.ts')
 
 /** A to-do tool over a store in a temporary folder; chat-1 is a chat in /work/app. */
 async function setUp(t) {
@@ -299,23 +299,14 @@ test('Claude chats get the same tool, with the instructions in its description',
 })
 
 test('every Codex chat CodexUI starts gets the tool and its instructions', () => {
-  const service = new AutomationService({
-    store: {},
-    appServer: { rpc: async () => ({}), publishLocalNotification() {} },
-    createWorktree: async (cwd) => cwd,
-    dynamicToolSpec: AUTOMATION_DYNAMIC_TOOL_SPEC,
-    extraDynamicTools: [{ spec: TODO_DYNAMIC_TOOL_SPEC, instructions: TODO_TOOL_INSTRUCTIONS }],
-  })
-
-  const params = service.augmentThreadStartParams({
+  const params = withCodexChatTools({
     cwd: '/work/app',
     dynamicTools: [{ name: 'other_tool' }, { name: 'todo_update', description: 'stale copy' }],
     developerInstructions: 'Be brief.',
-  })
-  assert.deepEqual(params.dynamicTools.map((spec) => spec.name), ['other_tool', 'automation_update', 'todo_update'])
-  assert.equal(params.dynamicTools[2], TODO_DYNAMIC_TOOL_SPEC)
-  assert.match(params.developerInstructions, /^Be brief\.\n\nYou can manage scheduled tasks/u)
-  assert.ok(params.developerInstructions.endsWith(TODO_TOOL_INSTRUCTIONS))
+  }, [{ spec: TODO_DYNAMIC_TOOL_SPEC, instructions: TODO_TOOL_INSTRUCTIONS }])
+  assert.deepEqual(params.dynamicTools.map((spec) => spec.name), ['other_tool', 'todo_update'])
+  assert.equal(params.dynamicTools[1], TODO_DYNAMIC_TOOL_SPEC)
+  assert.equal(params.developerInstructions, `Be brief.\n\n${TODO_TOOL_INSTRUCTIONS}`)
   assert.equal(params.cwd, '/work/app')
 })
 

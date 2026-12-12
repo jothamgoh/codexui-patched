@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import test from 'node:test'
 import { build } from 'esbuild'
@@ -21,8 +22,9 @@ async function loadModules(...paths) {
 
 const {
   withCodexChatTools,
-  AUTOMATION_DYNAMIC_TOOL_SPEC,
-  AUTOMATION_TOOL_INSTRUCTIONS,
+  CODEX_CHAT_TOOLS,
+  answerRetiredAutomationTool,
+  RETIRED_AUTOMATION_TOOL_TEXT,
   TODO_DYNAMIC_TOOL_SPEC,
   TODO_TOOL_INSTRUCTIONS,
   INBOX_DYNAMIC_TOOL_SPEC,
@@ -31,24 +33,37 @@ const {
 
 const names = (params) => params.dynamicTools.map((spec) => spec.name)
 
-test("every Codex chat CodexUI starts gets scheduled tasks, to-dos and inbox cards, with their instructions after its own", () => {
+test("every Codex chat CodexUI starts gets to-dos and inbox cards, with their instructions after its own", () => {
   const params = withCodexChatTools({
     cwd: '/work/app',
     model: 'gpt-6.1-sol',
     dynamicTools: [{ name: 'other_tool' }, { name: 'inbox_post', description: 'stale copy' }],
     developerInstructions: 'Be brief.',
   })
-  assert.deepEqual(names(params), ['other_tool', 'automation_update', 'todo_update', 'inbox_post'])
-  assert.deepEqual(params.dynamicTools.slice(1), [AUTOMATION_DYNAMIC_TOOL_SPEC, TODO_DYNAMIC_TOOL_SPEC, INBOX_DYNAMIC_TOOL_SPEC])
-  assert.equal(params.developerInstructions, ['Be brief.', AUTOMATION_TOOL_INSTRUCTIONS, TODO_TOOL_INSTRUCTIONS, INBOX_TOOL_INSTRUCTIONS].join('\n\n'))
+  assert.deepEqual(names(params), ['other_tool', 'todo_update', 'inbox_post'])
+  assert.deepEqual(params.dynamicTools.slice(1), [TODO_DYNAMIC_TOOL_SPEC, INBOX_DYNAMIC_TOOL_SPEC])
+  assert.equal(params.developerInstructions, ['Be brief.', TODO_TOOL_INSTRUCTIONS, INBOX_TOOL_INSTRUCTIONS].join('\n\n'))
   assert.deepEqual([params.cwd, params.model], ['/work/app', 'gpt-6.1-sol'])
 })
 
 test('a chat started with nothing gets the tools and their instructions alone, and adding them again keeps one of each', () => {
   for (const params of [undefined, null, {}]) {
     const chat = withCodexChatTools(params)
-    assert.deepEqual(names(chat), ['automation_update', 'todo_update', 'inbox_post'])
-    assert.equal(chat.developerInstructions, [AUTOMATION_TOOL_INSTRUCTIONS, TODO_TOOL_INSTRUCTIONS, INBOX_TOOL_INSTRUCTIONS].join('\n\n'))
-    assert.deepEqual(names(withCodexChatTools(chat)), ['automation_update', 'todo_update', 'inbox_post'])
+    assert.deepEqual(names(chat), ['todo_update', 'inbox_post'])
+    assert.equal(chat.developerInstructions, [TODO_TOOL_INSTRUCTIONS, INBOX_TOOL_INSTRUCTIONS].join('\n\n'))
+    assert.deepEqual(names(withCodexChatTools(chat)), ['todo_update', 'inbox_post'])
   }
+})
+
+test('new Codex chats no longer get the retired automation_update; an older chat that still calls it is told what to use instead', () => {
+  assert.deepEqual(CODEX_CHAT_TOOLS.map(({ spec }) => spec.name), ['todo_update', 'inbox_post'])
+  assert.equal(CODEX_CHAT_TOOLS.some(({ instructions }) => /scheduled task|automation_update/iu.test(instructions)), false)
+  assert.deepEqual(answerRetiredAutomationTool(), { contentItems: [{ type: 'inputText', text: RETIRED_AUTOMATION_TOOL_TEXT }], success: false })
+  assert.equal(RETIRED_AUTOMATION_TOOL_TEXT, 'Retired: set a repeat on a task with todo_update repeat, or start one now with todo_update start.')
+})
+
+test('the bridge still answers automation_update on both sides: a handler for older Codex chats, and the tool on the Claude chats\' codexui server', async () => {
+  const source = await readFile(new URL('../src/server/codexAppServerBridge.ts', import.meta.url), 'utf8')
+  assert.match(source, /appServer\.registerDynamicToolHandler\(RETIRED_AUTOMATION_TOOL_NAME, async \(\) => answerRetiredAutomationTool\(\)\)/u)
+  assert.match(source, /tools: \[createRetiredAutomationTool\(\), createClaudeTodoTool\(todoTool\), createClaudeInboxTool\(inboxTool\)\]/u)
 })

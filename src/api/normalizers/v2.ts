@@ -423,6 +423,7 @@ function toUiMessages(item: ThreadItem): UiMessage[] {
     return []
   }
 
+  // The retired automation_update: older Codex chats' calls of it show as nothing.
   if (
     itemType === 'dynamicToolCall'
     && typeof rawItem.tool === 'string'

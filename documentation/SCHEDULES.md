@@ -1,0 +1,101 @@
+# Schedules
+
+CodexUI starts some work by itself, on a schedule: a task that repeats, and a
+channel's check-in. One scheduler runs both, and keeps a log of every run.
+
+## Tasks that repeat
+
+A task repeats when Jo asks a chat for it (`todo_update repeat`) or sets it
+on the task's page under Repeat: every day, every weekday, every week on the
+days picked, or every hour, at a time on the home clock. A chat can also give
+an RRULE, such as `FREQ=MONTHLY;BYMONTHDAY=1;BYHOUR=9;BYMINUTE=0`.
+`repeat: null`, or Stop repeating, ends it.
+
+- **Where a run goes.** `same` sends the run to the task's own chat as a
+  `[Repeat]` message, once that chat isn't replying; the first run starts the
+  task. `fresh` starts a new Claude chat for every run, at the repeat's effort;
+  the run log keeps the earlier chats.
+- **The task opens again once the run starts.** A run's reply that has started
+  reopens a done task, and its chat marks it done when the work is complete. A
+  run that can't start leaves the task as it was, and its row says why:
+  "Repeats daily at 8:45 AM · last run failed: Claude isn't signed in…".
+- **Who hears about it.** The run's reply alerts under "Repeat · <task>" as the
+  repeat's notify setting says (always, failure or never). A chat that follows
+  the task also gets the usual `[Task]` notes; a task nobody follows, such as
+  Jo's own to-do, runs with no follower and no channel chat.
+- **In Tasks.** Between runs a repeating task waits in the Repeating group,
+  after Ready for review, saying when it runs next. While a run is going, the
+  task shows in its chat's group with a small repeat mark.
+
+Chats offer to repeat work ("Should I send you a list like this every
+morning?") only while Settings → "Let chats offer to repeat work" is on. It
+ships off.
+
+## Check-ins
+
+A channel's check-in sends its chat a digest of the channel's tasks and cards
+at the times set in the channel's sheet, and the chat says in one line what
+needs Jo. It ships off; Run now works either way. A check-in that finds
+nothing sends no push.
+
+## Rules every schedule follows
+
+- Runs are at least an hour apart on the wall clock of the home time zone,
+  which is the quiet-hours setting's (Singapore until it is set).
+- A run may start late by up to 4 hours for a task, 2 hours for a check-in, and
+  half the gap for an hourly rule. Later, it is recorded once as missed. A
+  server that was off runs a schedule at most once when it comes back.
+- A run due while the last one is still going is skipped. A run still waiting
+  for a busy chat at its deadline is skipped. A reply with no end after 6 hours
+  has failed.
+- At most 48 runs start a day; the limit alerts once.
+- Only the process holding `codexui-scheduler.lock` runs or changes schedules,
+  so a second server on the same CODEX_HOME runs nothing twice.
+
+## Storage and API
+
+Schedules and their run log live in `$CODEX_HOME/codexui-schedules.json` (mode
+600, written atomically). A damaged file is reported and never overwritten.
+
+| Request | Answer |
+|---|---|
+| `GET /codex-api/schedules` | `{ data: snapshot }`, with the home time zone and each schedule's next run |
+| `GET`, `PUT /codex-api/schedules/settings` `{ chatOffers }` | `{ data: settings }` |
+| `GET`, `PUT /codex-api/todos/<id>/repeat` | `{ data: repeat }`; PUT takes what `todo_update repeat` takes |
+| `POST /codex-api/todos/<id>/repeat/run` | `{ data: { run, repeat } }`; 409 while a run is going |
+| `GET`, `PUT /codex-api/channels/<id>/check-in` | `{ data: checkIn }`; the first PUT makes it, off unless `enabled` |
+| `POST /codex-api/channels/<id>/check-in/run` | `{ data: { run, checkIn } }`; 409 while a run is going |
+
+Every change publishes `codexui/schedules/updated` with `{ snapshot }`. The
+types are in `src/types/schedules.ts`; the server side is
+`src/server/scheduler.ts`, `schedules.ts`, `scheduleRules.ts`,
+`taskSchedules.ts` and `checkIns.ts`. `npm run test:schedules` covers it.
+
+## Moving from Scheduled tasks
+
+Schedules replace the Scheduled tasks screen. The first start of this version
+moves its jobs from `$CODEX_HOME/codexui-automations.json`, before the
+scheduler starts:
+
+- A job that still runs becomes a task in Everything that repeats with the
+  job's rule, prompt, effort and notify setting, a new chat each run, in the
+  job's folder, switched on as it was. It counts from the move, so nothing it
+  missed runs then. Runs use the default Claude model; a job's own model and
+  its worktree option don't move.
+- A one-off that ran, or that was paused, becomes a done to-do in Resolved: its
+  note says when it last ran and keeps the first 1,000 characters of its
+  prompt, and its last run's chat is linked.
+- A schedule the scheduler refuses, such as one every 5 minutes, becomes an
+  open to-do saying why.
+- Proposals waiting for an answer, and the run history, stay in the old file,
+  renamed `codexui-automations.migrated.json`.
+
+The server log gets one line naming what moved. A move cut short finishes at
+the next start without adding anything twice. To see what the move will do
+without writing anything, run
+`CODEX_HOME=<folder> codexui migrate-automations --dry-run`. To roll back, rename
+the file back to `codexui-automations.json` and run the earlier build.
+
+`/#/scheduled` opens Everything's Tasks. The `automation_update` tool is
+retired: new Codex chats don't get it, and older chats that call it are told
+to use `todo_update repeat` or `todo_update start`.

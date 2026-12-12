@@ -157,7 +157,7 @@ export function todoPageHref(todoId: string): string {
   return `#/?todo=${encodeURIComponent(todoId)}`
 }
 
-/** The tool Codex and Claude chats get for Jo's to-dos, like automation_update for scheduled tasks. */
+/** The tool Codex and Claude chats get for Jo's to-dos, and for tasks that repeat. */
 export const TODO_TOOL_NAME = 'todo_update'
 
 export const THREAD_DONE_UPDATED_METHOD = 'codexui/threadDone/updated'

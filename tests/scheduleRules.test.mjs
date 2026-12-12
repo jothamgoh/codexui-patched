@@ -27,7 +27,6 @@ const {
   checkNewRule,
   dueOccurrence,
   fromFloating,
-  nextOccurrenceIso,
   toFloating,
 } = await loadModule()
 
@@ -137,7 +136,7 @@ test('checkNewRule rejects rules that run less than an hour apart, and rules it 
   assert.throws(() => checkNewRule({ kind: 'cron', rrule: 'FREQ=DAILY' }, SINGAPORE, now), /kind/u)
 })
 
-test('checkNewRule accepts hourly and slower rules, normalized; stored legacy jobs still run every minute', () => {
+test('checkNewRule accepts hourly and slower rules, normalized', () => {
   const now = new Date('2026-12-12T01:00:00.000Z')
   for (const [input, rrule] of [
     ['FREQ=HOURLY', 'FREQ=HOURLY'],
@@ -150,8 +149,6 @@ test('checkNewRule accepts hourly and slower rules, normalized; stored legacy jo
     assert.deepEqual(checkNewRule({ kind: 'repeat', rrule: input }, SINGAPORE, now), { kind: 'repeat', rrule }, input)
   }
   assert.deepEqual(checkNewRule({ kind: 'once', atIso: '2026-12-24T09:00:00+08:00' }, SINGAPORE, now), { kind: 'once', atIso: '2026-12-24T01:00:00.000Z' })
-  // The legacy path never applies the minimum.
-  assert.equal(nextOccurrenceIso('FREQ=MINUTELY;INTERVAL=5', new Date('2026-12-12T01:02:00.000Z'), '2026-12-12T01:00:00.000Z', SINGAPORE), '2026-12-12T01:05:00.000Z')
 })
 
 // ── Searches that end ───────────────────────────────────────────────────

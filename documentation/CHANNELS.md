@@ -116,9 +116,10 @@ the task open when the user should check first. Approving that review marks the
 task done; asking for changes or rejecting leaves it open. A done task records
 who ticked it off, which its Resolved row shows ("Done by the task's chat",
 "Done by you", "Done by Everything"). The user writing into a done task's chat
-opens it again, so the chat marks it done again once that is handled; notes,
-`[From …]` messages and scheduled runs do not. The user's own to-dos, and tasks
-a chat works on here, change only when ticked.
+opens it again, so the chat marks it done again once that is handled; notes
+and `[From …]` messages do not. A task that repeats opens again as each run's
+reply starts (see [Schedules](SCHEDULES.md)). Otherwise the user's own to-dos,
+and tasks a chat works on here, change only when ticked.
 
 ## Storage and API
 

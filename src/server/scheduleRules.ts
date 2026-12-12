@@ -93,26 +93,6 @@ export function parseRrule(value: string): string {
   return normalized
 }
 
-/** Whether an RRULE runs once (COUNT=1); legacy jobs pause after such a run. */
-export function isSingleRunRrule(rrule: string): boolean {
-  return /(?:^|;)COUNT=1(?:;|$)/iu.test(rrule)
-}
-
-/**
- * The first occurrence after `after`, as ISO, or '' when the rule has no more. The rule starts at
- * `startIso` (falling back to `after`) to the millisecond, as the legacy scheduled tasks read it.
- */
-export function nextOccurrenceIso(rrule: string, after: Date, startIso: string, timeZone: string): string {
-  const start = new Date(startIso)
-  const dtstart = toFloating(Number.isFinite(start.getTime()) ? start : after, timeZone)
-  const recurrence = rrulestr(`RRULE:${parseRrule(rrule)}`, { dtstart }) as Recurrence
-  // The old scheduled tasks reach rrule through here too: a rule rrule would search for ever must
-  // fail, not freeze the server.
-  assertSearchable(recurrence)
-  const next = recurrence.after(toFloating(after, timeZone), false)
-  return next ? fromFloating(next, timeZone).toISOString() : ''
-}
-
 /** A rule's occurrences as instants (ms), searched around an instant. */
 type Occurrences = {
   /** The newest occurrence at or before `instantMs`. */
@@ -274,8 +254,7 @@ function checkRepeatRule(value: unknown, timeZone: string, now: Date): ScheduleR
 /**
  * A rule as Jo or a chat asked for it, checked for the scheduler: a once rule's time in the future,
  * as ISO; a repeat rule normalized, that runs again and never less than an hour apart on the wall
- * clock of `timeZone`, and that the scheduler can search quickly. Throws ScheduleRuleError. Legacy
- * scheduled tasks never come through here.
+ * clock of `timeZone`, and that the scheduler can search quickly. Throws ScheduleRuleError.
  */
 export function checkNewRule(value: unknown, timeZone: string, now: Date): ScheduleRule {
   const record = value !== null && typeof value === 'object' ? value as Record<string, unknown> : {}

@@ -19,10 +19,8 @@ import {
   type SharedThreadReadState,
   type ThreadTitleCache,
 } from './threadMetadataStore'
-import { AutomationStore } from './automationStore'
-import { AutomationService } from './automationService'
-import { AUTOMATION_DYNAMIC_TOOL_SPEC } from './automationTool'
-import { CODEX_CHAT_TOOLS, withCodexChatTools } from './codexChatTools'
+import { answerRetiredAutomationTool, createRetiredAutomationTool, RETIRED_AUTOMATION_TOOL_NAME } from './automationTool'
+import { withCodexChatTools } from './codexChatTools'
 import { checkHostFolder, HostFolderError, listHostFolders } from './hostFolders'
 import { createChannelRoutes } from './channelRoutes'
 import { ChannelService } from './channelService'
@@ -50,7 +48,6 @@ import {
 import { ReviewMutationConflictError, ReviewMutationGate } from './reviewMutationGate'
 import { BackendRouter } from './backendRouter'
 import { ClaudeBackend, isClaudeModelId, isClaudeThreadId } from './claudeBackend'
-import { createClaudeAutomationTool } from './claudeAutomationTool'
 import { createClaudeTodoTool } from './claudeTodoTool'
 import { createTodoTool } from './todoTool'
 import { createTaskSchedules, type TaskRepeatPage } from './taskSchedules'
@@ -1714,7 +1711,6 @@ type SharedBridgeState = {
   claude: ClaudeBackend
   threadTitleGenerator: ThreadTitleGenerator
   methodCatalog: MethodCatalog
-  automationService: AutomationService
   inbox: InboxService
   /** Sends inbox answers and task notes; told when the user writes to a chat. */
   mailbox: ChatMailbox
@@ -1750,7 +1746,6 @@ function getSharedBridgeState(): SharedBridgeState {
   if (existing) return existing
 
   const appServer = new AppServerProcess()
-  let automationService: AutomationService | null = null
   const threadOutcomes = createThreadOutcomeReader({
     locateClaudeTranscript: (threadId) => claude.locateTranscript(threadId),
     codexRpc: (method, params) => appServer.rpc(method, params),
@@ -1847,10 +1842,8 @@ function getSharedBridgeState(): SharedBridgeState {
     // A LaunchDaemon cannot read the login keychain where Claude keeps its
     // sign-in; a host in the login session starts Claude Code instead.
     hostSocketPath: process.env.CODEXUI_CLAUDE_HOST_SOCKET,
-    tools: [createClaudeAutomationTool(() => (params) => {
-      if (!automationService) throw new Error('Scheduled tasks are still starting.')
-      return automationService.handleDynamicToolCall(params)
-    }), createClaudeTodoTool(todoTool), createClaudeInboxTool(inboxTool)],
+    // automation_update is retired, but older chats' transcripts name it: it stays, answering how to repeat a task now.
+    tools: [createRetiredAutomationTool(), createClaudeTodoTool(todoTool), createClaudeInboxTool(inboxTool)],
     // A channel's chat is told its channel's purpose, and how to coordinate its work.
     chatInstructions: (threadId) => channels.instructionsFor(threadId),
   })
@@ -1897,33 +1890,10 @@ function getSharedBridgeState(): SharedBridgeState {
     .catch((error) => console.warn('[schedules] Could not move the old scheduled tasks; the next start tries again:', getErrorMessage(error, 'Unknown error')))
     .then(() => scheduler.start())
     .catch((error) => console.warn('[scheduler] Failed to start:', getErrorMessage(error, 'Unknown scheduler error')))
-  const automationStore = new AutomationStore({
-    stateFilePath: join(getCodexHomeDir(), 'codexui-automations.json'),
-    sessionsDirectoryPath: join(getCodexHomeDir(), 'sessions'),
-  })
-  automationService = new AutomationService({
-    store: automationStore,
-    // Scheduled tasks can run in Codex or Claude chats.
-    appServer: new BackendRouter(appServer, claude),
-    createWorktree: createManagedWorktree,
-    // Its chats get every tool a Codex chat CodexUI starts gets: its own, then the others.
-    dynamicToolSpec: AUTOMATION_DYNAMIC_TOOL_SPEC,
-    extraDynamicTools: CODEX_CHAT_TOOLS.filter(({ spec }) => spec !== AUTOMATION_DYNAMIC_TOOL_SPEC),
-  })
-  appServer.registerDynamicToolHandler('automation_update', (params) => automationService.handleDynamicToolCall(params))
+  // Older Codex chats list the retired automation_update, and would wait for ever on a call nobody answers.
+  appServer.registerDynamicToolHandler(RETIRED_AUTOMATION_TOOL_NAME, async () => answerRetiredAutomationTool())
   appServer.registerDynamicToolHandler(TODO_TOOL_NAME, (params) => todoTool.handleDynamicToolCall(params))
   appServer.registerDynamicToolHandler(INBOX_TOOL_NAME, (params) => inboxTool.handleDynamicToolCall(params))
-  const scheduledTasks = automationService
-  // Registered before any browser listener so run metadata is attached first.
-  claude.onNotification((notification) => {
-    void scheduledTasks.handleNotification(notification)
-  })
-  appServer.onNotification((notification) => {
-    void scheduledTasks.handleNotification(notification)
-  })
-  void scheduledTasks.start().catch((error) => {
-    console.warn('[automations] Failed to start scheduler:', getErrorMessage(error, 'Unknown scheduler error'))
-  })
 
   const activeTurns = new ActiveTurnTracker()
   claude.onNotification((notification) => activeTurns.observe(notification))
@@ -1960,7 +1930,6 @@ function getSharedBridgeState(): SharedBridgeState {
     claude,
     threadTitleGenerator: new ThreadTitleGenerator(),
     methodCatalog: new MethodCatalog(),
-    automationService: scheduledTasks,
     inbox,
     mailbox,
     sendUserMessage,
@@ -1978,7 +1947,7 @@ function getSharedBridgeState(): SharedBridgeState {
 
 export function createCodexBridgeMiddleware(): CodexBridgeMiddleware {
   const shared = getSharedBridgeState()
-  const { threadTitleGenerator, methodCatalog, automationService } = shared
+  const { threadTitleGenerator, methodCatalog } = shared
   // Chat traffic goes through the router so `claude-` chats reach Claude Code.
   const appServer = new BackendRouter(shared.appServer, shared.claude)
   const localNotificationListeners = new Set<
@@ -2398,64 +2367,6 @@ export function createCodexBridgeMiddleware(): CodexBridgeMiddleware {
         }
 
         setJson(res, 200, { result: await resumeThreadLite(appServer, threadId) })
-        return
-      }
-
-      if (url.pathname === '/codex-api/automations') {
-        if (req.method === 'GET') {
-          setJson(res, 200, { data: await automationService.read() })
-          return
-        }
-        if (req.method === 'POST') {
-          setJson(res, 200, { data: await automationService.create(await readJsonBody(req)) })
-          return
-        }
-      }
-
-      const automationPathMatch = url.pathname.match(/^\/codex-api\/automations\/([^/]+)$/u)
-      if (automationPathMatch) {
-        const automationId = decodeURIComponent(automationPathMatch[1])
-        if (req.method === 'PATCH') {
-          setJson(res, 200, {
-            data: await automationService.update(automationId, await readJsonBody(req)),
-          })
-          return
-        }
-        if (req.method === 'DELETE') {
-          setJson(res, 200, { data: await automationService.delete(automationId) })
-          return
-        }
-      }
-
-      const runAutomationMatch = url.pathname.match(/^\/codex-api\/automations\/([^/]+)\/run$/u)
-      if (req.method === 'POST' && runAutomationMatch) {
-        setJson(res, 202, {
-          data: await automationService.runNow(decodeURIComponent(runAutomationMatch[1])),
-        })
-        return
-      }
-
-      const proposalMatch = url.pathname.match(/^\/codex-api\/automation-proposals\/([^/]+)\/resolve$/u)
-      if (req.method === 'POST' && proposalMatch) {
-        const body = asRecord(await readJsonBody(req))
-        setJson(res, 200, {
-          data: await automationService.resolveProposal(
-            decodeURIComponent(proposalMatch[1]),
-            body?.accept === true,
-          ),
-        })
-        return
-      }
-
-      const runMatch = url.pathname.match(/^\/codex-api\/automation-runs\/([^/]+)$/u)
-      if (req.method === 'PATCH' && runMatch) {
-        const body = asRecord(await readJsonBody(req))
-        setJson(res, 200, {
-          data: await automationService.updateRun(decodeURIComponent(runMatch[1]), {
-            ...(typeof body?.unread === 'boolean' ? { unread: body.unread } : {}),
-            ...(typeof body?.archived === 'boolean' ? { archived: body.archived } : {}),
-          }),
-        })
         return
       }
 

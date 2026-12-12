@@ -21,23 +21,19 @@ async function loadModule(path) {
 const { turnAlerts, isFollowUpTurn, FOLLOW_UP_TURN_FLAG, RUN_TURN_TAG, readRunTag, runAlertTitle, runAlertBody } = await loadModule('../src/utils/turnAlerts.ts')
 const { createTelegramTurnNotifier } = await loadModule('../src/server/telegramTurnNotifier.ts')
 
-test('a reply to [Task] notes alerts only when it fails; scheduled replies keep their policy; others always alert', () => {
+test('a reply to [Task] notes alerts only when it fails; others always alert', () => {
   const followUp = { [FOLLOW_UP_TURN_FLAG]: true }
   assert.equal(isFollowUpTurn(followUp), true)
   assert.equal(isFollowUpTurn({}), false)
   assert.deepEqual(['completed', 'failed'].map((status) => turnAlerts(followUp, status)), [false, true])
   assert.deepEqual(['completed', 'failed'].map((status) => turnAlerts({}, status)), [true, true])
   assert.deepEqual(['completed', 'failed'].map((status) => turnAlerts(null, status)), [true, true])
-  for (const [policy, expected] of [['always', [true, true]], ['failure', [false, true]], ['never', [false, false]]]) {
-    const params = { codexuiAutomation: { notificationPolicy: policy } }
-    assert.deepEqual(['completed', 'failed'].map((status) => turnAlerts(params, status)), expected, policy)
-  }
 })
 
-test("a scheduled run's reply alerts as its schedule says, ahead of the [Task] flag and the old automation tag", () => {
+test("a scheduled run's reply alerts as its schedule says, ahead of the [Task] flag", () => {
   const expectations = { always: [true, true], failure: [false, true], never: [false, false] }
   for (const [notify, expected] of Object.entries(expectations)) {
-    for (const extra of [{}, { [FOLLOW_UP_TURN_FLAG]: true }, { codexuiAutomation: { notificationPolicy: notify === 'always' ? 'never' : 'always' } }]) {
+    for (const extra of [{}, { [FOLLOW_UP_TURN_FLAG]: true }]) {
       const params = { ...extra, [RUN_TURN_TAG]: { notify, title: 'Check-in · Work' } }
       assert.deepEqual(['completed', 'failed'].map((status) => turnAlerts(params, status)), expected, `${notify} with ${JSON.stringify(extra)}`)
     }

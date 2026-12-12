@@ -10,6 +10,9 @@ import type { RunNotify } from '../utils/turnAlerts'
  * settings, `{ data: ScheduleSettings }`.
  */
 
+/** The home time zone until the quiet-hours setting names another: the clock schedules run on and dates are read on. */
+export const DEFAULT_HOME_TIME_ZONE = 'Asia/Singapore'
+
 /** When a schedule runs: once at an instant, or by an RRULE on the home time zone's clock, at least an hour apart. */
 export type ScheduleRule = { kind: 'once'; atIso: string } | { kind: 'repeat'; rrule: string }
 

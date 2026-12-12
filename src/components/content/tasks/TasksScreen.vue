@@ -171,7 +171,8 @@ import TodoRow from './TodoRow.vue'
  * runs after Ready for review with when they run next, Resolved folded at the end, and
  * "Add a task…" at the foot. Each row says its own state. Rows open the task (its conversation once
  * started, its page before) or a card's sheet; a decision can be answered from its row, with a few
- * seconds to undo. `/#/tasks?card=<id>`, a card's push, opens that card's sheet here.
+ * seconds to undo. `/#/tasks?card=<id>`, a card's push, opens that card's sheet here, and
+ * `?channel=<id>` that channel's tasks.
  */
 const props = defineProps<{
   /** The time now, in ms. */
@@ -455,6 +456,16 @@ watch(() => [route.query.card, inboxCards.loaded.value] as const, ([value]) => {
   inboxCards.openCard(id)
   const next = { ...route.query }
   delete next.card
+  void router.replace({ query: next })
+}, { immediate: true })
+
+/** `?channel=<id>`: Tasks for that channel, as `/#/scheduled`, where Scheduled tasks used to be, opens Everything's. */
+watch(() => route.query.channel, (value) => {
+  const id = typeof value === 'string' ? value.trim() : ''
+  if (!id) return
+  channels.setCurrent(id)
+  const next = { ...route.query }
+  delete next.channel
   void router.replace({ query: next })
 }, { immediate: true })
 

@@ -63,8 +63,8 @@ const {
   '../src/utils/inbox.ts',
   '../src/utils/chatMail.ts',
 )
-const { AutomationService, AUTOMATION_DYNAMIC_TOOL_SPEC, TODO_DYNAMIC_TOOL_SPEC, TODO_TOOL_INSTRUCTIONS } = await loadModules(
-  '../src/server/automationService.ts',
+const { withCodexChatTools, TODO_TOOL_INSTRUCTIONS } = await loadModules(
+  '../src/server/codexChatTools.ts',
   '../src/server/todoTool.ts',
 )
 const { createTurnNotificationRouter } = await loadModules('../src/server/turnNotificationRouter.ts')
@@ -364,21 +364,11 @@ test('a chat whose details cannot be read still posts its card', async (t) => {
 })
 
 test('Codex chats CodexUI starts get the tool and its instructions once', () => {
-  const service = new AutomationService({
-    store: {},
-    appServer: { rpc: async () => ({}), publishLocalNotification() {} },
-    createWorktree: async (cwd) => cwd,
-    dynamicToolSpec: AUTOMATION_DYNAMIC_TOOL_SPEC,
-    extraDynamicTools: [
-      { spec: TODO_DYNAMIC_TOOL_SPEC, instructions: TODO_TOOL_INSTRUCTIONS },
-      { spec: INBOX_DYNAMIC_TOOL_SPEC, instructions: INBOX_TOOL_INSTRUCTIONS },
-    ],
-  })
-  const chat = service.augmentThreadStartParams({ cwd: '/work/app', dynamicTools: [{ name: 'inbox_post', description: 'stale copy' }] })
-  assert.deepEqual(chat.dynamicTools.map((spec) => spec.name), ['automation_update', 'todo_update', INBOX_TOOL_NAME])
-  assert.equal(chat.dynamicTools[2], INBOX_DYNAMIC_TOOL_SPEC)
+  const chat = withCodexChatTools({ cwd: '/work/app', dynamicTools: [{ name: 'inbox_post', description: 'stale copy' }] })
+  assert.deepEqual(chat.dynamicTools.map((spec) => spec.name), ['todo_update', INBOX_TOOL_NAME])
+  assert.deepEqual(chat.dynamicTools[1], INBOX_DYNAMIC_TOOL_SPEC)
   assert.ok(chat.developerInstructions.endsWith(`${TODO_TOOL_INSTRUCTIONS}\n\n${INBOX_TOOL_INSTRUCTIONS}`))
-  assert.deepEqual(service.augmentThreadStartParams(chat).dynamicTools.map((spec) => spec.name), ['automation_update', 'todo_update', INBOX_TOOL_NAME])
+  assert.deepEqual(withCodexChatTools(chat).dynamicTools.map((spec) => spec.name), ['todo_update', INBOX_TOOL_NAME])
 })
 
 test('the tool tells agents when to post, how cards differ from to-dos and replies, and not to wait', () => {

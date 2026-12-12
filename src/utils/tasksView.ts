@@ -287,14 +287,16 @@ export function taskRowsByTodoId(todos: readonly TodoItem[], chatStatus: TasksIn
 }
 
 /**
- * The tasks whose live row ends a chat's feed: started, at work, and followed by that chat or in
- * its channel. Newest activity first.
+ * The tasks whose live row ends a chat's feed: started, at work, and followed by that chat, or in
+ * its channel. Everything holds every task no other channel does, so its chat shows only the ones
+ * it follows. Newest activity first.
  */
 export function runningTasksFor(chatThreadId: string, channelId: string | null, todos: readonly TodoItem[], rows: ReadonlyMap<string, TaskRow>): TaskRow[] {
   if (!chatThreadId) return []
+  const ownChannel = channelId !== null && channelId !== EVERYTHING_CHANNEL_ID ? channelId : null
   return todos
     .filter((todo) => !todo.completedAtIso && todo.threadId && todo.threadId !== chatThreadId)
-    .filter((todo) => (todo.suggestedByThreadId === chatThreadId && todo.follow) || (channelId !== null && todoChannelId(todo) === channelId))
+    .filter((todo) => (todo.suggestedByThreadId === chatThreadId && todo.follow) || (ownChannel !== null && todoChannelId(todo) === ownChannel))
     .flatMap((todo) => {
       const row = rows.get(todo.id)
       return row && row.state === 'working' ? [row] : []

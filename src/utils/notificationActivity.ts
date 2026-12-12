@@ -435,25 +435,6 @@ export type InboxInput = ChatActivityInput & {
   now: number
 }
 
-function wholeSecondsOf(iso: string): number {
-  const time = Date.parse(iso)
-  return Number.isFinite(time) ? Math.floor(time / 1000) : Number.NaN
-}
-
-/**
- * Whether a chat's card stands for its latest activity: the chat has an open card (snoozed ones
- * too), or Jo answered one of its cards after the chat's last activity. The floating card reads it.
- */
-export function isCoveredByCard(cards: readonly InboxItem[], threadId: string, activityAtIso: string): boolean {
-  const activityAt = wholeSecondsOf(activityAtIso)
-  return cards.some((card) => {
-    if (card.threadId !== threadId) return false
-    if (card.status === 'open') return true
-    if (card.status !== 'resolved') return false
-    return !Number.isFinite(activityAt) || wholeSecondsOf(card.resolution.resolvedAtIso) >= activityAt
-  })
-}
-
 /** Open cards on show now (not snoozed, not being answered), most pressing first. */
 export function shownInboxCards(cards: readonly InboxItem[], now: number, answering: ReadonlySet<string> = new Set()): OpenInboxItem[] {
   return waitingInboxItems(cards, now).filter((card) => !answering.has(card.id))

@@ -583,6 +583,7 @@ test('a card alert says what is needed and from which chat, and opens the card',
     url: inboxCardLink('ibx_0123456789ab'),
     tag: 'inbox:ibx_0123456789ab',
   })
+  assert.equal(inboxCardLink('ibx_0123456789ab'), '/#/tasks?card=ibx_0123456789ab', 'a card push opens its sheet in Tasks')
   assert.equal(inboxCardPush({ ...item, kind: 'review', threadTitle: '' }).title, 'Ready for review')
   assert.equal(shouldAlertInboxItem(item), true)
   assert.equal(shouldAlertInboxItem({ ...item, kind: 'review', priority: 'urgent' }), true)

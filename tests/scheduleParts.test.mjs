@@ -50,6 +50,11 @@ test('parseChatMail shows a [Repeat] part as a run, alone or with notes and answ
   const first = `${repeatPartText({ ...repeat, run: 1, text: '' })}\n\n${brief}`
   assert.deepEqual(parseChatMail(first), [{ kind: 'repeat', repeat: { ...repeat, run: 1, text: brief } }])
 
+  // A channel's chat that works on a task itself can get its check-in and the task's run together.
+  const checkIn = '[Check-in] Mon 14 Dec, 9:00 AM\nTasks in this channel: one waiting on you.'
+  assert.deepEqual(parseChatMail(`${checkIn}\n\n${repeatPartText(repeat)}`).map((part) => part.kind), ['checkIn', 'repeat'])
+  assert.deepEqual(parseChatMail(`${repeatPartText(repeat)}\n\n${checkIn}`).map((part) => part.kind), ['repeat', 'checkIn'])
+
   assert.deepEqual(parseChatMail('[Repeat] water the plants every day'), [], 'what the user typed is theirs')
   assert.deepEqual(parseChatMail(`${taskNoteText(finished)}\n\n[Repeat] not a run`), [], 'a message with a part that does not read shows as typed')
 })

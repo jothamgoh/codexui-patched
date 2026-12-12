@@ -1,15 +1,35 @@
 import { randomUUID } from 'node:crypto'
 import { readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { basename } from 'node:path'
-import type { TodoItem, TodoPatch } from '../api/chatTasks'
+import type { TodoItem, TodoLink, TodoPatch, TodoResource, TodoUpdate, TodoUpdateDraft } from '../api/chatTasks'
+import { classifyTodoLink } from '../utils/taskLinks'
 
 /** Adding past this drops the to-dos completed longest ago, then the oldest open ones. */
 export const MAX_TODOS = 500
 export const MAX_TODO_TEXT_LENGTH = 2000
-export const MAX_TODO_NOTE_LENGTH = 500
+/** Room for a suggested task's description: why it matters now and what the chat will do. */
+export const MAX_TODO_NOTE_LENGTH = 1000
+export const MAX_TODO_STEPS = 8
+export const MAX_TODO_STEP_LENGTH = 200
+/** Past this, adding an update drops the oldest. */
+export const MAX_TODO_UPDATES = 20
+export const MAX_TODO_UPDATE_LENGTH = 500
+export const MAX_TODO_SOURCE_LENGTH = 80
+/** Past this, adding a resource drops the oldest. */
+export const MAX_TODO_RESOURCES = 12
+export const MAX_TODO_LABEL_LENGTH = 200
+export const MAX_TODO_DETAIL_LENGTH = 120
+export const MAX_TODO_LINK_LENGTH = 2048
 
-export type NewTodo = Pick<TodoItem, 'text' | 'note' | 'cwd' | 'dueAtIso'>
+export type NewTodo = Pick<TodoItem, 'text' | 'note' | 'cwd' | 'dueAtIso'> & {
+  suggestedByThreadId?: string | null
+  steps?: string[]
+  updates?: TodoUpdateDraft[]
+  resources?: TodoResource[]
+}
 export type TodoChange = { todo: TodoItem; todos: TodoItem[] }
+/** A patch, or one worked out from the to-do as it is now: how additions append without a race. */
+export type TodoPatchInput = TodoPatch | ((current: TodoItem) => TodoPatch)
 
 /** Input the caller has to fix; the message says what is wrong. */
 export class TodoInputError extends Error {}
@@ -63,6 +83,77 @@ function readDueAt(value: unknown): string | null {
   return new Date(time).toISOString()
 }
 
+function readList(value: unknown, name: string, max: number): unknown[] {
+  if (!Array.isArray(value)) throw new TodoInputError(`${name} must be a list.`)
+  if (value.length > max) throw new TodoInputError(`${name} can have at most ${max.toString()} entries.`)
+  return value
+}
+
+/** Each step one short line; blank ones are dropped. */
+export function parseSteps(value: unknown): string[] {
+  return readList(value, 'steps', MAX_TODO_STEPS).flatMap((entry, index) =>
+    readOptionalString(entry, `steps[${index.toString()}]`, MAX_TODO_STEP_LENGTH) ?? [])
+}
+
+/** A link as a chat gives it (a URL, an absolute file path or a chat id), or as the store keeps it. */
+function readLink(value: unknown, name: string): TodoLink | null {
+  if (value === undefined || value === null || value === '') return null
+  const record = asRecord(value)
+  const text = typeof value === 'string' ? value : typeof record?.target === 'string' ? record.target : null
+  if (text === null) throw new TodoInputError(`${name} must be a URL, an absolute file path or a chat id.`)
+  if (text.trim().length > MAX_TODO_LINK_LENGTH) throw new TodoInputError(`${name} is longer than ${MAX_TODO_LINK_LENGTH.toString()} characters.`)
+  const link = record?.kind === 'chat' ? classifyTodoLink(`#/thread/${encodeURIComponent(text.trim())}`) : classifyTodoLink(text)
+  if (!link || (record && record.kind !== link.kind)) {
+    throw new TodoInputError(`${name} must be an http(s) URL, an absolute file path or a chat id, not "${text.trim().slice(0, 80)}".`)
+  }
+  return link
+}
+
+function readOptionalTime(value: unknown, name: string): string | null {
+  const text = readOptionalString(value, name)
+  if (text === null) return null
+  const time = Date.parse(text)
+  if (!ISO_DATE_TIME.test(text) || Number.isNaN(time)) throw new TodoInputError(`${name} must be an ISO 8601 date-time with an offset.`)
+  return new Date(time).toISOString()
+}
+
+/** "Decisions and updates": each { text, source?, link? }; the time noted is stamped on save. */
+export function parseUpdates(value: unknown): TodoUpdateDraft[] {
+  return readList(value, 'updates', MAX_TODO_UPDATES).map((entry, index) => {
+    const name = `updates[${index.toString()}]`
+    const record = typeof entry === 'string' ? { text: entry } : asRecord(entry)
+    if (!record) throw new TodoInputError(`${name} must be an object with text.`)
+    const text = readOptionalString(record.text, `${name}.text`, MAX_TODO_UPDATE_LENGTH)
+    if (!text) throw new TodoInputError(`${name}.text is empty.`)
+    return {
+      text,
+      source: readOptionalString(record.source, `${name}.source`, MAX_TODO_SOURCE_LENGTH),
+      atIso: readOptionalTime(record.atIso, `${name}.atIso`),
+      link: readLink(record.link, `${name}.link`),
+    }
+  })
+}
+
+/** Resources: each { label?, detail?, link }, once per link. */
+export function parseResources(value: unknown): TodoResource[] {
+  const seen = new Set<string>()
+  return readList(value, 'resources', MAX_TODO_RESOURCES).flatMap((entry, index) => {
+    const name = `resources[${index.toString()}]`
+    const record = typeof entry === 'string' ? { link: entry } : asRecord(entry)
+    if (!record) throw new TodoInputError(`${name} must be an object with a link.`)
+    const link = readLink(record.link, `${name}.link`)
+    if (!link) throw new TodoInputError(`${name}.link is required: a URL, an absolute file path or a chat id.`)
+    const key = `${link.kind}:${link.target}`
+    if (seen.has(key)) return []
+    seen.add(key)
+    return [{
+      label: readOptionalString(record.label, `${name}.label`, MAX_TODO_LABEL_LENGTH),
+      detail: readOptionalString(record.detail, `${name}.detail`, MAX_TODO_DETAIL_LENGTH),
+      link,
+    }]
+  })
+}
+
 /** A new to-do's fields, from a request body or a chat's tool call. */
 export function parseNewTodo(value: unknown): NewTodo {
   const record = asRecord(value)
@@ -72,6 +163,9 @@ export function parseNewTodo(value: unknown): NewTodo {
     note: readOptionalString(record.note, 'note', MAX_TODO_NOTE_LENGTH),
     cwd: readOptionalString(record.cwd, 'cwd'),
     dueAtIso: readDueAt(record.dueAtIso),
+    ...(record.steps === undefined ? {} : { steps: parseSteps(record.steps) }),
+    ...(record.updates === undefined ? {} : { updates: parseUpdates(record.updates) }),
+    ...(record.resources === undefined ? {} : { resources: parseResources(record.resources) }),
   }
 }
 
@@ -88,11 +182,32 @@ export function parseTodoPatch(value: unknown): TodoPatch {
     ...(record.threadId === undefined ? {} : { threadId: readOptionalString(record.threadId, 'threadId') }),
     ...(record.cwd === undefined ? {} : { cwd: readOptionalString(record.cwd, 'cwd') }),
     ...(record.dueAtIso === undefined ? {} : { dueAtIso: readDueAt(record.dueAtIso) }),
+    ...(record.steps === undefined ? {} : { steps: parseSteps(record.steps) }),
+    ...(record.updates === undefined ? {} : { updates: parseUpdates(record.updates) }),
+    ...(record.resources === undefined ? {} : { resources: parseResources(record.resources) }),
   }
 }
 
 function storedString(value: unknown): string | null {
   return typeof value === 'string' && value.trim() ? value.trim() : null
+}
+
+/** Stored entries that no longer parse are dropped one by one, never the whole to-do. */
+function storedEntries<T>(value: unknown, read: (entry: unknown) => T[]): T[] {
+  if (!Array.isArray(value)) return []
+  return value.flatMap((entry) => {
+    try {
+      return read(entry)
+    } catch {
+      return []
+    }
+  })
+}
+
+function storedUpdate(entry: unknown): TodoUpdate[] {
+  const [update] = parseUpdates([entry])
+  const atIso = update?.atIso ?? null
+  return update && atIso ? [{ ...update, atIso }] : []
 }
 
 function normalizeTodo(value: unknown): TodoItem | null {
@@ -111,7 +226,22 @@ function normalizeTodo(value: unknown): TodoItem | null {
     threadId: storedString(record.threadId),
     cwd: storedString(record.cwd),
     dueAtIso: storedString(record.dueAtIso),
+    // To-dos saved before tasks had briefs read as Jo's own, with nothing listed.
+    suggestedByThreadId: storedString(record.suggestedByThreadId),
+    steps: storedEntries(record.steps, (entry) => parseSteps([entry])).slice(0, MAX_TODO_STEPS),
+    updates: storedEntries(record.updates, storedUpdate).slice(-MAX_TODO_UPDATES),
+    resources: storedEntries(record.resources, (entry) => parseResources([entry])).slice(-MAX_TODO_RESOURCES),
   }
+}
+
+/** Updates without a time were noted now. */
+function stampUpdates(updates: TodoUpdateDraft[], nowIso: string): TodoUpdate[] {
+  return updates.map((update) => ({ ...update, atIso: update.atIso ?? nowIso }))
+}
+
+/** Lists compare by content, so a patch that repeats them saves nothing. */
+function sameValue(left: unknown, right: unknown): boolean {
+  return left === right || (Array.isArray(left) && Array.isArray(right) && JSON.stringify(left) === JSON.stringify(right))
 }
 
 function timeOf(iso: string | null): number {
@@ -176,6 +306,10 @@ export class TodoStore {
         threadId: null,
         cwd: input.cwd,
         dueAtIso: input.dueAtIso,
+        suggestedByThreadId: input.suggestedByThreadId ?? null,
+        steps: input.steps ?? [],
+        updates: stampUpdates(input.updates ?? [], nowIso),
+        resources: input.resources ?? [],
       }
       const todos = capTodos([todo, ...current])
       await this.write(todos)
@@ -187,11 +321,12 @@ export class TodoStore {
    * Null when no to-do has the id. Completing keeps an earlier completion time; a patch that
    * changes nothing saves nothing.
    */
-  update(id: string, patch: TodoPatch): Promise<TodoChange | null> {
+  update(id: string, input: TodoPatchInput): Promise<TodoChange | null> {
     return this.enqueue(async () => {
       const current = await this.load()
       const existing = current.find((todo) => todo.id === id)
       if (!existing) return null
+      const patch = typeof input === 'function' ? input(existing) : input
       const nowIso = this.now().toISOString()
       const patched: TodoItem = {
         ...existing,
@@ -201,8 +336,11 @@ export class TodoStore {
         ...(patch.cwd === undefined ? {} : { cwd: patch.cwd }),
         ...(patch.dueAtIso === undefined ? {} : { dueAtIso: patch.dueAtIso }),
         ...(patch.completed === undefined ? {} : { completedAtIso: patch.completed ? existing.completedAtIso ?? nowIso : null }),
+        ...(patch.steps === undefined ? {} : { steps: patch.steps.slice(0, MAX_TODO_STEPS) }),
+        ...(patch.updates === undefined ? {} : { updates: stampUpdates(patch.updates, nowIso).slice(-MAX_TODO_UPDATES) }),
+        ...(patch.resources === undefined ? {} : { resources: patch.resources.slice(-MAX_TODO_RESOURCES) }),
       }
-      if ((Object.keys(patched) as Array<keyof TodoItem>).every((key) => patched[key] === existing[key])) {
+      if ((Object.keys(patched) as Array<keyof TodoItem>).every((key) => sameValue(patched[key], existing[key]))) {
         return { todo: existing, todos: current }
       }
       const todo = { ...patched, updatedAtIso: nowIso }

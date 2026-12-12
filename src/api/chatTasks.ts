@@ -12,11 +12,43 @@ export type ThreadDoneState = {
   doneAtByThreadId: Record<string, string>
 }
 
-/** Something to do, captured before it becomes a chat. */
+/** Where an update or a resource points: a web page, a file on the host, or a CodexUI chat (by id). */
+export type TodoLink = { kind: 'url' | 'file' | 'chat'; target: string }
+
+/** A fact or decision behind a task, as Duet lists them: "Stay booked for 23 to 30 Jan (mail, 2 Dec)". */
+export type TodoUpdate = {
+  text: string
+  /** Where it came from: "Finance Tracker", "Mac Mini session". */
+  source: string | null
+  /** When it was noted. */
+  atIso: string
+  link: TodoLink | null
+}
+
+/** An update as a client or chat sends it: the server stamps the time when `atIso` is missing. */
+export type TodoUpdateDraft = Omit<TodoUpdate, 'atIso'> & { atIso: string | null }
+
+/** A chat, file or page the task came from or needs. */
+export type TodoResource = {
+  /** Its name; without one the page shows the chat's title, the file's name or the site. */
+  label: string | null
+  /** A short second line, such as "Claude Code, 11 Dec". */
+  detail: string | null
+  link: TodoLink
+}
+
+/**
+ * Something to do, captured before it becomes a chat. Jo adds plain ones himself; a chat that
+ * suggests a task (as Duet does) also gives its brief: steps, the decisions and updates behind
+ * it, and the chats, files and links it came from.
+ */
 export type TodoItem = {
   id: string
   text: string
-  /** One line of context, often written by the chat that added it ("A check you set for Monday…"). */
+  /**
+   * Context, often written by the chat that added it: for a suggested task, why it matters now
+   * and what the chat will do once Jo starts it.
+   */
   note: string | null
   createdAtIso: string
   updatedAtIso: string
@@ -28,6 +60,13 @@ export type TodoItem = {
   cwd: string | null
   /** When it's due (ISO date-time), if a date was given. */
   dueAtIso: string | null
+  /** The chat that suggested it; null when Jo added it himself. */
+  suggestedByThreadId: string | null
+  /** "Suggested steps": what the chat would do once started. */
+  steps: string[]
+  /** "Decisions and updates", oldest first. */
+  updates: TodoUpdate[]
+  resources: TodoResource[]
 }
 
 export type TodoPatch = {
@@ -37,6 +76,15 @@ export type TodoPatch = {
   threadId?: string | null
   cwd?: string | null
   dueAtIso?: string | null
+  /** Each list replaces the to-do's own. */
+  steps?: string[]
+  updates?: TodoUpdateDraft[]
+  resources?: TodoResource[]
+}
+
+/** The page link that opens a to-do's task page from anywhere: a reply, a push, a Telegram message. */
+export function todoPageHref(todoId: string): string {
+  return `#/?todo=${encodeURIComponent(todoId)}`
 }
 
 /** The tool Codex and Claude chats get for Jo's to-dos, like automation_update for scheduled tasks. */
@@ -88,7 +136,7 @@ export async function listTodos(): Promise<TodoItem[]> {
   return (await readData<{ todos: TodoItem[] }>(await fetch('/codex-api/todos'), 'load to-dos')).todos
 }
 
-/** POST /codex-api/todos { text, note?, cwd?, dueAtIso? } → { data: { todo, todos } } */
+/** POST /codex-api/todos { text, note?, cwd?, dueAtIso?, steps?, updates?, resources? } → { data: { todo, todos } } */
 export async function createTodo(input: { text: string; note?: string | null; cwd?: string | null; dueAtIso?: string | null }): Promise<{ todo: TodoItem; todos: TodoItem[] }> {
   return readData(await fetch('/codex-api/todos', jsonRequest('POST', input)), 'add the to-do')
 }

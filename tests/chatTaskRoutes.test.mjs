@@ -169,6 +169,7 @@ test('GET, POST, PATCH and DELETE /codex-api/todos answer and broadcast the whol
   assert.deepEqual(todo, {
     id: todo.id, text: 'Check the backups', note: 'A check you set for Monday.', createdAtIso: NOW, updatedAtIso: NOW,
     completedAtIso: null, threadId: null, cwd: null, dueAtIso: '2026-12-14T01:00:00.000Z',
+    suggestedByThreadId: null, steps: [], updates: [], resources: [],
   })
   assert.deepEqual(created.body.data.todos, [todo])
 
@@ -193,18 +194,39 @@ test('GET, POST, PATCH and DELETE /codex-api/todos answer and broadcast the whol
   ])
 })
 
+test("POST and PATCH /codex-api/todos take a suggested task's brief", async (t) => {
+  const { call } = await startServer(t)
+
+  const created = await call('POST', '/codex-api/todos', {
+    text: 'Book the Nagano rental car',
+    note: 'Your stay runs 23 to 30 Jan. Once you start, I will compare winter cars.',
+    steps: [' Compare winter cars ', '', 'Pick the pickup point'],
+    updates: [{ text: 'Stay booked for 23 to 30 Jan (mail, 2 Dec)', source: 'Finance Tracker', link: 'https://example.com/stay' }],
+    resources: [{ label: 'Trip plan', link: '/work/trip/plan.md' }],
+  })
+  assert.equal(created.status, 200)
+  const { todo } = created.body.data
+  assert.deepEqual(todo.steps, ['Compare winter cars', 'Pick the pickup point'])
+  assert.deepEqual(todo.updates, [{ text: 'Stay booked for 23 to 30 Jan (mail, 2 Dec)', source: 'Finance Tracker', atIso: NOW, link: { kind: 'url', target: 'https://example.com/stay' } }])
+  assert.deepEqual(todo.resources, [{ label: 'Trip plan', detail: null, link: { kind: 'file', target: '/work/trip/plan.md' } }])
+  assert.equal(todo.suggestedByThreadId, null, 'only a chat suggests; a request cannot claim to')
+
+  const patched = await call('PATCH', `/codex-api/todos/${todo.id}`, { steps: ['Book it'], resources: [] })
+  assert.deepEqual([patched.body.data.todo.steps, patched.body.data.todo.resources, patched.body.data.todo.updates], [['Book it'], [], todo.updates])
+})
+
 test('bad to-do input is a 400 and an unknown id a 404, saving and broadcasting nothing', async (t) => {
   const { call, events, files } = await startServer(t)
   const stored = { id: 'a b', text: 'Seeded', note: null, createdAtIso: NOW, updatedAtIso: NOW, completedAtIso: null, threadId: null, cwd: null, dueAtIso: null }
   const seeded = JSON.stringify({ todos: [stored] })
   await writeFile(files.todos, seeded)
 
-  for (const body of [{}, { text: '' }, { text: '   ' }, { text: 'x'.repeat(2001) }, { text: 7 }, { text: 'x', cwd: 5 }, { text: 'x', note: 'n'.repeat(501) }, { text: 'x', dueAtIso: 'tomorrow' }, { text: 'x', dueAtIso: '2026-12-14' }, '[]', 'not json']) {
+  for (const body of [{}, { text: '' }, { text: '   ' }, { text: 'x'.repeat(2001) }, { text: 7 }, { text: 'x', cwd: 5 }, { text: 'x', note: 'n'.repeat(1001) }, { text: 'x', dueAtIso: 'tomorrow' }, { text: 'x', dueAtIso: '2026-12-14' }, { text: 'x', steps: 'one' }, { text: 'x', updates: [{ text: 'y', link: 'somewhere' }] }, { text: 'x', resources: [{ label: 'No link' }] }, '[]', 'not json']) {
     const response = await call('POST', '/codex-api/todos', body)
     assert.equal(response.status, 400, JSON.stringify(body))
     assert.equal(typeof response.body.error, 'string')
   }
-  for (const body of [{ completed: 'yes' }, { text: '' }, { dueAtIso: '2026-02-31T09:00:00Z' }, 'not json']) {
+  for (const body of [{ completed: 'yes' }, { text: '' }, { dueAtIso: '2026-02-31T09:00:00Z' }, { steps: Array(9).fill('Step') }, 'not json']) {
     assert.equal((await call('PATCH', '/codex-api/todos/a%20b', body)).status, 400, JSON.stringify(body))
   }
   for (const [method, path] of [['PATCH', '/codex-api/todos/missing'], ['DELETE', '/codex-api/todos/missing'], ['DELETE', '/codex-api/todos/%E0%A4%A']]) {

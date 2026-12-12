@@ -6,7 +6,10 @@ import {
   TODOS_UPDATED_METHOD,
   updateTodo,
   type TodoItem,
+  type TodoLink,
   type TodoPatch,
+  type TodoResource,
+  type TodoUpdate,
 } from '../api/chatTasks'
 import { subscribeCodexInPageNotifications } from '../api/codexGateway'
 import { arrivedTodoIds } from '../utils/inboxTasks'
@@ -35,6 +38,28 @@ function text(value: unknown): string | null {
   return typeof value === 'string' && value.trim() ? value : null
 }
 
+function isLink(value: unknown): value is TodoLink {
+  const link = value as Partial<TodoLink> | null
+  return Boolean(link) && (link?.kind === 'url' || link?.kind === 'file' || link?.kind === 'chat') && typeof link?.target === 'string'
+}
+
+/** The server checks every list; an older server sends none, which reads as empty. */
+function readBrief(raw: Record<string, unknown>): Pick<TodoItem, 'suggestedByThreadId' | 'steps' | 'updates' | 'resources'> {
+  const list = (value: unknown): Array<Record<string, unknown>> => Array.isArray(value)
+    ? value.filter((entry): entry is Record<string, unknown> => Boolean(entry) && typeof entry === 'object')
+    : []
+  return {
+    suggestedByThreadId: text(raw.suggestedByThreadId),
+    steps: Array.isArray(raw.steps) ? raw.steps.filter((step): step is string => typeof step === 'string' && step.trim() !== '') : [],
+    updates: list(raw.updates).flatMap((entry): TodoUpdate[] => typeof entry.text === 'string' && entry.text.trim()
+      ? [{ text: entry.text, source: text(entry.source), atIso: text(entry.atIso) ?? '', link: isLink(entry.link) ? entry.link : null }]
+      : []),
+    resources: list(raw.resources).flatMap((entry): TodoResource[] => isLink(entry.link)
+      ? [{ label: text(entry.label), detail: text(entry.detail), link: entry.link }]
+      : []),
+  }
+}
+
 function readTodo(value: unknown): TodoItem | null {
   if (!value || typeof value !== 'object') return null
   const raw = value as Record<string, unknown>
@@ -50,6 +75,7 @@ function readTodo(value: unknown): TodoItem | null {
     threadId: text(raw.threadId),
     cwd: text(raw.cwd),
     dueAtIso: text(raw.dueAtIso),
+    ...readBrief(raw),
   }
 }
 
@@ -136,6 +162,10 @@ async function addTodo(input: NewTodo): Promise<TodoItem | null> {
     threadId: null,
     cwd: input.cwd ?? null,
     dueAtIso: input.dueAtIso ?? null,
+    suggestedByThreadId: null,
+    steps: [],
+    updates: [],
+    resources: [],
   }
   let saved: TodoItem | null = null
   await change(
@@ -158,6 +188,9 @@ function patched(todo: TodoItem, patch: TodoPatch): TodoItem {
   if (patch.cwd !== undefined) next.cwd = patch.cwd
   if (patch.dueAtIso !== undefined) next.dueAtIso = patch.dueAtIso
   if (patch.completed !== undefined) next.completedAtIso = patch.completed ? todo.completedAtIso ?? next.updatedAtIso : null
+  if (patch.steps !== undefined) next.steps = patch.steps
+  if (patch.updates !== undefined) next.updates = patch.updates.map((update) => ({ ...update, atIso: update.atIso ?? next.updatedAtIso }))
+  if (patch.resources !== undefined) next.resources = patch.resources
   return next
 }
 

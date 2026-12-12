@@ -21,7 +21,10 @@ async function loadModule(path) {
 const {
   MAX_TODOS,
   MAX_TODO_NOTE_LENGTH,
+  MAX_TODO_RESOURCES,
+  MAX_TODO_STEPS,
   MAX_TODO_TEXT_LENGTH,
+  MAX_TODO_UPDATES,
   TodoInputError,
   TodoStore,
   parseNewTodo,
@@ -47,13 +50,16 @@ async function scratchFile(t) {
   return { directory, stateFilePath: join(directory, 'codexui-todos.json') }
 }
 
-/** A stored to-do as the store writes it. */
+/** A stored to-do as the store wrote it before tasks had briefs. */
 function storedTodo(id, fields = {}) {
   return {
     id, text: `To-do ${id}`, note: null, createdAtIso: at(0), updatedAtIso: at(0),
     completedAtIso: null, threadId: null, cwd: null, dueAtIso: null, ...fields,
   }
 }
+
+/** The empty brief a to-do without one reads with. */
+const NO_BRIEF = { suggestedByThreadId: null, steps: [], updates: [], resources: [] }
 
 test('adds, edits, completes and deletes to-dos, and keeps them across a reload', async (t) => {
   const { directory, stateFilePath } = await scratchFile(t)
@@ -63,7 +69,7 @@ test('adds, edits, completes and deletes to-dos, and keeps them across a reload'
   assert.match(first.todo.id, /^[0-9a-f-]{36}$/u)
   assert.deepEqual(first.todo, {
     id: first.todo.id, text: 'Sign in at the Mac', note: 'Claude is signed out.', createdAtIso: at(0), updatedAtIso: at(0),
-    completedAtIso: null, threadId: null, cwd: '/work/app', dueAtIso: '2026-12-13T01:00:00.000Z',
+    completedAtIso: null, threadId: null, cwd: '/work/app', dueAtIso: '2026-12-13T01:00:00.000Z', ...NO_BRIEF,
   })
   const second = await store.create(draft('Renew the domain'))
   assert.deepEqual(second.todos.map((todo) => todo.text), ['Renew the domain', 'Sign in at the Mac'], 'newest first')
@@ -176,9 +182,118 @@ test('loads valid entries newest first, each id once, and drops the rest', async
   }))
 
   assert.deepEqual(await new TodoStore({ stateFilePath }).list(), [
-    storedTodo('newer', { createdAtIso: at(5), updatedAtIso: at(5), dueAtIso: at(99) }),
-    storedTodo('older', { createdAtIso: at(1) }),
+    { ...storedTodo('newer', { createdAtIso: at(5), updatedAtIso: at(5), dueAtIso: at(99) }), ...NO_BRIEF },
+    { ...storedTodo('older', { createdAtIso: at(1) }), ...NO_BRIEF },
   ])
+})
+
+test('to-dos saved before briefs read as plain ones, and edit and save without losing a field', async (t) => {
+  const { stateFilePath } = await scratchFile(t)
+  const old = storedTodo('old', { note: 'From last week', threadId: 'chat-9', cwd: '/work/app' })
+  await writeFile(stateFilePath, JSON.stringify({ todos: [old] }))
+  const store = new TodoStore({ stateFilePath, now: tickingClock() })
+
+  assert.deepEqual(await store.list(), [{ ...old, ...NO_BRIEF }])
+  const { todo } = await store.update('old', { steps: ['Check the log'] })
+  assert.deepEqual(todo, { ...old, ...NO_BRIEF, steps: ['Check the log'], updatedAtIso: at(0) })
+  assert.deepEqual(JSON.parse(await readFile(stateFilePath, 'utf8')).todos, [todo])
+})
+
+test("keeps a suggested task's brief, stamps its updates and appends to it without a race", async (t) => {
+  const { stateFilePath } = await scratchFile(t)
+  const store = new TodoStore({ stateFilePath, now: tickingClock() })
+  const input = parseNewTodo({
+    text: 'Book the Nagano rental car',
+    note: 'Your stay runs 23 to 30 Jan. Once you start, I will compare winter cars.',
+    steps: ['Compare winter cars with snow tyres', 'Pick the best pickup point', 'Book the car once you choose one'],
+    updates: [
+      { text: 'Stay booked for 23 to 30 Jan, two guests (mail, 2 Dec)', source: 'Finance Tracker', link: 'https://example.com/booking/123' },
+      'Flight lands at Narita early on 23 Jan',
+      { text: 'Noted earlier', atIso: '2026-12-11T08:24:00+08:00' },
+    ],
+    resources: [
+      { label: 'Mac Mini workspace review', detail: 'Claude Code, 11 Dec', link: 'claude-0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0' },
+      { link: '#/thread/019b0d3e-4c2a-7c51-9d3e-0123456789ab' },
+      { link: 'file:///work/trip/plan%20v2.md' },
+      { label: 'The same chat again', link: 'claude-0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0' },
+    ],
+  })
+  const { todo } = await store.create({ ...input, suggestedByThreadId: 'chat-review' })
+
+  assert.equal(todo.suggestedByThreadId, 'chat-review')
+  assert.equal(todo.steps.length, 3)
+  assert.deepEqual(todo.updates, [
+    { text: 'Stay booked for 23 to 30 Jan, two guests (mail, 2 Dec)', source: 'Finance Tracker', atIso: at(0), link: { kind: 'url', target: 'https://example.com/booking/123' } },
+    { text: 'Flight lands at Narita early on 23 Jan', source: null, atIso: at(0), link: null },
+    { text: 'Noted earlier', source: null, atIso: '2026-12-11T00:24:00.000Z', link: null },
+  ])
+  assert.deepEqual(todo.resources, [
+    { label: 'Mac Mini workspace review', detail: 'Claude Code, 11 Dec', link: { kind: 'chat', target: 'claude-0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0' } },
+    { label: null, detail: null, link: { kind: 'chat', target: '019b0d3e-4c2a-7c51-9d3e-0123456789ab' } },
+    { label: null, detail: null, link: { kind: 'file', target: '/work/trip/plan v2.md' } },
+  ], 'each link once')
+  assert.deepEqual((await new TodoStore({ stateFilePath }).list())[0], todo, 'kept as given across a reload')
+
+  // Two chats adding at once: each addition sees the other's, as the store applies them in turn.
+  await Promise.all([
+    store.update(todo.id, (current) => ({ updates: [...current.updates, { text: 'Tabirai has a 4WD', source: 'Tabirai', atIso: null, link: null }] })),
+    store.update(todo.id, (current) => ({ updates: [...current.updates, { text: 'Jo prefers Nagano station', source: null, atIso: null, link: null }] })),
+  ])
+  const [saved] = await store.list()
+  assert.deepEqual(saved.updates.slice(3).map((update) => [update.text, update.atIso]), [['Tabirai has a 4WD', at(1)], ['Jo prefers Nagano station', at(2)]])
+
+  const many = Array.from({ length: MAX_TODO_UPDATES }, (_, index) => ({ text: `Update ${index.toString()}`, source: null, atIso: null, link: null }))
+  const capped = (await store.update(todo.id, (current) => ({ updates: [...current.updates, ...many] }))).todo
+  assert.equal(capped.updates.length, MAX_TODO_UPDATES, 'the oldest updates go first')
+  assert.equal(capped.updates.at(-1).text, `Update ${(MAX_TODO_UPDATES - 1).toString()}`)
+
+  const before = capped.updatedAtIso
+  const same = await store.update(todo.id, { steps: [...capped.steps], resources: capped.resources.map((resource) => ({ ...resource })) })
+  assert.equal(same.todo.updatedAtIso, before, 'a patch that repeats the lists saves nothing')
+})
+
+test("parses a brief's lists strictly, naming what is wrong", () => {
+  const brief = (fields) => parseNewTodo({ text: 'x', ...fields })
+  assert.deepEqual(brief({}), { text: 'x', note: null, cwd: null, dueAtIso: null }, 'lists left out stay out')
+  assert.deepEqual(brief({ steps: [' One ', '   ', 'Two'] }).steps, ['One', 'Two'])
+  assert.deepEqual(brief({ resources: [{ link: 'https://example.com/a b' }] }).resources[0].link, { kind: 'url', target: 'https://example.com/a%20b' })
+  assert.deepEqual(brief({ resources: ['~/notes/trip.md'] }).resources[0].link, { kind: 'file', target: '~/notes/trip.md' })
+  assert.equal(brief({ updates: [{ text: 'x', link: '' }] }).updates[0].link, null)
+
+  for (const [fields, message] of [
+    [{ steps: 'Compare cars' }, /steps must be a list/u],
+    [{ steps: Array(MAX_TODO_STEPS + 1).fill('Step') }, new RegExp(`steps can have at most ${MAX_TODO_STEPS}`, 'u')],
+    [{ steps: ['s'.repeat(201)] }, /steps\[0\] is longer than 200/u],
+    [{ updates: [{ source: 'mail' }] }, /updates\[0\]\.text is empty/u],
+    [{ updates: [7] }, /updates\[0\] must be an object/u],
+    [{ updates: [{ text: 'x', link: 'the booking' }] }, /updates\[0\]\.link must be an http\(s\) URL/u],
+    [{ updates: [{ text: 'x', link: 'javascript:alert(1)' }] }, /updates\[0\]\.link must be/u],
+    [{ updates: [{ text: 'x', atIso: 'yesterday' }] }, /updates\[0\]\.atIso must be an ISO 8601/u],
+    [{ updates: [{ text: 'x', source: 's'.repeat(81) }] }, /updates\[0\]\.source is longer than 80/u],
+    [{ resources: [{ label: 'No link' }] }, /resources\[0\]\.link is required/u],
+    [{ resources: [{ link: 'relative/path.md' }] }, /resources\[0\]\.link must be/u],
+    [{ resources: Array(MAX_TODO_RESOURCES + 1).fill({ link: 'https://example.com' }) }, /resources can have at most/u],
+    [{ resources: [{ link: { kind: 'url', target: '/work/file.md' } }] }, /resources\[0\]\.link must be/u],
+  ]) {
+    assert.throws(() => brief(fields), (error) => error instanceof TodoInputError && message.test(error.message), JSON.stringify(fields).slice(0, 80))
+  }
+  assert.deepEqual(parseTodoPatch({ steps: [], updates: [], resources: [] }), { steps: [], updates: [], resources: [] }, 'empty lists clear')
+})
+
+test('stored briefs drop entries that no longer parse, one by one', async (t) => {
+  const { stateFilePath } = await scratchFile(t)
+  await writeFile(stateFilePath, JSON.stringify({ todos: [storedTodo('kept', {
+    suggestedByThreadId: 'chat-1',
+    steps: ['Good step', 7, ''],
+    updates: [{ text: 'Good', source: 'mail', atIso: at(3), link: { kind: 'chat', target: 'chat-2' } }, { text: 'No time', source: null, link: null }, 'bare'],
+    resources: [{ label: 'Good', detail: null, link: { kind: 'url', target: 'https://example.com/' } }, { label: 'No link' }],
+  })] }))
+
+  const [todo] = await new TodoStore({ stateFilePath }).list()
+  assert.equal(todo.suggestedByThreadId, 'chat-1')
+  assert.deepEqual(todo.steps, ['Good step'])
+  assert.deepEqual(todo.updates, [{ text: 'Good', source: 'mail', atIso: at(3), link: { kind: 'chat', target: 'chat-2' } }])
+  assert.deepEqual(todo.resources, [{ label: 'Good', detail: null, link: { kind: 'url', target: 'https://example.com/' } }])
 })
 
 test(`past ${MAX_TODOS}, drops the to-dos completed longest ago first, then the oldest open ones`, async (t) => {

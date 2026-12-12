@@ -108,7 +108,7 @@ test('a bad call fails with a message the model can act on and changes nothing',
 
   await assert.rejects(run({ action: 'add', text: '   ' }), /text is empty/u)
   await assert.rejects(run({ action: 'add', text: 'x', dueAtIso: 'next Sunday' }), /ISO 8601 date-time with an offset/u)
-  await assert.rejects(run({ action: 'add', text: 'x', note: 'n'.repeat(501) }), /note is longer than 500/u)
+  await assert.rejects(run({ action: 'add', text: 'x', note: 'n'.repeat(1001) }), /note is longer than 1000/u)
   await assert.rejects(run({ action: 'explode' }), /Unsupported to-do action: explode/u)
   await assert.rejects(run({}), /Unsupported to-do action: \(missing\)/u)
   await assert.rejects(run({ action: 'complete' }), /todoId is required to complete/u)

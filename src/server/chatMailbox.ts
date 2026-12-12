@@ -62,6 +62,7 @@ type ChatMailboxOptions = {
   settleDelayMs?: number
   /** Hears each message the user writes to a chat, after the sources: never mail the mailbox sends. */
   onUserWrote?: (threadId: string) => void
+  now?: () => number
 }
 
 const DEFAULT_RETRY_INTERVAL_MS = 30_000
@@ -107,8 +108,12 @@ export class ChatMailbox {
   private readonly sendingThreadIds = new Set<string>()
   /** The reply, by chat, that a message of quiet parts started and nobody has written into since. */
   private readonly quietTurnIds = new Map<string, string>()
-  /** How often the user wrote to each chat, so a send can tell whether they wrote while it went out. */
-  private readonly userWrites = new Map<string, number>()
+  /**
+   * How often the user wrote to each chat, so a send can tell whether they wrote while it went out,
+   * and when they last did.
+   */
+  private readonly userWrites = new Map<string, { count: number; atMs: number }>()
+  private readonly now: () => number
   private retryTimer: ReturnType<typeof setInterval> | null = null
 
   constructor(options: ChatMailboxOptions) {
@@ -117,6 +122,7 @@ export class ChatMailbox {
     this.retryIntervalMs = options.retryIntervalMs ?? DEFAULT_RETRY_INTERVAL_MS
     this.settleDelayMs = options.settleDelayMs ?? DEFAULT_SETTLE_DELAY_MS
     this.onUserWrote = options.onUserWrote ?? null
+    this.now = options.now ?? Date.now
   }
 
   addSource(source: MailSource): void {
@@ -163,9 +169,9 @@ export class ChatMailbox {
   /** The user wrote to the chat, perhaps into a reply mail started: that reply alerts as usual. */
   userWrote(threadId: string): void {
     this.quietTurnIds.delete(threadId)
-    const writes = (this.userWrites.get(threadId) ?? 0) + 1
+    const count = (this.userWrites.get(threadId)?.count ?? 0) + 1
     this.userWrites.delete(threadId)
-    this.userWrites.set(threadId, writes)
+    this.userWrites.set(threadId, { count, atMs: this.now() })
     const oldest = this.userWrites.keys().next().value
     if (this.userWrites.size > MAX_REMEMBERED_CHATS && oldest !== undefined) this.userWrites.delete(oldest)
     for (const source of this.sources) {
@@ -180,6 +186,11 @@ export class ChatMailbox {
     } catch (caught) {
       console.warn('[mailbox] Could not tell that the user wrote:', errorMessage(caught))
     }
+  }
+
+  /** When the user last wrote to the chat, in ms; null when they haven't since the server started. */
+  lastUserWrite(threadId: string): number | null {
+    return this.userWrites.get(threadId)?.atMs ?? null
   }
 
   private async retry(): Promise<void> {
@@ -201,7 +212,7 @@ export class ChatMailbox {
   private async send(threadId: string): Promise<void> {
     if (this.sendingThreadIds.has(threadId) || this.isReplying(threadId)) return
     this.sendingThreadIds.add(threadId)
-    const writesBefore = this.userWrites.get(threadId) ?? 0
+    const writesBefore = this.userWrites.get(threadId)?.count ?? 0
     try {
       const batches = await Promise.all(this.sources.map(async (source) => ({
         source,
@@ -215,7 +226,7 @@ export class ChatMailbox {
       const sending = batches.filter((batch) => batch.parts.length > 0)
       const { error, turnId } = await this.deliver(threadId, parts.map((part) => part.text).join(CHAT_MAIL_SEPARATOR))
       // The user wrote since this send began: a running reply took their message and this one.
-      const userJoined = (this.userWrites.get(threadId) ?? 0) !== writesBefore
+      const userJoined = (this.userWrites.get(threadId)?.count ?? 0) !== writesBefore
       if (!error && turnId && !userJoined && sending.every((batch) => batch.source.quiet)) this.quietTurnIds.set(threadId, turnId)
       const turn: MailTurn = { id: turnId, shared: sending.length > 1 || userJoined }
       await Promise.all(sending.map((batch) => batch.source.record(batch.parts, error, turn)))

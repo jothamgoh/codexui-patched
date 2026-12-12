@@ -246,3 +246,16 @@ test('a send the user writes during makes a shared reply, never a quiet one; sou
   mailbox.userWrote('chat-other')
   assert.deepEqual(heard, ['chat-c', 'chat-other'])
 })
+
+test('the mailbox knows when the user last wrote to each chat, for a check-in that waits while they write', () => {
+  const clock = { now: Date.parse(NOW) }
+  const { mailbox } = setUp({ now: () => clock.now })
+  assert.equal(mailbox.lastUserWrite('chat-c'), null, 'not since the server started')
+  mailbox.userWrote('chat-c')
+  clock.now += 4 * 60_000
+  mailbox.userWrote('chat-other')
+  assert.equal(mailbox.lastUserWrite('chat-c'), Date.parse(NOW))
+  clock.now += 60_000
+  mailbox.userWrote('chat-c')
+  assert.deepEqual([mailbox.lastUserWrite('chat-c'), mailbox.lastUserWrite('chat-other')], [Date.parse(NOW) + 5 * 60_000, Date.parse(NOW) + 4 * 60_000], 'the latest write counts')
+})

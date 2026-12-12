@@ -5,11 +5,14 @@ import { useTaskStates } from '../../../composables/useTaskStates'
 import { useTodos } from '../../../composables/useTodos'
 import type { UiThread } from '../../../types/codex'
 import { chatResourceDetail, todoResources } from '../../../utils/inboxTasks'
-import { INBOX_STATE_TONES } from '../../../utils/notificationActivity'
+import { INBOX_STATE_TONES, type InboxTone } from '../../../utils/notificationActivity'
 import { displayFolderPath } from '../../../utils/phoneChrome'
 import { linkFallbackLabel } from '../../../utils/taskLinks'
 import type { TaskChatState, TaskResourceView } from './TaskBrief.vue'
 import { useTaskChatPlan } from './useTaskChatPlan'
+
+/** A task's state line on its page: the word in its colour, then what it says next. */
+export type TaskStateLine = { label: string; tone: InboxTone; detail: string }
 
 /**
  * Everything a task's page shows about one to-do: the to-do, its chat's state and plan, the chat
@@ -24,7 +27,8 @@ export function useTaskView(todoId: Readonly<Ref<string | null>>, options: { thr
 
   const todo = computed(() => todos.value.find((item) => item.id === todoId.value) ?? null)
   const missing = computed(() => todoId.value !== null && loaded.value && !todo.value)
-  const startedThreadId = computed(() => todo.value?.threadId ?? '')
+  // A chat that works on the task here does other things too: its plan is not this task's.
+  const startedThreadId = computed(() => todo.value?.runHere ? '' : todo.value?.threadId ?? '')
   const plan = useTaskChatPlan(startedThreadId)
 
   function threadFor(threadId: string): UiThread | null {
@@ -42,6 +46,18 @@ export function useTaskView(todoId: Readonly<Ref<string | null>>, options: { thr
     const row = taskStates?.rowsById.value.get(item.id)
     const state = row ? { label: row.stateLabel, tone: INBOX_STATE_TONES[row.state], update: row.update } : { label: 'Started', tone: 'quiet' as const, update: '' }
     return { ...state, agent: item.threadId.startsWith('claude-') ? 'Claude' : 'Codex' }
+  })
+
+  /**
+   * Where the task is, as its row in Tasks says it: "Suggested · waiting for you to start",
+   * "Queued · Everything starts it", its chat's state, "Working · in Everything", "Done by you".
+   */
+  const state = computed<TaskStateLine | null>(() => {
+    const item = todo.value
+    const row = item ? taskStates?.rowsById.value.get(item.id) : undefined
+    if (!item || !row) return null
+    if (row.state === 'done' && item.completedAtIso) return { label: row.update, tone: 'quiet', detail: '' }
+    return { label: row.stateLabel, tone: INBOX_STATE_TONES[row.state], detail: row.update }
   })
 
   /** A started task the chat that suggested it follows: that chat, by name. */
@@ -84,5 +100,5 @@ export function useTaskView(todoId: Readonly<Ref<string | null>>, options: { thr
     fetchedThreads.value = next
   }, { immediate: true })
 
-  return { todo, missing, chat, plan, followedBy, resources, chatTitle }
+  return { todo, missing, chat, state, plan, followedBy, resources, chatTitle }
 }

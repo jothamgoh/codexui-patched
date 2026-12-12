@@ -912,12 +912,14 @@ const taskStates = provideTaskStates({
   pinnedThreadIds: computed(() => pinnedThreadIds.value),
   readAtByThreadId: computed(() => readStateByThreadId.value),
   channelIdForThread: (threadId) => channelForThread(threadId)?.id ?? null,
+  chatTitle: chatTitleFor,
   openTask,
   openSender: openRelaySender,
 })
 /** The task the route shows; its details (TaskDetails) read the rest of its view themselves. */
 const routeTodo = computed(() => routeTodoId.value ? todosForTasks.value.find((todo) => todo.id === routeTodoId.value) ?? null : null)
-const taskThreadId = computed(() => routeTodo.value?.threadId ?? '')
+// A task a chat works on here has no conversation of its own: it opens as its page (below).
+const taskThreadId = computed(() => routeTodo.value?.runHere ? '' : routeTodo.value?.threadId ?? '')
 /** The chat the route shows: a chat, a channel's chat, or a started task's chat. */
 const routeTargetThreadId = computed(() => {
   if (route.name === 'thread') return routeThreadId.value
@@ -956,7 +958,7 @@ watch(routeTodoId, (todoId) => {
   if (taskActionError.value?.todoId !== todoId) taskActionError.value = null
 })
 
-// A task that has not started (or is gone) opens as its page over the channel instead.
+// A task that has not started, is worked on in another chat (runHere), or is gone opens as its page over the channel instead.
 watch([routeTodoId, todosLoaded, taskThreadId], ([todoId, loaded, threadId]) => {
   if (!todoId || !loaded || threadId) return
   void router.replace({ name: 'home', query: { todo: todoId } })

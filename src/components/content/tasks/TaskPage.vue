@@ -17,8 +17,8 @@
             <span class="task-pill-tile" aria-hidden="true"><TextAlignStart /></span>
             <span class="task-pill-text">
               <DialogTitle as="span" class="task-pill-title">{{ todo?.text || (missing ? 'Task not found' : 'Task') }}</DialogTitle>
-              <span v-if="todo && chat" class="task-pill-state">
-                <span :class="`is-${chat.tone}`">{{ chat.label }}</span><template v-if="pillDetail"> · {{ pillDetail }}</template>
+              <span v-if="todo && state" class="task-pill-state">
+                <span :class="`is-${state.tone}`">{{ state.label }}</span><template v-if="state.detail"> · {{ state.detail }}</template>
               </span>
             </span>
           </div>
@@ -75,6 +75,7 @@
               <span v-if="confirmingDelete">Delete</span>
             </button>
             <button v-if="started" type="button" class="task-primary" title="Open chat (⌘↩)" @click="emit('openChat')">Open chat</button>
+            <button v-else-if="todo.queued" type="button" class="task-primary is-secondary" :disabled="!typedTitle.trim()" title="Start now, before the chat that queued it does (⌘↩)" @click="startTask">Start now</button>
             <button v-else type="button" class="task-primary" :disabled="!typedTitle.trim()" title="Start task (⌘↩)" @click="startTask">Start task</button>
           </div>
         </footer>
@@ -91,15 +92,17 @@ import type { TodoItem } from '../../../api/chatTasks'
 import { useMobile } from '../../../composables/useMobile'
 import type { ChatPlan } from '../chat/plan'
 import TaskBrief, { type TaskChatState, type TaskEdit, type TaskResourceView } from './TaskBrief.vue'
+import type { TaskStateLine } from './useTaskView'
 
 
 /**
- * A to-do's task page, as in Claude Duet: a round back button, the title in a pill and a round
- * ✓ (mark done); then the task's brief (TaskBrief). A wide "Start task" stays pinned at the
- * bottom beside a round Delete. A started task opens as its conversation instead (the task
- * route); this page still shows one that a link names before its chat is known, with "Open chat".
- * Full screen on a phone, a centred panel on a wider screen. TaskPageHost gives it its data and
- * carries out what it asks.
+ * A to-do's task page, as in Claude Duet: a round back button, the title in a pill with the
+ * task's state under it, as its row says it, and a round ✓ (mark done); then the task's brief
+ * (TaskBrief). A wide "Start task" stays pinned at the bottom beside a round Delete; a task a chat
+ * queued offers a lesser "Start now". A started task opens as its conversation instead (the task
+ * route); this page still shows one that a link names before its chat is known, and a task a chat
+ * works on here, each with "Open chat". Full screen on a phone, a centred panel on a wider
+ * screen. TaskPageHost gives it its data and carries out what it asks.
  */
 const props = withDefaults(defineProps<{
   open: boolean
@@ -109,13 +112,15 @@ const props = withDefaults(defineProps<{
   now: number
   /** A started to-do's chat. */
   chat?: TaskChatState | null
+  /** Where the task is, as its row says it, under the title. */
+  state?: TaskStateLine | null
   /** The started chat's plan, when it published one. */
   plan?: ChatPlan | null
   resources?: TaskResourceView[]
   /** The chat that follows this started task and hears how it goes. */
   followedBy?: { threadId: string; title: string } | null
   error?: string
-}>(), { missing: false, chat: null, plan: null, resources: () => [], followedBy: null, error: '' })
+}>(), { missing: false, chat: null, state: null, plan: null, resources: () => [], followedBy: null, error: '' })
 
 const emit = defineEmits<{
   (event: 'close'): void
@@ -140,12 +145,6 @@ const started = computed(() => Boolean(props.todo?.threadId))
 const typedTitle = computed(() => briefRef.value?.typedTitle ?? props.todo?.text ?? '')
 
 /** "3 updates" once the task has some; else the chat's latest line. */
-const pillDetail = computed(() => {
-  const count = props.todo?.updates.length ?? 0
-  if (count > 0) return `${count.toString()} ${count === 1 ? 'update' : 'updates'}`
-  return props.chat?.update ?? ''
-})
-
 watch(() => [props.open, props.todo?.id] as const, async ([open], previous) => {
   const opened = open && (!previous?.[0] || previous[1] !== props.todo?.id)
   if (!opened) return
@@ -471,6 +470,13 @@ onBeforeUnmount(() => {
 
 .task-primary:disabled {
   opacity: 0.5;
+}
+
+/* "Start now" on a queued task: the chat that queued it starts it, so this is the lesser way. */
+.task-primary.is-secondary {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+  color: var(--text-primary);
 }
 
 .task-primary:active:not(:disabled) {

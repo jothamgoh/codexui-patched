@@ -35,11 +35,22 @@ import { compactNotificationText } from './notificationText'
 export type TasksFilter = 'today' | 'all'
 
 /** Where an open row stands, top to bottom. */
-export type TaskRank = 'needs_you' | 'working' | 'ready' | 'todo' | 'suggested'
-export const TASK_RANKS: readonly TaskRank[] = ['needs_you', 'working', 'ready', 'todo', 'suggested']
+export type TaskRank = 'needs_you' | 'working' | 'queued' | 'ready' | 'todo' | 'suggested'
+export const TASK_RANKS: readonly TaskRank[] = ['needs_you', 'working', 'queued', 'ready', 'todo', 'suggested']
 
-/** A to-do on a row: its item, when it is due, and whether it was started as a chat. */
-export type TaskTodo = { item: TodoItem; due: TodoDue | null; started: boolean }
+/**
+ * Where a to-do is, so nobody wonders whether it ran: Jo's own to do; a chat's suggestion waiting
+ * for him to start it; queued by a chat that starts it itself; started in a chat of its own;
+ * worked on in a chat that took it on itself ("here"); or done.
+ */
+export type TaskStage = 'todo' | 'suggested' | 'queued' | 'chat' | 'here' | 'done'
+
+/**
+ * A to-do on a row: its item, when it is due, whether it was started as a chat, its stage, and
+ * whether its row offers Start (only Jo's own to-dos: suggestions start from their page, and a
+ * queued task's chat starts it).
+ */
+export type TaskTodo = { item: TodoItem; due: TodoDue | null; started: boolean; stage: TaskStage; startable: boolean }
 
 /** A card on a row: a decision's options (recommended first) and the picture a review shows. */
 export type TaskCard = { item: InboxItem; options: InboxOptionView[]; thumbnail: { src: string; label: string } | null }
@@ -138,41 +149,64 @@ export function cardInScope(card: Pick<InboxItem, 'threadId'>, scope: TaskScope,
 
 /**
  * Who ticked a done task off, as its Resolved row says: "Done by the task's chat", "Done by you",
- * or the chat that coordinates it by name ("Done by Everything"); "Done" when nobody was recorded.
+ * or the chat that coordinates it by name ("Done by Everything"), as for a task a chat worked on
+ * itself; "Done" when nobody was recorded.
  */
-export function taskDoneByLabel(todo: Pick<TodoItem, 'completedBy' | 'threadId'>, chatTitle: (threadId: string) => string): string {
+export function taskDoneByLabel(todo: Pick<TodoItem, 'completedBy' | 'threadId' | 'runHere'>, chatTitle: (threadId: string) => string): string {
   const by = todo.completedBy
   if (!by) return 'Done'
   if (by.kind === 'user') return 'Done by you'
-  if (by.threadId === todo.threadId) return 'Done by the task’s chat'
+  if (by.threadId === todo.threadId && !todo.runHere) return 'Done by the task’s chat'
   return `Done by ${chatTitle(by.threadId) || 'another chat'}`
 }
 
-/** The row of one to-do: its own state, or once started its chat's. */
+/** Where a to-do is (TaskStage). */
+export function taskStage(todo: Pick<TodoItem, 'completedAtIso' | 'queued' | 'threadId' | 'runHere' | 'suggestedByThreadId'>): TaskStage {
+  if (todo.completedAtIso) return 'done'
+  if (todo.queued) return 'queued'
+  if (!todo.threadId) return isSuggestedTodo(todo) ? 'suggested' : 'todo'
+  return todo.runHere ? 'here' : 'chat'
+}
+
+/**
+ * The row of one to-do, saying where it is: "Suggested · waiting for you to start", "Queued ·
+ * Everything starts it · <why>", its own chat's live state, "Working · in Everything" for a task
+ * a chat works on itself (whatever else that chat is doing), or who ticked it off.
+ */
 function taskTodoRow(todo: TodoItem, chatStatus: TasksInput['chatStatus'], now: number, chatTitle: TasksInput['chatTitle'] = () => ''): TaskRow {
   const title = normalizeActivityLabel(todo.text) || 'Untitled task'
-  const completed = Boolean(todo.completedAtIso)
-  const chat = !completed && todo.threadId ? chatStatus(todo.threadId, title) : null
-  const state: InboxState = completed ? 'done' : chat?.state ?? 'todo'
-  const suggested = !completed && !todo.threadId && isSuggestedTodo(todo)
+  const stage = taskStage(todo)
+  const chat = stage === 'chat' && todo.threadId ? chatStatus(todo.threadId, title) : null
+  const state: InboxState = stage === 'done' ? 'done' : stage === 'here' ? 'working' : chat?.state ?? 'todo'
+  const named = (threadId: string, fallback: string) => chatTitle(threadId) || fallback
+  const own: Record<Exclude<TaskStage, 'chat'>, { label: string; update: string; at: string }> = {
+    todo: { label: INBOX_STATE_LABELS.todo, update: '', at: '' },
+    suggested: { label: 'Suggested', update: 'waiting for you to start', at: '' },
+    queued: { label: 'Queued', update: [`${named(todo.queued?.byThreadId ?? '', 'Its chat')} starts it`, todo.queued?.reason ?? ''].filter(Boolean).join(' · '), at: todo.updatedAtIso },
+    here: { label: INBOX_STATE_LABELS.working, update: `in ${named(todo.threadId ?? '', 'its chat')}`, at: todo.updatedAtIso },
+    done: { label: INBOX_STATE_LABELS.done, update: taskDoneByLabel(todo, chatTitle), at: todo.completedAtIso ?? '' },
+  }
+  const shown = stage === 'chat' ? { label: INBOX_STATE_LABELS[state], update: chat?.update ?? '', at: chat?.at ?? '' } : own[stage]
   return {
     key: `todo:${todo.id}`,
     title,
     state,
-    stateLabel: suggested ? 'Suggested' : INBOX_STATE_LABELS[state],
-    update: completed ? taskDoneByLabel(todo, chatTitle) : chat?.update ?? '',
+    stateLabel: shown.label,
+    update: shown.update,
     context: '',
-    at: completed ? todo.completedAtIso ?? '' : chat?.at ?? '',
+    at: shown.at,
     unread: chat?.unread ?? false,
-    todo: { item: todo, due: completed ? null : todoDue(todo.dueAtIso, new Date(now)), started: Boolean(todo.threadId) },
+    todo: { item: todo, due: stage === 'done' ? null : todoDue(todo.dueAtIso, new Date(now)), started: Boolean(todo.threadId), stage, startable: stage === 'todo' },
     ...(chat?.lookupThreadId ? { lookupThreadId: chat.lookupThreadId } : {}),
-    ...(completed ? { resolvedAt: todo.completedAtIso ?? '' } : chat?.state === 'done' ? { resolvedAt: chat.at } : {}),
+    ...(stage === 'done' ? { resolvedAt: todo.completedAtIso ?? '' } : chat?.state === 'done' ? { resolvedAt: chat.at } : {}),
   }
 }
 
-/** An open to-do's place: not started, Jo's own or a chat's idea; started, its chat's state. A failed chat needs Jo. */
+/** An open to-do's place, by its stage, and once in a chat of its own by that chat's state. A failed chat needs Jo. */
 function todoRank(todo: TodoItem, row: TaskRow): TaskRank {
-  if (!todo.threadId) return isSuggestedTodo(todo) ? 'suggested' : 'todo'
+  const stage = row.todo?.stage ?? taskStage(todo)
+  if (stage === 'todo' || stage === 'suggested' || stage === 'queued') return stage
+  if (stage === 'here') return 'working'
   if (row.state === 'needs_ok' || row.state === 'needs_answer' || row.state === 'failed') return 'needs_you'
   return row.state === 'working' ? 'working' : 'ready'
 }
@@ -186,12 +220,12 @@ type Ranked = { rank: TaskRank; channelId: string; row: TaskRow; updatedAt: numb
 
 /**
  * Within a rank, most recent first; pressing (urgent and high) cards lead what needs Jo and what is
- * ready, and Jo's own to-dos run by due date (sortOpenTodos) before that.
+ * ready. Jo's own to-dos run by due date instead (sortOpenTodos, before this).
  */
 function sameRankOrder(left: Ranked, right: Ranked): number {
   const pressing = (entry: Ranked) => Boolean(entry.row.card && isPressingInboxItem(entry.row.card.item))
   if (pressing(left) !== pressing(right)) return pressing(left) ? -1 : 1
-  if (left.rank === 'suggested') return right.updatedAt - left.updatedAt
+  if (left.rank === 'suggested' || left.rank === 'queued') return right.updatedAt - left.updatedAt
   return newestFirst(left.row, right.row)
 }
 
@@ -199,7 +233,8 @@ function sameRankOrder(left: Ranked, right: Ranked): number {
  * The Tasks screen for a scope. Every channel's rows run in one order:
  * - Needs you: open decision cards, started tasks whose chat waits on Jo or failed, and answers
  *   that could not reach their chat.
- * - Working: started tasks whose chat is at work.
+ * - Working: started tasks whose chat is at work, and tasks a chat works on itself.
+ * - Queued: tasks a chat will start itself, once it can.
  * - Ready for review: started tasks whose chat finished, and review and FYI cards.
  * - To do: Jo's own to-dos not started, dated first and soonest due first.
  * - Suggested: what chats suggested and Jo has not started, always last.
@@ -336,9 +371,9 @@ export function searchTasks(view: TasksView, query: string): TasksView {
   }
 }
 
-/** Every task's row by to-do id, whatever its channel: what a chat that follows a task shows of it. */
-export function taskRowsByTodoId(todos: readonly TodoItem[], chatStatus: TasksInput['chatStatus'], now: number): Map<string, TaskRow> {
-  return new Map(todos.map((todo) => [todo.id, taskTodoRow(todo, chatStatus, now)]))
+/** Every task's row by to-do id, whatever its channel: what a chat that follows a task, and a task's page, show of it. */
+export function taskRowsByTodoId(todos: readonly TodoItem[], chatStatus: TasksInput['chatStatus'], now: number, chatTitle: TasksInput['chatTitle'] = () => ''): Map<string, TaskRow> {
+  return new Map(todos.map((todo) => [todo.id, taskTodoRow(todo, chatStatus, now, chatTitle)]))
 }
 
 /**

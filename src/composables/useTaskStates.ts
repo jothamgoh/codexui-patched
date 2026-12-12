@@ -37,6 +37,8 @@ export type TaskStatesSources = {
   readAtByThreadId: Ref<Record<string, string>>
   /** The channel whose chat this is, for the live rows of a channel's tasks. */
   channelIdForThread: (threadId: string) => string | null
+  /** A chat's name, for rows that name one: "Queued · Everything starts it", "Working · in Everything". */
+  chatTitle: (threadId: string) => string
   openTask: (todoId: string) => void
   openSender: (from: TaskMessageSender) => void
 }
@@ -64,7 +66,7 @@ export function provideTaskStates(sources: TaskStatesSources): TaskStates & { ac
     doneAtByThreadId: doneAtByThreadId.value,
     latestByThreadId: feed.latestByThreadId.value,
   }))
-  const rowsById = computed(() => taskRowsByTodoId(todos.value, chatStatusReader(chatActivity.value), now.value))
+  const rowsById = computed(() => taskRowsByTodoId(todos.value, chatStatusReader(chatActivity.value), now.value, sources.chatTitle))
   const states: TaskStates = {
     chatActivity,
     rowsById,

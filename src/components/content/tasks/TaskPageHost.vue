@@ -5,6 +5,7 @@
     :missing="page.missing.value"
     :now="now"
     :chat="page.chat.value"
+    :state="page.state.value"
     :plan="page.plan.value"
     :resources="page.resources.value"
     :followed-by="page.followedBy.value"
@@ -13,7 +14,7 @@
     @save="void save($event)"
     @toggle-done="void toggleDone()"
     @start="page.todo.value && startTask(page.todo.value.id)"
-    @open-chat="page.todo.value?.threadId && openStarted(page.todo.value.id)"
+    @open-chat="openChat"
     @open-thread="openThread"
     @copy-path="void copyText($event)"
     @delete="void remove()"
@@ -90,8 +91,17 @@ function open(todoId: string): void {
     return
   }
   waitingTodoId.value = ''
-  if (todo?.threadId) openStarted(todo.id)
+  // A task a chat works on here is that chat's work among other things: it opens as its page.
+  if (todo?.threadId && !todo.runHere) openStarted(todo.id)
   else openTaskPage(todoId)
+}
+
+/** The page's Open chat: a started task's conversation, or the chat that works on it here. */
+function openChat(): void {
+  const item = page.todo.value
+  if (!item?.threadId) return
+  if (item.runHere) openThread(item.threadId)
+  else openStarted(item.id)
 }
 
 /** A started task's conversation, in place of its page. */

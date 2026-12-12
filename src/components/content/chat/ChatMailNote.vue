@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import type { ChatMailPart } from '../../../utils/chatMail'
+import type { CheckInPart } from '../../../utils/checkIns'
 import type { InboxReply } from '../../../utils/inbox'
 import type { TaskMessage } from '../../../utils/taskMessages'
 import type { TaskNote } from '../../../utils/taskNotes'
@@ -9,22 +10,27 @@ import RelayedMessageBubble from './RelayedMessageBubble.vue'
 import TaskUpdateNote from './TaskUpdateNote.vue'
 
 /**
- * A message CodexUI sent the chat with a [Task] note or a [From …] message in it, part by part in
- * order: each note as a task update, each message from another chat in a bubble that names its
- * sender, and the user's inbox answers between them in a bubble of their own, as an answers-only
- * message shows them.
+ * A message CodexUI sent the chat with a [Task] note, a [From …] message or a [Check-in] in it,
+ * part by part in order: each note as a task update, each message from another chat in a bubble
+ * that names its sender, each check-in as one quiet line with its time, and the user's inbox
+ * answers between them in a bubble of their own, as an answers-only message shows them.
  */
 const props = defineProps<{
   parts: ChatMailPart[]
 }>()
 const emit = defineEmits<{ openCard: [cardId: string] }>()
 
-type Group = { kind: 'task'; note: TaskNote } | { kind: 'message'; message: TaskMessage } | { kind: 'inbox'; replies: InboxReply[] }
+type Group =
+  | { kind: 'task'; note: TaskNote }
+  | { kind: 'message'; message: TaskMessage }
+  | { kind: 'checkIn'; checkIn: CheckInPart }
+  | { kind: 'inbox'; replies: InboxReply[] }
 
 const groups = computed(() => props.parts.reduce<Group[]>((list, part) => {
   const last = list.at(-1)
   if (part.kind === 'task') list.push({ kind: 'task', note: part.note })
   else if (part.kind === 'message') list.push({ kind: 'message', message: part.message })
+  else if (part.kind === 'checkIn') list.push({ kind: 'checkIn', checkIn: part.checkIn })
   else if (last?.kind === 'inbox') last.replies.push(part.reply)
   else list.push({ kind: 'inbox', replies: [part.reply] })
   return list
@@ -36,6 +42,9 @@ const groups = computed(() => props.parts.reduce<Group[]>((list, part) => {
     <template v-for="(group, index) in groups" :key="index">
       <TaskUpdateNote v-if="group.kind === 'task'" :note="group.note" />
       <RelayedMessageBubble v-else-if="group.kind === 'message'" :message="group.message" />
+      <p v-else-if="group.kind === 'checkIn'" class="chat-mail-check-in" :title="group.checkIn.when" data-check-in>
+        Check-in · {{ group.checkIn.time }}
+      </p>
       <div v-else class="chat-mail-inbox">
         <InboxReplyNote :replies="group.replies" @open="emit('openCard', $event)" />
       </div>
@@ -49,6 +58,15 @@ const groups = computed(() => props.parts.reduce<Group[]>((list, part) => {
   width: 100%;
   flex-direction: column;
   gap: 12px;
+}
+
+/* A check-in CodexUI sent: one quiet line across the feed. */
+.chat-mail-check-in {
+  align-self: center;
+  margin: 0;
+  color: var(--text-tertiary);
+  font-size: 13px;
+  line-height: 18px;
 }
 
 /* As a message of inbox answers alone shows them: in the user's bubble. */

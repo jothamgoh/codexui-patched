@@ -589,16 +589,16 @@ onBeforeUnmount(() => {
 }
 
 .task-title {
-  font-size: 27px;
+  font-size: 23px;
   font-weight: 500;
   line-height: 1.25;
-  letter-spacing: -0.012em;
+  letter-spacing: -0.01em;
 }
 
 .task-note {
-  margin-top: 14px;
-  font-size: 17px;
-  line-height: 1.45;
+  margin-top: 12px;
+  font-size: 16px;
+  line-height: 1.42;
 }
 
 .task-title::placeholder,
@@ -617,9 +617,9 @@ onBeforeUnmount(() => {
   flex-wrap: wrap;
   align-items: center;
   gap: 4px 12px;
-  margin-top: 10px;
+  margin-top: 8px;
   color: var(--text-tertiary);
-  font-size: 15px;
+  font-size: 14px;
   line-height: 20px;
 }
 
@@ -627,26 +627,26 @@ onBeforeUnmount(() => {
 .task-due {
   position: relative;
   display: inline-flex;
-  height: 28px;
+  height: 26px;
   align-items: center;
-  gap: 6px;
-  padding: 0 10px;
+  gap: 5px;
+  padding: 0 9px;
   border-radius: var(--radius-pill);
   box-shadow: inset 0 0 0 1px var(--border-soft);
   color: var(--text-tertiary);
-  font-size: 14px;
+  font-size: 13px;
   -webkit-tap-highlight-color: transparent;
 }
 
 .task-due::before {
   content: '';
   position: absolute;
-  inset: -8px -4px;
+  inset: -9px -4px;
 }
 
 .task-due svg {
-  width: 15px;
-  height: 15px;
+  width: 14px;
+  height: 14px;
 }
 
 .task-due.is-set {
@@ -662,13 +662,13 @@ onBeforeUnmount(() => {
 }
 
 .task-section {
-  margin-top: 30px;
+  margin-top: 28px;
 }
 
 .task-section-title {
-  margin: 0 0 10px;
+  margin: 0 0 8px;
   color: var(--text-primary);
-  font-size: 15px;
+  font-size: 14px;
   font-weight: 600;
   line-height: 20px;
 }
@@ -684,30 +684,31 @@ onBeforeUnmount(() => {
 }
 
 .task-steps {
-  gap: 10px;
+  gap: 8px;
 }
 
+/* Duet's indent: the text starts 48 px in, after a 20 px glyph. */
 .task-step {
   display: flex;
   align-items: flex-start;
-  gap: 14px;
+  gap: 12px;
   color: var(--text-secondary);
-  font-size: 17px;
-  line-height: 1.4;
+  font-size: 16px;
+  line-height: 1.38;
 }
 
 .task-step-glyph {
   display: inline-flex;
-  width: 24px;
-  height: 24px;
+  width: 20px;
+  height: 22px;
   flex: none;
   align-items: center;
   justify-content: center;
 }
 
 .task-step-glyph svg {
-  width: 20px;
-  height: 20px;
+  width: 18px;
+  height: 18px;
   fill: none;
   stroke-width: 1.6;
 }
@@ -782,13 +783,13 @@ onBeforeUnmount(() => {
   display: flex;
   width: 100%;
   align-items: flex-start;
-  gap: 14px;
+  gap: 12px;
   margin: 0 -8px;
-  padding: 6px 8px;
+  padding: 5px 8px;
   border-radius: 14px;
   color: var(--text-primary);
-  font-size: 17px;
-  line-height: 1.4;
+  font-size: 16px;
+  line-height: 1.38;
   text-align: left;
   text-decoration: none;
   -webkit-tap-highlight-color: transparent;
@@ -802,8 +803,8 @@ onBeforeUnmount(() => {
 
 .task-update-glyph {
   display: inline-flex;
-  width: 24px;
-  height: 24px;
+  width: 20px;
+  height: 22px;
   flex: none;
   align-items: center;
   justify-content: center;
@@ -811,8 +812,8 @@ onBeforeUnmount(() => {
 }
 
 .task-update-glyph svg {
-  width: 20px;
-  height: 20px;
+  width: 18px;
+  height: 18px;
 }
 
 .task-update-dot {
@@ -838,8 +839,8 @@ onBeforeUnmount(() => {
 
 .task-update-time {
   color: var(--text-tertiary);
-  font-size: 15px;
-  line-height: 20px;
+  font-size: 13.5px;
+  line-height: 18px;
 }
 
 .task-resources {
@@ -851,7 +852,7 @@ onBeforeUnmount(() => {
   width: 100%;
   min-height: 52px;
   align-items: center;
-  gap: 14px;
+  gap: 12px;
   margin: 0 -8px;
   padding: 6px 8px;
   border-radius: 14px;
@@ -894,14 +895,14 @@ onBeforeUnmount(() => {
 }
 
 .task-resource-title {
-  font-size: 16px;
+  font-size: 15.5px;
   line-height: 21px;
 }
 
 .task-resource-detail {
   color: var(--text-tertiary);
-  font-size: 14px;
-  line-height: 19px;
+  font-size: 13.5px;
+  line-height: 18px;
 }
 
 .task-update:focus-visible,
@@ -1002,7 +1003,7 @@ onBeforeUnmount(() => {
   border-radius: var(--radius-pill);
   background: var(--surface-inverse);
   color: var(--content-bg);
-  font-size: 18px;
+  font-size: 17px;
   font-weight: 600;
   -webkit-tap-highlight-color: transparent;
 }
@@ -1089,13 +1090,7 @@ onBeforeUnmount(() => {
   }
 
   .task-title {
-    font-size: 26px;
-  }
-
-  .task-note,
-  .task-step,
-  .task-update {
-    font-size: 16px;
+    font-size: 24px;
   }
 
   .task-page-body {

@@ -105,7 +105,11 @@ export function isSingleRunRrule(rrule: string): boolean {
 export function nextOccurrenceIso(rrule: string, after: Date, startIso: string, timeZone: string): string {
   const start = new Date(startIso)
   const dtstart = toFloating(Number.isFinite(start.getTime()) ? start : after, timeZone)
-  const next = rrulestr(`RRULE:${parseRrule(rrule)}`, { dtstart }).after(toFloating(after, timeZone), false)
+  const recurrence = rrulestr(`RRULE:${parseRrule(rrule)}`, { dtstart }) as Recurrence
+  // The old scheduled tasks reach rrule through here too: a rule rrule would search for ever must
+  // fail, not freeze the server.
+  assertSearchable(recurrence)
+  const next = recurrence.after(toFloating(after, timeZone), false)
   return next ? fromFloating(next, timeZone).toISOString() : ''
 }
 

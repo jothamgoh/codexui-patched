@@ -1,5 +1,6 @@
 import { INBOX_UPDATED_METHOD } from '../api/inbox'
 import type { InboxAnswer, InboxSnapshot, OpenInboxItem, ResolvedInboxItem } from '../types/inbox'
+import { clipAtWord } from '../utils/clipText'
 import { inboxReplyText } from '../utils/inbox'
 import type { ChatMailbox, MailSource } from './chatMailbox'
 import { INBOX_ALERT_METHOD, shouldAlertInboxItem } from './inboxAlert'
@@ -125,7 +126,7 @@ export class InboxService {
       const thread = asRecord(result?.thread)
       const title = firstText(thread?.name, thread?.title, thread?.preview)
       return {
-        title: title.length > MAX_THREAD_TITLE_LENGTH ? `${title.slice(0, MAX_THREAD_TITLE_LENGTH - 1)}…` : title,
+        title: clipAtWord(title, MAX_THREAD_TITLE_LENGTH),
         cwd: typeof thread?.cwd === 'string' ? thread.cwd : '',
       }
     } catch {

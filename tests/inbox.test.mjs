@@ -341,6 +341,20 @@ test('the tool posts a card from its chat, names the chat, and tells open pages'
   await assert.rejects(tool.run('', { kind: 'review', title: 't', summary: 's' }), /could not tell which chat/u)
 })
 
+test("a card's text past its limits is cut at a word, never refused, and the answer says what was cut", async (t) => {
+  const { store } = await setUpStore(t)
+  const { service } = setUpService(store)
+  const tool = createInboxTool(service)
+  const title = 'Which rental car should I get ready to book for the whole family trip to Madarao, from 23 to 30 January, with snow tyres and chains'
+  assert.ok(title.length > 120)
+
+  const answer = await tool.run('thread-a', { kind: 'decision', title, summary: 'Three cars fit.', options: ['JR Fit', `Nippon Fit ${'with a long note '.repeat(15)}`] })
+  const [item] = (await store.read()).items
+  assert.equal(item.title, 'Which rental car should I get ready to book for the whole family trip to Madarao, from 23 to 30 January, with snow…')
+  assert.ok(item.options[1].length <= 200 && item.options[1].endsWith('note…'), item.options[1])
+  assert.equal(answer, `Posted to the user's inbox as ${item.id}. Shortened to fit: options[1] to 200 characters and title to 120 characters, cut at a word and ending in "…". Their answer will arrive later as a message in this chat starting with [Inbox]; don't wait or poll for it.`)
+})
+
 test('a chat whose details cannot be read still posts its card', async (t) => {
   const { store } = await setUpStore(t)
   const service = new InboxService({ store, rpc: async () => { throw new Error('thread not found') }, publish() {}, mailbox: idleMailbox() })

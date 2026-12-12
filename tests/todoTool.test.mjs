@@ -188,13 +188,35 @@ test("list tells each task's state, when and how its chat's last reply ended, it
   })))
 })
 
+test('a call with text past its limits is kept, cut at a word, and its answer says what was shortened', async (t) => {
+  const { store, call } = await setUp(t)
+  const longStep = 'Split our Stripe sales by product and channel for the last twelve months, including the Telegram bot, the website checkout and the school bulk licences, so we can see which of them grew, which fell, and why'
+  assert.ok(longStep.length > 200)
+
+  const reply = await call({ action: 'add', text: 'Test a sharper positioning', steps: [longStep, 'Fill in the five positioning parts'] })
+  const [todo] = await store.list()
+  assert.equal(reply, `Added to the user's to-dos: "Test a sharper positioning". To-do id: ${todo.id}. `
+    + 'Shortened to fit: steps[0] to 200 characters, cut at a word and ending in "…". '
+    + `Its task page is #/?todo=${todo.id}; link it in your reply as [Test a sharper positioning](#/?todo=${todo.id})`)
+  assert.equal(todo.steps[0], 'Split our Stripe sales by product and channel for the last twelve months, including the Telegram bot, the website checkout and the school bulk licences, so we can see which of them grew, which fell…')
+  assert.equal(todo.steps[1], 'Fill in the five positioning parts')
+
+  const nine = Array.from({ length: 9 }, (_, index) => `Step ${String(index + 1)}`)
+  assert.equal(await call({ action: 'update', todoId: todo.id, note: 'n'.repeat(1001), steps: nine }),
+    'Updated: "Test a sharper positioning". Shortened to fit: note to 1000 characters, cut at a word and ending in "…"; kept only the first 8 steps.')
+  const [updated] = await store.list()
+  assert.equal(updated.note.length, 1000)
+  assert.deepEqual(updated.steps, nine.slice(0, 8))
+
+  assert.equal(await call({ action: 'update', todoId: todo.id, updates: [{ text: 'Sales fell in November (Stripe, 12 Dec)' }] }), 'Updated: "Test a sharper positioning".', 'nothing shortened, nothing said')
+})
+
 test('a bad call fails with a message the model can act on and changes nothing', async (t) => {
   const { tool, store, published } = await setUp(t)
   const run = (args) => tool.handleDynamicToolCall({ threadId: 'chat-1', arguments: args })
 
   await assert.rejects(run({ action: 'add', text: '   ' }), /text is empty/u)
   await assert.rejects(run({ action: 'add', text: 'x', dueAtIso: 'next Sunday' }), /ISO 8601 date-time with an offset/u)
-  await assert.rejects(run({ action: 'add', text: 'x', note: 'n'.repeat(1001) }), /note is longer than 1000/u)
   await assert.rejects(run({ action: 'add', text: 'x', steps: 'Compare cars' }), /steps must be a list/u)
   await assert.rejects(run({ action: 'add', text: 'x', updates: [{ text: 'Booked', link: 'the booking email' }] }), /updates\[0\]\.link must be an http\(s\) URL, an absolute file path or a chat id/u)
   await assert.rejects(run({ action: 'add', text: 'x', resources: [{ label: 'Trip plan' }] }), /resources\[0\]\.link is required/u)

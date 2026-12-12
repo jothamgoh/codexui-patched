@@ -2,6 +2,7 @@ import { TODO_TOOL_NAME, todoPageHref, type TodoItem, type TodoPatch, type TodoR
 import { DEFAULT_AUTOMATION_TIME_ZONE } from '../types/automations'
 import { EVERYTHING_CHANNEL_ID, type Channel } from '../types/channels'
 import type { ReasoningEffort } from '../types/codex'
+import { shortenedNote, type Shortening } from '../utils/clipText'
 import { todoChatMessage } from '../utils/inboxTasks'
 import { todoMarkdownLink } from '../utils/taskLinks'
 import { taskMessageText, type TaskMessageSender } from '../utils/taskMessages'
@@ -14,7 +15,8 @@ export const TODO_ACTIONS = ['add', 'list', 'complete', 'reopen', 'update', 'del
 
 /** How many tasks one reply may start, so a chat cannot start tasks in a loop. */
 export const MAX_STARTS_PER_TURN = 3
-export const MAX_TASK_MESSAGE_LENGTH = 4000
+/** A message to a task's chat is refused past this rather than cut, which could drop an instruction. */
+export const MAX_TASK_MESSAGE_LENGTH = 16_000
 
 const LINK_DESCRIPTION = 'An http(s) URL, an absolute file path, or a chat id.'
 
@@ -35,7 +37,7 @@ export const TODO_DYNAMIC_TOOL_SPEC = {
       text: { type: 'string', description: 'What to do, as one short action.' },
       note: {
         type: 'string',
-        description: 'A plain to-do: one short line of context, for example "A check you set for Monday 14 Dec." A suggested task: why it matters now, then what you will do once the user starts it, in two to four sentences. An empty string clears it.',
+        description: 'A plain to-do: one short line of context, for example "A check you set for Monday 14 Dec." A suggested task: why it matters now, then what you will do once the user starts it, in two to four sentences, under 1000 characters. An empty string clears it.',
       },
       dueAtIso: {
         type: 'string',
@@ -45,7 +47,7 @@ export const TODO_DYNAMIC_TOOL_SPEC = {
       steps: {
         type: 'array',
         items: { type: 'string' },
-        description: "Suggested steps: 2 to 5 short actions you would take once the user starts it (\"Compare winter cars with snow tyres for 23 to 30 Jan\"). update replaces the list.",
+        description: "Suggested steps: 2 to 5 short actions you would take once the user starts it, each under 200 characters (\"Compare winter cars with snow tyres for 23 to 30 Jan\"). update replaces the list.",
       },
       updates: {
         type: 'array',
@@ -367,8 +369,9 @@ export function createTodoTool(options: TodoToolOptions) {
     if (!threadId) throw new Error('start could not tell which chat called it.')
     if (isCheckInTurn(threadId)) throw new Error("A check-in doesn't start tasks: suggest the work with add instead, for the user to start.")
     const todoId = readTodoId(args)
-    const { todo, threadId: chatId } = await startTask({ threadId, ...(todoId ? { todoId } : { create: parseNewTodo(args) }), toolCall: { turnId } })
-    return `Started "${todo.text}" in a new Claude chat, ${chatId}, with its brief as the first message. You follow it: a [Task] note comes each time its chat finishes a reply. Send it follow-ups with message. `
+    const shortened: Shortening[] = []
+    const { todo, threadId: chatId } = await startTask({ threadId, ...(todoId ? { todoId } : { create: parseNewTodo(args, shortened) }), toolCall: { turnId } })
+    return `Started "${todo.text}" in a new Claude chat, ${chatId}, with its brief as the first message.${shortenedNote(shortened)} You follow it: a [Task] note comes each time its chat finishes a reply. Send it follow-ups with message. `
       + `Its task page is ${todoPageHref(todo.id)}; link it in your reply as ${todoMarkdownLink(todo.text, todo.id)}`
   }
 
@@ -409,12 +412,13 @@ export function createTodoTool(options: TodoToolOptions) {
       return describeTodos(todos, await readProgress?.(listedTodos(todos)) ?? new Map(), threadId, channels)
     }
     if (action === 'add') {
-      const input = parseNewTodo(args)
+      const shortened: Shortening[] = []
+      const input = parseNewTodo(args, shortened)
       const cwd = input.cwd ?? (threadId ? await readThreadCwd(threadId).catch(() => null) : null)
       const channelId = taskChannelId(channelOf(await channelsNow(), threadId))
       const { todo, todos } = await store.create({ ...input, cwd, suggestedByThreadId: threadId || null, channelId }, threadId || null)
       publish(todos)
-      return `Added to the user's to-dos: "${todo.text}"${dueSuffix(todo)}. To-do id: ${todo.id}. `
+      return `Added to the user's to-dos: "${todo.text}"${dueSuffix(todo)}. To-do id: ${todo.id}.${shortenedNote(shortened)} `
         + `Its task page is ${todoPageHref(todo.id)}; link it in your reply as ${todoMarkdownLink(todo.text, todo.id)}`
     }
     if (action === 'start') return start(threadId, turnId, args)
@@ -429,9 +433,10 @@ export function createTodoTool(options: TodoToolOptions) {
       const todo = settle(await store.update(todoId, { completed: action === 'complete' }, threadId || null), todoId)
       return `${action === 'complete' ? 'Marked done' : 'Reopened'}: "${todo.text}".`
     }
-    const patch = parseTodoPatch({ text: args.text, note: args.note, dueAtIso: args.dueAtIso, cwd: args.cwd, steps: args.steps, follow: args.follow })
-    const updates = args.updates === undefined ? [] : parseUpdates(args.updates)
-    const resources = args.resources === undefined ? [] : parseResources(args.resources)
+    const shortened: Shortening[] = []
+    const patch = parseTodoPatch({ text: args.text, note: args.note, dueAtIso: args.dueAtIso, cwd: args.cwd, steps: args.steps, follow: args.follow }, shortened)
+    const updates = args.updates === undefined ? [] : parseUpdates(args.updates, shortened)
+    const resources = args.resources === undefined ? [] : parseResources(args.resources, shortened)
     if (Object.keys(patch).length === 0 && updates.length === 0 && resources.length === 0) {
       throw new Error('Give text, note, dueAtIso, cwd, steps, updates, resources or follow to update.')
     }
@@ -442,7 +447,7 @@ export function createTodoTool(options: TodoToolOptions) {
       ...(resources.length > 0 ? { resources: [...current.resources, ...resources.filter((resource) => !current.resources.some((known) => known.link.kind === resource.link.kind && known.link.target === resource.link.target))] } : {}),
     })
     const todo = settle(await store.update(todoId, withAdditions, threadId || null), todoId)
-    return `Updated: "${todo.text}"${dueSuffix(todo)}.`
+    return `Updated: "${todo.text}"${dueSuffix(todo)}.${shortenedNote(shortened)}`
   }
 
   /** The open to-do this chat was started as, for an update that names none. */

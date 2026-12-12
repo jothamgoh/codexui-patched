@@ -440,7 +440,7 @@ test('a chat that messages a task nobody follows follows it from then on; messag
   await store.update(own.id, { completed: false })
   await assert.rejects(tool.run('claude-route', { action: 'message', todoId: own.id, message: 'Me?' }), { message: "This is the task's own chat: carry on here instead." })
   await assert.rejects(tool.run(MAIN_CHAT, { action: 'message', todoId: own.id, message: '  ' }), { message: "message is required: what to tell the task's chat." })
-  await assert.rejects(tool.run(MAIN_CHAT, { action: 'message', todoId: own.id, message: 'x'.repeat(4001) }), { message: 'message is longer than 4000 characters.' })
+  await assert.rejects(tool.run(MAIN_CHAT, { action: 'message', todoId: own.id, message: 'x'.repeat(16_001) }), { message: 'message is longer than 16000 characters.' })
   await assert.rejects(tool.run(MAIN_CHAT, { action: 'message', message: 'Which?' }), { message: 'todoId is required to message a task.' })
   await assert.rejects(tool.run(MAIN_CHAT, { action: 'message', todoId: 'missing', message: 'Hi' }), { message: 'No to-do has the id missing.' })
 })

@@ -1,5 +1,6 @@
 import markdownit from 'markdown-it'
 import type Token from 'markdown-it/lib/token.mjs'
+import { clipAtWord } from './clipText'
 
 const markdown = markdownit({
   html: true,
@@ -160,15 +161,6 @@ function splitSentences(text: string): string[] {
   const rest = text.slice(start).trim()
   if (rest) sentences.push(rest)
   return sentences
-}
-
-/** Cut at the last whole word that fits, ending in an ellipsis. */
-function clipAtWord(text: string, maxLength: number): string {
-  if (text.length <= maxLength) return text
-  const cut = text.slice(0, Math.max(0, maxLength - 1))
-  const space = cut.lastIndexOf(' ')
-  const kept = space > maxLength * 0.6 ? cut.slice(0, space) : cut
-  return `${kept.replace(/[\s,;:–—-]+$/u, '')}…`
 }
 
 /**

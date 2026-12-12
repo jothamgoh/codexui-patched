@@ -20,9 +20,12 @@ async function loadModule(path) {
 
 const {
   MAX_TODOS,
+  MAX_TODO_LINK_LENGTH,
+  MAX_TODO_LIST_INPUT,
   MAX_TODO_NOTE_LENGTH,
   MAX_TODO_RESOURCES,
   MAX_TODO_STEPS,
+  MAX_TODO_STEP_LENGTH,
   MAX_TODO_TEXT_LENGTH,
   MAX_TODO_UPDATES,
   TodoInputError,
@@ -119,8 +122,8 @@ test('parses new to-dos and patches strictly', () => {
   assert.equal(parseNewTodo({ text: 'x', dueAtIso: '2026-12-14T09:00Z' }).dueAtIso, '2026-12-14T09:00:00.000Z')
 
   for (const bad of [
-    null, [], 'text', {}, { text: '   ' }, { text: 7 }, { text: 'x'.repeat(MAX_TODO_TEXT_LENGTH + 1) },
-    { text: 'x', note: 'n'.repeat(MAX_TODO_NOTE_LENGTH + 1) }, { text: 'x', note: 5 }, { text: 'x', cwd: ['/work'] },
+    null, [], 'text', {}, { text: '   ' }, { text: 7 },
+    { text: 'x', note: 5 }, { text: 'x', cwd: ['/work'] },
     { text: 'x', dueAtIso: 'tomorrow' }, { text: 'x', dueAtIso: '2026-12-14' }, { text: 'x', dueAtIso: '2026-12-14T09:00:00' },
     { text: 'x', dueAtIso: '2026-02-31T09:00:00Z' }, { text: 'x', dueAtIso: '2026-12-14T24:00:00Z' }, { text: 'x', dueAtIso: 1797123600000 },
   ]) {
@@ -132,7 +135,7 @@ test('parses new to-dos and patches strictly', () => {
     completed: false, threadId: 'chat-1', cwd: null, dueAtIso: null,
   })
   assert.deepEqual(parseTodoPatch({ text: ' New ', note: ' Why ' }), { text: 'New', note: 'Why' })
-  for (const bad of [null, [], { completed: 'yes' }, { text: '' }, { text: null }, { note: 'n'.repeat(MAX_TODO_NOTE_LENGTH + 1) }, { threadId: 3 }, { dueAtIso: 'soon' }]) {
+  for (const bad of [null, [], { completed: 'yes' }, { text: '' }, { text: null }, { threadId: 3 }, { dueAtIso: 'soon' }]) {
     assert.throws(() => parseTodoPatch(bad), TodoInputError, JSON.stringify(bad))
   }
 })
@@ -262,22 +265,55 @@ test("parses a brief's lists strictly, naming what is wrong", () => {
 
   for (const [fields, message] of [
     [{ steps: 'Compare cars' }, /steps must be a list/u],
-    [{ steps: Array(MAX_TODO_STEPS + 1).fill('Step') }, new RegExp(`steps can have at most ${MAX_TODO_STEPS}`, 'u')],
-    [{ steps: ['s'.repeat(201)] }, /steps\[0\] is longer than 200/u],
+    [{ steps: Array(MAX_TODO_LIST_INPUT + 1).fill('Step') }, new RegExp(`steps can have at most ${MAX_TODO_LIST_INPUT}`, 'u')],
+    [{ resources: [{ link: `https://example.com/${'a'.repeat(MAX_TODO_LINK_LENGTH)}` }] }, new RegExp(`resources\\[0\\]\\.link is longer than ${MAX_TODO_LINK_LENGTH}`, 'u')],
     [{ updates: [{ source: 'mail' }] }, /updates\[0\]\.text is empty/u],
     [{ updates: [7] }, /updates\[0\] must be an object/u],
     [{ updates: [{ text: 'x', link: 'the booking' }] }, /updates\[0\]\.link must be an http\(s\) URL/u],
     [{ updates: [{ text: 'x', link: 'javascript:alert(1)' }] }, /updates\[0\]\.link must be/u],
     [{ updates: [{ text: 'x', atIso: 'yesterday' }] }, /updates\[0\]\.atIso must be an ISO 8601/u],
-    [{ updates: [{ text: 'x', source: 's'.repeat(81) }] }, /updates\[0\]\.source is longer than 80/u],
     [{ resources: [{ label: 'No link' }] }, /resources\[0\]\.link is required/u],
     [{ resources: [{ link: 'relative/path.md' }] }, /resources\[0\]\.link must be/u],
-    [{ resources: Array(MAX_TODO_RESOURCES + 1).fill({ link: 'https://example.com' }) }, /resources can have at most/u],
     [{ resources: [{ link: { kind: 'url', target: '/work/file.md' } }] }, /resources\[0\]\.link must be/u],
   ]) {
     assert.throws(() => brief(fields), (error) => error instanceof TodoInputError && message.test(error.message), JSON.stringify(fields).slice(0, 80))
   }
   assert.deepEqual(parseTodoPatch({ steps: [], updates: [], resources: [] }), { steps: [], updates: [], resources: [] }, 'empty lists clear')
+})
+
+test('text past its limit is cut at a word with "…", and lists past theirs keep their first or last entries, each noted', () => {
+  const words = (count) => Array.from({ length: count }, (_, index) => `word${String(index)}`).join(' ')
+  const shortened = []
+  const todo = parseNewTodo({
+    text: words(400),
+    note: words(200),
+    steps: [words(40), 'Short step', ...Array.from({ length: MAX_TODO_STEPS }, (_, index) => `Step ${String(index)}`)],
+    updates: Array.from({ length: MAX_TODO_UPDATES + 2 }, (_, index) => ({ text: index === MAX_TODO_UPDATES + 1 ? words(100) : `Update ${String(index)}`, source: words(20) })),
+    resources: Array.from({ length: MAX_TODO_RESOURCES + 1 }, (_, index) => ({ link: `https://example.com/${String(index)}`, label: words(40) })),
+  }, shortened)
+
+  for (const [text, limit] of [[todo.text, MAX_TODO_TEXT_LENGTH], [todo.note, MAX_TODO_NOTE_LENGTH], [todo.steps[0], MAX_TODO_STEP_LENGTH]]) {
+    assert.ok(text.length <= limit, `${String(text.length)} <= ${String(limit)}`)
+    assert.match(text, /^word0 word1 .* word\d+…$/u, 'cut after a whole word')
+  }
+  assert.deepEqual(todo.steps.slice(1, 3), ['Short step', 'Step 0'], 'what fits stays as it was')
+  assert.equal(todo.steps.length, MAX_TODO_STEPS, 'the first steps are kept')
+  assert.equal(todo.updates.length, MAX_TODO_UPDATES, 'the newest updates are kept')
+  assert.equal(todo.updates[0].text, 'Update 2')
+  assert.match(todo.updates.at(-1).text, /…$/u)
+  assert.equal(todo.resources.length, MAX_TODO_RESOURCES, 'the first resources are kept')
+  assert.equal(todo.resources[0].link.target, 'https://example.com/0')
+  assert.deepEqual(shortened.map((entry) => entry.kept ? `${entry.field}:${entry.kept} ${String(entry.limit)}` : `${entry.field}:${String(entry.limit)}`).sort(), [
+    'note:1000', 'resources:first 12', ...Array.from({ length: MAX_TODO_RESOURCES + 1 }, (_, index) => `resources[${String(index)}].label:200`),
+    'steps:first 8', 'steps[0]:200', 'text:2000',
+    ...Array.from({ length: MAX_TODO_UPDATES + 2 }, (_, index) => `updates[${String(index)}].source:80`), 'updates:last 20', 'updates[21].text:500',
+  ].sort())
+
+  const patched = []
+  assert.equal(parseTodoPatch({ note: 'n'.repeat(MAX_TODO_NOTE_LENGTH + 1) }, patched).note.length, MAX_TODO_NOTE_LENGTH, 'one long word is cut where it must be')
+  assert.deepEqual(patched, [{ field: 'note', limit: MAX_TODO_NOTE_LENGTH }])
+  assert.deepEqual(parseNewTodo({ text: 'Fits', steps: ['One'] }, patched), draft('Fits', { steps: ['One'] }))
+  assert.equal(patched.length, 1, 'nothing that fits is noted')
 })
 
 test('stored briefs drop entries that no longer parse, one by one', async (t) => {

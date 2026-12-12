@@ -222,12 +222,12 @@ test('bad to-do input is a 400 and an unknown id a 404, saving and broadcasting 
   const seeded = JSON.stringify({ todos: [stored] })
   await writeFile(files.todos, seeded)
 
-  for (const body of [{}, { text: '' }, { text: '   ' }, { text: 'x'.repeat(2001) }, { text: 7 }, { text: 'x', cwd: 5 }, { text: 'x', note: 'n'.repeat(1001) }, { text: 'x', dueAtIso: 'tomorrow' }, { text: 'x', dueAtIso: '2026-12-14' }, { text: 'x', steps: 'one' }, { text: 'x', updates: [{ text: 'y', link: 'somewhere' }] }, { text: 'x', resources: [{ label: 'No link' }] }, '[]', 'not json']) {
+  for (const body of [{}, { text: '' }, { text: '   ' }, { text: 7 }, { text: 'x', cwd: 5 }, { text: 'x', dueAtIso: 'tomorrow' }, { text: 'x', dueAtIso: '2026-12-14' }, { text: 'x', steps: 'one' }, { text: 'x', updates: [{ text: 'y', link: 'somewhere' }] }, { text: 'x', resources: [{ label: 'No link' }] }, '[]', 'not json']) {
     const response = await call('POST', '/codex-api/todos', body)
     assert.equal(response.status, 400, JSON.stringify(body))
     assert.equal(typeof response.body.error, 'string')
   }
-  for (const body of [{ completed: 'yes' }, { text: '' }, { dueAtIso: '2026-02-31T09:00:00Z' }, { steps: Array(9).fill('Step') }, 'not json']) {
+  for (const body of [{ completed: 'yes' }, { text: '' }, { dueAtIso: '2026-02-31T09:00:00Z' }, { steps: Array(101).fill('Step') }, 'not json']) {
     assert.equal((await call('PATCH', '/codex-api/todos/a%20b', body)).status, 400, JSON.stringify(body))
   }
   for (const [method, path] of [['PATCH', '/codex-api/todos/missing'], ['DELETE', '/codex-api/todos/missing'], ['DELETE', '/codex-api/todos/%E0%A4%A']]) {
@@ -237,6 +237,9 @@ test('bad to-do input is a 400 and an unknown id a 404, saving and broadcasting 
   assert.equal(await readFile(files.todos, 'utf8'), seeded)
 
   assert.equal((await call('PATCH', '/codex-api/todos/a%20b', { text: 'Found by its encoded id' })).body.data.todo.text, 'Found by its encoded id')
+  const long = await call('POST', '/codex-api/todos', { text: 'x'.repeat(2001), note: 'n'.repeat(1001), steps: Array(9).fill('Step') })
+  assert.equal(long.status, 200, 'text past its limits is shortened, not refused')
+  assert.deepEqual([long.body.data.todo.text.length, long.body.data.todo.note.length, long.body.data.todo.steps.length], [2000, 1000, 8])
 })
 
 test('a corrupt to-do file fails the request and stays as it was', async (t) => {

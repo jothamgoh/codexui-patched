@@ -2,6 +2,7 @@ import { access } from 'node:fs/promises'
 import { basename, isAbsolute } from 'node:path'
 import { INBOX_TOOL_NAME } from '../api/inbox'
 import { INBOX_KINDS, INBOX_PRIORITIES, type InboxEvidence } from '../types/inbox'
+import { clipAtWord, shortenedNote, type Shortening } from '../utils/clipText'
 import type { InboxPostRequest, InboxService } from './inboxService'
 
 const MAX_TITLE_LENGTH = 120
@@ -71,15 +72,18 @@ function readLine(value: unknown): string {
   return readText(value).replace(/\s+/gu, ' ')
 }
 
-function clamp(text: string, maxLength: number): string {
-  return text.length > maxLength ? `${text.slice(0, maxLength - 1)}…` : text
+/** Text past its limit is cut at a word with "…" and noted in `shortened`, so a card is never refused for length. */
+function fit(text: string, name: string, maxLength: number, shortened: Shortening[]): string {
+  if (text.length <= maxLength) return text
+  shortened.push({ field: name, limit: maxLength })
+  return clipAtWord(text, maxLength)
 }
 
 function isOneOf<T extends string>(values: readonly T[], value: unknown): value is T {
   return typeof value === 'string' && (values as readonly string[]).includes(value)
 }
 
-function readEvidence(value: unknown, index: number): InboxEvidence {
+function readEvidence(value: unknown, index: number, shortened: Shortening[]): InboxEvidence {
   const record = asRecord(value)
   const path = readText(record?.path)
   const url = readText(record?.url)
@@ -87,7 +91,7 @@ function readEvidence(value: unknown, index: number): InboxEvidence {
   if (Boolean(path) === Boolean(url)) throw new Error(`${where} needs exactly one of path or url.`)
   if (path) {
     if (!isAbsolute(path)) throw new Error(`${where}.path must be an absolute path.`)
-    return { label: clamp(readLine(record?.label) || basename(path), MAX_LABEL_LENGTH), path }
+    return { label: fit(readLine(record?.label) || basename(path), `${where}.label`, MAX_LABEL_LENGTH, shortened), path }
   }
   let parsed: URL
   try {
@@ -96,11 +100,11 @@ function readEvidence(value: unknown, index: number): InboxEvidence {
     throw new Error(`${where}.url is not a valid URL.`)
   }
   if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') throw new Error(`${where}.url must be an http(s) link.`)
-  return { label: clamp(readLine(record?.label) || parsed.host, MAX_LABEL_LENGTH), url: parsed.toString() }
+  return { label: fit(readLine(record?.label) || parsed.host, `${where}.label`, MAX_LABEL_LENGTH, shortened), url: parsed.toString() }
 }
 
-/** The card a call describes. Each error says how to fix the call. */
-export function parseInboxPostArguments(value: unknown): InboxPostRequest {
+/** The card a call describes; what was shortened goes in `shortened`. Each error says how to fix the call. */
+export function parseInboxPostArguments(value: unknown, shortened: Shortening[] = []): InboxPostRequest {
   const args = asRecord(value) ?? {}
   if (!isOneOf(INBOX_KINDS, args.kind)) throw new Error(`kind must be one of ${INBOX_KINDS.join(', ')}.`)
   const title = readLine(args.title)
@@ -111,7 +115,7 @@ export function parseInboxPostArguments(value: unknown): InboxPostRequest {
     throw new Error(`priority must be one of ${INBOX_PRIORITIES.join(', ')}.`)
   }
   const options = args.kind === 'decision' && Array.isArray(args.options)
-    ? [...new Set(args.options.map(readLine).filter(Boolean).map((option) => clamp(option, MAX_LABEL_LENGTH)))]
+    ? [...new Set(args.options.map(readLine).filter(Boolean).map((option, index) => fit(option, `options[${String(index)}]`, MAX_LABEL_LENGTH, shortened)))]
     : []
   if (options.length === 1) throw new Error('Give a decision at least two options, or none to ask for a typed answer.')
   if (options.length > MAX_OPTIONS) throw new Error(`Give a decision at most ${String(MAX_OPTIONS)} options.`)
@@ -120,11 +124,11 @@ export function parseInboxPostArguments(value: unknown): InboxPostRequest {
   return {
     kind: args.kind,
     priority: isOneOf(INBOX_PRIORITIES, args.priority) ? args.priority : 'normal',
-    title: clamp(title, MAX_TITLE_LENGTH),
-    summary: clamp(summary, MAX_SUMMARY_LENGTH),
-    recommendation: clamp(readText(args.recommendation), MAX_RECOMMENDATION_LENGTH),
+    title: fit(title, 'title', MAX_TITLE_LENGTH, shortened),
+    summary: fit(summary, 'summary', MAX_SUMMARY_LENGTH, shortened),
+    recommendation: fit(readText(args.recommendation), 'recommendation', MAX_RECOMMENDATION_LENGTH, shortened),
     options,
-    evidence: evidence.map(readEvidence),
+    evidence: evidence.map((entry, index) => readEvidence(entry, index, shortened)),
     replacesItemId: readText(args.replacesItemId),
   }
 }
@@ -136,7 +140,8 @@ export function createInboxTool(inbox: Pick<InboxService, 'post'>) {
   /** Carries out one call from the chat `threadId` and answers with what to tell the model. */
   const run = async (threadId: string, args: Record<string, unknown>): Promise<string> => {
     if (!threadId) throw new Error('inbox_post could not tell which chat called it.')
-    const request = parseInboxPostArguments(args)
+    const shortened: Shortening[] = []
+    const request = parseInboxPostArguments(args, shortened)
     const missing: string[] = []
     for (const entry of request.evidence) {
       if ('path' in entry) await access(entry.path).catch(() => missing.push(entry.path))
@@ -146,7 +151,7 @@ export function createInboxTool(inbox: Pick<InboxService, 'post'>) {
     const replaced = replacedId
       ? ` It replaces ${replacedId}.`
       : request.replacesItemId ? ` ${request.replacesItemId} was not an open card from this chat, so nothing was replaced.` : ''
-    return `Posted to the user's inbox as ${item.id}.${replaced} Their answer will arrive later as a message in this chat starting with [Inbox]; don't wait or poll for it.`
+    return `Posted to the user's inbox as ${item.id}.${replaced}${shortenedNote(shortened)} Their answer will arrive later as a message in this chat starting with [Inbox]; don't wait or poll for it.`
   }
 
   /** The item/tool/call handler: { threadId, arguments } in, a dynamic tool result out. */

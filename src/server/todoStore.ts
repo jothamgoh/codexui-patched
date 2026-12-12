@@ -2,13 +2,21 @@ import { randomUUID } from 'node:crypto'
 import { readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { basename } from 'node:path'
 import type { TodoItem, TodoLink, TodoPatch, TodoResource, TodoUpdate, TodoUpdateDraft } from '../api/chatTasks'
+import { clipAtWord, type Shortening } from '../utils/clipText'
 import { classifyTodoLink } from '../utils/taskLinks'
+
+/*
+ * Text longer than its limit is cut at a word with "…" and lists longer than theirs keep their
+ * first or last entries, each noted in the caller's Shortening list, so a chat's call is never
+ * refused for length. Only a link, which can't be shortened, and a runaway list are refused.
+ */
 
 /** Adding past this drops the to-dos completed longest ago, then the oldest open ones. */
 export const MAX_TODOS = 500
 export const MAX_TODO_TEXT_LENGTH = 2000
 /** Room for a suggested task's description: why it matters now and what the chat will do. */
 export const MAX_TODO_NOTE_LENGTH = 1000
+/** A list keeps its first steps past this. */
 export const MAX_TODO_STEPS = 8
 export const MAX_TODO_STEP_LENGTH = 200
 /** Past this, adding an update drops the oldest. */
@@ -19,7 +27,10 @@ export const MAX_TODO_SOURCE_LENGTH = 80
 export const MAX_TODO_RESOURCES = 12
 export const MAX_TODO_LABEL_LENGTH = 200
 export const MAX_TODO_DETAIL_LENGTH = 120
-export const MAX_TODO_LINK_LENGTH = 2048
+/** A link can't be cut short, so a longer one is refused; this only stops a runaway. */
+export const MAX_TODO_LINK_LENGTH = 8192
+/** Lists longer than this in one call are refused, before any entry is read. */
+export const MAX_TODO_LIST_INPUT = 100
 
 export type NewTodo = Pick<TodoItem, 'text' | 'note' | 'cwd' | 'dueAtIso'> & {
   suggestedByThreadId?: string | null
@@ -73,21 +84,26 @@ function isMissingFileError(error: unknown): boolean {
   return asRecord(error)?.code === 'ENOENT'
 }
 
-function readText(value: unknown): string {
+/** `text` cut at a word to `maxLength` characters, noting the cut in `shortened`. */
+function fitText(text: string, name: string, maxLength: number, shortened: Shortening[]): string {
+  if (text.length <= maxLength) return text
+  shortened.push({ field: name, limit: maxLength })
+  return clipAtWord(text, maxLength)
+}
+
+function readText(value: unknown, shortened: Shortening[]): string {
   if (typeof value !== 'string') throw new TodoInputError('text must be a string.')
   const text = value.trim()
   if (!text) throw new TodoInputError('text is empty.')
-  if (text.length > MAX_TODO_TEXT_LENGTH) throw new TodoInputError(`text is longer than ${MAX_TODO_TEXT_LENGTH} characters.`)
-  return text
+  return fitText(text, 'text', MAX_TODO_TEXT_LENGTH, shortened)
 }
 
-/** Trimmed; null for null, a missing value or a blank string. */
-function readOptionalString(value: unknown, name: string, maxLength = Number.POSITIVE_INFINITY): string | null {
+/** Trimmed and fitted to `maxLength`; null for null, a missing value or a blank string. */
+function readOptionalString(value: unknown, name: string, maxLength = Number.POSITIVE_INFINITY, shortened: Shortening[] = []): string | null {
   if (value === undefined || value === null) return null
   if (typeof value !== 'string') throw new TodoInputError(`${name} must be a string or null.`)
   const text = value.trim()
-  if (text.length > maxLength) throw new TodoInputError(`${name} is longer than ${maxLength} characters.`)
-  return text || null
+  return text ? fitText(text, name, maxLength, shortened) : null
 }
 
 /** An ISO 8601 date-time with an offset, returned in UTC; null like readOptionalString. */
@@ -110,16 +126,24 @@ function readFollow(value: unknown): boolean {
   return value
 }
 
-function readList(value: unknown, name: string, max: number): unknown[] {
+function readList(value: unknown, name: string): unknown[] {
   if (!Array.isArray(value)) throw new TodoInputError(`${name} must be a list.`)
-  if (value.length > max) throw new TodoInputError(`${name} can have at most ${max.toString()} entries.`)
+  if (value.length > MAX_TODO_LIST_INPUT) throw new TodoInputError(`${name} can have at most ${MAX_TODO_LIST_INPUT.toString()} entries.`)
   return value
 }
 
-/** Each step one short line; blank ones are dropped. */
-export function parseSteps(value: unknown): string[] {
-  return readList(value, 'steps', MAX_TODO_STEPS).flatMap((entry, index) =>
-    readOptionalString(entry, `steps[${index.toString()}]`, MAX_TODO_STEP_LENGTH) ?? [])
+/** At most `max` entries, the first or the last, noting the rest left out in `shortened`. */
+function keepAtMost<T>(entries: T[], name: string, max: number, kept: 'first' | 'last', shortened: Shortening[]): T[] {
+  if (entries.length <= max) return entries
+  shortened.push({ field: name, limit: max, kept })
+  return kept === 'first' ? entries.slice(0, max) : entries.slice(-max)
+}
+
+/** Each step one short line; blank ones are dropped, and the first MAX_TODO_STEPS kept. */
+export function parseSteps(value: unknown, shortened: Shortening[] = []): string[] {
+  const steps = readList(value, 'steps').flatMap((entry, index) =>
+    readOptionalString(entry, `steps[${index.toString()}]`, MAX_TODO_STEP_LENGTH, shortened) ?? [])
+  return keepAtMost(steps, 'steps', MAX_TODO_STEPS, 'first', shortened)
 }
 
 /** A link as a chat gives it (a URL, an absolute file path or a chat id), or as the store keeps it. */
@@ -144,27 +168,28 @@ function readOptionalTime(value: unknown, name: string): string | null {
   return new Date(time).toISOString()
 }
 
-/** "Decisions and updates": each { text, source?, link? }; the time noted is stamped on save. */
-export function parseUpdates(value: unknown): TodoUpdateDraft[] {
-  return readList(value, 'updates', MAX_TODO_UPDATES).map((entry, index) => {
+/** "Decisions and updates": each { text, source?, link? }, the newest MAX_TODO_UPDATES kept; the time noted is stamped on save. */
+export function parseUpdates(value: unknown, shortened: Shortening[] = []): TodoUpdateDraft[] {
+  const updates = readList(value, 'updates').map((entry, index) => {
     const name = `updates[${index.toString()}]`
     const record = typeof entry === 'string' ? { text: entry } : asRecord(entry)
     if (!record) throw new TodoInputError(`${name} must be an object with text.`)
-    const text = readOptionalString(record.text, `${name}.text`, MAX_TODO_UPDATE_LENGTH)
+    const text = readOptionalString(record.text, `${name}.text`, MAX_TODO_UPDATE_LENGTH, shortened)
     if (!text) throw new TodoInputError(`${name}.text is empty.`)
     return {
       text,
-      source: readOptionalString(record.source, `${name}.source`, MAX_TODO_SOURCE_LENGTH),
+      source: readOptionalString(record.source, `${name}.source`, MAX_TODO_SOURCE_LENGTH, shortened),
       atIso: readOptionalTime(record.atIso, `${name}.atIso`),
       link: readLink(record.link, `${name}.link`),
     }
   })
+  return keepAtMost(updates, 'updates', MAX_TODO_UPDATES, 'last', shortened)
 }
 
-/** Resources: each { label?, detail?, link }, once per link. */
-export function parseResources(value: unknown): TodoResource[] {
+/** Resources: each { label?, detail?, link }, once per link, the first MAX_TODO_RESOURCES kept. */
+export function parseResources(value: unknown, shortened: Shortening[] = []): TodoResource[] {
   const seen = new Set<string>()
-  return readList(value, 'resources', MAX_TODO_RESOURCES).flatMap((entry, index) => {
+  const resources = readList(value, 'resources').flatMap((entry, index) => {
     const name = `resources[${index.toString()}]`
     const record = typeof entry === 'string' ? { link: entry } : asRecord(entry)
     if (!record) throw new TodoInputError(`${name} must be an object with a link.`)
@@ -174,46 +199,47 @@ export function parseResources(value: unknown): TodoResource[] {
     if (seen.has(key)) return []
     seen.add(key)
     return [{
-      label: readOptionalString(record.label, `${name}.label`, MAX_TODO_LABEL_LENGTH),
-      detail: readOptionalString(record.detail, `${name}.detail`, MAX_TODO_DETAIL_LENGTH),
+      label: readOptionalString(record.label, `${name}.label`, MAX_TODO_LABEL_LENGTH, shortened),
+      detail: readOptionalString(record.detail, `${name}.detail`, MAX_TODO_DETAIL_LENGTH, shortened),
       link,
     }]
   })
+  return keepAtMost(resources, 'resources', MAX_TODO_RESOURCES, 'first', shortened)
 }
 
-/** A new to-do's fields, from a request body or a chat's tool call. */
-export function parseNewTodo(value: unknown): NewTodo {
+/** A new to-do's fields, from a request body or a chat's tool call; what was shortened goes in `shortened`. */
+export function parseNewTodo(value: unknown, shortened: Shortening[] = []): NewTodo {
   const record = asRecord(value)
   if (!record) throw new TodoInputError('Expected a JSON object with text.')
   return {
-    text: readText(record.text),
-    note: readOptionalString(record.note, 'note', MAX_TODO_NOTE_LENGTH),
+    text: readText(record.text, shortened),
+    note: readOptionalString(record.note, 'note', MAX_TODO_NOTE_LENGTH, shortened),
     cwd: readOptionalString(record.cwd, 'cwd'),
     dueAtIso: readDueAt(record.dueAtIso),
     ...(record.follow === undefined ? {} : { follow: readFollow(record.follow) }),
-    ...(record.steps === undefined ? {} : { steps: parseSteps(record.steps) }),
-    ...(record.updates === undefined ? {} : { updates: parseUpdates(record.updates) }),
-    ...(record.resources === undefined ? {} : { resources: parseResources(record.resources) }),
+    ...(record.steps === undefined ? {} : { steps: parseSteps(record.steps, shortened) }),
+    ...(record.updates === undefined ? {} : { updates: parseUpdates(record.updates, shortened) }),
+    ...(record.resources === undefined ? {} : { resources: parseResources(record.resources, shortened) }),
   }
 }
 
-/** The fields a patch sets; fields it leaves out stay as they are. */
-export function parseTodoPatch(value: unknown): TodoPatch {
+/** The fields a patch sets; fields it leaves out stay as they are. What was shortened goes in `shortened`. */
+export function parseTodoPatch(value: unknown, shortened: Shortening[] = []): TodoPatch {
   const record = asRecord(value)
   if (!record) throw new TodoInputError('Expected a JSON object.')
   const completed = record.completed
   if (completed !== undefined && typeof completed !== 'boolean') throw new TodoInputError('completed must be true or false.')
   return {
-    ...(record.text === undefined ? {} : { text: readText(record.text) }),
-    ...(record.note === undefined ? {} : { note: readOptionalString(record.note, 'note', MAX_TODO_NOTE_LENGTH) }),
+    ...(record.text === undefined ? {} : { text: readText(record.text, shortened) }),
+    ...(record.note === undefined ? {} : { note: readOptionalString(record.note, 'note', MAX_TODO_NOTE_LENGTH, shortened) }),
     ...(completed === undefined ? {} : { completed }),
     ...(record.threadId === undefined ? {} : { threadId: readOptionalString(record.threadId, 'threadId') }),
     ...(record.cwd === undefined ? {} : { cwd: readOptionalString(record.cwd, 'cwd') }),
     ...(record.dueAtIso === undefined ? {} : { dueAtIso: readDueAt(record.dueAtIso) }),
     ...(record.follow === undefined ? {} : { follow: readFollow(record.follow) }),
-    ...(record.steps === undefined ? {} : { steps: parseSteps(record.steps) }),
-    ...(record.updates === undefined ? {} : { updates: parseUpdates(record.updates) }),
-    ...(record.resources === undefined ? {} : { resources: parseResources(record.resources) }),
+    ...(record.steps === undefined ? {} : { steps: parseSteps(record.steps, shortened) }),
+    ...(record.updates === undefined ? {} : { updates: parseUpdates(record.updates, shortened) }),
+    ...(record.resources === undefined ? {} : { resources: parseResources(record.resources, shortened) }),
   }
 }
 

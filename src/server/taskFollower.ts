@@ -37,7 +37,7 @@ type Finish = { status: 'completed' | 'failed'; text: string; atIso: string }
 type ChatRun = { pending: Finish | null; timer: ReturnType<typeof setTimeout> | null }
 
 /** How a task is going, as todo_update list reports it to a chat. */
-export type TaskState = 'suggested' | 'not started' | 'working' | 'waiting on the user' | 'started' | 'finished' | 'failed' | 'done'
+export type TaskState = 'suggested' | 'queued' | 'not started' | 'working' | 'working here' | 'waiting on the user' | 'started' | 'finished' | 'failed' | 'done'
 
 export type TaskProgress = {
   state: TaskState
@@ -310,7 +310,10 @@ export class TaskFollower {
       const set = (state: TaskState, atIso: string | null = null, outcome = '') => progress.set(todo.id, { state, atIso, outcome })
       const finish = chatId ? this.lastFinishes.get(chatId) : undefined
       if (todo.completedAtIso) set('done', todo.completedAtIso)
+      else if (todo.queued) set('queued')
       else if (!chatId) set(todo.suggestedByThreadId ? 'suggested' : 'not started')
+      // Its chat works on it among other things: how that chat's replies go says nothing about it.
+      else if (todo.runHere) set('working here')
       else if (this.isWorking(chatId)) set('working')
       else if (waiting.has(chatId)) set('waiting on the user')
       else if (finish?.status === 'failed') set('failed', finish.atIso, compactNotificationText(finish.text, 'It stopped with an error.', 200))
@@ -336,7 +339,8 @@ export class TaskFollower {
   private index(todos: TodoItem[]): void {
     const tasksByChat = new Map<string, TodoItem[]>()
     for (const todo of todos) {
-      if (todo.threadId && !todo.completedAtIso) tasksByChat.set(todo.threadId, [...tasksByChat.get(todo.threadId) ?? [], todo])
+      // A task worked on here has no chat of its own to follow.
+      if (todo.threadId && !todo.completedAtIso && !todo.runHere) tasksByChat.set(todo.threadId, [...tasksByChat.get(todo.threadId) ?? [], todo])
     }
     this.tasksByChat = tasksByChat
     for (const [chatId, run] of this.runs) {

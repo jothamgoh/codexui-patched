@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { basename } from 'node:path'
-import type { TodoCompletedBy, TodoItem, TodoLink, TodoPatch, TodoResource, TodoUpdate, TodoUpdateDraft } from '../api/chatTasks'
+import type { TodoCompletedBy, TodoItem, TodoLink, TodoPatch, TodoQueue, TodoResource, TodoUpdate, TodoUpdateDraft } from '../api/chatTasks'
 import { classifyTodoLink } from '../utils/taskLinks'
 
 /** Adding past this drops the to-dos completed longest ago, then the oldest open ones. */
@@ -27,6 +27,8 @@ export type NewTodo = Pick<TodoItem, 'text' | 'note' | 'cwd' | 'dueAtIso'> & {
   channelId?: string | null
   /** Defaults to true for a suggested to-do. */
   follow?: boolean
+  /** Queued by the chat that adds it, which starts it itself later. */
+  queued?: TodoQueue
   steps?: string[]
   updates?: TodoUpdateDraft[]
   resources?: TodoResource[]
@@ -44,11 +46,14 @@ export type TodoStoreChange = {
 }
 /**
  * A patch as the server applies it. Besides what a page may change, the server moves a task to
- * another channel, and makes the chat that starts or messages a task the one that follows it.
+ * another channel, makes the chat that starts or messages a task the one that follows it, queues
+ * a task for the chat that will start it, and marks a task worked on here (with its threadId).
  */
 export type TodoStorePatch = TodoPatch & {
   channelId?: string | null
   suggestedByThreadId?: string | null
+  queued?: TodoQueue | null
+  runHere?: boolean
 }
 /** A patch, or one worked out from the to-do as it is now: how additions append without a race. */
 export type TodoPatchInput = TodoStorePatch | ((current: TodoItem) => TodoStorePatch)
@@ -254,6 +259,29 @@ function withCompletion(todo: TodoItem, completedAtIso: string | null, completed
 }
 
 /**
+ * How a to-do runs after a patch. Queued only until it starts or is done. Worked on here only
+ * while its chat is the one that took it on: a new chat for it (a page's start, a fresh start)
+ * ends that, unless the patch says it runs here.
+ */
+function applyRun(todo: TodoItem, patch: TodoStorePatch): TodoItem {
+  const { queued: previousQueue, runHere: previousRunHere, ...rest } = todo
+  const queued = patch.queued === undefined ? previousQueue : patch.queued ?? undefined
+  const runHere = patch.runHere ?? (patch.threadId === undefined ? previousRunHere === true : false)
+  return {
+    ...rest,
+    ...(queued && !rest.threadId && !rest.completedAtIso ? { queued } : {}),
+    ...(runHere && rest.threadId ? { runHere: true as const } : {}),
+  }
+}
+
+/** A stored queue, on a to-do that has not started and is not done. */
+function storedQueue(value: unknown): TodoQueue | null {
+  const record = asRecord(value)
+  const byThreadId = storedString(record?.byThreadId)
+  return byThreadId ? { byThreadId, reason: storedString(record?.reason) } : null
+}
+
+/**
  * A patch's `completed`, applied: true marks the to-do done now by `doneBy`, unless it is done
  * already, which keeps when and by whom; false opens it again.
  */
@@ -272,6 +300,8 @@ function normalizeTodo(value: unknown): TodoItem | null {
   const channelId = storedString(record.channelId)
   const completedAtIso = storedString(record.completedAtIso)
   const completedBy = completedAtIso ? storedCompletedBy(record.completedBy) : null
+  const threadId = storedString(record.threadId)
+  const queued = !threadId && !completedAtIso ? storedQueue(record.queued) : null
   return {
     id,
     text,
@@ -281,7 +311,10 @@ function normalizeTodo(value: unknown): TodoItem | null {
     completedAtIso,
     // Done before who did it was kept: nobody is named.
     ...(completedBy ? { completedBy } : {}),
-    threadId: storedString(record.threadId),
+    threadId,
+    // To-dos saved before queues and work here are neither.
+    ...(queued ? { queued } : {}),
+    ...(record.runHere === true && threadId ? { runHere: true as const } : {}),
     cwd: storedString(record.cwd),
     dueAtIso: storedString(record.dueAtIso),
     // To-dos saved before tasks had briefs read as Jo's own, with nothing listed.
@@ -410,6 +443,7 @@ export class TodoStore {
       updates: stampUpdates(input.updates ?? [], nowIso),
       resources: input.resources ?? [],
       ...(input.channelId ? { channelId: input.channelId } : {}),
+      ...(input.queued ? { queued: input.queued } : {}),
     }
     const todos = capTodos([todo, ...current])
     await this.write(todos)
@@ -444,7 +478,7 @@ export class TodoStore {
         ...(patch.resources === undefined ? {} : { resources: patch.resources.slice(-MAX_TODO_RESOURCES) }),
       }
       const doneBy: TodoCompletedBy = actorThreadId ? { kind: 'chat', threadId: actorThreadId } : { kind: 'user' }
-      const fields = applyCompleted(edited, patch.completed, nowIso, doneBy)
+      const fields = applyRun(applyCompleted(edited, patch.completed, nowIso, doneBy), patch)
       const patched = patch.channelId === undefined ? fields : inChannel(fields, patch.channelId)
       const keys = new Set([...Object.keys(patched), ...Object.keys(existing)]) as Set<keyof TodoItem>
       if ([...keys].every((key) => sameValue(patched[key], existing[key]))) {

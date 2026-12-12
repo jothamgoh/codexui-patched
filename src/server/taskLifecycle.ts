@@ -17,7 +17,9 @@ function warn(error: unknown): void {
  * What the user does that opens or closes a task a chat runs (isSuggestedTodo), besides ticking
  * it: approving a review card the task's chat posted marks the task done, and writing into the
  * chat of a done task opens it again, so the chat marks it done once that work is handled. The
- * user's own to-dos change only when ticked. Neither step ever fails what the user did.
+ * user's own to-dos change only when ticked, and so do tasks a chat works on here, among other
+ * things, since its cards and the user's messages there need not be about them. Neither step ever
+ * fails what the user did.
  */
 export class TaskLifecycle {
   private readonly todos: TaskLifecycleOptions['todos']
@@ -34,7 +36,7 @@ export class TaskLifecycle {
    */
   async userWrote(threadId: string): Promise<void> {
     try {
-      const own = (await this.todos.list()).filter((todo) => todo.threadId === threadId && isSuggestedTodo(todo))
+      const own = (await this.todos.list()).filter((todo) => todo.threadId === threadId && isSuggestedTodo(todo) && !todo.runHere)
       if (own.length === 0 || own.some((todo) => !todo.completedAtIso)) return
       const latest = own.reduce((last, todo) => (Date.parse(todo.completedAtIso ?? '') || 0) > (Date.parse(last.completedAtIso ?? '') || 0) ? todo : last)
       await this.change(latest.id, false)
@@ -47,7 +49,7 @@ export class TaskLifecycle {
   async cardAnswered(card: ResolvedInboxItem): Promise<void> {
     if (card.kind !== 'review' || card.resolution.verdict !== 'approve') return
     try {
-      const open = (await this.todos.list()).filter((todo) => todo.threadId === card.threadId && !todo.completedAtIso && isSuggestedTodo(todo))
+      const open = (await this.todos.list()).filter((todo) => todo.threadId === card.threadId && !todo.completedAtIso && isSuggestedTodo(todo) && !todo.runHere)
       // A chat running several tasks at once can't say which one the review was for.
       if (open.length === 1) await this.change(open[0].id, true)
     } catch (error) {

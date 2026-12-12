@@ -226,3 +226,22 @@ test('the lifecycle never fails what the user did when the to-dos cannot be read
   assert.equal(warnings.length, 2)
   assert.match(warnings[0], /^\[task-lifecycle\] codexui-todos\.json is not valid to-do state$/u)
 })
+
+test("a task a chat works on here is that chat's to close: the user's messages and approvals there change nothing", async (t) => {
+  const { todos, find, card, inbox, mailbox, sent } = await setUp(t)
+  const take = async (text, done) => {
+    const { todo } = await todos.create({ text, note: null, cwd: null, dueAtIso: null, suggestedByThreadId: 'chat-main' })
+    await todos.update(todo.id, { threadId: 'chat-main', runHere: true }, 'chat-main')
+    if (done) await todos.update(todo.id, { completed: true }, 'chat-main')
+    return todo.id
+  }
+  const finished = await take('Compared the passes here', true)
+  const ongoing = await take('Drafting the itinerary here', false)
+
+  mailbox.userWrote('chat-main')
+  await inbox.answer(await card('chat-main'), { verdict: 'approve' })
+  await eventually(() => assert.equal(sent.length, 1))
+  await delay(20)
+  assert.notEqual((await find(finished)).completedAtIso, null, 'writing to the main chat does not reopen what it finished')
+  assert.equal((await find(ongoing)).completedAtIso, null, 'approving its card does not close what it works on')
+})

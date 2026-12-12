@@ -423,3 +423,55 @@ test('a new to-do with the text of an open one in its channel is that one, ignor
   assert.equal((await store.createUnlessDuplicate(draft('Book the Nagano rental car!', { channelId: 'ch_trip' }))).duplicate, false, 'only case and spaces are ignored')
   assert.equal((await store.list()).length, 4)
 })
+
+test('a queue lasts until the task starts, runs here or is done; work here lasts while its chat is the one that took it on', async (t) => {
+  const { stateFilePath } = await scratchFile(t)
+  const store = new TodoStore({ stateFilePath, now: tickingClock() })
+  const queue = { byThreadId: 'chat-c', reason: 'after the current builders finish' }
+  const add = async (text) => (await store.create(draft(text, { suggestedByThreadId: 'chat-c', queued: queue }), 'chat-c')).todo
+  const started = await add('Started in its own chat')
+  const here = await add('Worked on here')
+  const done = await add('Done before it started')
+  const kept = await add('Still queued')
+  assert.deepEqual(kept.queued, queue)
+
+  assert.equal('queued' in (await store.update(started.id, { threadId: 'chat-t' })).todo, false, 'a page or todo_update start gave it a chat')
+  const workedHere = (await store.update(here.id, { threadId: 'chat-c', runHere: true }, 'chat-c')).todo
+  assert.deepEqual(['queued' in workedHere, workedHere.runHere, workedHere.threadId], [false, true, 'chat-c'])
+  assert.equal('queued' in (await store.update(done.id, { completed: true })).todo, false)
+  assert.deepEqual((await store.update(kept.id, { note: 'Edited.' })).todo.queued, queue, 'other edits keep it')
+  assert.equal('queued' in (await store.update(kept.id, { queued: null })).todo, false, 'taken off the queue')
+
+  const doneHere = (await store.update(here.id, { completed: true }, 'chat-c')).todo
+  assert.equal(doneHere.runHere, true, 'done, it was still worked on here')
+  const reopened = (await store.update(here.id, { completed: false })).todo
+  assert.equal(reopened.runHere, true, 'open again, it is still that chat’s to finish')
+  const moved = (await store.update(here.id, { threadId: 'chat-fresh' })).todo
+  assert.equal('runHere' in moved, false, 'a chat of its own ends work here')
+
+  const reloaded = await new TodoStore({ stateFilePath }).list()
+  assert.deepEqual(reloaded.map((todo) => [todo.text, todo.queued ?? null, todo.runHere ?? false]), [
+    ['Still queued', null, false],
+    ['Done before it started', null, false],
+    ['Worked on here', null, false],
+    ['Started in its own chat', null, false],
+  ])
+})
+
+test('to-dos saved before queues and work here read as before; a stored flag that no longer fits is dropped', async (t) => {
+  const { stateFilePath } = await scratchFile(t)
+  await writeFile(stateFilePath, JSON.stringify({ todos: [
+    storedTodo('old', { suggestedByThreadId: 'chat-c' }),
+    storedTodo('queued', { queued: { byThreadId: ' chat-c ', reason: ' after lunch ' } }),
+    storedTodo('queued-but-started', { threadId: 'chat-t', queued: { byThreadId: 'chat-c', reason: null } }),
+    storedTodo('queued-by-nobody', { queued: { reason: 'soon' } }),
+    storedTodo('here', { threadId: 'chat-c', runHere: true }),
+    storedTodo('here-without-chat', { runHere: true }),
+  ] }))
+  const todos = Object.fromEntries((await new TodoStore({ stateFilePath }).list()).map((todo) => [todo.id, todo]))
+  assert.deepEqual(todos.old, { ...storedTodo('old'), suggestedByThreadId: 'chat-c', follow: true, steps: [], updates: [], resources: [] }, 'exactly as before')
+  assert.deepEqual(todos.queued.queued, { byThreadId: 'chat-c', reason: 'after lunch' })
+  assert.deepEqual(Object.fromEntries(Object.entries(todos).map(([id, todo]) => [id, ['queued' in todo, 'runHere' in todo]])), {
+    old: [false, false], queued: [true, false], 'queued-but-started': [false, false], 'queued-by-nobody': [false, false], here: [false, true], 'here-without-chat': [false, false],
+  })
+})

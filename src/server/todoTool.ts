@@ -146,8 +146,12 @@ export type StartTaskInput = ({ todoId: string } | { create: NewTodo }) & {
   effort?: ReasoningEffort
 }
 
-/** A started task, its new chat, and the reply its brief started there ('' when Claude named none). */
-export type StartedTask = { todo: TodoItem; threadId: string; turnId: string }
+/**
+ * A started task, its new chat, and the reply its brief started there ('' when Claude named none).
+ * `duplicate`: the task to create was open already, with the same text in the same channel, and
+ * that one was started instead.
+ */
+export type StartedTask = { todo: TodoItem; threadId: string; turnId: string; duplicate: boolean }
 
 export type TodoTool = ReturnType<typeof createTodoTool>
 
@@ -322,10 +326,15 @@ export function createTodoTool(options: TodoToolOptions) {
       })
       await taskChats.ready()
       let todo = existing
+      let duplicate = false
       if (!todo && fields) {
-        const created = await store.create({ ...fields, cwd, suggestedByThreadId: threadId, channelId: taskChannelId(channel) }, threadId)
-        publish(created.todos)
+        const created = await store.createUnlessDuplicate({ ...fields, cwd, suggestedByThreadId: threadId, channelId: taskChannelId(channel) }, threadId)
+        if (created.duplicate && created.todo.threadId) {
+          throw new Error(`"${created.todo.text}" is a task already (to-do id ${created.todo.id}), with a chat of its own, ${created.todo.threadId}. Send it what to do with message instead of starting it again.`)
+        }
+        if (!created.duplicate) publish(created.todos)
         todo = created.todo
+        duplicate = created.duplicate
       }
       if (!todo) throw new Error('Give todoId, or text to create the task.')
       const before = todo.suggestedByThreadId
@@ -343,7 +352,7 @@ export function createTodoTool(options: TodoToolOptions) {
           ...(input.effort ? { effort: input.effort } : {}),
         })
       } catch (error) {
-        const added = existing ? '' : `"${todo.text}" is saved as a suggested task (to-do id ${todo.id}), but `
+        const added = existing || duplicate ? '' : `"${todo.text}" is saved as a suggested task (to-do id ${todo.id}), but `
         throw new Error(`${added}its chat could not start: ${errorMessage(error)}`)
       }
       const channelId = taskChannelId(channel)
@@ -355,7 +364,7 @@ export function createTodoTool(options: TodoToolOptions) {
         resources,
         ...(current.channelId || !channelId ? {} : { channelId }),
       }), threadId)
-      return { todo: settle(change, todo.id), threadId: chat.threadId, turnId: chat.turnId }
+      return { todo: settle(change, todo.id), threadId: chat.threadId, turnId: chat.turnId, duplicate }
     } catch (error) {
       giveBack()
       throw error
@@ -367,8 +376,9 @@ export function createTodoTool(options: TodoToolOptions) {
     if (!threadId) throw new Error('start could not tell which chat called it.')
     if (isCheckInTurn(threadId)) throw new Error("A check-in doesn't start tasks: suggest the work with add instead, for the user to start.")
     const todoId = readTodoId(args)
-    const { todo, threadId: chatId } = await startTask({ threadId, ...(todoId ? { todoId } : { create: parseNewTodo(args) }), toolCall: { turnId } })
-    return `Started "${todo.text}" in a new Claude chat, ${chatId}, with its brief as the first message. You follow it: a [Task] note comes each time its chat finishes a reply. Send it follow-ups with message. `
+    const { todo, threadId: chatId, duplicate } = await startTask({ threadId, ...(todoId ? { todoId } : { create: parseNewTodo(args) }), toolCall: { turnId } })
+    return (duplicate ? `"${todo.text}" was open already (to-do id ${todo.id}), so no new task was added: that one started. ` : '')
+      + `Started "${todo.text}" in a new Claude chat, ${chatId}, with its brief as the first message. You follow it: a [Task] note comes each time its chat finishes a reply. Send it follow-ups with message. `
       + `Its task page is ${todoPageHref(todo.id)}; link it in your reply as ${todoMarkdownLink(todo.text, todo.id)}`
   }
 
@@ -412,10 +422,13 @@ export function createTodoTool(options: TodoToolOptions) {
       const input = parseNewTodo(args)
       const cwd = input.cwd ?? (threadId ? await readThreadCwd(threadId).catch(() => null) : null)
       const channelId = taskChannelId(channelOf(await channelsNow(), threadId))
-      const { todo, todos } = await store.create({ ...input, cwd, suggestedByThreadId: threadId || null, channelId }, threadId || null)
+      const { todo, todos, duplicate } = await store.createUnlessDuplicate({ ...input, cwd, suggestedByThreadId: threadId || null, channelId }, threadId || null)
+      const link = `Its task page is ${todoPageHref(todo.id)}; link it in your reply as ${todoMarkdownLink(todo.text, todo.id)}`
+      if (duplicate) {
+        return `"${todo.text}" is on the user's to-dos already (to-do id ${todo.id}), so nothing was added: change that one with update instead of adding another. ${link}`
+      }
       publish(todos)
-      return `Added to the user's to-dos: "${todo.text}"${dueSuffix(todo)}. To-do id: ${todo.id}. `
-        + `Its task page is ${todoPageHref(todo.id)}; link it in your reply as ${todoMarkdownLink(todo.text, todo.id)}`
+      return `Added to the user's to-dos: "${todo.text}"${dueSuffix(todo)}. To-do id: ${todo.id}. ${link}`
     }
     if (action === 'start') return start(threadId, turnId, args)
     if (action === 'message') return message(threadId, args)

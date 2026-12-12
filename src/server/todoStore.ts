@@ -313,6 +313,11 @@ function inChannel(todo: TodoItem, channelId: string | null): TodoItem {
   return channelId ? { ...rest, channelId } : rest
 }
 
+/** A to-do's text as duplicates compare: "Book the  Car" is "book the car". */
+function duplicateKey(text: string): string {
+  return text.toLocaleLowerCase().replace(/\s+/gu, '')
+}
+
 function timeOf(iso: string | null): number {
   return Date.parse(iso ?? '') || 0
 }
@@ -369,31 +374,47 @@ export class TodoStore {
   }
 
   create(input: NewTodo, actorThreadId: string | null = null): Promise<TodoChange> {
+    return this.enqueue(async () => this.insert(await this.load(), input, actorThreadId))
+  }
+
+  /**
+   * Adds a to-do unless an open one in the same channel has the same text, ignoring case and
+   * whitespace: that one is answered instead, unchanged, with `duplicate` set.
+   */
+  createUnlessDuplicate(input: NewTodo, actorThreadId: string | null = null): Promise<TodoChange & { duplicate: boolean }> {
     return this.enqueue(async () => {
       const current = await this.load()
-      const nowIso = this.now().toISOString()
-      const todo: TodoItem = {
-        id: randomUUID(),
-        text: input.text,
-        note: input.note,
-        createdAtIso: nowIso,
-        updatedAtIso: nowIso,
-        completedAtIso: null,
-        threadId: null,
-        cwd: input.cwd,
-        dueAtIso: input.dueAtIso,
-        suggestedByThreadId: input.suggestedByThreadId ?? null,
-        follow: Boolean(input.suggestedByThreadId) && input.follow !== false,
-        steps: input.steps ?? [],
-        updates: stampUpdates(input.updates ?? [], nowIso),
-        resources: input.resources ?? [],
-        ...(input.channelId ? { channelId: input.channelId } : {}),
-      }
-      const todos = capTodos([todo, ...current])
-      await this.write(todos)
-      this.notify({ before: null, after: todo, todos, actorThreadId })
-      return { todo, todos }
+      const key = duplicateKey(input.text)
+      const channelId = input.channelId ?? null
+      const duplicate = current.find((todo) => !todo.completedAtIso && (todo.channelId ?? null) === channelId && duplicateKey(todo.text) === key)
+      if (duplicate) return { todo: duplicate, todos: current, duplicate: true }
+      return { ...(await this.insert(current, input, actorThreadId)), duplicate: false }
     })
+  }
+
+  private async insert(current: TodoItem[], input: NewTodo, actorThreadId: string | null): Promise<TodoChange> {
+    const nowIso = this.now().toISOString()
+    const todo: TodoItem = {
+      id: randomUUID(),
+      text: input.text,
+      note: input.note,
+      createdAtIso: nowIso,
+      updatedAtIso: nowIso,
+      completedAtIso: null,
+      threadId: null,
+      cwd: input.cwd,
+      dueAtIso: input.dueAtIso,
+      suggestedByThreadId: input.suggestedByThreadId ?? null,
+      follow: Boolean(input.suggestedByThreadId) && input.follow !== false,
+      steps: input.steps ?? [],
+      updates: stampUpdates(input.updates ?? [], nowIso),
+      resources: input.resources ?? [],
+      ...(input.channelId ? { channelId: input.channelId } : {}),
+    }
+    const todos = capTodos([todo, ...current])
+    await this.write(todos)
+    this.notify({ before: null, after: todo, todos, actorThreadId })
+    return { todo, todos }
   }
 
   /**

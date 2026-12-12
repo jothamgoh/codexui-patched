@@ -403,3 +403,23 @@ test('to-dos done before who did it was kept name nobody; a stored name that mak
   })
 })
 
+test('a new to-do with the text of an open one in its channel is that one, ignoring case and spaces; done ones and other channels do not count', async (t) => {
+  const { stateFilePath } = await scratchFile(t)
+  const store = new TodoStore({ stateFilePath, now: tickingClock() })
+  const heard = []
+  store.subscribe(({ after }) => heard.push(after?.text))
+  const first = await store.createUnlessDuplicate(draft('Book the Nagano rental car', { channelId: 'ch_trip', suggestedByThreadId: 'chat-c' }), 'chat-c')
+  assert.equal(first.duplicate, false)
+
+  const again = await store.createUnlessDuplicate(draft('  book the NAGANO   rental car ', { channelId: 'ch_trip', suggestedByThreadId: 'chat-d' }), 'chat-d')
+  assert.deepEqual([again.duplicate, again.todo.id, again.todo.suggestedByThreadId, again.todos.length], [true, first.todo.id, 'chat-c', 1], 'the open one, unchanged')
+  assert.equal(heard.length, 1, 'nothing saved')
+
+  assert.equal((await store.createUnlessDuplicate(draft('Book the Nagano rental car'))).duplicate, false, 'Everything is another channel')
+  await store.update(first.todo.id, { completed: true })
+  const second = await store.createUnlessDuplicate(draft('Book the Nagano rental car', { channelId: 'ch_trip' }))
+  assert.equal(second.duplicate, false, 'a done one does not count')
+  assert.equal((await store.createUnlessDuplicate(draft('Book the nagano rental car', { channelId: 'ch_trip' }))).todo.id, second.todo.id, 'the open one now counts')
+  assert.equal((await store.createUnlessDuplicate(draft('Book the Nagano rental car!', { channelId: 'ch_trip' }))).duplicate, false, 'only case and spaces are ignored')
+  assert.equal((await store.list()).length, 4)
+})

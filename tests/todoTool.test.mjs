@@ -278,3 +278,17 @@ test('a task a chat suggests is followed unless it says not to, and can stop or 
   await call({ action: 'update', todoId: suggested.id, follow: true })
   assert.equal((await store.list())[1].follow, true)
 })
+
+test('add returns an open to-do with the same text in the same channel instead of adding it again, and says so', async (t) => {
+  const { store, call, published } = await setUp(t)
+  await call({ action: 'add', text: 'Book the rental car' })
+  const [todo] = await store.list()
+  const reply = await call({ action: 'add', text: '  book the  RENTAL car', note: 'Another try.' })
+  assert.equal(reply, `"Book the rental car" is on the user's to-dos already (to-do id ${todo.id}), so nothing was added: change that one with update instead of adding another. `
+    + `Its task page is #/?todo=${todo.id}; link it in your reply as [Book the rental car](#/?todo=${todo.id})`)
+  assert.deepEqual(await store.list(), [todo], 'nothing added or changed')
+  assert.equal(published.length, 1, 'nothing to tell open pages')
+  await call({ action: 'complete', todoId: todo.id })
+  assert.match(await call({ action: 'add', text: 'Book the rental car' }), /^Added to the user's to-dos/u, 'a done one is no duplicate')
+})
+

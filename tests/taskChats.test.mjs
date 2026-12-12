@@ -255,7 +255,7 @@ test('startTask starts a task as todo_update start does for callers that make no
 
   const run = await tool.startTask({ threadId: TRAVEL_CHAT, todoId: suggested.id, effort: 'low' })
   const [todo] = await store.list()
-  assert.deepEqual(run, { todo, threadId: 'claude-task-1', turnId: 'turn-task-1' })
+  assert.deepEqual(run, { todo, threadId: 'claude-task-1', turnId: 'turn-task-1', duplicate: false })
   assert.deepEqual(started, [{ cwd: folders.project, name: 'Check the job boards', message: todoChatMessage(todo, (threadId) => titles[threadId] ?? ''), effort: 'low' }])
   assert.deepEqual(
     { threadId: todo.threadId, suggestedByThreadId: todo.suggestedByThreadId, follow: todo.follow, channelId: todo.channelId, resources: todo.resources },
@@ -283,7 +283,7 @@ test("a fresh start gives a task with a chat a new one, which becomes the task's
 
   const run = await tool.startTask({ threadId: TRAVEL_CHAT, todoId: repeat.id, fresh: true, effort: 'low' })
   const todo = (await store.list()).find((entry) => entry.id === repeat.id)
-  assert.deepEqual(run, { todo, threadId: 'claude-task-2', turnId: 'turn-task-2' })
+  assert.deepEqual(run, { todo, threadId: 'claude-task-2', turnId: 'turn-task-2', duplicate: false })
   assert.deepEqual([todo.threadId, todo.suggestedByThreadId, todo.follow, todo.channelId], ['claude-task-2', TRAVEL_CHAT, true, TRAVEL])
   assert.equal(started.length, 2)
   assert.deepEqual(started[1], { ...started[0], effort: 'low' }, 'the new chat gets the same brief, in the same folder')
@@ -443,4 +443,27 @@ test('a chat that messages a task nobody follows follows it from then on; messag
   await assert.rejects(tool.run(MAIN_CHAT, { action: 'message', todoId: own.id, message: 'x'.repeat(4001) }), { message: 'message is longer than 4000 characters.' })
   await assert.rejects(tool.run(MAIN_CHAT, { action: 'message', message: 'Which?' }), { message: 'todoId is required to message a task.' })
   await assert.rejects(tool.run(MAIN_CHAT, { action: 'message', todoId: 'missing', message: 'Hi' }), { message: 'No to-do has the id missing.' })
+})
+
+test('start with the text of an open task in its channel starts that one, or says it runs already, instead of adding another', async (t) => {
+  const { store, tool, started, published } = await setUp(t)
+  const idea = (await store.create({ text: 'Compare ski passes', note: 'Suggested yesterday.', cwd: null, dueAtIso: null, suggestedByThreadId: 'chat-old', channelId: TRAVEL })).todo
+
+  const reply = await tool.run(TRAVEL_CHAT, { action: 'start', text: 'compare ski  passes' }, 'turn-1')
+  assert.match(reply, new RegExp(`^"Compare ski passes" was open already \\(to-do id ${idea.id}\\), so no new task was added: that one started\\. Started "Compare ski passes" in a new Claude chat, claude-task-1`, 'u'))
+  const todos = await store.list()
+  assert.deepEqual(todos.map((todo) => [todo.id, todo.threadId, todo.suggestedByThreadId]), [[idea.id, 'claude-task-1', TRAVEL_CHAT]], 'the open one started; nothing added')
+  assert.match(started[0].message, /^Compare ski passes\n\nSuggested yesterday\./u, 'with its own brief')
+  assert.deepEqual(published.at(-1), todos)
+
+  await assert.rejects(tool.run(TRAVEL_CHAT, { action: 'start', text: 'Compare ski passes' }, 'turn-2'), {
+    message: `"Compare ski passes" is a task already (to-do id ${idea.id}), with a chat of its own, claude-task-1. Send it what to do with message instead of starting it again.`,
+  })
+  assert.equal(started.length, 1)
+  assert.equal((await store.list()).length, 1)
+  for (let attempt = 1; attempt < MAX_STARTS_PER_TURN; attempt += 1) {
+    await assert.rejects(tool.run(TRAVEL_CHAT, { action: 'start', text: 'Compare ski passes' }, 'turn-2'))
+  }
+  await tool.run(TRAVEL_CHAT, { action: 'start', text: 'Book the lodge' }, 'turn-2')
+  assert.equal(started.length, 2, 'refused duplicates give their places in the reply back')
 })

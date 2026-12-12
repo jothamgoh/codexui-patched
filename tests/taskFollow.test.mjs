@@ -74,6 +74,8 @@ async function setUp(t, { directory: given } = {}) {
   const replying = new Set()
   const background = new Set()
   const waitingOnUser = new Set()
+  /** Last replies read from transcripts, for chats not seen finishing. */
+  const outcomes = {}
   const published = []
   const todos = new TodoStore({ stateFilePath: join(directory, 'todos.json') })
   const notes = new TaskNoteStore({ stateFilePath: join(directory, 'notes.json') })
@@ -84,7 +86,8 @@ async function setUp(t, { directory: given } = {}) {
     notes,
     mailbox,
     isWorking: (threadId) => replying.has(threadId) || background.has(threadId),
-    isWaitingOnUser: async (threadId) => waitingOnUser.has(threadId),
+    chatsWaitingOnUser: async () => new Set(waitingOnUser),
+    readOutcomes: async (threadIds) => Object.fromEntries(threadIds.filter((threadId) => outcomes[threadId]).map((threadId) => [threadId, outcomes[threadId]])),
     publishTodos: (list) => published.push(list),
     settleMs: SETTLE_MS,
     continuationSettleMs: SETTLE_MS * 4,
@@ -124,7 +127,7 @@ async function setUp(t, { directory: given } = {}) {
     await notes.ready()
     return JSON.parse(await readFile(join(directory, 'notes.json'), 'utf8')).notes
   }
-  return { directory, chats, replying, background, waitingOnUser, published, todos, notes, storedNotes, mailbox, inbox, follower, emit, reply, startTask }
+  return { directory, chats, replying, background, waitingOnUser, outcomes, published, todos, notes, storedNotes, mailbox, inbox, follower, emit, reply, startTask }
 }
 
 async function eventually(check, timeoutMs = 2_000) {
@@ -358,4 +361,40 @@ test("a chat's reply to [Task] notes is not news to the chat that follows it, so
   reply('chat-c', 'Planned the route over the pass.')
   await eventually(() => assert.equal(chats.sent('chat-t').length, 1), 1_000)
   assert.match(chats.sent('chat-t')[0], /Planned the route over the pass\.$/u, 'its own work still is')
+})
+
+test('progress tells how each task is going, from its chat when the follower saw it, else from its transcript', async (t) => {
+  const { follower, todos, reply, replying, waitingOnUser, outcomes, startTask } = await setUp(t)
+  const suggested = (await todos.create({ text: 'Suggested', note: null, cwd: null, dueAtIso: null, suggestedByThreadId: 'chat-c' })).todo
+  const own = (await todos.create({ text: 'Own', note: null, cwd: null, dueAtIso: null })).todo
+  const working = await startTask('Working', { threadId: 'chat-working' })
+  const waiting = await startTask('Waiting', { threadId: 'chat-waiting' })
+  const finished = await startTask('Finished', { threadId: 'chat-finished' })
+  const failed = await startTask('Failed', { threadId: 'chat-failed' })
+  const done = await startTask('Done', { threadId: 'chat-done' })
+  const earlier = await startTask('Finished before a restart', { threadId: 'chat-earlier' })
+  const unknown = await startTask('Never seen', { threadId: 'chat-unknown' })
+
+  reply('chat-finished', 'Booked a 4WD at Iiyama station. Pickup is at 10:00 on 23 Jan. The deposit is paid.')
+  reply('chat-failed', '', { status: 'failed', error: 'Claude hit its usage limit.\nTry again at 18:00.' })
+  reply('chat-waiting', 'Which car do you want?')
+  waitingOnUser.add('chat-waiting')
+  replying.add('chat-working')
+  await todos.update(done.id, { completed: true })
+  outcomes['chat-earlier'] = { body: 'Compared three cars.', completedAt: '2026-12-11T01:00:00.000Z' }
+
+  const progress = await follower.progress(await todos.list())
+  const view = (todo) => {
+    const { state, atIso, outcome } = progress.get(todo.id)
+    return { state, at: Boolean(atIso), outcome }
+  }
+  assert.deepEqual(view(suggested), { state: 'suggested', at: false, outcome: '' })
+  assert.deepEqual(view(own), { state: 'not started', at: false, outcome: '' })
+  assert.deepEqual(view(working), { state: 'working', at: false, outcome: '' })
+  assert.deepEqual(view(waiting), { state: 'waiting on the user', at: false, outcome: '' })
+  assert.deepEqual(view(finished), { state: 'finished', at: true, outcome: 'Booked a 4WD at Iiyama station. Pickup is at 10:00 on 23 Jan.' })
+  assert.deepEqual(view(failed), { state: 'failed', at: true, outcome: 'Claude hit its usage limit. Try again at 18:00.' })
+  assert.deepEqual(view(done), { state: 'done', at: true, outcome: '' })
+  assert.deepEqual(progress.get(earlier.id), { state: 'finished', atIso: '2026-12-11T01:00:00.000Z', outcome: 'Compared three cars.' })
+  assert.deepEqual(view(unknown), { state: 'started', at: false, outcome: '' })
 })

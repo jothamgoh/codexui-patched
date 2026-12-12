@@ -128,7 +128,7 @@ test('update adds updates and resources, replaces steps, and finds the to-do its
   assert.deepEqual(todo.resources.map((resource) => resource.link.target), ['https://example.com/a', '/work/trip/cars.md'], 'a resource already listed is not added twice')
 
   const listed = JSON.parse(await call({ action: 'list' }))
-  assert.deepEqual(listed.todos.map(({ suggested, started, steps, updates }) => ({ suggested, started, steps, updates })), [{ suggested: true, started: true, steps: 2, updates: 2 }])
+  assert.deepEqual(listed.todos.map(({ state, chatId, steps, updates }) => ({ state, chatId, steps, updates })), [{ state: 'started', chatId: 'chat-work', steps: 2, updates: 2 }])
 })
 
 test('list shows open to-dos first, with dates in Singapore time', async (t) => {
@@ -141,10 +141,51 @@ test('list shows open to-dos first, with dates in Singapore time', async (t) => 
 
   const listed = JSON.parse(await call({ action: 'list' }))
   assert.deepEqual({ open: listed.open, done: listed.done }, { open: 1, done: 1 })
-  assert.deepEqual(listed.todos.map(({ text, due, done: isDone, cwd }) => ({ text, due, done: isDone, cwd })), [
-    { text: 'Older and open', due: 'Mon 14 Dec', done: false, cwd: '/work/app' },
-    { text: 'Newer and done', due: null, done: true, cwd: '/work/app' },
+  assert.deepEqual(listed.todos.map(({ text, due, state, when, cwd }) => ({ text, due, state, when, cwd })), [
+    { text: 'Older and open', due: 'Mon 14 Dec', state: 'suggested', when: undefined, cwd: '/work/app' },
+    { text: 'Newer and done', due: null, state: 'done', when: 'Sat 12 Dec, 17:00', cwd: '/work/app' },
   ])
+})
+
+test("list tells each task's state, when and how its chat's last reply ended, its chat and page, and which the caller follows", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'codexui-todo-tool-'))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  const store = new TodoStore({ stateFilePath: join(directory, 'codexui-todos.json'), now: () => new Date('2026-12-12T09:00:00.000Z') })
+  const asked = []
+  const tool = createTodoTool({
+    store,
+    publish() {},
+    readThreadCwd: async () => '/work/app',
+    readProgress: async (todos) => {
+      asked.push(todos.map((todo) => todo.text))
+      return new Map(todos.map((todo) => [todo.id, {
+        'Book the car': { state: 'finished', atIso: '2026-12-12T06:05:00.000Z', outcome: 'Booked a 4WD at Iiyama station.' },
+        'Fix the build': { state: 'failed', atIso: '2026-12-12T06:10:00.000Z', outcome: 'Usage limit reached.' },
+        'Plan the route': { state: 'waiting on the user', atIso: null, outcome: '' },
+      }[todo.text] ?? { state: 'working', atIso: null, outcome: '' }]))
+    },
+  })
+  for (const text of ['Plan the route', 'Fix the build', 'Book the car']) await tool.run('chat-c', { action: 'add', text })
+  await tool.run('chat-other', { action: 'add', text: 'Renew the passport' })
+  for (const [index, todo] of (await store.list()).entries()) await store.update(todo.id, { threadId: `chat-${String(index)}` })
+  const [, car] = await store.list()
+  await store.update(car.id, { follow: false })
+
+  const listed = JSON.parse(await tool.run('chat-c', { action: 'list' }))
+  const todos = await store.list()
+  assert.deepEqual(asked, [todos.map((todo) => todo.text)])
+  assert.deepEqual(listed.todos.map(({ id, text, state, when, outcome, chatId, link, youFollow }) => ({ id, text, state, when, outcome, chatId, link, youFollow })), todos.map((todo, index) => ({
+    id: todo.id,
+    text: todo.text,
+    ...{
+      'Renew the passport': { state: 'working', when: undefined, outcome: undefined, youFollow: false },
+      'Book the car': { state: 'finished', when: 'Sat 12 Dec, 14:05', outcome: 'Booked a 4WD at Iiyama station.', youFollow: false },
+      'Fix the build': { state: 'failed', when: 'Sat 12 Dec, 14:10', outcome: 'Usage limit reached.', youFollow: true },
+      'Plan the route': { state: 'waiting on the user', when: undefined, outcome: undefined, youFollow: true },
+    }[todo.text],
+    chatId: `chat-${String(index)}`,
+    link: `#/?todo=${todo.id}`,
+  })))
 })
 
 test('a bad call fails with a message the model can act on and changes nothing', async (t) => {

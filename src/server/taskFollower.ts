@@ -1,4 +1,6 @@
 import type { TodoItem } from '../api/chatTasks'
+import type { ThreadOutcome } from '../api/threadOutcomes'
+import { compactNotificationText, replySummary } from '../utils/notificationText'
 import { taskNoteExcerpt, taskNoteText, taskNoteTitle } from '../utils/taskNotes'
 import { isFollowUpTurn } from '../utils/turnAlerts'
 import { readTurnContinuation } from '../utils/turnContinuation'
@@ -15,8 +17,10 @@ type TaskFollowerOptions = {
   mailbox: Pick<ChatMailbox, 'addSource' | 'wake'>
   /** Whether a chat is replying now, or running background work it will reply about. */
   isWorking: (threadId: string) => boolean
-  /** Whether a chat waits on the user: an approval, a question, or an open decision or review card. */
-  isWaitingOnUser: (threadId: string) => Promise<boolean>
+  /** Chats that wait on the user: for an approval, a question, or an open decision or review card. */
+  chatsWaitingOnUser: () => Promise<Set<string>>
+  /** The last reply of chats the follower has not seen finish since the server started. */
+  readOutcomes?: (threadIds: string[]) => Promise<Record<string, ThreadOutcome>>
   /** Tells open pages the to-dos changed when the follower stops following one. */
   publishTodos: (todos: TodoItem[]) => void
   /** How long a task's chat stays idle before the chat that follows it hears how its reply ended. */
@@ -31,6 +35,17 @@ type Finish = { status: 'completed' | 'failed'; text: string; atIso: string }
 
 /** A started task's chat, as the follower sees it. */
 type ChatRun = { pending: Finish | null; timer: ReturnType<typeof setTimeout> | null }
+
+/** How a task is going, as todo_update list reports it to a chat. */
+export type TaskState = 'suggested' | 'not started' | 'working' | 'waiting on the user' | 'started' | 'finished' | 'failed' | 'done'
+
+export type TaskProgress = {
+  state: TaskState
+  /** When it finished, failed or was done. */
+  atIso: string | null
+  /** For finished and failed: the reply's first sentence or two, or the error. */
+  outcome: string
+}
 
 const DEFAULT_SETTLE_MS = 20_000
 const DEFAULT_CONTINUATION_SETTLE_MS = 120_000
@@ -81,7 +96,8 @@ export class TaskFollower {
   private readonly notes: TaskNoteStore
   private readonly mailbox: Pick<ChatMailbox, 'wake'>
   private readonly isWorking: (threadId: string) => boolean
-  private readonly isWaitingOnUser: (threadId: string) => Promise<boolean>
+  private readonly chatsWaitingOnUser: () => Promise<Set<string>>
+  private readonly readOutcomes: TaskFollowerOptions['readOutcomes']
   private readonly publishTodos: (todos: TodoItem[]) => void
   private readonly settleMs: number
   private readonly continuationSettleMs: number
@@ -89,6 +105,8 @@ export class TaskFollower {
   /** Started to-dos that are not done, by their chat. */
   private tasksByChat = new Map<string, TodoItem[]>()
   private readonly runs = new Map<string, ChatRun>()
+  /** Each task chat's latest finished reply since the server started, for list. */
+  private readonly lastFinishes = new Map<string, Finish>()
   /** Chats with a done or deleted note held until their reply's note. */
   private readonly holdingChats = new Set<string>()
   /** Each chat's latest reply in its current turn, for replies whose completion does not repeat it. */
@@ -100,7 +118,8 @@ export class TaskFollower {
     this.notes = options.notes
     this.mailbox = options.mailbox
     this.isWorking = options.isWorking
-    this.isWaitingOnUser = options.isWaitingOnUser
+    this.chatsWaitingOnUser = options.chatsWaitingOnUser
+    this.readOutcomes = options.readOutcomes
     this.publishTodos = options.publishTodos
     this.settleMs = options.settleMs ?? DEFAULT_SETTLE_MS
     this.continuationSettleMs = options.continuationSettleMs ?? DEFAULT_CONTINUATION_SETTLE_MS
@@ -182,11 +201,13 @@ export class TaskFollower {
     if ((status === 'completed' || status === 'failed') && !isFollowUpTurn(params)) {
       const reply = this.replies.get(chatId) || turnReply(turn)
       const error = readString(asRecord(turn?.error)?.message).trim()
-      this.run(chatId).pending = {
+      const finish: Finish = {
         status,
         text: status === 'failed' ? error || reply || 'The chat stopped with an error.' : reply,
         atIso: this.now().toISOString(),
       }
+      this.run(chatId).pending = finish
+      this.lastFinishes.set(chatId, finish)
     }
     if (this.runs.get(chatId)?.pending || this.holdingChats.has(chatId)) {
       this.arm(chatId, readTurnContinuation(params) ? this.continuationSettleMs : this.settleMs)
@@ -225,7 +246,7 @@ export class TaskFollower {
     run.pending = null
     const ending = await this.notes.heldFor(chatId)
     if (!finish && ending.length === 0) return
-    if (finish && ending.length === 0 && await this.isWaitingOnUser(chatId)) {
+    if (finish && ending.length === 0 && (await this.chatsWaitingOnUser()).has(chatId)) {
       // The user is asked directly; the next reply, or the task's end, brings the news.
       run.pending ??= finish
       return
@@ -247,6 +268,37 @@ export class TaskFollower {
     for (const threadId of new Set([...drafts, ...released].map((note) => note.threadId))) this.mailbox.wake(threadId)
   }
 
+  /**
+   * How each to-do is going: not started yet, its chat working or waiting on the user, how its
+   * chat's last reply ended, or done. A chat not seen finishing since the server started is read
+   * from its transcript.
+   */
+  async progress(todos: readonly TodoItem[]): Promise<Map<string, TaskProgress>> {
+    const waiting = await this.chatsWaitingOnUser()
+    const progress = new Map<string, TaskProgress>()
+    const unseen: Array<{ todoId: string; chatId: string }> = []
+    for (const todo of todos) {
+      const chatId = todo.threadId
+      const set = (state: TaskState, atIso: string | null = null, outcome = '') => progress.set(todo.id, { state, atIso, outcome })
+      const finish = chatId ? this.lastFinishes.get(chatId) : undefined
+      if (todo.completedAtIso) set('done', todo.completedAtIso)
+      else if (!chatId) set(todo.suggestedByThreadId ? 'suggested' : 'not started')
+      else if (this.isWorking(chatId)) set('working')
+      else if (waiting.has(chatId)) set('waiting on the user')
+      else if (finish?.status === 'failed') set('failed', finish.atIso, compactNotificationText(finish.text, 'It stopped with an error.', 200))
+      else if (finish) set('finished', finish.atIso, replySummary(finish.text))
+      else unseen.push({ todoId: todo.id, chatId })
+    }
+    const outcomes = unseen.length > 0 && this.readOutcomes
+      ? await this.readOutcomes(unseen.map((entry) => entry.chatId)).catch(() => ({}) as Record<string, ThreadOutcome>)
+      : {}
+    for (const { todoId, chatId } of unseen) {
+      const outcome = outcomes[chatId]
+      progress.set(todoId, outcome ? { state: 'finished', atIso: outcome.completedAt || null, outcome: outcome.body } : { state: 'started', atIso: null, outcome: '' })
+    }
+    return progress
+  }
+
   private async stopFollowing(note: StoredTaskNote): Promise<void> {
     console.warn(`[task-follow] Stopped following "${note.title}" (task ${note.todoId}): chat ${note.threadId} did not take its notes (${note.delivery.state === 'failed' ? note.delivery.lastError : ''}).`)
     const change = await this.todos.update(note.todoId, { follow: false }).catch(() => null)
@@ -261,6 +313,9 @@ export class TaskFollower {
     this.tasksByChat = tasksByChat
     for (const [chatId, run] of this.runs) {
       if (!tasksByChat.has(chatId) && !this.holdingChats.has(chatId) && !run.timer) this.runs.delete(chatId)
+    }
+    for (const chatId of this.lastFinishes.keys()) {
+      if (!todos.some((todo) => todo.threadId === chatId)) this.lastFinishes.delete(chatId)
     }
   }
 

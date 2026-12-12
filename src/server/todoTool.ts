@@ -1,6 +1,7 @@
 import { TODO_TOOL_NAME, todoPageHref, type TodoItem, type TodoPatch } from '../api/chatTasks'
 import { DEFAULT_AUTOMATION_TIME_ZONE } from '../types/automations'
 import { todoMarkdownLink } from '../utils/taskLinks'
+import type { TaskProgress } from './taskFollower'
 import { parseNewTodo, parseResources, parseTodoPatch, parseUpdates, type TodoChange, type TodoStore } from './todoStore'
 
 export const TODO_ACTIONS = ['add', 'list', 'complete', 'reopen', 'update', 'delete'] as const
@@ -83,6 +84,8 @@ type TodoToolOptions = {
   publish: (todos: TodoItem[]) => void
   /** The folder of the chat calling the tool. */
   readThreadCwd: (threadId: string) => Promise<string | null>
+  /** How each to-do is going, for list; without it list tells only done, started or not. */
+  readProgress?: (todos: TodoItem[]) => Promise<Map<string, TaskProgress>>
 }
 
 export type TodoTool = ReturnType<typeof createTodoTool>
@@ -107,31 +110,49 @@ function dueSuffix(todo: TodoItem): string {
   return todo.dueAtIso ? ` (due ${dueLabel(todo.dueAtIso)})` : ''
 }
 
-function describeTodos(todos: TodoItem[]): string {
+/** What list says without the follower: done, started, or not yet. */
+function plainProgress(todo: TodoItem): TaskProgress {
+  if (todo.completedAtIso) return { state: 'done', atIso: todo.completedAtIso, outcome: '' }
+  if (todo.threadId) return { state: 'started', atIso: null, outcome: '' }
+  return { state: todo.suggestedByThreadId ? 'suggested' : 'not started', atIso: null, outcome: '' }
+}
+
+/** The to-dos list shows: open ones first. */
+function listedTodos(todos: TodoItem[]): TodoItem[] {
+  return [...todos.filter((todo) => !todo.completedAtIso), ...todos.filter((todo) => todo.completedAtIso)].slice(0, LIST_LIMIT)
+}
+
+/** Each listed to-do with how it is going, for the chat `threadId`. */
+function describeTodos(todos: TodoItem[], progress: Map<string, TaskProgress>, threadId: string): string {
   if (todos.length === 0) return 'The user has no to-dos.'
-  const open = todos.filter((todo) => !todo.completedAtIso)
-  const done = todos.filter((todo) => todo.completedAtIso)
+  const done = todos.filter((todo) => todo.completedAtIso).length
   return JSON.stringify({
-    open: open.length,
-    done: done.length,
-    todos: [...open, ...done].slice(0, LIST_LIMIT).map((todo) => ({
-      id: todo.id,
-      text: todo.text,
-      note: todo.note,
-      due: todo.dueAtIso ? dueLabel(todo.dueAtIso) : null,
-      done: Boolean(todo.completedAtIso),
-      cwd: todo.cwd,
-      suggested: Boolean(todo.suggestedByThreadId),
-      started: Boolean(todo.threadId),
-      steps: todo.steps.length,
-      updates: todo.updates.length,
-    })),
+    open: todos.length - done,
+    done,
+    todos: listedTodos(todos).map((todo) => {
+      const { state, atIso, outcome } = progress.get(todo.id) ?? plainProgress(todo)
+      return {
+        id: todo.id,
+        text: todo.text,
+        note: todo.note,
+        state,
+        ...(atIso ? { when: `${DUE_DATE.format(new Date(atIso))}, ${DUE_TIME.format(new Date(atIso))}` } : {}),
+        ...(outcome ? { outcome } : {}),
+        chatId: todo.threadId,
+        link: todoPageHref(todo.id),
+        youFollow: Boolean(threadId) && todo.follow && todo.suggestedByThreadId === threadId,
+        due: todo.dueAtIso ? dueLabel(todo.dueAtIso) : null,
+        cwd: todo.cwd,
+        steps: todo.steps.length,
+        updates: todo.updates.length,
+      }
+    }),
   })
 }
 
 /** The todo_update tool, for Codex chats as a dynamic tool and for Claude chats through claudeTodoTool.ts. */
 export function createTodoTool(options: TodoToolOptions) {
-  const { store, publish, readThreadCwd } = options
+  const { store, publish, readThreadCwd, readProgress } = options
 
   const settle = (change: TodoChange | null, todoId: string): TodoItem => {
     if (!change) throw new Error(`No to-do has the id ${todoId}.`)
@@ -142,7 +163,10 @@ export function createTodoTool(options: TodoToolOptions) {
   /** Carries out one call from the chat `threadId` and answers with what to tell the model. */
   const run = async (threadId: string, args: Record<string, unknown>): Promise<string> => {
     const action = typeof args.action === 'string' ? args.action : ''
-    if (action === 'list') return describeTodos(await store.list())
+    if (action === 'list') {
+      const todos = await store.list()
+      return describeTodos(todos, await readProgress?.(listedTodos(todos)) ?? new Map(), threadId)
+    }
     if (action === 'add') {
       const input = parseNewTodo(args)
       const cwd = input.cwd ?? (threadId ? await readThreadCwd(threadId).catch(() => null) : null)

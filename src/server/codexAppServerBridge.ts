@@ -1687,13 +1687,9 @@ function getSharedBridgeState(): SharedBridgeState {
 
   const appServer = new AppServerProcess()
   let automationService: AutomationService | null = null
-  const todoTool = createTodoTool({
-    store: todoStore,
-    publish: (todos) => appServer.publishLocalNotification(TODOS_UPDATED_METHOD, { todos }),
-    readThreadCwd: async (threadId) => {
-      const thread = asRecord(asRecord(await chatBackends.rpc('thread/read', { threadId, includeTurns: false }))?.thread)
-      return typeof thread?.cwd === 'string' && thread.cwd.trim() ? thread.cwd : null
-    },
+  const threadOutcomes = createThreadOutcomeReader({
+    locateClaudeTranscript: (threadId) => claude.locateTranscript(threadId),
+    codexRpc: (method, params) => appServer.rpc(method, params),
   })
   const mailbox = new ChatMailbox({
     // Inbox answers and task notes go to Codex and Claude chats alike.
@@ -1711,9 +1707,21 @@ function getSharedBridgeState(): SharedBridgeState {
     notes: new TaskNoteStore({ stateFilePath: join(getCodexHomeDir(), TASK_NOTES_STATE_FILENAME) }),
     mailbox,
     isWorking: (threadId) => activeTurns.replyThreadIds().includes(threadId) || activeTurns.backgroundThreadIds().includes(threadId),
-    isWaitingOnUser: async (threadId) => chatBackends.listPendingServerRequests().some((request) => asRecord(request.params)?.threadId === threadId)
-      || (await inbox.read()).items.some((item) => item.status === 'open' && item.kind !== 'fyi' && item.threadId === threadId),
+    chatsWaitingOnUser: async () => new Set([
+      ...chatBackends.listPendingServerRequests().map((request) => readNestedString(request.params, 'threadId')),
+      ...(await inbox.read()).items.filter((item) => item.status === 'open' && item.kind !== 'fyi').map((item) => item.threadId),
+    ]),
+    readOutcomes: (threadIds) => threadOutcomes.read(threadIds),
     publishTodos: (todos) => appServer.publishLocalNotification(TODOS_UPDATED_METHOD, { todos }),
+  })
+  const todoTool = createTodoTool({
+    store: todoStore,
+    publish: (todos) => appServer.publishLocalNotification(TODOS_UPDATED_METHOD, { todos }),
+    readThreadCwd: async (threadId) => {
+      const thread = asRecord(asRecord(await chatBackends.rpc('thread/read', { threadId, includeTurns: false }))?.thread)
+      return typeof thread?.cwd === 'string' && thread.cwd.trim() ? thread.cwd : null
+    },
+    readProgress: (todos) => taskFollower.progress(todos),
   })
   const inboxTool = createInboxTool(inbox)
   const claude = new ClaudeBackend(join(getCodexHomeDir(), 'codexui-claude-threads.json'), {
@@ -1795,10 +1803,7 @@ function getSharedBridgeState(): SharedBridgeState {
     inbox,
     mailbox,
     activeTurns,
-    threadOutcomes: createThreadOutcomeReader({
-      locateClaudeTranscript: (threadId) => claude.locateTranscript(threadId),
-      codexRpc: (method, params) => appServer.rpc(method, params),
-    }),
+    threadOutcomes,
   }
   globalScope[SHARED_BRIDGE_KEY] = created
   return created

@@ -356,6 +356,7 @@ test("a channel's instructions name it, carry its purpose, and say how it coordi
     "- todo_update list shows each task's channel; tasks you add or start here belong to this channel.",
     '- Post decisions and reviews with inbox_post, and act on [Task] notes as todo_update describes.',
     '- The user often reads on a phone: keep replies short and useful.',
+    '- When you ask the user to choose, end the reply with the question, then the choices as a short numbered list: each shows as a button the user taps to answer.',
   ].join('\n'))
   const main = channelInstructions({ id: 'everything', name: 'Everything', purpose: '' })
   assert.match(main, /^You are Claude in the user's CodexUI channel “Everything”, their main channel\./u)

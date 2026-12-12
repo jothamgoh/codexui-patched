@@ -38,6 +38,7 @@ export function channelInstructions(channel: Pick<Channel, 'id' | 'name' | 'purp
     '- todo_update list shows each task\'s channel; tasks you add or start here belong to this channel.',
     '- Post decisions and reviews with inbox_post, and act on [Task] notes as todo_update describes.',
     '- The user often reads on a phone: keep replies short and useful.',
+    '- When you ask the user to choose, end the reply with the question, then the choices as a short numbered list: each shows as a button the user taps to answer.',
   ].join('\n')
 }
 

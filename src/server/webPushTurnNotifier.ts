@@ -7,7 +7,7 @@ import webPush from 'web-push'
 import type { PushSubscription, WebPushError } from 'web-push'
 import { compactNotificationText, failedReplyTitle, REPLY_FINISHED_TEXT, replyErrorText } from '../utils/notificationText'
 import { inputRequestNotificationCopy, type InputRequestNotification } from '../utils/inputRequestNotifications'
-import { runAlertTitle, turnAlerts } from '../utils/turnAlerts'
+import { runAlertBody, runAlertTitle, turnAlerts } from '../utils/turnAlerts'
 
 type BridgeNotification = {
   method: string
@@ -417,8 +417,9 @@ function readCompletedTurn(notification: BridgeNotification): CompletedTurn | nu
     readString(turn.threadName)
   const error = asRecord(turn.error)
   const errorText = readString(error?.message)
-  // codexuiLastReply is the chat's last streamed reply, added by turnNotificationRouter.ts.
-  const assistantText = readAssistantText(turn) || readString(params.codexuiLastReply)
+  // A run's own text, such as a check-in's first line, comes first. codexuiLastReply is the chat's
+  // last streamed reply, added by turnNotificationRouter.ts.
+  const assistantText = runAlertBody(params) || readAssistantText(turn) || readString(params.codexuiLastReply)
 
   return {
     threadId,

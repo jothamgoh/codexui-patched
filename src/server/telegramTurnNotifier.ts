@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { inputRequestNotificationCopy, type InputRequestNotification } from '../utils/inputRequestNotifications'
 import { failedReplyTitle } from '../utils/notificationText'
-import { runAlertTitle, turnAlerts } from '../utils/turnAlerts'
+import { runAlertBody, runAlertTitle, turnAlerts } from '../utils/turnAlerts'
 
 type BridgeNotification = {
   method: string
@@ -182,9 +182,10 @@ function readTurnCompletedNotification(notification: BridgeNotification, publicB
   const durationMs = readNumber(params.durationMs) ?? readNumber(turn.durationMs)
 
   if (!threadId || !turnId) return null
-  // A scheduled run's reply alerts under the run's title, such as "Check-in · Work".
+  // A scheduled run's reply alerts under the run's title, such as "Check-in · Work", followed by
+  // its own text when it has some, such as a check-in's first line.
   const runTitle = runAlertTitle(params)
-  const message = runTitle && (status === 'failed' ? failedReplyTitle(runTitle) : runTitle)
+  const message = runTitle && (status === 'failed' ? failedReplyTitle(runTitle) : [runTitle, runAlertBody(params)].filter(Boolean).join(' · '))
   return { threadId, turnId, status, threadTitle, threadUrl, errorMessage, durationMs, ...(message ? { message } : {}) }
 }
 

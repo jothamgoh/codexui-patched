@@ -5,6 +5,7 @@ import BottomSheet from '@/components/ui/sheet/BottomSheet.vue'
 import type { UiMessage } from '../../../types/codex'
 import type { OpenChatContext } from '../../../utils/conversationMessages'
 import { setThreadName, type AvailableModel } from '../../../api/codexGateway'
+import { useCloseOnLeave } from '../../../composables/useCloseOnLeave'
 import { shortModelLabel } from '../../../utils/phoneChrome'
 import ChatDetailsBody, { type ChatDetailsView } from './ChatDetailsBody.vue'
 import {
@@ -117,6 +118,9 @@ async function rename(name: string): Promise<void> {
 function setOpen(open: boolean): void {
   if (!open) emit('close')
 }
+
+// The panel on a wide screen leaves with the screen it opened on, as the phone's sheet does.
+useCloseOnLeave(() => props.open && !props.sheet, () => emit('close'))
 </script>
 
 <template>

@@ -101,6 +101,7 @@ import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { DialogContent, DialogOverlay, DialogPortal, DialogRoot, DialogTitle } from 'reka-ui'
 import { Check, ChevronLeft, Play, Repeat, TextAlignStart, Trash2, X } from '@lucide/vue'
 import type { TodoItem } from '../../../api/chatTasks'
+import { useCloseOnLeave } from '../../../composables/useCloseOnLeave'
 import { useMobile } from '../../../composables/useMobile'
 import { useSheetDrag } from '../../../composables/useSheetDrag'
 import { appScreen, recedeScreen } from '../../../utils/presentingScreen'
@@ -186,6 +187,9 @@ function close(): void {
   saveText()
   emit('close')
 }
+
+// The page covers the screen it opened over: leaving that screen closes it, keeping what was typed.
+useCloseOnLeave(() => props.open, close)
 
 /**
  * Phones show the page as an iOS page sheet over the screen it came from, which recedes behind

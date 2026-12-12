@@ -89,6 +89,11 @@ export type ScheduleOwnerAdapter = {
    * is about to send it; null holds it back for now, until its deadline.
    */
   message: (schedule: Schedule, run: ScheduleRun) => Promise<string | null>
+  /**
+   * The tag a run's own reply alerts under, from the reply's last message; the run's own tag when
+   * left out. A check-in alerts with its reply's first line, and not at all for "nothing".
+   */
+  replyTag?: (tag: RunTurnTag, reply: string) => RunTurnTag
 }
 
 /** A run whose reply runs now, in this process. */
@@ -131,6 +136,16 @@ function readString(value: unknown): string {
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
+}
+
+/** The last message a finished reply carries (Claude chats send it with the completion); '' when none. */
+function lastReplyText(turn: Record<string, unknown> | null): string {
+  const items = Array.isArray(turn?.items) ? turn.items : []
+  for (let index = items.length - 1; index >= 0; index -= 1) {
+    const item = asRecord(items[index])
+    if (item?.type === 'agentMessage' && typeof item.text === 'string' && item.text.trim()) return item.text
+  }
+  return ''
 }
 
 const dayFormats = new Map<string, Intl.DateTimeFormat>()
@@ -295,8 +310,8 @@ export class Scheduler {
   }
 
   /**
-   * Runs a schedule now, by hand, as Jo's "Run now": refused while its last run is still going. It
-   * counts toward no daily limit, and the schedule's own times stay as they were.
+   * Runs a schedule now, by hand, as Jo's "Run now", switched on or not: refused while its last run
+   * is still going. It counts toward no daily limit, and the schedule's own times stay as they were.
    */
   async runNow(id: string): Promise<ScheduleRun> {
     await this.holdLeaseOrRefuse()
@@ -447,7 +462,8 @@ export class Scheduler {
           return settled
         }
         if (run.status === 'waiting' && run.delivery?.state === 'waiting') {
-          if (schedules.get(run.scheduleId)?.enabled === false) return settle('skipped', REASONS.switchedOff)
+          // A run Jo asked for goes, switched on or not.
+          if (run.trigger === 'schedule' && schedules.get(run.scheduleId)?.enabled === false) return settle('skipped', REASONS.switchedOff)
           if (Date.parse(run.deadlineIso) <= nowMs) return settle('skipped', REASONS.busy)
         }
         if (run.status === 'waiting' && !run.delivery && Date.parse(run.createdAtIso) + RUN_TIMEOUT_MS <= nowMs) return settle('failed', REASONS.neverStarted)
@@ -592,7 +608,7 @@ export class Scheduler {
       for (const run of state.runs) {
         if (run.status !== 'waiting' || run.delivery?.state !== 'waiting' || !run.threadId || Date.parse(run.deadlineIso) <= nowMs) continue
         const schedule = state.schedules.find((entry) => entry.id === run.scheduleId)
-        const owner = schedule?.enabled ? this.owners.get(schedule.owner.kind) : undefined
+        const owner = schedule && (schedule.enabled || run.trigger === 'manual') ? this.owners.get(schedule.owner.kind) : undefined
         if (!schedule || !owner) continue
         let text: string | null
         try {
@@ -664,9 +680,21 @@ export class Scheduler {
     if (this.endings.size > REMEMBERED_COMPLETIONS && oldest !== undefined) this.endings.delete(oldest)
     for (const live of [...this.live.values()]) {
       if (live.threadId !== threadId || live.turnId !== turnId) continue
-      if (!live.shared) params[RUN_TURN_TAG] = live.tag
+      if (!live.shared) params[RUN_TURN_TAG] = this.replyTag(live, turn)
       this.live.delete(live.runId)
       this.inBackground(`recording run ${live.runId}`, this.finish(live.runId, ending))
+    }
+  }
+
+  /** The tag a run's own reply alerts under: what its owner makes of the reply, else the run's. */
+  private replyTag(live: LiveRun, turn: Record<string, unknown> | null): RunTurnTag {
+    const shape = this.owners.get(live.owner)?.replyTag
+    if (!shape) return live.tag
+    try {
+      return shape(live.tag, lastReplyText(turn))
+    } catch (error) {
+      this.log(`[scheduler] Could not word run ${live.runId}'s alert: ${errorMessage(error)}`)
+      return live.tag
     }
   }
 

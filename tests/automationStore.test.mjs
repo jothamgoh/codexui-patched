@@ -2,31 +2,24 @@ import assert from 'node:assert/strict'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import test from 'node:test'
-import ts from 'typescript'
+import { build } from 'esbuild'
 
-async function loadTypeScriptModule(sourcePath) {
-  let source = await readFile(sourcePath, 'utf8')
-  source = source.replace(
-    "import rrulePackage from 'rrule'",
-    `import rrulePackage from '${import.meta.resolve('rrule')}'`,
-  )
-  source = source.replace(
-    "import { DEFAULT_AUTOMATION_TIME_ZONE } from '../types/automations'",
-    "const DEFAULT_AUTOMATION_TIME_ZONE = 'Asia/Singapore'",
-  )
-  source = source.replaceAll(/import type .*? from .*?\n/gu, '')
-  const compiled = ts.transpileModule(source, {
-    compilerOptions: {
-      module: ts.ModuleKind.ES2022,
-      target: ts.ScriptTarget.ES2022,
-    },
-  }).outputText
-  return import(`data:text/javascript;base64,${Buffer.from(compiled).toString('base64')}`)
+async function loadModule(path) {
+  const { outputFiles } = await build({
+    entryPoints: [fileURLToPath(new URL(path, import.meta.url))],
+    bundle: true,
+    write: false,
+    format: 'esm',
+    platform: 'node',
+    logLevel: 'silent',
+  })
+  return import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].contents).toString('base64')}`)
 }
 
-const storeSourceUrl = new URL('../src/server/automationStore.ts', import.meta.url)
-const { AutomationStore, nextOccurrenceIso } = await loadTypeScriptModule(storeSourceUrl)
+const { AutomationStore } = await loadModule('../src/server/automationStore.ts')
+const { nextOccurrenceIso } = await loadModule('../src/server/scheduleRules.ts')
 
 test('computes the next RFC 5545 occurrence', () => {
   assert.equal(
@@ -34,6 +27,7 @@ test('computes the next RFC 5545 occurrence', () => {
       'FREQ=DAILY;BYHOUR=9;BYMINUTE=0;BYSECOND=0',
       new Date('2026-07-28T10:00:00.000Z'),
       '2026-07-28T00:00:00.000Z',
+      'Asia/Singapore',
     ),
     '2026-07-29T01:00:00.000Z',
   )
@@ -45,6 +39,7 @@ test('interprets wall-clock schedules in Singapore time', () => {
       'FREQ=DAILY;COUNT=1;BYHOUR=0;BYMINUTE=51',
       new Date('2026-07-28T16:45:06.771Z'),
       '2026-07-28T16:45:06.771Z',
+      'Asia/Singapore',
     ),
     '2026-07-28T16:51:06.771Z',
   )

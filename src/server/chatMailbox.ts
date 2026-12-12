@@ -14,6 +14,14 @@ export type MailPart = {
   atIso: string
 }
 
+/** The reply one send started, so a source can tell that reply's `turn/completed` from any other. */
+export type MailTurn = {
+  /** '' when the chat did not take the message, or named no turn. */
+  id: string
+  /** The message also carried other sources' parts, so the reply answers more than this source's. */
+  shared: boolean
+}
+
 /**
  * Where parts come from. Each source keeps its parts, and their delivery, in its own store; the
  * mailbox asks for the ones still waiting and reports how each send went.
@@ -21,8 +29,8 @@ export type MailPart = {
 export type MailSource = {
   /** Every part waiting to go out, to any chat. */
   waiting: () => Promise<MailPart[]>
-  /** One send of these parts: '' when the chat took the message, else why it did not. */
-  record: (parts: MailPart[], error: string) => Promise<void>
+  /** One send of these parts: error is '' when the chat took the message, else why it did not. */
+  record: (parts: MailPart[], error: string, turn: MailTurn) => Promise<void>
   /** A reply to a message made only of quiet parts alerts the user only if it fails (see turnAlerts.ts). */
   quiet?: boolean
 }
@@ -176,7 +184,8 @@ export class ChatMailbox {
       const sending = batches.filter((batch) => batch.parts.length > 0)
       const { error, turnId } = await this.deliver(threadId, parts.map((part) => part.text).join(CHAT_MAIL_SEPARATOR))
       if (!error && turnId && sending.every((batch) => batch.source.quiet)) this.quietTurnIds.set(threadId, turnId)
-      await Promise.all(sending.map((batch) => batch.source.record(batch.parts, error)))
+      const turn: MailTurn = { id: turnId, shared: sending.length > 1 }
+      await Promise.all(sending.map((batch) => batch.source.record(batch.parts, error, turn)))
     } catch (caught) {
       console.warn(`[mailbox] Could not send mail to ${threadId}:`, errorMessage(caught))
     } finally {

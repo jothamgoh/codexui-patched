@@ -3,7 +3,7 @@ import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { inputRequestNotificationCopy, type InputRequestNotification } from '../utils/inputRequestNotifications'
-import { turnAlerts } from '../utils/turnAlerts'
+import { runAlertTitle, turnAlerts } from '../utils/turnAlerts'
 
 type BridgeNotification = {
   method: string
@@ -181,7 +181,10 @@ function readTurnCompletedNotification(notification: BridgeNotification, publicB
   const durationMs = readNumber(params.durationMs) ?? readNumber(turn.durationMs)
 
   if (!threadId || !turnId) return null
-  return { threadId, turnId, status, threadTitle, threadUrl, errorMessage, durationMs }
+  // A scheduled run's reply alerts under the run's title, such as "Check-in · Work".
+  const runTitle = runAlertTitle(params)
+  const message = runTitle && (status === 'failed' ? `${runTitle} failed` : runTitle)
+  return { threadId, turnId, status, threadTitle, threadUrl, errorMessage, durationMs, ...(message ? { message } : {}) }
 }
 
 function formatDuration(durationMs: number | null): string {

@@ -7,7 +7,7 @@ import webPush from 'web-push'
 import type { PushSubscription, WebPushError } from 'web-push'
 import { compactNotificationText } from '../utils/notificationText'
 import { inputRequestNotificationCopy, type InputRequestNotification } from '../utils/inputRequestNotifications'
-import { turnAlerts } from '../utils/turnAlerts'
+import { runAlertTitle, turnAlerts } from '../utils/turnAlerts'
 
 type BridgeNotification = {
   method: string
@@ -404,7 +404,9 @@ function readCompletedTurn(notification: BridgeNotification): CompletedTurn | nu
   if (!turnAlerts(params, status)) return null
   if (!threadId || !turnId || status === 'interrupted') return null
 
+  // A scheduled run's reply alerts under the run's title, such as "Check-in · Work".
   const threadTitle =
+    runAlertTitle(params) ||
     readString(params.threadTitle) ||
     readString(params.threadName) ||
     readString(params.title) ||

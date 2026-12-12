@@ -231,3 +231,24 @@ test("a chat's reply to [Task] notes alerts no device and stays out of the inbox
   await waitFor(() => globalThis.__recordedPushes.length === 2)
   assert.equal(globalThis.__recordedPushes.some((push) => push.body === 'Noted: the car is booked.'), false)
 })
+
+test("a scheduled run's reply alerts under the run's title, on devices and in the inbox, as its schedule says", async (t) => {
+  const { open } = await setUp(t)
+  const { notifier, settle } = open()
+  const run = (notify, title) => ({ codexuiRun: { notify, title } })
+
+  notifier.handleNotification(completed('chat-check-in', 1, reply('Two things need you.'), run('always', 'Check-in · Work')))
+  notifier.handleNotification(completed('chat-repeat', 2, { status: 'failed', error: { message: 'Usage limit' } }, run('failure', 'Repeat · Job radar')))
+  assert.equal(notifier.handleNotification(completed('chat-quiet', 3, reply('All fine'), run('failure', 'Repeat · Backups'))), null)
+  assert.equal(notifier.handleNotification(completed('chat-never', 4, { status: 'failed' }, run('never', 'Repeat · Silent'))), null)
+  const data = await settle((current) => current.items.length === 2)
+  assert.deepEqual(data.items.map((item) => [item.threadId, item.title]).sort(), [['chat-check-in', 'Check-in · Work'], ['chat-repeat', 'Repeat · Job radar failed']])
+  await waitFor(() => globalThis.__recordedPushes.length === 2)
+  assert.deepEqual(globalThis.__recordedPushes.map(({ title, body }) => [title, body]).sort(), [['Check-in · Work', 'Two things need you.'], ['Repeat · Job radar failed', 'Usage limit']])
+
+  // Quiet hours hold the alert under the same title.
+  const held = notifier.handleNotification(completed('chat-night', 5, reply('One thing for the morning.'), run('always', 'Check-in · Home')), { silent: true })
+  assert.equal(held.title, 'Check-in · Home')
+  const later = await settle((current) => current.items.length === 3)
+  assert.equal(later.items.find((item) => item.threadId === 'chat-night').title, 'Check-in · Home')
+})

@@ -18,7 +18,7 @@ async function loadModule(path) {
   return import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].contents).toString('base64')}`)
 }
 
-const { turnAlerts, isFollowUpTurn, FOLLOW_UP_TURN_FLAG } = await loadModule('../src/utils/turnAlerts.ts')
+const { turnAlerts, isFollowUpTurn, FOLLOW_UP_TURN_FLAG, RUN_TURN_TAG, readRunTag, runAlertTitle } = await loadModule('../src/utils/turnAlerts.ts')
 const { createTelegramTurnNotifier } = await loadModule('../src/server/telegramTurnNotifier.ts')
 
 test('a reply to [Task] notes alerts only when it fails; scheduled replies keep their policy; others always alert', () => {
@@ -34,7 +34,27 @@ test('a reply to [Task] notes alerts only when it fails; scheduled replies keep 
   }
 })
 
-test("Telegram sends nothing for a chat's reply to [Task] notes, unless that reply failed", async (t) => {
+test("a scheduled run's reply alerts as its schedule says, ahead of the [Task] flag and the old automation tag", () => {
+  const expectations = { always: [true, true], failure: [false, true], never: [false, false] }
+  for (const [notify, expected] of Object.entries(expectations)) {
+    for (const extra of [{}, { [FOLLOW_UP_TURN_FLAG]: true }, { codexuiAutomation: { notificationPolicy: notify === 'always' ? 'never' : 'always' } }]) {
+      const params = { ...extra, [RUN_TURN_TAG]: { notify, title: 'Check-in · Work' } }
+      assert.deepEqual(['completed', 'failed'].map((status) => turnAlerts(params, status)), expected, `${notify} with ${JSON.stringify(extra)}`)
+    }
+  }
+  assert.deepEqual(readRunTag({ [RUN_TURN_TAG]: { notify: 'failure', title: '  Repeat · Job radar ' } }), { notify: 'failure', title: 'Repeat · Job radar' })
+  assert.equal(runAlertTitle({ [RUN_TURN_TAG]: { notify: 'always', title: 'Check-in · Work' } }), 'Check-in · Work')
+  // A tag without a known setting is not a run tag: the reply alerts as it would without one.
+  for (const tag of [{ notify: 'sometimes', title: 'Odd' }, { title: 'No setting' }, 'always', null]) {
+    const params = { [RUN_TURN_TAG]: tag, [FOLLOW_UP_TURN_FLAG]: true }
+    assert.equal(readRunTag(params), null, JSON.stringify(tag))
+    assert.equal(runAlertTitle(params), '', JSON.stringify(tag))
+    assert.deepEqual(['completed', 'failed'].map((status) => turnAlerts(params, status)), [false, true], JSON.stringify(tag))
+  }
+})
+
+/** A Telegram notifier with a made-up bot token whose sends are recorded, not made; restores the environment after. */
+async function setUpTelegram(t) {
   const directory = await mkdtemp(join(tmpdir(), 'codexui-turn-alerts-'))
   const names = ['CODEX_HOME', 'CODEXUI_TELEGRAM_BOT_TOKEN', 'CODEXUI_TELEGRAM_CHAT_ID', 'CODEXUI_PUBLIC_BASE_URL', 'CODEXUI_TELEGRAM_NOTIFICATIONS', 'CODEXUI_BASE_URL', 'TELEGRAM_BOT_TOKEN', 'TELEGRAM_CHAT_ID', 'MY_TELEGRAM_CHAT_ID', 'PUBLIC_BASE_URL', 'PUBLIC_URL']
   const previous = Object.fromEntries(names.map((name) => [name, process.env[name]]))
@@ -55,13 +75,35 @@ test("Telegram sends nothing for a chat's reply to [Task] notes, unless that rep
     }
     await rm(directory, { recursive: true, force: true })
   })
+  return { telegram: createTelegramTurnNotifier(), sent }
+}
 
-  const telegram = createTelegramTurnNotifier()
+/** Lets the notifier's background sends finish. */
+async function settle(sent, count) {
+  for (let attempt = 0; attempt < 100 && sent.length < count; attempt += 1) await new Promise((resolve) => setTimeout(resolve, 5))
+  await new Promise((resolve) => setTimeout(resolve, 20))
+}
+
+test("Telegram sends nothing for a chat's reply to [Task] notes, unless that reply failed", async (t) => {
+  const { telegram, sent } = await setUpTelegram(t)
   const completed = (threadId, status, params = {}) => ({ method: 'turn/completed', params: { threadId, turn: { id: 'turn-1', status }, ...params }, atIso: '2026-12-12T09:00:00.000Z' })
   telegram.handleNotification(completed('chat-quiet', 'completed', { [FOLLOW_UP_TURN_FLAG]: true }))
   telegram.handleNotification(completed('chat-broken', 'failed', { [FOLLOW_UP_TURN_FLAG]: true }))
   telegram.handleNotification(completed('chat-ordinary', 'completed'))
-  for (let attempt = 0; attempt < 100 && sent.length < 2; attempt += 1) await new Promise((resolve) => setTimeout(resolve, 5))
-  await new Promise((resolve) => setTimeout(resolve, 20))
+  await settle(sent, 2)
   assert.deepEqual(sent.map((text) => text.split('/#/thread/')[1]).sort(), ['chat-broken', 'chat-ordinary'])
+})
+
+test("Telegram names a scheduled run's reply by the run's title, says when it failed, and keeps its notify setting", async (t) => {
+  const { telegram, sent } = await setUpTelegram(t)
+  const completed = (threadId, status, tag) => ({ method: 'turn/completed', params: { threadId, turn: { id: 'turn-1', status }, [RUN_TURN_TAG]: tag }, atIso: '2026-12-12T09:00:00.000Z' })
+  telegram.handleNotification(completed('chat-check-in', 'completed', { notify: 'always', title: 'Check-in · Work' }))
+  telegram.handleNotification(completed('chat-repeat', 'failed', { notify: 'failure', title: 'Repeat · Job radar' }))
+  telegram.handleNotification(completed('chat-quiet-repeat', 'completed', { notify: 'failure', title: 'Repeat · Backups' }))
+  telegram.handleNotification(completed('chat-silent', 'failed', { notify: 'never', title: 'Repeat · Silent' }))
+  await settle(sent, 2)
+  assert.deepEqual(sent.sort(), [
+    'Check-in · Work\nhttps://agents.example.test/#/thread/chat-check-in',
+    'Repeat · Job radar failed\nhttps://agents.example.test/#/thread/chat-repeat',
+  ])
 })

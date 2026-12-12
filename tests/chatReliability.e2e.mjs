@@ -1,10 +1,8 @@
 import assert from 'node:assert/strict'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
-import { createServer } from 'vite'
-import vue from '@vitejs/plugin-vue'
-import tailwind from '@tailwindcss/vite'
 import { chromium, webkit } from 'playwright'
+import { startIsolatedVite } from './helpers/isolatedEnv.mjs'
 const root = fileURLToPath(new URL('..', import.meta.url))
 const engine=process.env.CODEXUI_CHAT_ENGINE==='webkit'?'webkit':'chromium'
 const output = `${root}/output/chat-reliability${engine==='webkit'?'-webkit':''}`
@@ -32,8 +30,7 @@ createApp(App).use(pinia).use(router).mount('#app');
 `
 await writeFile(`${output}/fixture.js`, fixture)
 await writeFile(`${output}/index.html`, `<html><head><meta name="viewport" content="width=device-width, initial-scale=1"></head><body style="margin:0"><div id="app"></div><script type="module" src="${output.slice(root.length)}/fixture.js"></script></body></html>`)
-const server=await createServer({root,configFile:false,plugins:[vue(),tailwind()],resolve:{alias:{'@':`${root}/src`}},optimizeDeps:{include:['vue','pinia','vue-router']},server:{host:'127.0.0.1',port:4191,strictPort:true,watch:null}})
-await server.listen();const browser=await (engine==='webkit'?webkit:chromium).launch({headless:true,...(engine==='chromium'?{args:['--js-flags=--expose-gc']}: {})});
+const vite=await startIsolatedVite();const browser=await (engine==='webkit'?webkit:chromium).launch({headless:true,...(engine==='chromium'?{args:['--js-flags=--expose-gc']}: {})});
 const results = {};
 try {
  const page=await browser.newPage({viewport:{width:1100,height:850}});
@@ -64,7 +61,7 @@ try {
      stop(){this.state='inactive';setTimeout(()=>{this.ondataavailable?.({data:new Blob(['audio'],{type:'audio/webm'})});this.onstop?.()},0)}
    };
  });
- const start=Date.now();await page.goto('http://127.0.0.1:4191'+output.slice(root.length)+'/index.html?count=2000');
+ const start=Date.now();await page.goto(vite.url+output.slice(root.length)+'/index.html?count=2000');
  await page.locator('.conversation-item').last().waitFor();await page.waitForTimeout(1000);
  const metrics=await page.evaluate(()=>{window.gc?.();return {dom:document.querySelectorAll('*').length,rendered:document.querySelectorAll('.message-body').length,shells:document.querySelectorAll('[data-virtualized]').length,heap:performance.memory?.usedJSHeapSize}});
  results.longChat={...metrics,loadMs:Date.now()-start};assert.ok(metrics.rendered<100);
@@ -361,4 +358,4 @@ try {
  results.dictation={retry:true,manualSend:true,chatSwitchPreserved:true,pendingPermissionCancelled:true,quietMainComposer:true,mainCancelPreservesDraft:true};
  console.log(JSON.stringify(results,null,2));await writeFile(`${output}/smoke-results.json`,JSON.stringify(results,null,2));
  await page.close();
-} finally {await browser.close();await server.close()}
+} finally {await browser.close();await vite.close()}

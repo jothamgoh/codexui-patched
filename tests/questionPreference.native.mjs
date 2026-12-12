@@ -1,15 +1,16 @@
 import assert from 'node:assert/strict'
-import { mkdtemp, writeFile, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { createServer } from 'node:http'
 import { spawn } from 'node:child_process'
 import { createInterface } from 'node:readline'
 import { once } from 'node:events'
+import { isolatedEnv } from './helpers/isolatedEnv.mjs'
 
 // Real app-server, disposable configuration, local scripted Responses provider.
 // No authentication, model network calls, bridge, or notification settings.
-const home = await mkdtemp(join(tmpdir(), 'codexui-question-probe-'))
+const isolation = isolatedEnv()
+const home = isolation.env.CODEX_HOME
 const captures = []
 const provider = createServer(async (req, res) => {
   let raw = ''
@@ -44,7 +45,7 @@ wire_api = "responses"
 requires_openai_auth = false
 `)
 const proc = spawn(process.env.CODEXUI_CODEX_COMMAND || 'codex', ['app-server', '--stdio'], {
-  cwd: home, env: { ...process.env, CODEX_HOME: home, OPENAI_API_KEY: '', CODEX_API_KEY: '' }, stdio: ['pipe', 'pipe', 'pipe'],
+  cwd: home, env: { ...isolation.env, OPENAI_API_KEY: '', CODEX_API_KEY: '' }, stdio: ['pipe', 'pipe', 'pipe'],
 })
 let seq = 0
 const pending = new Map(), events = []
@@ -118,5 +119,5 @@ try {
   lines.close()
   provider.closeAllConnections()
   await new Promise(resolve => provider.close(resolve))
-  await rm(home, { recursive: true, force: true })
+  isolation.cleanup()
 }

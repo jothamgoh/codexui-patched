@@ -1,10 +1,8 @@
 import assert from 'node:assert/strict'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
-import { createServer } from 'vite'
-import vue from '@vitejs/plugin-vue'
-import tailwind from '@tailwindcss/vite'
 import { chromium } from 'playwright'
+import { startIsolatedVite } from './helpers/isolatedEnv.mjs'
 
 // The whole app (real router, App.vue, composer, notification panel) on a
 // frontend-only Vite server. Every /codex-api request is answered from the
@@ -128,8 +126,7 @@ function rpc(method, params) {
   return {}
 }
 
-const server = await createServer({ root, configFile: false, plugins: [vue(), tailwind()], resolve: { alias: { '@': `${root}/src` } }, optimizeDeps: { include: ['vue', 'pinia', 'vue-router'] }, server: { host: '127.0.0.1', port: 4196, strictPort: true, watch: null } })
-await server.listen()
+const vite = await startIsolatedVite()
 const browser = await chromium.launch({ headless: true })
 const shotsDir = `${output}/screens`
 await mkdir(shotsDir, { recursive: true })
@@ -286,7 +283,7 @@ async function scenario(name, run, panelOverrides = {}) {
   }
 }
 
-const base = 'http://127.0.0.1:4196/output/voice-pages/index.html'
+const base = `${vite.url}/output/voice-pages/index.html`
 const composer = (page) => page.locator('textarea.thread-composer-input')
 const waitForHashWithout = (page, text) => page.waitForFunction((value) => !window.location.hash.includes(value), text)
 // The inbox: a panel on desktop, the full screen on a phone.
@@ -895,7 +892,7 @@ try {
   })
 } finally {
   await browser.close()
-  await server.close()
+  await vite.close()
 }
 
 console.log(`\n${passed} passed, ${failures.length} failed. Screenshots: ${shotsDir}`)

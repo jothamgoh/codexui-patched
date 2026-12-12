@@ -1,10 +1,8 @@
 import assert from 'node:assert/strict'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
-import { createServer } from 'vite'
-import vue from '@vitejs/plugin-vue'
-import tailwind from '@tailwindcss/vite'
 import { chromium } from 'playwright'
+import { startIsolatedVite } from './helpers/isolatedEnv.mjs'
 
 // Frontend only: all API routes are intercepted; no bridge, notifications, or real Codex data.
 const root = fileURLToPath(new URL('..', import.meta.url))
@@ -20,8 +18,7 @@ const draft=reactive({index:0,answers:new Map()});
 const request={id:91,method:'item/tool/requestUserInput',params:{threadId:'existing',questions:[{id:'scope',question:'Which approach should I use?',options:[{label:'Small change (Recommended)',description:'Keep the current workflow.'},{label:'Broader redesign',description:'Revisit the whole flow.'}]}]}};
 createApp({render:()=>h('main',{style:'max-width:600px;padding:20px;margin:auto'},[h('h1',{style:'font-size:20px;margin-bottom:16px'},'Settings'),h(Control),h('div',{style:'margin-top:32px'},[h(Question,{request,draft,onRespond:r=>window.questionReplies.push(r)})])])}).mount('#app');`)
 await writeFile(`${output}/index.html`, '<html><head><meta name="viewport" content="width=device-width, initial-scale=1"></head><body style="margin:0"><div id="app"></div><script type="module" src="/output/question-preference/fixture.js"></script></body></html>')
-const server = await createServer({ root, configFile: false, plugins: [vue(), tailwind()], resolve: { alias: { '@': `${root}/src` } }, optimizeDeps: { include: ['vue', 'pinia', 'vue-router'] }, server: { host: '127.0.0.1', port: 4195, strictPort: true, watch: null } })
-await server.listen()
+const vite = await startIsolatedVite()
 const browser = await chromium.launch({ headless: true })
 try {
   const page = await browser.newPage({ viewport: { width: 1000, height: 800 } })
@@ -42,7 +39,7 @@ try {
     else assert.fail(`Unexpected RPC method: ${body.method}`)
     await route.fulfill({ json: { result } })
   })
-  const url = 'http://127.0.0.1:4195/output/question-preference/index.html'
+  const url = `${vite.url}/output/question-preference/index.html`
   await page.goto(url)
   const toggle = page.getByRole('switch', { name: 'Questions in new chats' })
   await toggle.waitFor()
@@ -71,4 +68,4 @@ try {
   }
   assert.deepEqual(errors, [])
   console.log(JSON.stringify({ defaultOn: true, persistedOff: true, newChatConfig: true, pendingQuestionUnaffected: true, unsupportedHidden: true, managedHidden: true, failedCapabilityHidden: true, mobileOverflow: false }))
-} finally { await browser.close(); await server.close() }
+} finally { await browser.close(); await vite.close() }

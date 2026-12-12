@@ -1,10 +1,8 @@
 import assert from 'node:assert/strict'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
-import { createServer } from 'vite'
-import vue from '@vitejs/plugin-vue'
-import tailwind from '@tailwindcss/vite'
 import { chromium, devices } from 'playwright'
+import { startIsolatedVite } from './helpers/isolatedEnv.mjs'
 
 // Actual picker components; filesystem responses are fixtures. No Codex process,
 // live project registrations, or host folder writes are performed by the UI.
@@ -20,8 +18,7 @@ createApp({setup(){const path=ref('');return()=>h('main',{style:'padding:48px 12
   'onUpdate:modelValue':value=>{path.value=value},onAdd:value=>{path.value=value;window.selections.push(value)}}),
 ])}}).mount('#app');`)
 await writeFile(`${output}/index.html`, '<html><head><meta name="viewport" content="width=device-width, initial-scale=1"></head><body style="margin:0"><div id="app"></div><script type="module" src="/output/host-folders/fixture.js"></script></body></html>')
-const server = await createServer({ root, configFile: false, plugins: [vue(), tailwind()], resolve: { alias: { '@': `${root}/src` } }, optimizeDeps: { include: ['vue'] }, server: { host: '127.0.0.1', port: 4198, strictPort: true, watch: null } })
-await server.listen()
+const vite = await startIsolatedVite()
 const browser = await chromium.launch({ headless: true })
 const errors = []
 try {
@@ -39,7 +36,7 @@ try {
           : path === '/home/demo/Projects/Large folder' ? Array.from({ length: 500 }, (_, index) => `Project ${index + 1}`) : []
       return route.fulfill({ json: { data: { path, homePath: '/home/demo', parentPath: path === '/' ? null : path.slice(0, path.lastIndexOf('/')) || '/', folders: names.map(name => ({ name, path: `${path}/${name}` })), truncated: path.endsWith('/Large folder') } } })
     })
-    await page.goto('http://127.0.0.1:4198/output/host-folders/index.html')
+    await page.goto(`${vite.url}/output/host-folders/index.html`)
     const openBrowser = async () => {
       await page.getByRole('button', { name: 'Choose a folder' }).click()
       await page.getByRole('button', { name: 'Browse computer folders' }).click()
@@ -91,4 +88,4 @@ try {
   }
   assert.deepEqual(errors, [])
   console.log('Host folder picker desktop and touch checks passed; no live project state was changed.')
-} finally { await browser.close(); await server.close() }
+} finally { await browser.close(); await vite.close() }

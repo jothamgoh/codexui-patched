@@ -1,10 +1,8 @@
 import assert from 'node:assert/strict'
 import { mkdir, writeFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
-import { createServer } from 'vite'
-import vue from '@vitejs/plugin-vue'
-import tailwind from '@tailwindcss/vite'
 import { chromium } from 'playwright'
+import { startIsolatedVite } from './helpers/isolatedEnv.mjs'
 
 // Frontend-only Vite: every API request and event is stubbed. No bridge or Codex process.
 const root = fileURLToPath(new URL('..', import.meta.url))
@@ -28,8 +26,7 @@ async function submitQuestionAnswer(threadId,text){
 const router=createRouter({history:createMemoryHistory(),routes:[{path:'/',component:{render:()=>null}},{path:'/thread/:threadId',name:'thread',component:{render:()=>null}}]});
 createApp({setup(){return()=>h('main',{style:'height:100dvh;display:flex;flex-direction:column'},[h(Conversation,{key:state.revision,messages:[...state.messages,...(state.useDesktopMessages?desktop.messages.value:[])],pendingRequests:desktop.selectedThreadServerRequests.value,activeThreadId:state.threadId,isLoading:false,scrollState:null,liveOverlay:{activityLabel:'Working',reasoningText:'',errorText:''},submitQuestionAnswer,onRespondServerRequest:desktop.respondToPendingServerRequest})])}}).use(createPinia()).use(router).mount('#app');`)
 await writeFile(`${output}/index.html`, '<html><head><meta name="viewport" content="width=device-width, initial-scale=1"></head><body style="margin:0"><div id="app"></div><script type="module" src="/output/request-user-input/fixture.js"></script></body></html>')
-const server = await createServer({ root, configFile: false, plugins: [vue(), tailwind()], resolve: { alias: { '@': `${root}/src` } }, optimizeDeps: { include: ['vue', 'pinia', 'vue-router'] }, server: { host: '127.0.0.1', port: 4194, strictPort: true, watch: null } })
-await server.listen()
+const vite = await startIsolatedVite()
 const browser = await chromium.launch({ headless: true })
 try {
   const page = await browser.newPage({ viewport: { width: 1100, height: 850 }, hasTouch: true })
@@ -64,7 +61,7 @@ try {
     } else if (path === '/codex-api/transcribe') await route.fulfill({ json: { text: 'Keep the existing approval checks and test the mobile layout.' } })
     else await route.fulfill({ json: { requests: [], data: [] } })
   })
-  await page.goto('http://127.0.0.1:4194/output/request-user-input/index.html')
+  await page.goto(`${vite.url}/output/request-user-input/index.html`)
   await page.getByText('Working', { exact: true }).waitFor()
   const notify = (method, params) => page.evaluate(({ method, params }) => fixtureEvents.onmessage({ data: JSON.stringify({ method, params }) }), { method, params })
   const request = { id: 701, method: 'item/tool/requestUserInput', params: { threadId: 'parent', turnId: 'turn-1', itemId: 'question-call', questions: [
@@ -221,4 +218,4 @@ try {
   assert.deepEqual(errors, [])
   await page.evaluate(() => desktop.stopPolling())
   console.log(JSON.stringify({ questions: true, optionDescriptions: true, freeTextVoice: true, explicitSubmit: true, retryPreserved: true, replayDuplicateGuard: true, resumedMessages: true, secretMasked: true, asyncLiveQuestions: true, asyncRetry: true, asyncVoice: true, asyncHistoryReload: true, instantApprovalHide: true, staleCardsDropped: true, mobileOverflow: false }))
-} finally { await browser.close(); await server.close() }
+} finally { await browser.close(); await vite.close() }

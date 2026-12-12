@@ -96,8 +96,8 @@ Booked a 4WD at Iiyama station. Pickup 23 Jan, 10:00.
 - No note while T is replying, runs background work, or waits on the user for
   an approval, a question, or an open decision or review card: the user is
   alerted directly, and T's next reply brings the news.
-- Marking the task done or deleting it, by anyone, sends a last note and ends
-  the following; reopening the task follows it again. While T is replying,
+- Marking the task done or deleting it sends a last note and ends the
+  following, unless C did it itself through `todo_update`; reopening the task follows it again. While T is replying,
   that note waits for T's reply note, and both go out as one message.
 - A chat is never told about itself, nor about T's own replies to `[Task]`
   notes, so two chats that follow each other's tasks cannot trade notes.

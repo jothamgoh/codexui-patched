@@ -78,8 +78,8 @@ function turnReply(turn: Record<string, unknown> | null): string {
  * Follows the tasks chats suggest, as Duet does: once the user starts a task, the chat that
  * suggested it (C) hears how the task's chat (T) is doing. Each time T finishes a reply and then
  * stays idle for a short while, so replies in a row make one note, C gets a [Task] note with the
- * start of T's last reply, or the error it stopped with. Marking the task done or deleting it,
- * by anyone, sends a last note; when T is still replying, that note waits for T's reply note.
+ * start of T's last reply, or the error it stopped with. Marking the task done or deleting it
+ * sends a last note, unless C did it itself; when T is still replying, that note waits for T's reply note.
  * Nothing is sent while T waits on the user, who is alerted directly. Notes go out through the
  * chat mailbox, with any inbox answers waiting for C; a note C never takes stops the following.
  */
@@ -207,7 +207,7 @@ export class TaskFollower {
     }
   }
 
-  /** Done or deleted, by anyone: the last note. It waits for the reply its chat is working on. */
+  /** Done or deleted by anyone but C: the last note. It waits for the reply its chat is working on. */
   private async todoChanged({ before, after, todos, actorThreadId }: TodoStoreChange): Promise<void> {
     this.index(todos)
     if (!before || !isFollowedTodo(before) || !before.suggestedByThreadId) return

@@ -16,6 +16,10 @@ BASE="http://127.0.0.1:$PORT"
 
 alive() { [[ -f "$PIDFILE" ]] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null; }
 listener() { lsof -nP -iTCP:"$PORT" -sTCP:LISTEN -t 2>/dev/null | head -1; }
+# lsof lists only this user's sockets; another user's server on the port still accepts a connection.
+answers() { (exec 3<>"/dev/tcp/127.0.0.1/$PORT") 2>/dev/null; }
+# The port's listener is the process group this script started, not a server that was there before.
+ours() { local l; l="$(listener || true)"; [[ -n "$l" ]] && alive && [[ "$(ps -o pgid= -p "$l" | tr -d ' ')" == "$(cat "$PIDFILE")" ]]; }
 
 # Prints "<hours until the access token expires> <days since the last refresh>".
 token_age() {
@@ -34,8 +38,9 @@ start() {
   local live=0
   [[ "${1:-}" == "--live-auth" ]] && live=1
   if alive; then echo "already running: pid $(cat "$PIDFILE") on $BASE"; exit 0; fi
-  if [[ -n "$(listener)" ]]; then
-    echo "port $PORT is owned by another process ($(listener)); set VERIFY_PORT to a free port" >&2; exit 1
+  local held; held="$(listener || true)"
+  if [[ -n "$held" ]] || answers; then
+    echo "port $PORT is owned by another process (${held:-not yours, so maybe another user}); set VERIFY_PORT to a free port" >&2; exit 1
   fi
   rm -rf "$DIR/codex-home"
   mkdir -p "$DIR/codex-home" "$DIR/claude-config"
@@ -63,7 +68,7 @@ start() {
   echo $! > "$PIDFILE"
   set +m
   for _ in $(seq 1 60); do
-    if curl -fs -o /dev/null "$BASE/codex-api/meta/methods"; then
+    if ours && curl -fs -o /dev/null "$BASE/codex-api/meta/methods"; then
       echo "ready: $BASE (pid $(cat "$PIDFILE"), auth: $([[ $live == 1 ]] && echo live-copy || echo none), log $LOG)"; return
     fi
     alive || { echo "instance exited during startup; tail of $LOG:" >&2; tail -20 "$LOG" >&2; exit 1; }

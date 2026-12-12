@@ -659,6 +659,27 @@ export function readLiveStep(notification: { method: string; params: unknown }):
   return step === null ? null : { threadId, step }
 }
 
+/** How many of a chat's helpers are at work; one waiting on Jo counts under Needs you instead. */
+export function workingHelperCount(activity: Pick<NotificationActivity, 'threadHelpers' | 'waitingThreadIds'>, threadId: string): number {
+  return activity.threadHelpers.helpersByOwnerId[threadId]?.filter((helper) => helper.inProgress && !activity.waitingThreadIds.has(helper.id)).length ?? 0
+}
+
+/** "2 helpers working" beside a reply in progress, "Waiting on 2 helpers" once it has ended; '' for none. */
+export function helpersStepLabel(count: number, replying: boolean): string {
+  if (count === 0) return ''
+  const helpers = `${count.toString()} ${count === 1 ? 'helper' : 'helpers'}`
+  return replying ? `${helpers} working` : `Waiting on ${helpers}`
+}
+
+/**
+ * What a running chat is doing when no live step says so: its helpers at work, or Claude's
+ * background work that outlived the reply. The inbox's Working rows and the floating card share it.
+ */
+export function quietRunningStep(activity: Pick<NotificationActivity, 'threadHelpers' | 'waitingThreadIds'>, thread: UiThread): string {
+  return helpersStepLabel(workingHelperCount(activity, thread.id), thread.inProgress)
+    || (isThreadInBackground(thread) ? 'Background task running' : '')
+}
+
 /** A finished notification's state: what it still asks, else ready for review or not. */
 function recentState(item: Pick<RecentActivityItem, 'status' | 'projectBoard'>, ready: boolean): InboxState {
   if (item.status === 'failed') return 'failed'
@@ -723,18 +744,9 @@ export function buildInbox(input: InboxInput): InboxSection[] {
   }
   const isDone = (threadId: string, at: string) => isMarkedDone(doneAtByThreadId[threadId], activityAt(threadId, at))
 
-  const workingHelpers = (threadId: string) =>
-    activity.threadHelpers.helpersByOwnerId[threadId]?.filter((helper) => helper.inProgress && !activity.waitingThreadIds.has(helper.id)).length ?? 0
-  const helpersStep = (threadId: string, replying: boolean): string => {
-    const count = workingHelpers(threadId)
-    if (count === 0) return ''
-    const helpers = `${count.toString()} ${count === 1 ? 'helper' : 'helpers'}`
-    return replying ? `${helpers} working` : `Waiting on ${helpers}`
-  }
-  const runningStep = (thread: UiThread): string => {
-    if (thread.inProgress) return steps[thread.id] || helpersStep(thread.id, true)
-    return helpersStep(thread.id, false) || (isThreadInBackground(thread) ? 'Background task running' : '')
-  }
+  const workingHelpers = (threadId: string) => workingHelperCount(activity, threadId)
+  const helpersStep = (threadId: string, replying: boolean): string => helpersStepLabel(workingHelpers(threadId), replying)
+  const runningStep = (thread: UiThread): string => (thread.inProgress && steps[thread.id]) || quietRunningStep(activity, thread)
   const requestByThread = new Map(activity.requestAttention.map((item) => [item.threadId, item]))
   const requestState = (item: RequestAttentionItem): InboxState => item.label === 'Approval needed' ? 'needs_ok' : 'needs_answer'
   const leadThreadId = (boardId: string, featureId: string) =>

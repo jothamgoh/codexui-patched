@@ -35,7 +35,22 @@ test('a reply links a task as Duet does and opens it in place, leaving other lin
   assert.doesNotMatch(html, /data-todo-link="[^"]*"[^>]*target=/u, 'an in-app link does not open a new tab')
   assert.match(html, /<a href="https:\/\/example\.com\/docs" target="_blank" rel="noreferrer noopener">Docs<\/a>/u)
   assert.match(html, /<a href="\/work\/plan\.md" target="_blank" rel="noreferrer noopener">the plan<\/a>/u, 'a file link renders as before')
-  assert.match(html, /<a href="https:\/\/example\.com\/auto" target="_blank" rel="noreferrer noopener">/u)
+  assert.match(html, /<a href="https:\/\/example\.com\/auto" class="md-link-chip" title="https:\/\/example\.com\/auto" target="_blank" rel="noreferrer noopener">/u, 'a bare address opens in a new tab as a site chip')
+})
+
+test('a bare web address becomes a chip that says its site and page, and a worded link keeps its words', () => {
+  const html = renderChatMarkdown('The change is in https://github.com/example/web-app/pull/482 and the cars are on <https://www.booking.com/cars/city/jp/nagano.html>. See [the docs](https://example.com/docs).')
+  const pr = 'https://github.com/example/web-app/pull/482'
+  assert.match(html, new RegExp(`<a href="${pr}" class="md-link-chip" title="${pr}" target="_blank" rel="noreferrer noopener"><span class="md-link-chip-mark" aria-hidden="true"></span><span class="md-link-chip-site">github.com</span><span class="md-link-chip-page">pull/482</span></a>`, 'u'))
+  assert.match(html, /<span class="md-link-chip-site">booking\.com<\/span><span class="md-link-chip-page">nagano\.html<\/span>/u, 'www. drops from the site')
+  assert.match(html, /<a href="https:\/\/example\.com\/docs" target="_blank" rel="noreferrer noopener">the docs<\/a>/u)
+  assert.match(renderChatMarkdown('[https://trip.com/](https://trip.com) and http://127.0.0.1:5202/'), /md-link-chip-site">trip\.com<\/span><\/a> and <a[^>]+><span class="md-link-chip-mark" aria-hidden="true"><\/span><span class="md-link-chip-site">127\.0\.0\.1:5202<\/span><\/a>/u)
+})
+
+test('a file name or a site named in a sentence stays text instead of linking to a made-up host', () => {
+  const html = renderChatMarkdown('Updated README.md, deploy.sh and main.py; rated 9.9 on Trip.com.')
+  assert.doesNotMatch(html, /<a /u)
+  assert.match(renderChatMarkdown('mail jo@example.com'), /<a href="mailto:jo@example\.com"/u, 'e-mail addresses still link')
 })
 
 test("each task link carries its to-do's state for the glyph, and other HTML is untouched", () => {

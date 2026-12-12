@@ -2,13 +2,15 @@ import markdownit from 'markdown-it'
 import { installAppLinks } from './appLinks'
 import './appLinks.css'
 import { installCodeBlockHeaders, installTableCards } from './markdownBlocks'
+import { installLinkChips } from './linkChips'
+import './linkChips.css'
 
 /**
  * The chat's markdown renderer, shared by replies, work-log narration and inbox cards: raw HTML
  * is escaped, links open in a new tab (in-app task and chat links open in place, see
- * appLinks.ts), local image paths load through the bridge, and code blocks and tables get Duet's
- * headers and cards. Rendered text is cached, since a long chat renders the same replies again
- * and again.
+ * appLinks.ts), local image paths load through the bridge, code blocks and tables get Duet's
+ * headers and cards, and a bare web address becomes a chip that says its site (linkChips.ts).
+ * Rendered text is cached, since a long chat renders the same replies again and again.
  */
 
 const md = markdownit({
@@ -17,6 +19,9 @@ const md = markdownit({
   typographer: true,
   breaks: true,
 })
+// Only addresses with a scheme become links: a file name such as README.md or deploy.sh, or a
+// site named in a sentence ("rated 9.9 on Trip.com"), stays text instead of linking to a host.
+md.linkify.set({ fuzzyLink: false })
 
 /** A picture's address as the page can load it: absolute paths and file:// go through /codex-local-image. */
 export function toRenderableImageUrl(value: string): string {
@@ -70,6 +75,7 @@ md.renderer.rules.link_open = (tokens, idx, options, env, self) => {
 installCodeBlockHeaders(md)
 installTableCards(md)
 installAppLinks(md)
+installLinkChips(md)
 
 const markdownCache = new Map<string, string>()
 let markdownCacheSize = 0

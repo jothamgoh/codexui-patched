@@ -40,7 +40,6 @@ const {
   createInboxRoutes,
   INBOX_ALERT_METHOD,
   inboxCardPush,
-  inboxCardWaitsOutQuietHours,
   shouldAlertInboxItem,
   INBOX_TOOL_NAME,
   INBOX_UPDATED_METHOD,
@@ -272,8 +271,8 @@ test('a damaged inbox file is reported and never overwritten', async (t) => {
 // ── The tool ──
 
 test('tool arguments get defaults, one-line titles and choices, and errors that say how to fix the call', () => {
-  assert.deepEqual(parseInboxPostArguments({ kind: 'idea', title: ' Cache\nit ', summary: 'Faster.\n\nMuch.', options: ['a', 'b'] }), {
-    kind: 'idea',
+  assert.deepEqual(parseInboxPostArguments({ kind: 'review', title: ' Cache\nit ', summary: 'Faster.\n\nMuch.', options: ['a', 'b'] }), {
+    kind: 'review',
     priority: 'normal',
     title: 'Cache it',
     summary: 'Faster.\n\nMuch.',
@@ -294,7 +293,8 @@ test('tool arguments get defaults, one-line titles and choices, and errors that 
   assert.deepEqual(parsed.options, ['Use A', 'B'])
   assert.deepEqual(parsed.evidence, [{ label: 'shot.png', path: '/tmp/shot.png' }, { label: 'PR', url: 'https://github.com/o/r/pull/1' }])
   const fails = (args, pattern) => assert.throws(() => parseInboxPostArguments({ kind: 'review', title: 't', summary: 's', ...args }), pattern)
-  fails({ kind: 'memo' }, /kind must be one of decision, review, idea, fyi/u)
+  fails({ kind: 'memo' }, /kind must be one of decision, review, fyi/u)
+  fails({ kind: 'idea' }, /kind must be one of/u)
   fails({ title: ' ' }, /title is required/u)
   fails({ summary: undefined }, /summary is required/u)
   fails({ kind: 'decision', options: ['only'] }, /at least two options/u)
@@ -364,7 +364,9 @@ test('Codex chats CodexUI starts get the tool and its instructions, and project-
 
 test('the tool tells agents when to post, how cards differ from to-dos and replies, and not to wait', () => {
   const text = `${INBOX_DYNAMIC_TOOL_SPEC.description} ${INBOX_TOOL_INSTRUCTIONS}`
-  for (const kind of ['decision', 'review', 'idea', 'fyi']) assert.match(text, new RegExp(`\\b${kind}\\b`, 'u'))
+  for (const kind of ['decision', 'review', 'fyi']) assert.match(text, new RegExp(`\\b${kind}\\b`, 'u'))
+  assert.doesNotMatch(text, /\bidea\b/u)
+  assert.match(text, /To propose new work, add a suggested task with todo_update instead of posting a card\./u)
   assert.match(text, /sparingly/u)
   assert.match(text, /absolute paths/u)
   assert.match(text, /todo_update/u)
@@ -575,11 +577,10 @@ test('a card alert says what is needed and from which chat, and opens the card',
     tag: 'inbox:ibx_0123456789ab',
   })
   assert.equal(inboxCardPush({ ...item, kind: 'review', threadTitle: '' }).title, 'Ready for review')
-  assert.equal(inboxCardPush({ ...item, kind: 'idea' }).title, 'New idea · Dark mode')
   assert.equal(shouldAlertInboxItem(item), true)
+  assert.equal(shouldAlertInboxItem({ ...item, kind: 'review', priority: 'urgent' }), true)
   assert.equal(shouldAlertInboxItem({ ...item, kind: 'fyi' }), false)
   assert.equal(shouldAlertInboxItem({ ...item, priority: 'low' }), false)
-  assert.deepEqual(['decision', 'review', 'idea'].map((kind) => inboxCardWaitsOutQuietHours({ ...item, kind })), [false, false, true])
 })
 
 function routerHarness({ quiet = false } = {}) {
@@ -623,23 +624,16 @@ test('a new card alerts devices and Telegram like a chat alert; answering a card
   assert.deepEqual(harness.held, [])
 })
 
-test('in quiet hours decisions and reviews still alert, while ideas wait for the summary', async (t) => {
+test('in quiet hours a new decision or review still alerts, like a question or an approval', async (t) => {
   const harness = routerHarness({ quiet: true })
   t.after(() => harness.router.dispose())
   const card = (kind, id) => ({ ...draft({ kind, title: `A ${kind}` }), id, status: 'open', snoozedUntilIso: '' })
   harness.emit({ method: INBOX_ALERT_METHOD, params: { item: card('decision', 'ibx_000000000001') }, atIso: '2026-12-12T15:00:00.000Z' })
   harness.emit({ method: INBOX_ALERT_METHOD, params: { item: card('review', 'ibx_000000000002') }, atIso: '2026-12-12T15:00:00.000Z' })
-  harness.emit({ method: INBOX_ALERT_METHOD, params: { item: card('idea', 'ibx_000000000003') }, atIso: '2026-12-12T15:01:00.000Z' })
   await delay(10)
   assert.deepEqual(harness.webPush.map((push) => push.tag), ['inbox:ibx_000000000001', 'inbox:ibx_000000000002'])
   assert.equal(harness.telegram.length, 2)
-  assert.deepEqual(harness.held, [{
-    id: 'inbox:ibx_000000000003',
-    kind: 'alert',
-    title: 'New idea: A idea',
-    url: inboxCardLink('ibx_000000000003'),
-    atIso: '2026-12-12T15:01:00.000Z',
-  }])
+  assert.deepEqual(harness.held, [])
 })
 
 // ── The answer message ──
@@ -671,8 +665,7 @@ test('answer messages read back as the card id, headline and comment, also when 
   ])
 
   for (const [overrides, resolution] of [
-    [{ kind: 'idea' }, { verdict: 'approve' }],
-    [{ kind: 'idea' }, { verdict: 'reject', comment: 'Not this quarter.' }],
+    [{ kind: 'review' }, { verdict: 'reject', comment: 'Not this quarter.' }],
     [{ kind: 'decision' }, { verdict: 'reject' }],
     [{ kind: 'decision' }, { verdict: 'choose', comment: 'Use the cache.' }],
     [{ kind: 'fyi' }, { verdict: 'ack', comment: 'Thanks.' }],
@@ -695,7 +688,7 @@ test('the queue orders by priority, then kind, then age, and leaves snoozed card
     card('decision-new', 'normal', 'decision', '2026-12-12T01:30:00Z'),
     card('review-new', 'normal', 'review', '2026-12-12T01:40:00Z'),
     card('snoozed', 'urgent', 'decision', '2026-12-01T00:00:00Z', '2026-12-12T05:00:00Z'),
-    card('woken', 'low', 'idea', '2026-12-01T00:00:00Z', '2026-12-12T01:00:00Z'),
+    card('woken', 'low', 'review', '2026-12-01T00:00:00Z', '2026-12-12T01:00:00Z'),
     { ...card('answered', 'urgent', 'decision', '2026-12-01T00:00:00Z'), status: 'resolved' },
   ]
   assert.deepEqual(waitingInboxItems(items, T0).map((item) => item.id), ['fyi-urgent', 'decision-new', 'review-old', 'review-new', 'woken'])

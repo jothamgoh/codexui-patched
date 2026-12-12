@@ -1,19 +1,18 @@
 # Inbox cards
 
 Chats post cards to the inbox when they need the user: a decision, a review of
-finished work with proof, an idea, or an FYI. The user answers in the inbox, from
-any device, and the answer goes back to the chat that posted the card as a new
+finished work with proof, or an FYI. The user answers in the inbox, from any
+device, and the answer goes back to the chat that posted the card as a new
 message starting with `[Inbox]`, so the chat carries on.
 
 ## Cards
 
-A chat posts a card with the `inbox_post` tool. A card has one of four kinds.
+A chat posts a card with the `inbox_post` tool. A card has one of three kinds.
 
 | Kind | Use it for | Answers |
 |---|---|---|
 | `decision` | A choice only the user can make, with options and a recommendation | Pick an option (or type an answer when there are no options), or reject them all |
 | `review` | Finished work that needs sign-off, with proof attached | Approve, request changes (with a comment), or reject |
-| `idea` | Work the chat proposes that nobody asked for | Approve or reject |
 | `fyi` | News that needs no answer | Got it, with an optional reply |
 
 A card also has a one-line title, a markdown summary, an optional
@@ -25,8 +24,9 @@ One chat can have at most 20 open cards. To change a card, the chat posts a new
 one with `replacesItemId`; the old card is marked as replaced.
 
 Cards are not to-dos: `todo_update` keeps things the user does themselves, while
-a card asks for an answer that comes back to the chat. A chat the user is
-talking to right now asks in its reply instead.
+a card asks for an answer that comes back to the chat. To propose new work, a
+chat adds a suggested task with `todo_update` instead of posting a card. A chat
+the user is talking to right now asks in its reply instead.
 
 ## Who gets the tool
 
@@ -42,15 +42,16 @@ talking to right now asks in its reply instead.
 
 ## Alerts
 
-A new card that is not an FYI and not `low` priority alerts the user's devices
+A new decision or review that is not `low` priority alerts the user's devices
 the way a chat alert does: Web Push on each device by that device's setting,
 and Telegram when it is on. The title says what is needed and names the chat
-("Decision needed · Dark mode", "Ready for review · …", "New idea · …"), the
-body is the card's title, and the push opens the card at
-`/#/?activity=all&card=<id>`. Telegram gets the title and the link only.
+("Decision needed · Dark mode", "Ready for review · …"), the body is the card's
+title, and the push opens the card at `/#/?activity=all&card=<id>`. Telegram
+gets the title and the link only. FYIs and `low` cards wait in the inbox
+without a push.
 
-During quiet hours, decisions and reviews still alert, like questions and
-approvals. Ideas wait for the summary when quiet hours end.
+Quiet hours do not hold card alerts back: a card asks for an answer, so like a
+question or an approval it alerts at once.
 
 Answering a card sends no push. The chat's reply to the answer alerts as any
 finished reply does.

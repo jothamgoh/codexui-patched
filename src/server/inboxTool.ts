@@ -23,7 +23,7 @@ export const INBOX_DYNAMIC_TOOL_SPEC = {
       kind: {
         type: 'string',
         enum: [...INBOX_KINDS],
-        description: 'decision: a choice only the user can make. review: finished work that needs sign-off, with proof. idea: work you propose that nobody asked for. fyi: news, no answer needed.',
+        description: 'decision: a choice only the user can make. review: finished work that needs sign-off, with proof. fyi: news, no answer needed.',
       },
       title: { type: 'string', description: 'A short headline, under 80 characters.' },
       summary: {
@@ -56,7 +56,7 @@ export const INBOX_DYNAMIC_TOOL_SPEC = {
 } satisfies Record<string, unknown>
 
 export const INBOX_TOOL_INSTRUCTIONS =
-  'Post inbox cards with inbox_post sparingly, for asks the user should be able to clear without reading this chat: a decision only they can make (keep working on what you can, or stop), a review of finished work that needs sign-off, with proof such as screenshots (absolute paths) and links, an idea for work nobody asked for, or an fyi with news that needs no answer. While they are chatting with you here, ask in your reply instead. Cards are not to-dos: todo_update holds things the user does themselves; a card asks for an answer that comes back to this chat.'
+  'Post inbox cards with inbox_post sparingly, for asks the user should be able to clear without reading this chat: a decision only they can make (keep working on what you can, or stop), a review of finished work that needs sign-off, with proof such as screenshots (absolute paths) and links, or an fyi with news that needs no answer. While they are chatting with you here, ask in your reply instead. A card asks for an answer that comes back to this chat; todo_update holds things the user does themselves. To propose new work, add a suggested task with todo_update instead of posting a card.'
 
 function asRecord(value: unknown): Record<string, unknown> | null {
   return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null

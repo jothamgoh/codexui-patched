@@ -57,7 +57,7 @@ const props = withDefaults(defineProps<{
 }>(), { channelId: null, placeholder: 'Add a task…' })
 
 const emit = defineEmits<{
-  (event: 'added'): void
+  (event: 'added', todo: TodoItem | null): void
   /** Start this new to-do as a chat now. */
   (event: 'start', todo: TodoItem): void
 }>()
@@ -92,7 +92,7 @@ async function submit(then: 'add' | 'start'): Promise<void> {
     const todo = await addTodo({ text: value, dueAtIso: dueAtIso.value, channelId: props.channelId })
     text.value = ''
     dueAtIso.value = null
-    emit('added')
+    emit('added', todo)
     if (then === 'start' && todo) emit('start', todo)
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : 'Could not add the task.'

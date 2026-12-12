@@ -127,7 +127,7 @@
     <div class="tasks-bottom">
       <InboxUndoToast class="tasks-bottom-undo" :offer="undoOffer" @undo="undo" @expire="inboxCards.sendWaitingAnswer()" />
       <div v-if="!searching" class="tasks-bottom-add">
-        <AddTodoField placement="bottom" :now="now" :channel-id="addChannelId" @start="startTask($event.id)" />
+        <AddTodoField placement="bottom" :now="now" :channel-id="addChannelId" @added="onAdded" @start="startTask($event.id)" />
       </div>
     </div>
   </section>
@@ -144,7 +144,9 @@ import { useTaskStates } from '../../../composables/useTaskStates'
 import { useThreadDone } from '../../../composables/useThreadDone'
 import { useThreadOutcomes } from '../../../composables/useThreadOutcomes'
 import { useTodos } from '../../../composables/useTodos'
+import type { TodoItem } from '../../../api/chatTasks'
 import { EVERYTHING_CHANNEL_ID } from '../../../types/channels'
+import { todoDue } from '../../../utils/inboxTasks'
 import { chatStatusReader } from '../../../utils/notificationActivity'
 import { formatCompactRelativeTime } from '../../../utils/relativeTime'
 import {
@@ -277,6 +279,12 @@ function openTodo(row: TaskRow): void {
   if (!todo || isSaving(todo.id)) return
   if (taskStates) taskStates.openTask(todo.id)
   else openTaskPage(todo.id)
+}
+
+/** A task due after today would vanish from Today as it is added: show All, where it is. */
+function onAdded(todo: TodoItem | null): void {
+  const due = todoDue(todo?.dueAtIso, new Date(props.now))
+  if (filter.value === 'today' && due && due.inDays > 0) filter.value = 'all'
 }
 
 function openCard(id: string): void {

@@ -4,7 +4,8 @@
  * and the user's answer goes back to that chat as a message.
  */
 
-export const INBOX_KINDS = ['decision', 'review', 'idea', 'fyi'] as const
+/** Proposed new work is not a card: chats add it to the to-do list as a suggested task with `todo_update`. */
+export const INBOX_KINDS = ['decision', 'review', 'fyi'] as const
 export type InboxKind = (typeof INBOX_KINDS)[number]
 
 export const INBOX_PRIORITIES = ['urgent', 'high', 'normal', 'low'] as const
@@ -17,7 +18,6 @@ export type InboxVerdict = (typeof INBOX_VERDICTS)[number]
 export const INBOX_VERDICTS_BY_KIND: Readonly<Record<InboxKind, readonly InboxVerdict[]>> = {
   decision: ['choose', 'reject'],
   review: ['approve', 'changes', 'reject'],
-  idea: ['approve', 'reject'],
   fyi: ['ack'],
 }
 

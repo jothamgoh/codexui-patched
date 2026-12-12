@@ -1,7 +1,7 @@
 import type { InboxItem, InboxKind, InboxPriority, OpenInboxItem, ResolvedInboxItem } from '../types/inbox'
 
 const PRIORITY_RANK: Record<InboxPriority, number> = { urgent: 0, high: 1, normal: 2, low: 3 }
-const KIND_RANK: Record<InboxKind, number> = { decision: 0, review: 1, idea: 2, fyi: 3 }
+const KIND_RANK: Record<InboxKind, number> = { decision: 0, review: 1, fyi: 2 }
 
 /** An open card that is not snoozed past `nowMs`. */
 export function isInboxItemWaiting(item: InboxItem, nowMs: number): item is OpenInboxItem {
@@ -10,7 +10,7 @@ export function isInboxItemWaiting(item: InboxItem, nowMs: number): item is Open
   return !Number.isFinite(until) || until <= nowMs
 }
 
-/** Most pressing first: priority, then decisions, reviews, ideas and FYIs, then the card that has waited longest. */
+/** Most pressing first: priority, then decisions, reviews and FYIs, then the card that has waited longest. */
 export function compareInboxItems(left: InboxItem, right: InboxItem): number {
   return PRIORITY_RANK[left.priority] - PRIORITY_RANK[right.priority]
     || KIND_RANK[left.kind] - KIND_RANK[right.kind]
@@ -48,7 +48,7 @@ export function inboxCardLink(id: string): string {
   return `/#/?activity=all&card=${encodeURIComponent(id)}`
 }
 
-const KIND_NOUN: Record<InboxKind, string> = { decision: 'question', review: 'review', idea: 'idea', fyi: 'note' }
+const KIND_NOUN: Record<InboxKind, string> = { decision: 'question', review: 'review', fyi: 'note' }
 
 /**
  * The message that brings the user's answer back to the chat that posted the card. The server
@@ -59,7 +59,7 @@ export function inboxReplyText(item: ResolvedInboxItem): string {
   const card = `your ${KIND_NOUN[item.kind]} “${item.title}” (card ${item.id})`
   const head = (() => {
     switch (verdict) {
-      case 'approve': return item.kind === 'idea' ? `Approved ${card}. Go ahead.` : `Approved ${card}.`
+      case 'approve': return `Approved ${card}.`
       case 'changes': return `Changes requested on ${card}:`
       case 'reject': return item.kind === 'decision' ? `None of the options in ${card}.` : `Rejected ${card}.`
       case 'choose': return choice ? `Answered ${card}: ${choice}` : `Answered ${card}:`

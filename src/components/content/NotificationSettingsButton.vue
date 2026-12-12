@@ -380,10 +380,9 @@ function taskChatState(todoId: string): { label: string; tone: InboxTone; update
   return row ? { label: row.stateLabel, tone: INBOX_STATE_TONES[row.state], update: row.update } : null
 }
 
-/** The floating card for a chat at work or waiting, on the home screen and in other chats. */
+/** The floating card for a chat that needs Jo, on the home screen and in other chats. */
 const chatPip = useChatPip({
   activity,
-  threads: computed(() => props.threads),
   activeThreadId: computed(() => props.activeThreadId),
   decisionCards,
 })

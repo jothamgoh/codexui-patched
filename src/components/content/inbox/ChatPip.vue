@@ -6,27 +6,22 @@
         :key="pip.threadId"
         ref="cardRef"
         class="chat-pip"
-        :class="[`is-${tone}`, { 'is-urgent': urgent }]"
         :style="placementStyle"
         aria-label="Chat status"
       >
         <button class="chat-pip-open" type="button" :aria-label="openLabel" @click="emit('open', pip.threadId)">
           <span class="chat-pip-title">{{ pip.title }}</span>
           <span class="chat-pip-state">
-            <span class="chat-pip-lead">
-              <InboxGlyph v-if="!urgent" class="chat-pip-glyph" :state="pip.state" />
-              <span class="chat-pip-lead-text">{{ pip.lead }}</span>
-            </span>
-            <span v-if="pip.detail" class="chat-pip-detail">{{ pip.detail }}</span>
+            <span class="chat-pip-lead">{{ pip.lead }}</span>
+            <span class="chat-pip-detail">{{ pip.detail }}</span>
           </span>
-          <span v-if="pip.plan" class="chat-pip-plan">{{ pip.plan }}</span>
         </button>
         <button class="chat-pip-close" type="button" aria-label="Hide until something changes" title="Hide until something changes" @click="emit('dismiss')">
           <X aria-hidden="true" />
         </button>
       </aside>
     </Transition>
-    <!-- Says when a chat needs Jo or has finished; its steps would be too chatty to read out. -->
+    <!-- Says when a chat needs Jo. -->
     <p class="sr-only" aria-live="polite">{{ announcement }}</p>
   </Teleport>
 </template>
@@ -37,13 +32,11 @@ import { useRoute } from 'vue-router'
 import { X } from '@lucide/vue'
 import { useMobile } from '../../../composables/useMobile'
 import { pipPlacement, type ChatPip } from '../../../utils/chatPip'
-import { INBOX_STATE_TONES } from '../../../utils/notificationActivity'
-import InboxGlyph from './InboxGlyph.vue'
 
 /**
- * Claude Duet's floating mini-window for a chat at work (see utils/chatPip.ts). Phones: a
- * compact card top-right under the header. Desktop: a small card bottom-right of the chat
- * area, above the composer. Orange when the chat needs Jo; a tap opens the chat.
+ * Claude Duet's floating card for a chat that needs Jo (see utils/chatPip.ts), in orange.
+ * Phones: a compact card top-right under the header. Desktop: a small card bottom-right of the
+ * chat area, above the composer. A tap opens the chat, or a decision's inbox card.
  */
 const props = defineProps<{ pip: ChatPip | null }>()
 const emit = defineEmits<{
@@ -55,19 +48,8 @@ const { isMobile } = useMobile()
 const route = useRoute()
 const cardRef = ref<HTMLElement | null>(null)
 
-const urgent = computed(() => props.pip?.state === 'needs_ok' || props.pip?.state === 'needs_answer')
-const tone = computed(() => props.pip ? INBOX_STATE_TONES[props.pip.state] : 'quiet')
-const announcement = computed(() => {
-  const pip = props.pip
-  if (!pip || pip.state === 'working') return ''
-  return urgent.value ? `${pip.lead} in ${pip.title}: ${pip.detail.toLowerCase()}.` : `${pip.title}: ${pip.lead.toLowerCase()}.`
-})
-const openLabel = computed(() => {
-  const pip = props.pip
-  if (!pip) return ''
-  if (urgent.value) return `${pip.lead} in ${pip.title}: ${pip.detail.toLowerCase()}. Open the ${pip.cardId ? 'card' : 'chat'}.`
-  return `${pip.title}: ${[pip.lead, pip.detail, pip.plan].filter(Boolean).join(', ')}. Open the chat.`
-})
+const announcement = computed(() => props.pip ? `${props.pip.lead} in ${props.pip.title}: ${props.pip.detail.toLowerCase()}.` : '')
+const openLabel = computed(() => props.pip ? `${announcement.value} Open the ${props.pip.cardId ? 'card' : 'chat'}.` : '')
 
 // --- Placement --------------------------------------------------------------------
 // The card floats over the page, so it reads the layout it must keep clear of: the chat area
@@ -140,37 +122,21 @@ onBeforeUnmount(() => {
 })
 
 // A new card, or another page (another composer), is measured once it is drawn.
-watch(() => [props.pip?.threadId, props.pip?.state, route.fullPath], () => { void nextTick(scheduleMeasure) })
+watch(() => [props.pip?.threadId, route.fullPath], () => { void nextTick(scheduleMeasure) })
 </script>
 
 <style scoped>
 .chat-pip {
-  --pip-fg: var(--text-primary);
-  --pip-soft: var(--text-secondary);
-  --pip-faint: var(--text-tertiary);
-  /* Duet's needs-you orange: the brand colour deepened until white text reads on it. */
-  --pip-urgent: color-mix(in srgb, var(--brand) 78%, #000);
   position: fixed;
   z-index: 35;
   top: calc(max(8px, env(safe-area-inset-top, 0px)) + 60px);
   right: max(12px, env(safe-area-inset-right, 0px));
   width: clamp(156px, 40vw, 190px);
   border-radius: 20px;
-  /* Floats like the header's controls, but a little more solid: text runs under it. */
-  background: color-mix(in srgb, var(--surface-card) 94%, transparent);
-  -webkit-backdrop-filter: blur(16px);
-  backdrop-filter: blur(16px);
-  box-shadow: var(--shadow-float), inset 0 0 0 1px var(--float-border);
-  color: var(--pip-fg);
-  transition: background-color 200ms ease;
-}
-
-.chat-pip.is-urgent {
-  --pip-fg: #fff;
-  --pip-soft: rgba(255, 255, 255, 0.88);
-  --pip-faint: rgba(255, 255, 255, 0.75);
-  background: var(--pip-urgent);
+  /* Duet's needs-you orange: the brand colour deepened until white text reads on it. */
+  background: color-mix(in srgb, var(--brand) 78%, #000);
   box-shadow: var(--shadow-float);
+  color: #fff;
 }
 
 .chat-pip-open {
@@ -186,22 +152,13 @@ watch(() => [props.pip?.threadId, props.pip?.state, route.fullPath], () => { voi
 }
 
 .chat-pip-open:active {
-  background: color-mix(in srgb, var(--text-primary) 6%, transparent);
-}
-
-.chat-pip.is-urgent .chat-pip-open:active {
   background: rgba(0, 0, 0, 0.12);
 }
 
 .chat-pip-open:focus-visible,
 .chat-pip-close:focus-visible {
-  outline: 2px solid var(--accent);
+  outline: 2px solid #fff;
   outline-offset: 2px;
-}
-
-.chat-pip.is-urgent .chat-pip-open:focus-visible,
-.chat-pip.is-urgent .chat-pip-close:focus-visible {
-  outline-color: #fff;
 }
 
 /* The ✕ sits in the card's top-left corner, as in Duet: the title's first line starts after it. */
@@ -217,7 +174,7 @@ watch(() => [props.pip?.threadId, props.pip?.state, route.fullPath], () => { voi
   -webkit-line-clamp: 3;
 }
 
-/* Phones: the coloured state, then what it is doing on a line of its own. */
+/* Phones: who needs Jo, then what for on a line of its own. */
 .chat-pip-state {
   display: flex;
   min-width: 0;
@@ -225,53 +182,24 @@ watch(() => [props.pip?.threadId, props.pip?.state, route.fullPath], () => { voi
   gap: 1px;
 }
 
-.chat-pip-lead {
-  display: flex;
-  min-width: 0;
-  align-items: center;
-  gap: 5px;
-  font-size: 13px;
-  font-weight: 600;
-  line-height: 18px;
-}
-
-.chat-pip.is-working .chat-pip-lead {
-  color: var(--status-working);
-}
-
-.chat-pip.is-ready .chat-pip-lead {
-  color: var(--status-ready);
-}
-
-.chat-pip.is-danger .chat-pip-lead {
-  color: var(--status-danger);
-}
-
-.chat-pip-lead-text,
-.chat-pip-detail,
-.chat-pip-plan {
+.chat-pip-lead,
+.chat-pip-detail {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.chat-pip-glyph,
-.chat-pip-glyph :deep(svg) {
-  width: 16px;
-  height: 16px;
-}
-
-.chat-pip-detail {
-  color: var(--pip-soft);
+.chat-pip-lead {
   font-size: 13px;
+  font-weight: 600;
   line-height: 18px;
 }
 
-.chat-pip-plan {
-  color: var(--pip-faint);
-  font-size: 12.5px;
-  line-height: 17px;
+.chat-pip-detail {
+  color: rgba(255, 255, 255, 0.88);
+  font-size: 13px;
+  line-height: 18px;
 }
 
 .chat-pip-close {
@@ -284,8 +212,8 @@ watch(() => [props.pip?.threadId, props.pip?.state, route.fullPath], () => { voi
   align-items: center;
   justify-content: center;
   border-radius: var(--radius-pill);
-  background: color-mix(in srgb, var(--text-primary) 10%, transparent);
-  color: var(--pip-fg);
+  background: rgba(0, 0, 0, 0.2);
+  color: #fff;
   -webkit-tap-highlight-color: transparent;
 }
 
@@ -294,10 +222,6 @@ watch(() => [props.pip?.threadId, props.pip?.state, route.fullPath], () => { voi
   content: '';
   position: absolute;
   inset: -9px;
-}
-
-.chat-pip.is-urgent .chat-pip-close {
-  background: rgba(0, 0, 0, 0.2);
 }
 
 .chat-pip-close :deep(svg) {
@@ -333,7 +257,7 @@ watch(() => [props.pip?.threadId, props.pip?.state, route.fullPath], () => { voi
     -webkit-line-clamp: 2;
   }
 
-  /* The state and what it is doing share a line, as in an inbox row. */
+  /* Who needs Jo and what for share a line, as in an inbox row. */
   .chat-pip-state {
     flex-direction: row;
     align-items: center;
@@ -352,26 +276,14 @@ watch(() => [props.pip?.threadId, props.pip?.state, route.fullPath], () => { voi
   .chat-pip-detail::before {
     content: '·';
     margin: 0 6px;
-    color: var(--pip-faint);
-  }
-
-  .chat-pip-plan {
-    font-size: 13px;
+    color: rgba(255, 255, 255, 0.75);
   }
 
   .chat-pip-open:hover {
-    background: color-mix(in srgb, var(--text-primary) 5%, transparent);
-  }
-
-  .chat-pip.is-urgent .chat-pip-open:hover {
     background: rgba(0, 0, 0, 0.1);
   }
 
   .chat-pip-close:hover {
-    background: color-mix(in srgb, var(--text-primary) 16%, transparent);
-  }
-
-  .chat-pip.is-urgent .chat-pip-close:hover {
     background: rgba(0, 0, 0, 0.3);
   }
 }
@@ -382,12 +294,6 @@ watch(() => [props.pip?.threadId, props.pip?.state, route.fullPath], () => { voi
 
 .chat-pip-leave-active {
   transition: opacity 260ms ease;
-}
-
-/* A finished chat's card fades out slowly once its moment has passed. */
-.chat-pip.is-ready.chat-pip-leave-active,
-.chat-pip.is-danger.chat-pip-leave-active {
-  transition-duration: 700ms;
 }
 
 .chat-pip-enter-from {
@@ -406,10 +312,6 @@ watch(() => [props.pip?.threadId, props.pip?.state, route.fullPath], () => { voi
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .chat-pip {
-    transition: none;
-  }
-
   .chat-pip-enter-active {
     transition: opacity 120ms linear;
   }

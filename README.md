@@ -440,6 +440,8 @@ npm test
 npm run build
 ```
 
+`npm run test:e2e` runs the browser tests (`tests/*.e2e.mjs`) in about 90 seconds, each on its own frontend-only Vite in a scratch environment, so it is safe from a shell inside a CodexUI chat; it needs Playwright's Chromium (`npx playwright install chromium`), so it stays out of `npm test` and CI.
+
 ## Project status and attribution
 
 This is an independently maintained distribution. It began from the

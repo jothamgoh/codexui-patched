@@ -1,10 +1,12 @@
 import { TODO_TOOL_NAME, todoPageHref, type TodoItem, type TodoPatch, type TodoResource } from '../api/chatTasks'
 import { DEFAULT_AUTOMATION_TIME_ZONE } from '../types/automations'
 import { EVERYTHING_CHANNEL_ID, type Channel } from '../types/channels'
+import type { ReasoningEffort } from '../types/codex'
 import { todoChatMessage } from '../utils/inboxTasks'
 import { todoMarkdownLink } from '../utils/taskLinks'
 import { taskMessageText, type TaskMessageSender } from '../utils/taskMessages'
 import { taskNoteTitle } from '../utils/taskNotes'
+import type { StartedChat } from './claudeChats'
 import type { TaskProgress } from './taskFollower'
 import { parseNewTodo, parseResources, parseTodoPatch, parseUpdates, type TodoChange, type TodoStore } from './todoStore'
 
@@ -98,8 +100,11 @@ export type TaskChats = {
   ready: () => Promise<void>
   /** Checks the folder a task's chat would start in and answers the path to use, or throws why it can't. */
   checkFolder: (cwd: string) => Promise<string>
-  /** Starts a task's chat: always a new Claude chat in `cwd`, named `name`, sent `message` first. Resolves its id. */
-  start: (input: { cwd: string; name: string; message: string }) => Promise<string>
+  /**
+   * Starts a task's chat: always a new Claude chat in `cwd`, at `effort` when given, named `name`,
+   * sent `message` first. Resolves its id and the reply that message started.
+   */
+  start: (input: { cwd: string; name: string; message: string; effort?: ReasoningEffort }) => Promise<StartedChat>
   /** Queues a message for a task's chat; the chat mailbox sends it once that chat is not replying. */
   send: (message: { threadId: string; todoId: string; fromThreadId: string; text: string }) => Promise<void>
   /** A chat's title; '' when it has none. */
@@ -308,7 +313,7 @@ export function createTodoTool(options: TodoToolOptions) {
       const titles = new Map(await Promise.all(linkedChatIds(brief).map(async (id) => [id, await taskChats.chatTitle(id).catch(() => '')] as const)))
       let chatId: string
       try {
-        chatId = await taskChats.start({ cwd, name: taskNoteTitle(todo.text), message: todoChatMessage(brief, (id) => titles.get(id) ?? '') })
+        chatId = (await taskChats.start({ cwd, name: taskNoteTitle(todo.text), message: todoChatMessage(brief, (id) => titles.get(id) ?? '') })).threadId
       } catch (error) {
         const added = existing ? '' : `"${todo.text}" is saved as a suggested task (to-do id ${todo.id}), but `
         throw new Error(`${added}its chat could not start: ${errorMessage(error)}`)

@@ -1,3 +1,4 @@
+import type { ReasoningEffort } from '../types/codex'
 import { isClaudeThreadId, type ClaudeBackend } from './claudeBackend'
 import { CLAUDE_HOST_DOWN_MESSAGE } from './claudeProcessHost'
 
@@ -5,6 +6,9 @@ export const CLAUDE_SIGNED_OUT_MESSAGE = "Claude isn't signed in on this CodexUI
 
 /** Claude can't start a chat now; the message says why, for the user to read as is. */
 export class ClaudeUnavailableError extends Error {}
+
+/** A chat CodexUI started, and the reply its first message started: '' without a message, or when Claude named none. */
+export type StartedChat = { threadId: string; turnId: string }
 
 type ClaudeChatsOptions = {
   claude: Pick<ClaudeBackend, 'rpc' | 'readProviderStatus' | 'isListedChat'>
@@ -47,27 +51,30 @@ export function createClaudeChats(options: ClaudeChatsOptions) {
   }
 
   /**
-   * Starts a Claude chat in `cwd` on the default model, named `name`, and sends it `message` when
-   * one is given. A chat that cannot take its first message is deleted again.
+   * Starts a Claude chat in `cwd` on the default model, at `effort` or else the default effort,
+   * named `name`, and sends it `message` when one is given. A chat that cannot take its first
+   * message is deleted again.
    */
-  const start = async (input: { cwd: string; name: string; message?: string }): Promise<string> => {
+  const start = async (input: { cwd: string; name: string; message?: string; effort?: ReasoningEffort }): Promise<StartedChat> => {
     await ready()
-    const { model, effort } = defaults()
+    const { model, effort: defaultEffort } = defaults()
+    const effort = input.effort ?? defaultEffort
     const started = asRecord(await claude.rpc('thread/start', { model, cwd: input.cwd, ...(effort ? { effort } : {}) }))
     const threadId = asRecord(started?.thread)?.id
     if (typeof threadId !== 'string' || !threadId) throw new Error('Claude did not return the new chat.')
     await rename(threadId, input.name).catch((error: unknown) => {
       console.warn(`[claude-chats] Could not name chat ${threadId}:`, errorMessage(error))
     })
-    if (input.message) {
-      try {
-        await claude.rpc('turn/start', { threadId, input: [{ type: 'text', text: input.message }] })
-      } catch (error) {
-        await claude.rpc('thread/delete', { threadId }).catch(() => undefined)
-        throw error
-      }
+    if (!input.message) return { threadId, turnId: '' }
+    let turn: unknown
+    try {
+      turn = await claude.rpc('turn/start', { threadId, input: [{ type: 'text', text: input.message }] })
+    } catch (error) {
+      await claude.rpc('thread/delete', { threadId }).catch(() => undefined)
+      throw error
     }
-    return threadId
+    const turnId = asRecord(asRecord(turn)?.turn)?.id
+    return { threadId, turnId: typeof turnId === 'string' ? turnId : '' }
   }
 
   /** Whether the chat is still there: a Claude chat CodexUI keeps, not deleted or archived. */

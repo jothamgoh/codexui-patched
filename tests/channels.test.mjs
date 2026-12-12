@@ -70,7 +70,8 @@ function fakeChats() {
       const threadId = `claude-00000000-0000-4000-8000-${String(started.length + 1).padStart(12, '0')}`
       started.push({ cwd, name })
       live.add(threadId)
-      return threadId
+      // A channel's chat starts without a message, so no reply.
+      return { threadId, turnId: '' }
     },
     rename: async (threadId, name) => {
       renamed.push({ threadId, name })

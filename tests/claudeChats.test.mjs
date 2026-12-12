@@ -37,8 +37,8 @@ const { createClaudeChats, ClaudeUnavailableError, CLAUDE_SIGNED_OUT_MESSAGE, Cl
   '../src/server/claudeProcessHost.ts',
 )
 
-/** A Claude backend behind a fake: records each rpc, answers thread/start with a new chat. */
-function fakeClaude({ status = async () => ({ connected: true }), failTurn = false } = {}) {
+/** A Claude backend behind a fake: records each rpc, answers thread/start with a new chat and turn/start with its reply. */
+function fakeClaude({ status = async () => ({ connected: true }), failTurn = false, turn = { id: 'turn-first' } } = {}) {
   const calls = []
   return {
     calls,
@@ -49,6 +49,7 @@ function fakeClaude({ status = async () => ({ connected: true }), failTurn = fal
         calls.push({ method, params })
         if (method === 'thread/start') return { thread: { id: 'claude-new' } }
         if (method === 'turn/start' && failTurn) throw new Error('Claude Code closed before the message was sent. Send it again.')
+        if (method === 'turn/start') return { turn }
         return {}
       },
     },
@@ -60,7 +61,7 @@ test('CodexUI starts its own chats as Claude chats on the default model, named, 
   const titles = []
   const chats = createClaudeChats({ claude, saveTitle: async (threadId, name) => { titles.push({ threadId, name }) }, defaults: () => ({ model: 'claude-default', effort: 'high' }) })
 
-  assert.equal(await chats.start({ cwd: '/work/trip', name: 'Japan trip' }), 'claude-new')
+  assert.deepEqual(await chats.start({ cwd: '/work/trip', name: 'Japan trip' }), { threadId: 'claude-new', turnId: '' }, 'no message, no reply')
   assert.deepEqual(calls, [
     { method: 'thread/start', params: { model: 'claude-default', cwd: '/work/trip', effort: 'high' } },
     { method: 'thread/name/set', params: { threadId: 'claude-new', name: 'Japan trip' } },
@@ -68,7 +69,11 @@ test('CodexUI starts its own chats as Claude chats on the default model, named, 
   assert.deepEqual(titles, [{ threadId: 'claude-new', name: 'Japan trip' }], 'the name is kept where pages read chat names')
 
   calls.length = 0
-  await chats.start({ cwd: '/work/trip', name: 'Book the car', message: 'Book the car\n\nCompare winter cars.' })
+  assert.deepEqual(
+    await chats.start({ cwd: '/work/trip', name: 'Book the car', message: 'Book the car\n\nCompare winter cars.' }),
+    { threadId: 'claude-new', turnId: 'turn-first' },
+    'the reply the first message started',
+  )
   assert.deepEqual(calls.map((call) => call.method), ['thread/start', 'thread/name/set', 'turn/start'])
   assert.deepEqual(calls[2].params, { threadId: 'claude-new', input: [{ type: 'text', text: 'Book the car\n\nCompare winter cars.' }] })
 
@@ -80,6 +85,26 @@ test('CodexUI starts its own chats as Claude chats on the default model, named, 
   assert.equal(await chats.exists('claude-listed'), true)
   assert.equal(await chats.exists('claude-archived'), false)
   assert.equal(await chats.exists('019a2b3c-4d5e-6f70-8192-a3b4c5d6e7f8'), false, 'a Codex chat is never a channel chat')
+})
+
+test('a new chat can start at its own effort, which only its thread/start carries', async () => {
+  const { calls, claude } = fakeClaude()
+  const chats = createClaudeChats({ claude, saveTitle: async () => {}, defaults: () => ({ model: 'claude-default', effort: 'high' }) })
+  await chats.start({ cwd: '/work', name: 'Check the job boards', message: 'Check the job boards', effort: 'low' })
+  assert.deepEqual(calls.map(({ method, params }) => ({ method, params })), [
+    { method: 'thread/start', params: { model: 'claude-default', cwd: '/work', effort: 'low' } },
+    { method: 'thread/name/set', params: { threadId: 'claude-new', name: 'Check the job boards' } },
+    { method: 'turn/start', params: { threadId: 'claude-new', input: [{ type: 'text', text: 'Check the job boards' }] } },
+  ], 'the first message runs at the effort the chat started with')
+
+  const effortless = createClaudeChats({ claude, saveTitle: async () => {}, defaults: () => ({ model: 'claude-model:fable', effort: '' }) })
+  calls.length = 0
+  await effortless.start({ cwd: '/work', name: 'x', effort: 'max' })
+  assert.deepEqual(calls[0].params, { model: 'claude-model:fable', cwd: '/work', effort: 'max' }, 'also without a default effort')
+
+  const unnamed = fakeClaude({ turn: {} })
+  const quiet = createClaudeChats({ claude: unnamed.claude, saveTitle: async () => {}, defaults: () => ({ model: 'claude-default', effort: '' }) })
+  assert.deepEqual(await quiet.start({ cwd: '/work', name: 'x', message: 'Go' }), { threadId: 'claude-new', turnId: '' }, 'a reply Claude did not name')
 })
 
 test('a chat that cannot take its first message is deleted again', async () => {

@@ -109,7 +109,7 @@ async function setUp(t) {
       start: async (input) => {
         if (control.startFailure) throw new Error(control.startFailure)
         started.push(input)
-        return `claude-task-${String(started.length)}`
+        return { threadId: `claude-task-${String(started.length)}`, turnId: `turn-task-${String(started.length)}` }
       },
       send: async (message) => {
         await messages.add(message)

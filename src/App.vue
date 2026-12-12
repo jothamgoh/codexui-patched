@@ -479,6 +479,7 @@
               </div>
 
               <div class="composer-with-queue">
+                <TaskOpenQuestion v-if="isTaskRoute && taskThreadId" :thread-id="taskThreadId" />
                 <LimitContinuation
                   v-if="!isNewChatRoute && selectedThreadNeedsLimitContinuation"
                   @continue="continueSelectedThreadAfterLimit"
@@ -629,6 +630,7 @@ import ChannelSheet from './components/content/channels/ChannelSheet.vue'
 import InboxCardSheet from './components/content/inbox/InboxCardSheet.vue'
 import TaskDetails from './components/content/tasks/TaskDetails.vue'
 import type { TaskEdit } from './components/content/tasks/TaskBrief.vue'
+import TaskOpenQuestion from './components/content/tasks/TaskOpenQuestion.vue'
 import TaskPageHost from './components/content/tasks/TaskPageHost.vue'
 import TasksScreen from './components/content/tasks/TasksScreen.vue'
 import { copyText } from './components/content/chat/clipboard'
@@ -1116,6 +1118,8 @@ const taskHeaderState = computed(() => {
   const todo = routeTodo.value
   if (!todo) return null
   if (todo.completedAtIso) return { label: 'Done', tone: 'quiet' as const }
+  // Its chat's open decision is pinned above the reply bar (TaskOpenQuestion), waiting on Jo.
+  if (todo.threadId && decisionCardThreadIds.value.includes(todo.threadId)) return { label: 'Needs you', tone: 'attention' as const }
   const row = taskStates.rowsById.value.get(todo.id)
   return row ? { label: row.stateLabel, tone: INBOX_STATE_TONES[row.state] } : null
 })

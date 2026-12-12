@@ -1858,6 +1858,7 @@ function getSharedBridgeState(): SharedBridgeState {
     timeZone: () => readHomeTimeZone(getCodexHomeDir()),
   })
   scheduler.addOwner(taskSchedules.owner)
+  todoTool.useRepeats(taskSchedules.repeats)
   // First of all listeners: a scheduled run's reply gets its tag (codexuiRun) before anyone reads it.
   claude.onNotification((notification) => scheduler.handleNotification(notification))
   appServer.onNotification((notification) => scheduler.handleNotification(notification))

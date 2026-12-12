@@ -174,6 +174,7 @@ async function setUp(t) {
     now: () => clock.now,
   })
   scheduler.addOwner(taskSchedules.owner)
+  tool.useRepeats(taskSchedules.repeats)
   cleanups.push(async () => {
     follower.stop()
     mailbox.stop()
@@ -329,4 +330,84 @@ test("a run keeps the follower's notes as the user left them; a task nobody foll
   const heard = (threadId) => env.sentTo(threadId).flatMap((entry) => parseChatMail(entry.text).map((part) => part.note.title))
   assert.deepEqual(heard(EVERYTHING_CHAT), ['Check the exchange rate'], 'no note for the task whose notes the user turned off')
   assert.deepEqual(heard(TRAVEL_CHAT), ['Water the plants'])
+})
+
+// ── todo_update repeat ──────────────────────────────────────────────────────
+
+test("todo_update repeat sets, changes and stops a task's repeat, with chat offers off; list shows it", async (t) => {
+  const env = await setUp(t)
+  const call = (args, threadId = EVERYTHING_CHAT) => env.tool.run(threadId, args, 'turn-x')
+  await call({ action: 'add', text: 'Check the job boards' })
+  const [jobs] = await env.todos.list()
+  assert.equal((await env.scheduler.read()).settings.chatOffers, false, 'offers are off, as they ship: the user asked, so the chat sets it')
+
+  assert.equal(await call({ action: 'repeat', todoId: jobs.id, repeat: { every: 'day', at: '08:45' } }), '"Check the job boards" repeats daily at 8:45 AM, in its own chat. Next run: Mon 14 Dec, 8:45 AM.')
+  let [schedule] = (await env.scheduler.read()).schedules
+  assert.deepEqual([schedule.owner, schedule.rule, schedule.chat, schedule.prompt, schedule.enabled], [{ kind: 'task', todoId: jobs.id }, { kind: 'repeat', rrule: 'FREQ=DAILY;BYHOUR=8;BYMINUTE=45' }, 'same', null, true])
+  assert.deepEqual(JSON.parse(await call({ action: 'list' })).todos[0].repeat, { when: 'daily at 8:45 AM', chat: 'same', next: 'Mon 14 Dec, 8:45 AM' })
+
+  // A change keeps what it leaves out: the time here, the rule there.
+  assert.equal(await call({ action: 'repeat', todoId: jobs.id, repeat: { every: 'weekday', chat: 'fresh' } }), '"Check the job boards" repeats every weekday at 8:45 AM, in a new chat each time. Next run: Mon 14 Dec, 8:45 AM.')
+  await call({ action: 'repeat', todoId: jobs.id, repeat: { prompt: 'Only roles in Singapore.' } })
+  const { schedules } = await env.scheduler.read()
+  ;[schedule] = schedules
+  assert.deepEqual([schedules.length, schedule.rule.rrule, schedule.chat, schedule.prompt], [1, 'FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR;BYHOUR=8;BYMINUTE=45', 'fresh', 'Only roles in Singapore.'])
+  assert.match(await call({ action: 'repeat', todoId: jobs.id, repeat: 'FREQ=WEEKLY;BYDAY=MO;BYHOUR=9;BYMINUTE=0' }), /^"Check the job boards" repeats every Monday at 9:00 AM, in a new chat each time\. Next run: Mon 14 Dec, 9:00 AM\.$/u)
+
+  // null stops it: Monday 9:00 comes and nothing runs.
+  assert.equal(await call({ action: 'repeat', todoId: jobs.id, repeat: null }), '"Check the job boards" no longer repeats.')
+  assert.equal(await call({ action: 'repeat', todoId: jobs.id, repeat: null }), '"Check the job boards" doesn\'t repeat.')
+  await env.tickAt('2026-12-21T09:00:00.050')
+  assert.deepEqual([(await env.scheduler.read()).schedules, await env.runs(), env.chatStarts], [[], [], []])
+  assert.equal('repeat' in JSON.parse(await call({ action: 'list' })).todos[0], false)
+})
+
+test("a task's own chat repeats it without a todoId; repeat reads times and days as people write them, and refuses what it can't take", async (t) => {
+  const env = await setUp(t)
+  const call = (args, threadId = 'claude-plants') => env.tool.run(threadId, args, 'turn-x')
+  const plants = await env.task('Water the plants', { suggestedByThreadId: EVERYTHING_CHAT })
+  await env.todos.update(plants.id, { threadId: 'claude-plants' })
+  const rrule = async () => (await env.scheduler.read()).schedules[0].rule.rrule
+
+  assert.equal(await call({ action: 'repeat', repeat: { every: 'week', on: 'thursdays, Mon', at: '9 pm' } }), '"Water the plants" repeats every Monday and Thursday at 9:00 PM, in its own chat. Next run: Mon 14 Dec, 9:00 PM.')
+  assert.equal(await rrule(), 'FREQ=WEEKLY;BYDAY=MO,TH;BYHOUR=21;BYMINUTE=0')
+  await call({ action: 'repeat', repeat: { every: 'week', at: '7:30 a.m.' } })
+  assert.equal(await rrule(), 'FREQ=WEEKLY;BYDAY=MO;BYHOUR=7;BYMINUTE=30', 'one day a week, today when none is kept')
+  await call({ action: 'repeat', repeat: { every: 'week', on: 'fri' } })
+  await call({ action: 'repeat', repeat: { every: 'week', at: '12:00' } })
+  assert.equal(await rrule(), 'FREQ=WEEKLY;BYDAY=FR;BYHOUR=12;BYMINUTE=0', 'the day kept, the time changed')
+  assert.match(await call({ action: 'repeat', repeat: { every: 'hour', at: ':30' } }), /repeats every hour at :30, in its own chat\. Next run: Mon 14 Dec, 8:30 AM\.$/u)
+
+  const before = await env.scheduler.read()
+  for (const [repeat, message] of [
+    [{ every: 'month' }, 'every is "day", "weekday", "week" or "hour".'],
+    [{ every: 'day', at: '25:00' }, 'at is a time such as "08:45" or "8:45 AM", not "25:00".'],
+    [{ every: 'day', at: ':15' }, 'at needs an hour for every: "day", such as "08:45".'],
+    [{ every: 'day', on: 'mon' }, 'on is for every: "week". Use every: "weekday" for Monday to Friday.'],
+    [{ every: 'week', on: 'someday' }, 'on is a day such as "mon", or days such as "mon, thu"; not "someday".'],
+    [{ every: 'day', time: '09:00' }, 'repeat takes every, at, on, rule, chat and prompt, not time.'],
+    [{ every: 'day', rule: 'FREQ=DAILY' }, 'Give every or rule, not both.'],
+    [{ at: '09:00' }, 'Give every with at and on, such as { every: "week", on: "mon", at: "09:00" }.'],
+    ['FREQ=MINUTELY;INTERVAL=30', 'Runs must be at least an hour apart.'],
+    [{ every: 'day', chat: 'new' }, 'chat is "same" or "fresh".'],
+    [42, 'repeat is { every, at, on, chat, prompt }, an RRULE, or null to stop it.'],
+  ]) await assert.rejects(call({ action: 'repeat', repeat }), { message }, JSON.stringify(repeat))
+  await assert.rejects(call({ action: 'repeat' }), { message: 'Give repeat: { every: "day", at: "08:45" }, an RRULE, or null to stop it.' })
+  await assert.rejects(call({ action: 'repeat', repeat: { every: 'day' } }, EVERYTHING_CHAT), { message: 'todoId is required to repeat a task that this chat was not started from.' })
+  const inbox = await env.task('Tidy the inbox')
+  await assert.rejects(call({ action: 'repeat', todoId: inbox.id, repeat: { chat: 'fresh' } }), { message: 'Say when it repeats: { every: "day", at: "08:45" }, or an RRULE.' })
+  assert.deepEqual(await env.scheduler.read(), before, 'nothing changed')
+})
+
+test("deleting a task drops its schedule: the task's runs stop, and other tasks' go on", async (t) => {
+  const env = await setUp(t)
+  const call = (args) => env.tool.run(EVERYTHING_CHAT, args, 'turn-x')
+  const jobs = await env.task('Check the job boards', { suggestedByThreadId: EVERYTHING_CHAT })
+  const plants = await env.task('Water the plants', { suggestedByThreadId: EVERYTHING_CHAT })
+  for (const task of [jobs, plants]) await call({ action: 'repeat', todoId: task.id, repeat: { every: 'day', at: '09:00', chat: 'fresh' } })
+
+  assert.equal(await call({ action: 'delete', todoId: jobs.id }), 'Deleted: "Check the job boards".')
+  await eventually(async () => assert.deepEqual((await env.scheduler.read()).schedules.map((schedule) => schedule.owner.todoId), [plants.id]))
+  await env.tickAt('2026-12-14T09:00:00.050')
+  assert.deepEqual(env.chatStarts.map((start) => start.name), ['Water the plants'])
 })

@@ -1,6 +1,8 @@
 import { z } from 'zod'
 import { TODO_TOOL_NAME } from '../api/chatTasks'
 import type { ClaudeHostTool } from './claudeBackend'
+import { SCHEDULE_CHAT_MODES } from '../types/schedules'
+import { REPEAT_EVERY } from './taskSchedules'
 import { TODO_ACTIONS, TODO_DYNAMIC_TOOL_SPEC, TODO_TOOL_INSTRUCTIONS, type TodoTool } from './todoTool'
 
 const { properties } = TODO_DYNAMIC_TOOL_SPEC.inputSchema
@@ -39,6 +41,19 @@ export function createClaudeTodoTool(tool: TodoTool): ClaudeHostTool {
       here: z.boolean().optional().describe(properties.here.description),
       follow: z.boolean().optional().describe(properties.follow.description),
       message: z.string().optional().describe(properties.message.description),
+      // Loose, so a field it doesn't know reaches the tool, which says which fields it takes.
+      repeat: z.union([
+        z.object({
+          every: z.enum(REPEAT_EVERY).optional(),
+          at: z.string().optional(),
+          on: z.string().optional(),
+          rule: z.string().optional(),
+          chat: z.enum(SCHEDULE_CHAT_MODES).optional(),
+          prompt: z.string().optional(),
+        }).loose(),
+        z.string(),
+        z.null(),
+      ]).optional().describe(properties.repeat.description),
     },
     handler: (context, args) => tool.run(context.threadId, args, context.turnId),
   }

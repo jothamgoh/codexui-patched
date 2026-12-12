@@ -249,7 +249,12 @@ test('Claude chats get the same tool, with the instructions in its description',
   assert.match(claudeTool.description, /Don't repeat the outcome at length/u)
   assert.match(claudeTool.description, /in plain words with the real numbers, dates and deadlines/u, 'it asks for the plain voice')
   assert.match(claudeTool.description, /follow: false stops the notes/u)
-  assert.deepEqual(Object.keys(claudeTool.shape), ['action', 'todoId', 'text', 'note', 'dueAtIso', 'cwd', 'steps', 'updates', 'resources', 'queue', 'queueReason', 'reason', 'here', 'follow', 'message'])
+  assert.deepEqual(Object.keys(claudeTool.shape), ['action', 'todoId', 'text', 'note', 'dueAtIso', 'cwd', 'steps', 'updates', 'resources', 'queue', 'queueReason', 'reason', 'here', 'follow', 'message', 'repeat'])
+  for (const repeat of [{ every: 'day', at: '08:45', chat: 'fresh' }, 'FREQ=MONTHLY;BYMONTHDAY=1;BYHOUR=9;BYMINUTE=0', null, undefined]) {
+    assert.equal(claudeTool.shape.repeat.safeParse(repeat).success, true, JSON.stringify(repeat))
+  }
+  assert.equal(claudeTool.shape.repeat.safeParse({ every: 'monthly' }).success, false)
+  assert.deepEqual(claudeTool.shape.repeat.safeParse({ every: 'day', time: '9' }).data, { every: 'day', time: '9' }, 'a field it does not know reaches the tool, which names the fields it takes')
   assert.equal(claudeTool.shape.here.safeParse(true).success, true)
   assert.equal(claudeTool.shape.queue.safeParse('later').success, false)
   assert.equal(claudeTool.shape.follow.safeParse(false).success, true)
@@ -360,6 +365,6 @@ test("the tool tells chats to list before adding, and how a task's own chat fini
     assert.match(text, /post a review card with inbox_post and leave the task open: approving the card marks the task done/u)
     assert.match(text, /If the user writes to you after the task is done, it opens again: mark it done again once that is handled/u)
   }
-  assert.match(TODO_DYNAMIC_TOOL_SPEC.inputSchema.properties.todoId.description, /complete, reopen and update can leave it out to act on the task this chat was started as/u)
+  assert.match(TODO_DYNAMIC_TOOL_SPEC.inputSchema.properties.todoId.description, /complete, reopen, update and repeat can leave it out to act on the task this chat was started as/u)
   assert.match(TODO_DYNAMIC_TOOL_SPEC.description, /reopening the task first if it was done/u)
 })

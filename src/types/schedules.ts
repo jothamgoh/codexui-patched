@@ -78,13 +78,12 @@ export type ScheduleSettings = {
 export type SchedulesSnapshot = {
   settings: ScheduleSettings
   schedules: Schedule[]
-  /** Every open run, then the newest settled ones, oldest first. */
+  /** The run log, oldest first: every open run, the newest settled ones, and each schedule's latest claims. */
   runs: ScheduleRun[]
 }
 
 /** How a run's message to a chat begins, by owner, as the scheduler sends it through the chat mailbox. */
 export const RUN_PART_HEADS = { task: '[Repeat]', checkIn: '[Check-in]' } as const satisfies Record<ScheduleOwner['kind'], string>
 
-export const SCHEDULES_PATH = '/codex-api/schedules'
 /** Published with `{ snapshot: SchedulesSnapshot }` after every change to schedules, runs or settings. */
 export const SCHEDULES_UPDATED_METHOD = 'codexui/schedules/updated'

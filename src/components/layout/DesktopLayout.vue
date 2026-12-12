@@ -26,7 +26,7 @@
     <section class="desktop-main">
       <slot name="content" />
       <!-- Phones show the sidebar (the chats, tools and accounts) as the Chats tab's page. -->
-      <div v-if="isMobile && mobileSidebarPage" class="mobile-sidebar-page">
+      <div v-if="isMobile && mobileSidebarPage" ref="sidebarPageRef" class="mobile-sidebar-page" @scroll.passive="onSidebarPageScroll">
         <slot name="sidebar" />
       </div>
     </section>
@@ -34,7 +34,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useMobile } from '../../composables/useMobile'
 import { keepFieldAboveKeyboard, measureKeyboardLayout, raisesKeyboard } from '../../utils/keyboardViewport'
 
@@ -77,6 +77,16 @@ function loadSidebarWidth(): number {
 
 const sidebarWidth = ref(loadSidebarWidth())
 const layoutRef = ref<HTMLElement | null>(null)
+
+/** The Chats page keeps its place: back from a chat it opened, the list shows where it was. */
+const sidebarPageRef = ref<HTMLElement | null>(null)
+let sidebarPageScrollTop = 0
+function onSidebarPageScroll(): void {
+  sidebarPageScrollTop = sidebarPageRef.value?.scrollTop ?? 0
+}
+watch(sidebarPageRef, (page) => {
+  if (page) page.scrollTop = sidebarPageScrollTop
+}, { flush: 'post' })
 const viewportHeightPx = ref<number | null>(null)
 const viewportOffsetTopPx = ref(0)
 /** The visible height while no field has focus, for telling a keyboard from a focused field. */

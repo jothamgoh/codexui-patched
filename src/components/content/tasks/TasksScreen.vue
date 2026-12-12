@@ -134,10 +134,11 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ChevronDown, ChevronRight, LoaderCircle, Search, X } from '@lucide/vue'
 import { useChannels } from '../../../composables/useChannels'
+import { useChatActivityFeed } from '../../../composables/useChatActivityFeed'
 import { useInboxCards } from '../../../composables/useInboxCards'
 import { useTaskPage } from '../../../composables/useTaskPage'
 import { useTaskStates } from '../../../composables/useTaskStates'
@@ -236,6 +237,33 @@ const resolvedShown = computed(() => resolvedOpen.value || (searching.value && q
 
 // Started tasks whose chat has no known reply get it looked up, as the bell does for chats.
 watch(() => shownGroups.value.flatMap((group) => group.rows.flatMap((row) => row.lookupThreadId ? [{ threadId: row.lookupThreadId, activityAt: row.at }] : [])), wantOutcomes, { immediate: true })
+
+/**
+ * A started task's line is its chat's newest reply, from the push history, which the bell reads
+ * again only while it is open. Tasks reads it as it shows, as the app comes back to the front,
+ * and when a task's chat starts or finishes a reply.
+ */
+const feed = useChatActivityFeed()
+let repliesTimer: ReturnType<typeof setTimeout> | null = null
+function refreshReplies(): void {
+  if (repliesTimer) clearTimeout(repliesTimer)
+  repliesTimer = setTimeout(() => {
+    repliesTimer = null
+    void feed.refreshHistory()
+  }, 350)
+}
+function onVisibilityChange(): void {
+  if (document.visibilityState === 'visible') refreshReplies()
+}
+watch(() => shownGroups.value.flatMap((group) => group.rows.flatMap((row) => row.todo?.started ? [`${row.key}:${row.state}`] : [])).join(), refreshReplies)
+onMounted(() => {
+  void feed.refreshHistory()
+  document.addEventListener('visibilitychange', onVisibilityChange)
+})
+onBeforeUnmount(() => {
+  document.removeEventListener('visibilitychange', onVisibilityChange)
+  if (repliesTimer) clearTimeout(repliesTimer)
+})
 
 const emptyTitle = computed(() => channel.value.id === EVERYTHING_CHANNEL_ID ? 'Nothing to do' : `No tasks in ${channel.value.name}`)
 const emptyText = computed(() => channel.value.id === EVERYTHING_CHANNEL_ID

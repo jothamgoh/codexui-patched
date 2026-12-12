@@ -3038,6 +3038,11 @@ async function submitFirstMessageForNewThread(
   font-size: 14px;
 }
 
+/* The tab bar under the composer keeps clear of the home indicator, so the composer need not. */
+.content-root.has-tab-bar {
+  --duet-composer-bottom: 8px;
+}
+
 .task-chat-empty {
   margin: 8px 0 0;
   text-align: center;

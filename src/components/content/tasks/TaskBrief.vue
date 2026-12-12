@@ -120,6 +120,7 @@
         </li>
       </ul>
     </section>
+    <TaskMadeSection :todo="todo" :now="now" :chat="chat" @open-thread="emit('openThread', $event)" />
   </div>
 </template>
 
@@ -132,6 +133,7 @@ import type { InboxTone } from '../../../utils/notificationActivity'
 import { planProgress, type ChatPlan } from '../chat/plan'
 import DictationField from '../DictationField.vue'
 import DueChips from './DueChips.vue'
+import TaskMadeSection from './TaskMadeSection.vue'
 
 export type TaskChatState = { label: string; tone: InboxTone; update: string; agent: 'Claude' | 'Codex' }
 export type TaskResourceView = { key: string; title: string; detail: string; link: TodoLink }

@@ -15,7 +15,7 @@ async function loadModule(path) {
   return import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].contents).toString('base64')}`)
 }
 
-const { madeCardsByMessage, madeFileType, madeItemForPath } = await loadModule('../src/components/content/chat/madeFiles.ts')
+const { madeCardsByMessage, madeFileType, madeItemForPath, madeItemLine } = await loadModule('../src/components/content/chat/madeFiles.ts')
 
 const DIR = '/Users/you/trip'
 const made = (label, preview, kind = 'made') => ({ id: `id-${label}`, kind, label, path: `${DIR}/${label}`, threadId: 'claude-1', atIso: null, preview })
@@ -64,4 +64,17 @@ test('a file says what it is as Duet does', () => {
   assert.equal(madeFileType({ label: 'brief.pdf', preview: 'pdf' }), 'PDF')
   assert.equal(madeFileType({ label: 'Makefile', preview: 'code' }), 'Code')
   assert.equal(madeFileType({ label: 'archive.zip', preview: null }), 'File · ZIP')
+})
+
+test("a listed file says what it is from its own name, a page online names its site, and a row adds when", () => {
+  assert.equal(madeFileType({ label: 'Car comparison', path: '/work/trip/cars.pdf', preview: 'pdf' }), 'PDF', 'the name a chat gave it hides no type')
+  assert.equal(madeFileType({ label: 'Car chart', path: '/work/trip/renders/cars.png', preview: 'image' }), 'Picture · PNG')
+  assert.equal(madeFileType({ label: 'Booking page', path: '', url: 'https://www.cars.example.com/plan', preview: null }), 'cars.example.com')
+  assert.equal(madeFileType({ label: 'Odd', path: '', url: 'not a url', preview: null }), 'not a url')
+
+  const now = Date.parse('2026-12-12T12:00:00.000Z')
+  const item = (fields) => ({ id: 'x', kind: 'made', label: 'trip-notes.md', path: '/work/trip/trip-notes.md', threadId: 'claude-1', todoId: 'todo-1', atIso: '2026-12-12T10:00:00.000Z', preview: 'markdown', ...fields })
+  assert.equal(madeItemLine(item({}), now), 'Document · MD · 2 h ago')
+  assert.equal(madeItemLine(item({ detail: 'PDF, 3 pages', atIso: '2026-12-11T09:00:00.000Z' }), now), 'PDF, 3 pages · yesterday', "a chat's own words replace the type")
+  assert.equal(madeItemLine(item({ atIso: null }), now), 'Document · MD', 'no time when the chat did not say')
 })

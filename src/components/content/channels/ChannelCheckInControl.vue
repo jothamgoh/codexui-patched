@@ -43,9 +43,7 @@
 
     <div class="check-in-last">
       <p class="check-in-last-line">
-        <span class="check-in-last-label">Last check-in:</span>
-        <template v-if="last"> {{ last.when }} · <span :class="`is-${last.tone}`">{{ last.state }}</span><template v-if="last.reason"> · {{ last.reason }}</template></template>
-        <template v-else> none yet.</template>
+        <span class="check-in-last-label">Last check-in:</span>&#32;<template v-if="last">{{ last.when }} · <span :class="`is-${last.tone}`">{{ last.state }}</span>{{ last.reason ? ` · ${last.reason}` : '' }}</template><template v-else>none yet.</template>
       </p>
       <button type="button" class="check-in-run" :disabled="!ready || busy || last?.open === true" @click="void runNow()">
         <Play aria-hidden="true" />

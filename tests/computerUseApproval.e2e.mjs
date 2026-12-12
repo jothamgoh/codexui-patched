@@ -25,14 +25,19 @@ try {
   const errors = []
   page.on('pageerror', (error) => errors.push(String(error)))
   await page.goto(`${vite.url}/output/computer-use-approval/index.html`)
-  await page.getByText('Permission to control this Mac', { exact: true }).waitFor()
+  // Every width shows Duet's card: the request's title and reason, Decline and Allow once, and
+  // Allow for this chat under "More choices".
+  await page.getByRole('heading', { name: 'Allow Claude to control this Mac?', exact: true }).waitFor()
   await page.getByText('Claude requested a Computer Use action. Review the current task before allowing it.', { exact: true }).waitFor()
   assert.equal(await page.getByRole('button', { name: 'Allow once', exact: true }).count(), 1)
-  assert.equal(await page.getByRole('button', { name: 'Allow for this chat', exact: true }).count(), 1)
   assert.equal(await page.getByRole('button', { name: 'Decline', exact: true }).count(), 1)
   await page.screenshot({ path: `${output}/desktop.png` })
+  await page.getByRole('button', { name: 'More choices', exact: true }).click()
+  await page.getByRole('menuitem', { name: /^Allow for this chat/ }).waitFor()
+  await page.keyboard.press('Escape')
+  await page.getByRole('menuitem', { name: /^Allow for this chat/ }).waitFor({ state: 'detached' })
+  assert.deepEqual(await page.evaluate(() => fixture.replies), [], 'Closing More choices answers nothing')
   await page.setViewportSize({ width: 390, height: 844 })
-  // Phones show Duet's card: Decline and Allow once, with Allow for this chat under "More choices".
   await page.getByRole('heading', { name: 'Allow Claude to control this Mac?', exact: true }).waitFor()
   assert.equal(await page.getByRole('button', { name: 'Allow once', exact: true }).count(), 1)
   assert.equal(await page.getByRole('button', { name: 'Decline', exact: true }).count(), 1)

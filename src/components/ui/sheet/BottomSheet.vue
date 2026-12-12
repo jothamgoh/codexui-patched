@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import {
   DialogContent,
   DialogDescription,
@@ -10,6 +10,7 @@ import {
   VisuallyHidden,
 } from 'reka-ui'
 import IconTablerX from '@/components/icons/IconTablerX.vue'
+import { useSheetDrag } from '@/composables/useSheetDrag'
 
 const props = withDefaults(defineProps<{
   open: boolean
@@ -31,67 +32,63 @@ const props = withDefaults(defineProps<{
 
 const emit = defineEmits<{ 'update:open': [value: boolean] }>()
 
-const dragOffset = ref(0)
-let dragStartY: number | null = null
-const CLOSE_DISTANCE = 80
+const bodyRef = ref<HTMLElement | null>(null)
+const panel = computed(() => bodyRef.value?.closest<HTMLElement>('.bottom-sheet-panel') ?? null)
+/** The sheet was dragged away, so it leaves where the finger let it go, without its own slide. */
+const dismissedByDrag = ref(false)
+const overlayStyle = ref<Record<string, string>>({})
 
 const panelStyle = computed(() => ({
   maxHeight: props.maxHeight,
   '--bottom-sheet-width': props.width,
-  transform: dragOffset.value > 0 ? `translateY(${String(dragOffset.value)}px)` : undefined,
-  transition: dragStartY === null ? undefined : 'none',
 }))
 
 function setOpen(value: boolean): void {
   emit('update:open', value)
 }
 
-function onDragStart(event: PointerEvent): void {
-  // Dragging to dismiss is a phone gesture; on wider screens the sheet is a centred dialog.
-  if (!window.matchMedia('(max-width: 767px)').matches) return
-  dragStartY = event.clientY
-  dragOffset.value = 0
-  ;(event.currentTarget as HTMLElement).setPointerCapture?.(event.pointerId)
-}
+// Phones drag a sheet down to close it, from its grabber or from its content scrolled to the top;
+// a wider screen shows it as a centred dialog.
+useSheetDrag({
+  sheet: panel,
+  scroller: () => bodyRef.value,
+  isHandle: (target) => Boolean(target.closest('.bottom-sheet-grab')),
+  enabled: () => props.open && window.matchMedia('(max-width: 767px)').matches,
+  onDismiss: () => {
+    dismissedByDrag.value = true
+    setOpen(false)
+  },
+  onProgress: (progress, transition) => {
+    overlayStyle.value = { opacity: String(1 - progress), transition: transition === 'none' ? 'none' : `opacity ${transition}` }
+  },
+})
 
-function onDragMove(event: PointerEvent): void {
-  if (dragStartY === null) return
-  dragOffset.value = Math.max(0, event.clientY - dragStartY)
-}
-
-function onDragEnd(): void {
-  if (dragStartY === null) return
-  const shouldClose = dragOffset.value > CLOSE_DISTANCE
-  dragStartY = null
-  dragOffset.value = 0
-  if (shouldClose) setOpen(false)
-}
+watch(() => props.open, (open) => {
+  if (!open) return
+  dismissedByDrag.value = false
+  overlayStyle.value = {}
+})
 </script>
 
 <template>
   <DialogRoot :open="open" @update:open="setOpen">
     <DialogPortal>
-      <DialogOverlay class="bottom-sheet-overlay" />
+      <DialogOverlay class="bottom-sheet-overlay" :style="overlayStyle" :data-dismissed="dismissedByDrag || undefined" />
       <DialogContent
         class="bottom-sheet-panel"
         :style="panelStyle"
+        :data-dismissed="dismissedByDrag || undefined"
         v-bind="description ? {} : { 'aria-describedby': undefined }"
         @open-auto-focus.prevent
       >
-        <div
-          class="bottom-sheet-grab"
-          @pointerdown="onDragStart"
-          @pointermove="onDragMove"
-          @pointerup="onDragEnd"
-          @pointercancel="onDragEnd"
-        >
+        <div class="bottom-sheet-grab">
           <span class="bottom-sheet-handle" aria-hidden="true" />
           <div v-if="!hideHeader" class="bottom-sheet-header">
-            <button type="button" class="bottom-sheet-close" aria-label="Close" @pointerdown.stop @click="setOpen(false)">
+            <button type="button" class="bottom-sheet-close" aria-label="Close" @click="setOpen(false)">
               <IconTablerX class="bottom-sheet-close-icon" />
             </button>
             <DialogTitle class="bottom-sheet-title">{{ title }}</DialogTitle>
-            <div class="bottom-sheet-actions" @pointerdown.stop>
+            <div class="bottom-sheet-actions">
               <slot name="actions" />
             </div>
           </div>
@@ -102,7 +99,7 @@ function onDragEnd(): void {
         <VisuallyHidden v-if="description">
           <DialogDescription>{{ description }}</DialogDescription>
         </VisuallyHidden>
-        <div class="bottom-sheet-body">
+        <div ref="bodyRef" class="bottom-sheet-body">
           <slot />
         </div>
       </DialogContent>
@@ -143,9 +140,22 @@ function onDragEnd(): void {
   animation: bottom-sheet-slide-up 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
+/* Closed by a button, a tap outside or Esc, a sheet slides back down; dragged away, it is already gone. */
+.bottom-sheet-panel[data-state='closed'] {
+  animation: bottom-sheet-slide-down 200ms cubic-bezier(0.4, 0, 1, 1);
+}
+
+.bottom-sheet-overlay[data-state='closed'] {
+  animation: bottom-sheet-fade-out 200ms ease-in;
+}
+
+.bottom-sheet-panel[data-dismissed][data-state='closed'],
+.bottom-sheet-overlay[data-dismissed][data-state='closed'] {
+  animation: none;
+}
+
 .bottom-sheet-grab {
   flex: none;
-  touch-action: none;
   padding-top: 8px;
 }
 
@@ -229,8 +239,19 @@ function onDragEnd(): void {
     animation: bottom-sheet-fade-in 160ms ease-out;
   }
 
+  .bottom-sheet-panel[data-state='closed'] {
+    animation: bottom-sheet-fade-out 140ms ease-in;
+  }
+
   .bottom-sheet-handle {
     display: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .bottom-sheet-panel[data-state],
+  .bottom-sheet-overlay[data-state] {
+    animation: none;
   }
 }
 
@@ -239,8 +260,18 @@ function onDragEnd(): void {
   to { opacity: 1; }
 }
 
+@keyframes bottom-sheet-fade-out {
+  from { opacity: 1; }
+  to { opacity: 0; }
+}
+
 @keyframes bottom-sheet-slide-up {
   from { transform: translateY(100%); }
   to { transform: translateY(0); }
+}
+
+@keyframes bottom-sheet-slide-down {
+  from { transform: translateY(0); }
+  to { transform: translateY(100%); }
 }
 </style>

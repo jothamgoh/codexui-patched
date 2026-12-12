@@ -52,13 +52,13 @@ const ICONS: Record<ChannelIcon, Component> = {
 .channel-icon.is-purple { --channel-ink: #7a5cc4; }
 .channel-icon.is-grey { --channel-ink: #6b6963; }
 
-:global(html[data-theme='dark']) .channel-icon.is-orange { --channel-ink: #d97757; }
-:global(html[data-theme='dark']) .channel-icon.is-pink { --channel-ink: #e2729f; }
-:global(html[data-theme='dark']) .channel-icon.is-blue { --channel-ink: #6da7ec; }
-:global(html[data-theme='dark']) .channel-icon.is-green { --channel-ink: #55bf50; }
-:global(html[data-theme='dark']) .channel-icon.is-amber { --channel-ink: #e0a03a; }
-:global(html[data-theme='dark']) .channel-icon.is-purple { --channel-ink: #a98be8; }
-:global(html[data-theme='dark']) .channel-icon.is-grey { --channel-ink: #a3a199; }
+html[data-theme='dark'] .channel-icon.is-orange { --channel-ink: #d97757; }
+html[data-theme='dark'] .channel-icon.is-pink { --channel-ink: #e2729f; }
+html[data-theme='dark'] .channel-icon.is-blue { --channel-ink: #6da7ec; }
+html[data-theme='dark'] .channel-icon.is-green { --channel-ink: #55bf50; }
+html[data-theme='dark'] .channel-icon.is-amber { --channel-ink: #e0a03a; }
+html[data-theme='dark'] .channel-icon.is-purple { --channel-ink: #a98be8; }
+html[data-theme='dark'] .channel-icon.is-grey { --channel-ink: #a3a199; }
 
 .channel-icon.is-small { width: 18px; height: 18px; }
 .channel-icon.is-medium { width: 22px; height: 22px; }

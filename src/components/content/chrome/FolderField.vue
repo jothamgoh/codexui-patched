@@ -102,7 +102,7 @@ function browse(): void {
   -webkit-tap-highlight-color: transparent;
 }
 
-:global(html[data-theme='dark']) .folder-field {
+html[data-theme='dark'] .folder-field {
   background: color-mix(in srgb, var(--surface-hover) 70%, var(--surface-card));
 }
 

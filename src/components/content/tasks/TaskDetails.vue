@@ -84,7 +84,7 @@ onBeforeUnmount(() => briefRef.value?.saveText())
   box-shadow: inset 0 0 0 1px var(--border-subtle);
 }
 
-:global(html[data-theme='dark']) .task-details {
+html[data-theme='dark'] .task-details {
   box-shadow: none;
 }
 

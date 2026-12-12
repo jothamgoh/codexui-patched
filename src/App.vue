@@ -2994,8 +2994,11 @@ async function submitFirstMessageForNewThread(
   font-size: 14px;
 }
 
-/* The tab bar steps aside while the keyboard is up, so the composer sits right on it. */
-:global(.desktop-layout.is-keyboard-open) .phone-tab-bar {
+/*
+ * The tab bar steps aside while the keyboard is up, so the composer sits right on it. A plain
+ * descendant selector: `:global(…) .x` would compile to the whole layout and hide the composer.
+ */
+.desktop-layout.is-keyboard-open .phone-tab-bar {
   display: none;
 }
 

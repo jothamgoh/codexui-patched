@@ -273,12 +273,15 @@ test('a morningBrief or lastBriefDate from an older version, saved or sent, is i
 })
 
 test('a held board update saved before project boards were removed is dropped without error', async (t) => {
-  const harness = await setUp(t, {
-    state: { ...quietState, held: [chatPush('a'), { id: 'board-1', kind: 'board', title: 'Feature complete', url: '/#/board/x', atIso: '2026-12-12T19:00:00Z' }] },
-  })
-  await harness.checkAt(sgt('08:00'))
-  assert.deepEqual(harness.sent.map((push) => push.body), ['1 chat finished: Chat a'])
-  assert.deepEqual((await harness.saved()).held, [])
+  const boardUpdate = { id: 'board-1', kind: 'board', title: 'Feature complete', url: '/#/board/x', atIso: '2026-12-12T19:00:00Z' }
+  const withChat = await setUp(t, { state: { ...quietState, held: [chatPush('a'), boardUpdate] } })
+  await withChat.checkAt(sgt('08:00'))
+  assert.deepEqual(withChat.sent.map((push) => [push.body, push.url]), [['1 chat finished: Chat a', '/#/thread/a']], 'the summary opens the one chat it names')
+  assert.deepEqual((await withChat.saved()).held, [])
+
+  const alone = await setUp(t, { state: { ...quietState, held: [boardUpdate] } })
+  await alone.checkAt(sgt('08:00'))
+  assert.deepEqual(alone.sent, [], 'no empty summary')
 })
 
 // --- Channels -----------------------------------------------------------------------------------------

@@ -45,59 +45,56 @@
         </button>
       </p>
 
-      <template v-if="shownGroups.length > 0">
-        <section v-for="group in shownGroups" :key="group.id" class="tasks-group" :aria-label="TASK_GROUP_TITLES[group.id]" :data-task-group="group.id">
-          <h2 v-if="group.id !== 'resolved'" class="tasks-group-title">
-            {{ TASK_GROUP_TITLES[group.id] }}<span class="tasks-group-count"> · {{ group.rows.length }}</span>
-          </h2>
-          <h2 v-else class="tasks-group-title">
-            <button class="tasks-group-toggle" type="button" :aria-expanded="resolvedShown" @click="resolvedOpen = !resolvedOpen">
-              {{ TASK_GROUP_TITLES[group.id] }}<span class="tasks-group-count"> · {{ group.rows.length }}</span>
-              <ChevronDown v-if="resolvedShown" aria-hidden="true" />
+      <template v-if="listSections.length > 0">
+        <section v-for="section in listSections" :key="section.key" class="tasks-group" :aria-label="section.label" :data-task-group="section.group" :data-task-channel="section.channelId || undefined">
+          <h2 v-if="section.header" class="tasks-group-title">
+            <button class="tasks-group-toggle" type="button" :aria-expanded="section.header.open" @click="section.header.toggle">
+              <ChannelIcon v-if="section.header.channel" class="tasks-group-icon" :icon="section.header.channel.icon" :color="section.header.channel.color" size="small" />
+              <span class="tasks-group-name">{{ section.header.title }}</span><span class="tasks-group-count">· {{ section.header.count }}</span>
+              <ChevronDown v-if="section.header.open" aria-hidden="true" />
               <ChevronRight v-else aria-hidden="true" />
             </button>
           </h2>
-          <template v-if="group.id !== 'resolved' || resolvedShown">
-            <template v-for="row in group.rows" :key="row.key">
-              <TodoRow
-                v-if="row.todo"
-                :row="row"
-                :todo="row.todo"
-                :time="relativeTime(row.at)"
-                :arriving="arrivedIds.includes(row.todo.item.id)"
-                :saving="isSaving(row.todo.item.id)"
-                @open="openTodo(row)"
-                @details="openTodo(row)"
-                @toggle="void toggleTodo(row)"
-                @start="startTask(row.todo.item.id)"
-                @delete="void deleteTodo(row)"
+          <template v-for="entry in section.entries" :key="entry.key">
+            <h3 v-if="entry.kind === 'day'" class="tasks-day">{{ entry.label }}</h3>
+            <TodoRow
+              v-else-if="entry.row.todo"
+              :row="entry.row"
+              :todo="entry.row.todo"
+              :time="relativeTime(entry.row.at)"
+              :arriving="arrivedIds.includes(entry.row.todo.item.id)"
+              :saving="isSaving(entry.row.todo.item.id)"
+              @open="openTodo(entry.row)"
+              @details="openTodo(entry.row)"
+              @toggle="void toggleTodo(entry.row)"
+              @start="startTask(entry.row.todo.item.id)"
+              @delete="void deleteTodo(entry.row)"
+            />
+            <InboxRow
+              v-else-if="entry.row.card"
+              :state="entry.row.state"
+              :state-label="entry.row.stateLabel"
+              :title="entry.row.title"
+              :update="entry.row.update"
+              :context="entry.row.context"
+              :time="relativeTime(entry.row.at)"
+              :unread="entry.row.unread"
+              @open="openCard(entry.row.card.item.id)"
+            >
+              <InboxCardOptions
+                v-if="entry.row.card.item.status === 'open' && entry.row.card.options.length > 0"
+                :title="entry.row.title"
+                :options="entry.row.card.options"
+                @choose="chooseOption(entry.row, $event)"
               />
-              <InboxRow
-                v-else-if="row.card"
-                :state="row.state"
-                :state-label="row.stateLabel"
-                :title="row.title"
-                :update="row.update"
-                :context="row.context"
-                :time="relativeTime(row.at)"
-                :unread="row.unread"
-                @open="openCard(row.card.item.id)"
-              >
-                <InboxCardOptions
-                  v-if="row.card.item.status === 'open' && row.card.options.length > 0"
-                  :title="row.title"
-                  :options="row.card.options"
-                  @choose="chooseOption(row, $event)"
-                />
-                <InboxCardThumb
-                  v-else-if="row.card.thumbnail"
-                  :src="row.card.thumbnail.src"
-                  :label="row.card.thumbnail.label"
-                  :title="row.title"
-                  @open="openCard(row.card.item.id)"
-                />
-              </InboxRow>
-            </template>
+              <InboxCardThumb
+                v-else-if="entry.row.card.thumbnail"
+                :src="entry.row.card.thumbnail.src"
+                :label="entry.row.card.thumbnail.label"
+                :title="entry.row.title"
+                @open="openCard(entry.row.card.item.id)"
+              />
+            </InboxRow>
           </template>
         </section>
         <button v-if="filter === 'today' && !searching && view.hiddenToday > 0" class="tasks-more" type="button" @click="filter = 'all'">
@@ -146,19 +143,20 @@ import { useThreadDone } from '../../../composables/useThreadDone'
 import { useThreadOutcomes } from '../../../composables/useThreadOutcomes'
 import { useTodos } from '../../../composables/useTodos'
 import type { TodoItem } from '../../../api/chatTasks'
-import { EVERYTHING_CHANNEL_ID } from '../../../types/channels'
+import { EVERYTHING_CHANNEL_ID, type Channel } from '../../../types/channels'
 import { todoDue } from '../../../utils/inboxTasks'
 import { chatStatusReader } from '../../../utils/notificationActivity'
 import { formatCompactRelativeTime } from '../../../utils/relativeTime'
 import {
   buildTasks,
   cardInScope,
+  resolvedByDay,
   searchTasks,
-  TASK_GROUP_TITLES,
   todoChannelId,
   type TaskRow,
   type TasksFilter,
 } from '../../../utils/tasksView'
+import ChannelIcon from '../channels/ChannelIcon.vue'
 import InboxCardOptions from '../inbox/InboxCardOptions.vue'
 import InboxCardThumb from '../inbox/InboxCardThumb.vue'
 import InboxRow from '../inbox/InboxRow.vue'
@@ -167,8 +165,9 @@ import AddTodoField from './AddTodoField.vue'
 import TodoRow from './TodoRow.vue'
 
 /**
- * Duet's Tasks screen for the channel Jo is in (Everything shows all): Today and All, search, the
- * groups from buildTasks, and "Add a task…" at the foot. Rows open the task (its conversation once
+ * Duet's Tasks screen for the channel Jo is in: Today and All, search, the rows buildTasks orders
+ * (on Everything's screen under a folding header per channel), Resolved folded at the end, and
+ * "Add a task…" at the foot. Each row says its own state. Rows open the task (its conversation once
  * started, its page before) or a card's sheet; a decision can be answered from its row, with a few
  * seconds to undo. `/#/tasks?card=<id>`, a card's push, opens that card's sheet here.
  */
@@ -183,6 +182,29 @@ const FILTERS: Array<{ id: TasksFilter; label: string }> = [
   { id: 'today', label: 'Today' },
   { id: 'all', label: 'All' },
 ]
+
+/** The channels whose tasks Jo folded on Everything's screen, remembered on this device. */
+const COLLAPSED_CHANNELS_KEY = 'codexui.tasks.collapsedChannels.v1'
+
+function readCollapsedChannels(): Set<string> {
+  try {
+    const saved: unknown = JSON.parse(window.localStorage.getItem(COLLAPSED_CHANNELS_KEY) ?? '[]')
+    return new Set(Array.isArray(saved) ? saved.filter((id): id is string => typeof id === 'string') : [])
+  } catch {
+    return new Set()
+  }
+}
+
+function toggleChannel(channelId: string): void {
+  const next = new Set(collapsedChannels.value)
+  if (!next.delete(channelId)) next.add(channelId)
+  collapsedChannels.value = next
+  try {
+    window.localStorage.setItem(COLLAPSED_CHANNELS_KEY, JSON.stringify([...next]))
+  } catch {
+    // Private browsing: the folds last until the page reloads.
+  }
+}
 
 const route = useRoute()
 const router = useRouter()
@@ -226,17 +248,62 @@ const view = computed(() => buildTasks({
   answeringCardIds: inboxCards.answeringIds.value,
   chatStatus: chatStatus.value,
   chatTitle: props.chatTitle,
+  channels: channels.channels.value,
   scope: scope.value,
   // The search looks through everything.
   filter: searching.value ? 'all' : filter.value,
   now: props.now,
 }))
-const groups = computed(() => searching.value ? searchTasks(view.value.groups, query.value) : view.value.groups)
-const shownGroups = computed(() => groups.value.filter((group) => group.rows.length > 0))
-const resolvedShown = computed(() => resolvedOpen.value || (searching.value && query.value.trim() !== ''))
+const shown = computed(() => searching.value ? searchTasks(view.value, query.value) : view.value)
+const matching = computed(() => searching.value && query.value.trim() !== '')
+const resolvedShown = computed(() => resolvedOpen.value || matching.value)
+const collapsedChannels = ref(readCollapsedChannels())
+
+type ListEntry = { kind: 'day'; key: string; label: string } | { kind: 'row'; key: string; row: TaskRow }
+type ListHeader = { title: string; count: number; open: boolean; channel: Channel | null; toggle: () => void }
+type ListSection = { key: string; label: string; group: 'channel' | 'tasks' | 'resolved'; channelId: string; header: ListHeader | null; entries: ListEntry[] }
+
+const rowEntries = (rows: TaskRow[]): ListEntry[] => rows.map((row) => ({ kind: 'row', key: row.key, row }))
+
+/**
+ * What the list shows, top to bottom. Everything: a folding "<icon> Name · N" header per channel
+ * with rows, Everything's own first. A channel: its rows alone. Then Resolved, folded until opened,
+ * and in All by the day each was resolved. A search opens every fold.
+ */
+const listSections = computed<ListSection[]>(() => {
+  const grouped = channel.value.id === EVERYTHING_CHANNEL_ID
+  const sections: ListSection[] = shown.value.sections.map((section) => {
+    if (!grouped) return { key: `tasks:${section.channelId}`, label: 'Tasks', group: 'tasks', channelId: '', header: null, entries: rowEntries(section.rows) }
+    const owner = channels.channelById(section.channelId)
+    const open = matching.value || !collapsedChannels.value.has(section.channelId)
+    return {
+      key: `channel:${section.channelId}`,
+      label: owner?.name ?? 'Everything',
+      group: 'channel',
+      channelId: section.channelId,
+      header: { title: owner?.name ?? 'Everything', count: section.rows.length, open, channel: owner, toggle: () => toggleChannel(section.channelId) },
+      entries: open ? rowEntries(section.rows) : [],
+    }
+  })
+  const resolved = shown.value.resolved
+  if (resolved.length > 0) {
+    const byDay = filter.value === 'all' && !searching.value ? resolvedByDay(resolved, props.now) : [{ label: '', rows: resolved }]
+    const entries = byDay.flatMap((day): ListEntry[] => [...(byDay.length > 1 ? [{ kind: 'day' as const, key: `day:${day.label}`, label: day.label }] : []), ...rowEntries(day.rows)])
+    sections.push({
+      key: 'resolved',
+      label: 'Resolved',
+      group: 'resolved',
+      channelId: '',
+      header: { title: 'Resolved', count: resolved.length, open: resolvedShown.value, channel: null, toggle: () => { resolvedOpen.value = !resolvedOpen.value } },
+      entries: resolvedShown.value ? entries : [],
+    })
+  }
+  return sections
+})
+const shownRows = computed(() => [...shown.value.sections.flatMap((section) => section.rows), ...shown.value.resolved])
 
 // Started tasks whose chat has no known reply get it looked up, as the bell does for chats.
-watch(() => shownGroups.value.flatMap((group) => group.rows.flatMap((row) => row.lookupThreadId ? [{ threadId: row.lookupThreadId, activityAt: row.at }] : [])), wantOutcomes, { immediate: true })
+watch(() => shownRows.value.flatMap((row) => row.lookupThreadId ? [{ threadId: row.lookupThreadId, activityAt: row.at }] : []), wantOutcomes, { immediate: true })
 
 /**
  * A started task's line is its chat's newest reply, from the push history, which the bell reads
@@ -255,7 +322,7 @@ function refreshReplies(): void {
 function onVisibilityChange(): void {
   if (document.visibilityState === 'visible') refreshReplies()
 }
-watch(() => shownGroups.value.flatMap((group) => group.rows.flatMap((row) => row.todo?.started ? [`${row.key}:${row.state}`] : [])).join(), refreshReplies)
+watch(() => shownRows.value.flatMap((row) => row.todo?.started ? [`${row.key}:${row.state}`] : []).join(), refreshReplies)
 onMounted(() => {
   void feed.refreshHistory()
   document.addEventListener('visibilitychange', onVisibilityChange)
@@ -603,6 +670,7 @@ void inboxCards.refresh()
 }
 
 .tasks-group-count {
+  flex: none;
   font-weight: 400;
 }
 
@@ -618,9 +686,31 @@ void inboxCards.refresh()
   -webkit-tap-highlight-color: transparent;
 }
 
-.tasks-group-toggle svg {
+.tasks-group-toggle > svg {
   width: 17px;
   height: 17px;
+}
+
+/* A channel's header on Everything's screen, as Duet's "Everything · 6 ⌄". */
+.tasks-group-toggle .tasks-group-icon {
+  margin-right: 6px;
+}
+
+.tasks-group-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The day a resolved task was resolved, in All. */
+.tasks-day {
+  margin: 0;
+  padding: 10px 16px 2px 50px;
+  color: var(--text-tertiary);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 18px;
 }
 
 .tasks-more {

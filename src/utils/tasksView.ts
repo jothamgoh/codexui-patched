@@ -1,5 +1,5 @@
 import type { TodoItem } from '../api/chatTasks'
-import { EVERYTHING_CHANNEL_ID } from '../types/channels'
+import { EVERYTHING_CHANNEL_ID, type Channel } from '../types/channels'
 import type { InboxItem, OpenInboxItem, ResolvedInboxItem } from '../types/inbox'
 import {
   inboxAnswerSummary,
@@ -11,7 +11,7 @@ import {
   orderedInboxOptions,
   type InboxOptionView,
 } from './inboxCards'
-import { isSuggestedTodo, matchesSearch, searchText, sortOpenTodos, todoDue, type TodoDue } from './inboxTasks'
+import { dueDateLabel, isSuggestedTodo, matchesSearch, searchText, sortOpenTodos, todoDue, type TodoDue } from './inboxTasks'
 import {
   INBOX_STATE_LABELS,
   INBOX_STATE_TONES,
@@ -25,26 +25,18 @@ import {
 import { compactNotificationText } from './notificationText'
 
 /**
- * The Tasks screen, as Duet's: what needs Jo, what chats suggested, what his started tasks are
- * doing, what waits for review, his own to-dos, and what is resolved. Tasks are to-dos (his own,
- * or suggested by a chat, started as a chat or not) and the cards chats post. Kept free of Vue
- * so the tests can load it.
+ * The Tasks screen, as Duet's: one list per channel, each row saying its own state, in the order
+ * that matters to Jo: what needs him, what runs, what is ready for review, his own to-dos, then
+ * what chats suggest, and what is resolved folded away at the end. Tasks are to-dos (his own, or
+ * suggested by a chat, started as a chat or not) and the cards chats post. Kept free of Vue so the
+ * tests can load it.
  */
 
 export type TasksFilter = 'today' | 'all'
 
-/** The groups, top to bottom. */
-export type TaskGroupId = 'needs_you' | 'suggested' | 'working' | 'ready' | 'todo' | 'resolved'
-const TASK_GROUP_IDS: readonly TaskGroupId[] = ['needs_you', 'suggested', 'working', 'ready', 'todo', 'resolved']
-
-export const TASK_GROUP_TITLES: Record<TaskGroupId, string> = {
-  needs_you: 'Needs you',
-  suggested: 'Suggested',
-  working: 'Working',
-  ready: 'Ready for review',
-  todo: 'To do',
-  resolved: 'Resolved',
-}
+/** Where an open row stands, top to bottom. */
+export type TaskRank = 'needs_you' | 'working' | 'ready' | 'todo' | 'suggested'
+export const TASK_RANKS: readonly TaskRank[] = ['needs_you', 'working', 'ready', 'todo', 'suggested']
 
 /** A to-do on a row: its item, when it is due, and whether it was started as a chat. */
 export type TaskTodo = { item: TodoItem; due: TodoDue | null; started: boolean }
@@ -57,7 +49,7 @@ export type TaskRow = {
   title: string
   state: InboxState
   stateLabel: string
-  /** One line of what happened last: a started task's step or reply, a card's recommendation. */
+  /** One line of what happened last: a started task's step or reply, a card's recommendation, who ticked a task off. */
   update: string
   /** What the row belongs to, named before its update: the chat a card came from. */
   context: string
@@ -72,7 +64,8 @@ export type TaskRow = {
   resolvedAt?: string
 }
 
-export type TaskGroup = { id: TaskGroupId; rows: TaskRow[] }
+/** A channel's open rows, in order. Everything's screen has one per channel; a channel's screen, one. */
+export type TaskSection = { channelId: string; rows: TaskRow[] }
 
 /** Which tasks a screen shows: Everything shows all; a channel its own tasks and its chats' cards. */
 export type TaskScope = { channelId: string; channelThreadId: string | null }
@@ -88,8 +81,10 @@ export type TasksInput = {
   answeringCardIds?: ReadonlySet<string>
   /** How a started task's chat is doing (chatStatusReader). */
   chatStatus: (threadId: string, title: string) => ChatStatus
-  /** A chat's title by id, for the chat a card came from; '' when unknown. */
+  /** A chat's title by id, for the chat a card came from and the chat that ticked a task off; '' when unknown. */
   chatTitle: (threadId: string) => string
+  /** The channels in the drawer's order, Everything first: Everything's screen groups rows by them. */
+  channels?: readonly Pick<Channel, 'id' | 'threadId'>[]
   scope: TaskScope
   filter: TasksFilter
   /** The time now, in ms. */
@@ -97,7 +92,10 @@ export type TasksInput = {
 }
 
 export type TasksView = {
-  groups: TaskGroup[]
+  /** Open rows: by channel on Everything's screen (Everything's own first), in one section on a channel's. */
+  sections: TaskSection[]
+  /** Ticked-off tasks, started tasks whose chat is marked done, and answered cards; newest first. */
+  resolved: TaskRow[]
   /** Rows Today leaves to All: to-dos due after today, and what was resolved before today. */
   hiddenToday: number
 }
@@ -138,8 +136,20 @@ export function cardInScope(card: Pick<InboxItem, 'threadId'>, scope: TaskScope,
   return (scope.channelThreadId !== null && card.threadId === scope.channelThreadId) || taskThreadIds.has(card.threadId)
 }
 
+/**
+ * Who ticked a done task off, as its Resolved row says: "Done by the task's chat", "Done by you",
+ * or the chat that coordinates it by name ("Done by Everything"); "Done" when nobody was recorded.
+ */
+export function taskDoneByLabel(todo: Pick<TodoItem, 'completedBy' | 'threadId'>, chatTitle: (threadId: string) => string): string {
+  const by = todo.completedBy
+  if (!by) return 'Done'
+  if (by.kind === 'user') return 'Done by you'
+  if (by.threadId === todo.threadId) return 'Done by the task’s chat'
+  return `Done by ${chatTitle(by.threadId) || 'another chat'}`
+}
+
 /** The row of one to-do: its own state, or once started its chat's. */
-function taskTodoRow(todo: TodoItem, chatStatus: TasksInput['chatStatus'], now: number): TaskRow {
+function taskTodoRow(todo: TodoItem, chatStatus: TasksInput['chatStatus'], now: number, chatTitle: TasksInput['chatTitle'] = () => ''): TaskRow {
   const title = normalizeActivityLabel(todo.text) || 'Untitled task'
   const completed = Boolean(todo.completedAtIso)
   const chat = !completed && todo.threadId ? chatStatus(todo.threadId, title) : null
@@ -150,7 +160,7 @@ function taskTodoRow(todo: TodoItem, chatStatus: TasksInput['chatStatus'], now: 
     title,
     state,
     stateLabel: suggested ? 'Suggested' : INBOX_STATE_LABELS[state],
-    update: chat?.update ?? '',
+    update: completed ? taskDoneByLabel(todo, chatTitle) : chat?.update ?? '',
     context: '',
     at: completed ? todo.completedAtIso ?? '' : chat?.at ?? '',
     unread: chat?.unread ?? false,
@@ -160,21 +170,43 @@ function taskTodoRow(todo: TodoItem, chatStatus: TasksInput['chatStatus'], now: 
   }
 }
 
+/** An open to-do's place: not started, Jo's own or a chat's idea; started, its chat's state. A failed chat needs Jo. */
+function todoRank(todo: TodoItem, row: TaskRow): TaskRank {
+  if (!todo.threadId) return isSuggestedTodo(todo) ? 'suggested' : 'todo'
+  if (row.state === 'needs_ok' || row.state === 'needs_answer' || row.state === 'failed') return 'needs_you'
+  return row.state === 'working' ? 'working' : 'ready'
+}
+
 /** A task's state as a chat that follows it names it: "Working", "Ready for review", "Done". */
 export function taskLiveState(row: Pick<TaskRow, 'state' | 'stateLabel'>): { label: string; tone: InboxTone } {
   return { label: row.stateLabel, tone: INBOX_STATE_TONES[row.state] }
 }
 
+type Ranked = { rank: TaskRank; channelId: string; row: TaskRow; updatedAt: number }
+
 /**
- * The Tasks screen's groups for a scope:
- * - Needs you: open decision cards, started tasks whose chat waits on Jo, and answers that could
- *   not reach their chat; urgent and high cards first, then newest first.
- * - Suggested: what chats suggested and Jo has not started, newest first.
- * - Working: started tasks whose chat is at work, newest first.
- * - Ready for review: started tasks whose chat finished (or failed), and review and FYI cards.
+ * Within a rank, most recent first; pressing (urgent and high) cards lead what needs Jo and what is
+ * ready, and Jo's own to-dos run by due date (sortOpenTodos) before that.
+ */
+function sameRankOrder(left: Ranked, right: Ranked): number {
+  const pressing = (entry: Ranked) => Boolean(entry.row.card && isPressingInboxItem(entry.row.card.item))
+  if (pressing(left) !== pressing(right)) return pressing(left) ? -1 : 1
+  if (left.rank === 'suggested') return right.updatedAt - left.updatedAt
+  return newestFirst(left.row, right.row)
+}
+
+/**
+ * The Tasks screen for a scope. Every channel's rows run in one order:
+ * - Needs you: open decision cards, started tasks whose chat waits on Jo or failed, and answers
+ *   that could not reach their chat.
+ * - Working: started tasks whose chat is at work.
+ * - Ready for review: started tasks whose chat finished, and review and FYI cards.
  * - To do: Jo's own to-dos not started, dated first and soonest due first.
- * - Resolved: ticked-off to-dos, started tasks whose chat is marked done, and answered cards.
- * Today leaves out to-dos due after today and what was resolved before today; All shows them.
+ * - Suggested: what chats suggested and Jo has not started, always last.
+ * Within each, most recently updated first. Everything's screen groups the rows by channel, in the
+ * drawer's order with Everything's own first; a card belongs to the channel whose chat, or whose
+ * task's chat, posted it. Resolved rows come apart, newest first. Today leaves out to-dos due after
+ * today and what was resolved before today; All shows them.
  */
 export function buildTasks(input: TasksInput): TasksView {
   const { scope, now } = input
@@ -185,6 +217,9 @@ export function buildTasks(input: TasksInput): TasksView {
   const scopedCards = input.cards.filter((card) => cardInScope(card, scope, taskThreadIds))
   const cardContext = (card: InboxItem) => input.chatTitle(card.threadId) || normalizeActivityLabel(card.threadTitle) || 'A chat'
   const cardTitle = (card: InboxItem) => normalizeActivityLabel(card.title) || 'Untitled card'
+  const channelOfChat = new Map((input.channels ?? []).flatMap((channel) => channel.threadId ? [[channel.threadId, channel.id] as const] : []))
+  const channelOfTaskChat = new Map(scopedTodos.flatMap((todo) => todo.threadId ? [[todo.threadId, todoChannelId(todo)] as const] : []))
+  const cardChannel = (card: InboxItem) => channelOfChat.get(card.threadId) ?? channelOfTaskChat.get(card.threadId) ?? EVERYTHING_CHANNEL_ID
 
   const openCardRow = (card: OpenInboxItem): TaskRow => ({
     key: `card:${card.id}`,
@@ -221,64 +256,84 @@ export function buildTasks(input: TasksInput): TasksView {
     resolvedAt: card.resolution.resolvedAtIso,
   })
 
-  const needsYou: TaskRow[] = []
-  const suggested: TaskRow[] = []
-  const working: TaskRow[] = []
-  const ready: TaskRow[] = []
-  const todo: TaskRow[] = []
+  const ranked: Ranked[] = []
   const resolved: TaskRow[] = []
+  // sortOpenTodos puts Jo's own to-dos in due order; the sort below keeps it.
   for (const item of sortOpenTodos(scopedTodos.filter((entry) => !entry.completedAtIso))) {
-    const row = taskTodoRow(item, input.chatStatus, now)
-    if (!item.threadId) (isSuggestedTodo(item) ? suggested : todo).push(row)
-    else if (row.state === 'needs_ok' || row.state === 'needs_answer') needsYou.push(row)
-    else if (row.state === 'working') working.push(row)
-    else if (row.state === 'done') resolved.push(row)
-    else ready.push(row)
+    const row = taskTodoRow(item, input.chatStatus, now, input.chatTitle)
+    if (row.state === 'done') resolved.push(row)
+    else ranked.push({ rank: todoRank(item, row), channelId: todoChannelId(item), row, updatedAt: timeOrZero(item.updatedAtIso) })
   }
-  for (const item of scopedTodos) if (item.completedAtIso) resolved.push(taskTodoRow(item, input.chatStatus, now))
-
-  const shown = shownInboxCards(scopedCards, now, input.answeringCardIds)
-  const decisions = shown.filter((card) => card.kind === 'decision')
-  const reviews = shown.filter((card) => card.kind !== 'decision')
-  /** Urgent and high cards lead; the rest of the group runs newest first. */
-  const withCards = (rows: TaskRow[], cards: OpenInboxItem[]): TaskRow[] => [
-    ...cards.filter(isPressingInboxItem).map(openCardRow),
-    ...[...rows, ...cards.filter((card) => !isPressingInboxItem(card)).map(openCardRow)].sort(newestFirst),
-  ]
+  for (const item of scopedTodos) if (item.completedAtIso) resolved.push(taskTodoRow(item, input.chatStatus, now, input.chatTitle))
+  for (const card of shownInboxCards(scopedCards, now, input.answeringCardIds)) {
+    ranked.push({ rank: card.kind === 'decision' ? 'needs_you' : 'ready', channelId: cardChannel(card), row: openCardRow(card), updatedAt: timeOrZero(card.updatedAtIso) })
+  }
+  for (const card of undeliveredInboxCards(scopedCards, input.answeringCardIds)) {
+    ranked.push({ rank: 'needs_you', channelId: cardChannel(card), row: undeliveredRow(card), updatedAt: timeOrZero(card.updatedAtIso) })
+  }
   for (const card of scopedCards) {
     if (card.status === 'resolved' && card.delivery.state !== 'failed' && !input.answeringCardIds?.has(card.id)) resolved.push(answeredRow(card))
   }
 
-  const groups: Record<TaskGroupId, TaskRow[]> = {
-    needs_you: [...withCards(needsYou, decisions), ...undeliveredInboxCards(scopedCards, input.answeringCardIds).map(undeliveredRow)],
-    suggested: suggested.sort((left, right) => timeOrZero(right.todo?.item.createdAtIso) - timeOrZero(left.todo?.item.createdAtIso)),
-    working: working.sort(newestFirst),
-    ready: withCards(ready, reviews),
-    todo,
-    resolved: resolved.sort((left, right) => timeOrZero(right.resolvedAt) - timeOrZero(left.resolvedAt)),
-  }
-
   let hiddenToday = 0
-  if (input.filter === 'today') {
-    const keep = (rows: TaskRow[], test: (row: TaskRow) => boolean): TaskRow[] => {
-      const kept = rows.filter(test)
-      hiddenToday += rows.length - kept.length
-      return kept
-    }
-    groups.todo = keep(groups.todo, (row) => (row.todo?.due?.inDays ?? 0) <= 0)
-    groups.resolved = keep(groups.resolved, (row) => localDay(timeOrZero(row.resolvedAt)) >= today)
+  const keepToday = <T>(rows: T[], test: (row: T) => boolean): T[] => {
+    if (input.filter !== 'today') return rows
+    const kept = rows.filter(test)
+    hiddenToday += rows.length - kept.length
+    return kept
   }
+  const open = keepToday(ranked, (entry) => entry.rank !== 'todo' || (entry.row.todo?.due?.inDays ?? 0) <= 0)
+  const shownResolved = keepToday(resolved, (row) => localDay(timeOrZero(row.resolvedAt)) >= today)
 
-  return { groups: TASK_GROUP_IDS.map((id) => ({ id, rows: groups[id] })), hiddenToday }
+  const ordered = TASK_RANKS.flatMap((rank) => {
+    const rows = open.filter((entry) => entry.rank === rank)
+    // Jo's own to-dos keep their due order.
+    return rank === 'todo' ? rows : rows.sort(sameRankOrder)
+  })
+  const grouped = scope.channelId === EVERYTHING_CHANNEL_ID
+  const channelIds = (input.channels ?? []).map((channel) => channel.id).filter((id) => id !== EVERYTHING_CHANNEL_ID)
+  const sectionIds = grouped ? [EVERYTHING_CHANNEL_ID, ...channelIds] : [scope.channelId]
+  // A task whose channel is gone belongs to Everything, as it does everywhere else.
+  const sectionOf = (entry: Ranked) => !grouped ? scope.channelId : channelIds.includes(entry.channelId) ? entry.channelId : EVERYTHING_CHANNEL_ID
+  const sections = sectionIds
+    .map((channelId) => ({ channelId, rows: ordered.filter((entry) => sectionOf(entry) === channelId).map((entry) => entry.row) }))
+    .filter((section) => section.rows.length > 0)
+
+  return { sections, resolved: shownResolved.sort((left, right) => timeOrZero(right.resolvedAt) - timeOrZero(left.resolvedAt)), hiddenToday }
 }
 
-/** The rows that match a search, group by group: title, line, chat, a to-do's note and a card's summary. */
-export function searchTasks(groups: TaskGroup[], query: string): TaskGroup[] {
-  if (!searchText(query)) return groups
-  return groups.map((group) => ({
-    ...group,
-    rows: group.rows.filter((row) => matchesSearch(query, [row.title, row.update, row.context, row.stateLabel, row.todo?.item.note, row.card?.item.summary])),
-  }))
+/** How many open rows need Jo: a channel's badge, the Tasks tab's dot. */
+export function tasksNeedingYou(view: TasksView): number {
+  return view.sections.reduce((count, section) => count + section.rows.filter((row) => row.state === 'needs_ok' || row.state === 'needs_answer' || row.state === 'failed').length, 0)
+}
+
+/** Resolved rows by the day they were resolved, newest day first: "Today", "Yesterday", "Wed 9 Dec". */
+export function resolvedByDay(rows: readonly TaskRow[], now: number): Array<{ label: string; rows: TaskRow[] }> {
+  const today = localDay(now)
+  const dayLabel = (time: number): string => {
+    const day = localDay(time)
+    if (day === today) return 'Today'
+    return day === today - 1 ? 'Yesterday' : dueDateLabel(new Date(time), new Date(now))
+  }
+  const days: Array<{ label: string; rows: TaskRow[] }> = []
+  for (const row of rows) {
+    const label = dayLabel(timeOrZero(row.resolvedAt))
+    const last = days.at(-1)
+    if (last?.label === label) last.rows.push(row)
+    else days.push({ label, rows: [row] })
+  }
+  return days
+}
+
+/** The rows that match a search, section by section: title, line, chat, a to-do's note and a card's summary. */
+export function searchTasks(view: TasksView, query: string): TasksView {
+  if (!searchText(query)) return view
+  const matches = (row: TaskRow) => matchesSearch(query, [row.title, row.update, row.context, row.stateLabel, row.todo?.item.note, row.card?.item.summary])
+  return {
+    ...view,
+    sections: view.sections.map((section) => ({ ...section, rows: section.rows.filter(matches) })).filter((section) => section.rows.length > 0),
+    resolved: view.resolved.filter(matches),
+  }
 }
 
 /** Every task's row by to-do id, whatever its channel: what a chat that follows a task shows of it. */

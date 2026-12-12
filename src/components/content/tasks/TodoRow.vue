@@ -1,8 +1,9 @@
 <template>
   <div class="todo-row" :class="{ 'is-swiping': offset !== 0, 'is-arriving': arriving, 'is-completed': completed }">
     <div class="todo-row-swipe is-left" :class="{ 'is-shown': offset < 0 }" aria-hidden="true">
-      <Trash2 />
-      <span>Delete</span>
+      <X v-if="idea" />
+      <Trash2 v-else />
+      <span>{{ idea ? 'Dismiss' : 'Delete' }}</span>
     </div>
     <div class="todo-row-swipe is-right" :class="[completed ? 'is-undone' : 'is-done', { 'is-shown': offset > 0 }]" aria-hidden="true">
       <RotateCcw v-if="completed" />
@@ -46,7 +47,7 @@
       >
         <span class="todo-row-top">
           <span class="todo-row-title">{{ row.title }}</span>
-          <span v-if="todo.started && !completed" class="todo-row-when">
+          <span v-if="(todo.started && !completed) || (completed && time)" class="todo-row-when">
             <kbd v-if="shortcut" class="todo-row-shortcut" :aria-label="`Command ${shortcut}`">⌘{{ shortcut }}</kbd>
             <span v-if="row.unread" class="todo-row-dot" />
             <span v-if="row.unread" class="sr-only">Unread,</span>
@@ -79,7 +80,7 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
-import { Check, Lightbulb, RotateCcw, Trash2 } from '@lucide/vue'
+import { Check, Lightbulb, RotateCcw, Trash2, X } from '@lucide/vue'
 import { isSuggestedTodo } from '../../../utils/inboxTasks'
 import { INBOX_STATE_TONES, type InboxTone } from '../../../utils/notificationActivity'
 import type { TaskRow, TaskTodo } from '../../../utils/tasksView'
@@ -90,8 +91,8 @@ import { useRowGestures } from '../inbox/useRowGestures'
  * A to-do in Tasks, as in Duet's list: a square tick box, the text, then its due date and note
  * on one line, and a Start pill. A task a chat suggested shows a lightbulb and the first lines of
  * why it matters instead. Once started, it leads with its chat's status glyph and the line is its
- * chat's state. A tap or a long press opens the task; a swipe to the left deletes it, a swipe to
- * the right ticks it off.
+ * chat's state; once done, who ticked it off and when. A tap or a long press opens the task; a
+ * swipe to the left deletes it (dismisses a suggestion), a swipe to the right ticks it off.
  */
 const props = withDefaults(defineProps<{
   row: Pick<TaskRow, 'title' | 'state' | 'stateLabel' | 'update' | 'unread'>
@@ -123,7 +124,9 @@ const live = computed(() => todo.value.started && !completed.value)
 
 type LinePart = { text: string; tone?: InboxTone | 'overdue' }
 const lineParts = computed<LinePart[]>(() => {
-  if (todo.value.started && !completed.value) {
+  // Who ticked it off: "Done by the task's chat".
+  if (completed.value) return props.row.update ? [{ text: props.row.update }] : []
+  if (todo.value.started) {
     const tone = INBOX_STATE_TONES[props.row.state]
     return [{ text: props.row.stateLabel, tone: tone === 'quiet' ? undefined : tone }, ...(props.row.update ? [{ text: props.row.update }] : [])]
   }

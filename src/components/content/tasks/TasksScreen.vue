@@ -1,0 +1,715 @@
+<template>
+  <section class="tasks-screen" aria-label="Tasks">
+    <div class="tasks-toolbar">
+      <form v-if="searching" class="tasks-search" role="search" @submit.prevent>
+        <label class="tasks-search-field">
+          <Search aria-hidden="true" />
+          <input
+            ref="searchInput"
+            v-model="query"
+            type="search"
+            enterkeyhint="search"
+            autocomplete="off"
+            placeholder="Search tasks"
+            aria-label="Search tasks"
+            @keydown.esc.stop.prevent="endSearch"
+          >
+        </label>
+        <button class="tasks-search-cancel" type="button" @click="endSearch">Cancel</button>
+      </form>
+      <template v-else>
+        <div class="tasks-tabs" role="group" aria-label="Which tasks">
+          <button
+            v-for="option in FILTERS"
+            :key="option.id"
+            class="tasks-tab"
+            :class="{ 'is-active': filter === option.id }"
+            type="button"
+            :aria-pressed="filter === option.id"
+            @click="filter = option.id"
+          >
+            <span class="tasks-tab-label">{{ option.label }}</span>
+          </button>
+        </div>
+        <button class="tasks-search-open" type="button" aria-label="Search tasks" title="Search" @click="startSearch">
+          <Search />
+        </button>
+      </template>
+    </div>
+
+    <div ref="listRef" class="tasks-list" :class="{ 'is-searching': searching }">
+      <p v-if="error" class="tasks-status is-error" role="alert">
+        <span>{{ error }}</span>
+        <button type="button" class="tasks-status-dismiss" aria-label="Dismiss" @click="clearError">
+          <X aria-hidden="true" />
+        </button>
+      </p>
+
+      <template v-if="shownGroups.length > 0">
+        <section v-for="group in shownGroups" :key="group.id" class="tasks-group" :aria-label="TASK_GROUP_TITLES[group.id]" :data-task-group="group.id">
+          <h2 v-if="group.id !== 'resolved'" class="tasks-group-title">
+            {{ TASK_GROUP_TITLES[group.id] }}<span class="tasks-group-count"> · {{ group.rows.length }}</span>
+          </h2>
+          <h2 v-else class="tasks-group-title">
+            <button class="tasks-group-toggle" type="button" :aria-expanded="resolvedShown" @click="resolvedOpen = !resolvedOpen">
+              {{ TASK_GROUP_TITLES[group.id] }}<span class="tasks-group-count"> · {{ group.rows.length }}</span>
+              <ChevronDown v-if="resolvedShown" aria-hidden="true" />
+              <ChevronRight v-else aria-hidden="true" />
+            </button>
+          </h2>
+          <template v-if="group.id !== 'resolved' || resolvedShown">
+            <template v-for="row in group.rows" :key="row.key">
+              <TodoRow
+                v-if="row.todo"
+                :row="row"
+                :todo="row.todo"
+                :time="relativeTime(row.at)"
+                :arriving="arrivedIds.includes(row.todo.item.id)"
+                :saving="isSaving(row.todo.item.id)"
+                @open="openTodo(row)"
+                @details="openTodo(row)"
+                @toggle="void toggleTodo(row)"
+                @start="startTask(row.todo.item.id)"
+                @delete="void deleteTodo(row)"
+              />
+              <InboxRow
+                v-else-if="row.card"
+                :state="row.state"
+                :state-label="row.stateLabel"
+                :title="row.title"
+                :update="row.update"
+                :context="row.context"
+                :time="relativeTime(row.at)"
+                :unread="row.unread"
+                @open="openCard(row.card.item.id)"
+              >
+                <InboxCardOptions
+                  v-if="row.card.item.status === 'open' && row.card.options.length > 0"
+                  :title="row.title"
+                  :options="row.card.options"
+                  @choose="chooseOption(row, $event)"
+                />
+                <InboxCardThumb
+                  v-else-if="row.card.thumbnail"
+                  :src="row.card.thumbnail.src"
+                  :label="row.card.thumbnail.label"
+                  :title="row.title"
+                  @open="openCard(row.card.item.id)"
+                />
+              </InboxRow>
+            </template>
+          </template>
+        </section>
+        <button v-if="filter === 'today' && !searching && view.hiddenToday > 0" class="tasks-more" type="button" @click="filter = 'all'">
+          {{ view.hiddenToday }} more in All
+        </button>
+      </template>
+
+      <div v-else-if="searching && query.trim()" class="tasks-empty">
+        <p class="tasks-empty-title">No matches</p>
+        <p class="tasks-empty-text">No task mentions “{{ query.trim() }}”.</p>
+      </div>
+
+      <div v-else-if="!loaded" class="tasks-empty" role="status">
+        <LoaderCircle class="tasks-empty-spinner" aria-hidden="true" />
+        <p class="tasks-empty-text">Loading tasks…</p>
+      </div>
+
+      <div v-else class="tasks-empty">
+        <p class="tasks-empty-title">{{ emptyTitle }}</p>
+        <p class="tasks-empty-text">{{ emptyText }}</p>
+        <button v-if="filter === 'today' && view.hiddenToday > 0" class="tasks-more is-centred" type="button" @click="filter = 'all'">
+          {{ view.hiddenToday }} more in All
+        </button>
+      </div>
+    </div>
+
+    <div class="tasks-bottom">
+      <InboxUndoToast class="tasks-bottom-undo" :offer="undoOffer" @undo="undo" @expire="inboxCards.sendWaitingAnswer()" />
+      <div v-if="!searching" class="tasks-bottom-add">
+        <AddTodoField placement="bottom" :now="now" :channel-id="addChannelId" @start="startTask($event.id)" />
+      </div>
+    </div>
+  </section>
+</template>
+
+<script setup lang="ts">
+import { computed, nextTick, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { ChevronDown, ChevronRight, LoaderCircle, Search, X } from '@lucide/vue'
+import { useChannels } from '../../../composables/useChannels'
+import { useInboxCards } from '../../../composables/useInboxCards'
+import { useTaskPage } from '../../../composables/useTaskPage'
+import { useTaskStates } from '../../../composables/useTaskStates'
+import { useThreadDone } from '../../../composables/useThreadDone'
+import { useThreadOutcomes } from '../../../composables/useThreadOutcomes'
+import { useTodos } from '../../../composables/useTodos'
+import { EVERYTHING_CHANNEL_ID } from '../../../types/channels'
+import { chatStatusReader } from '../../../utils/notificationActivity'
+import { formatCompactRelativeTime } from '../../../utils/relativeTime'
+import {
+  buildTasks,
+  cardInScope,
+  searchTasks,
+  TASK_GROUP_TITLES,
+  todoChannelId,
+  type TaskRow,
+  type TasksFilter,
+} from '../../../utils/tasksView'
+import InboxCardOptions from '../inbox/InboxCardOptions.vue'
+import InboxCardThumb from '../inbox/InboxCardThumb.vue'
+import InboxRow from '../inbox/InboxRow.vue'
+import InboxUndoToast from '../inbox/InboxUndoToast.vue'
+import AddTodoField from './AddTodoField.vue'
+import TodoRow from './TodoRow.vue'
+
+/**
+ * Duet's Tasks screen for the channel Jo is in (Everything shows all): Today and All, search, the
+ * groups from buildTasks, and "Add a task…" at the foot. Rows open the task (its conversation once
+ * started, its page before) or a card's sheet; a decision can be answered from its row, with a few
+ * seconds to undo. `/#/tasks?card=<id>`, a card's push, opens that card's sheet here.
+ */
+const props = defineProps<{
+  /** The time now, in ms. */
+  now: number
+  /** A chat's title by id, for the chat a card came from. */
+  chatTitle: (threadId: string) => string
+}>()
+
+const FILTERS: Array<{ id: TasksFilter; label: string }> = [
+  { id: 'today', label: 'Today' },
+  { id: 'all', label: 'All' },
+]
+
+const route = useRoute()
+const router = useRouter()
+const { todos, loaded: todosLoaded, arrivedIds, isSaving, updateTodo, removeTodo, refresh: refreshTodos } = useTodos()
+const inboxCards = useInboxCards()
+const { doneAtByThreadId, setDone } = useThreadDone()
+const { openTaskPage, startTask } = useTaskPage()
+const taskStates = useTaskStates()
+const channels = useChannels()
+const { outcomes: lookedUpOutcomes, want: wantOutcomes } = useThreadOutcomes()
+
+const filter = ref<TasksFilter>('today')
+/** The search text while the search field shows, else null. */
+const search = ref<string | null>(null)
+const resolvedOpen = ref(false)
+const error = ref('')
+const listRef = ref<HTMLElement | null>(null)
+const searchInput = ref<HTMLInputElement | null>(null)
+
+const searching = computed(() => search.value !== null)
+const query = computed({
+  get: () => search.value ?? '',
+  set: (value: string) => { search.value = value },
+})
+const loaded = computed(() => todosLoaded.value && inboxCards.loaded.value)
+const channel = computed(() => channels.current.value)
+const scope = computed(() => ({ channelId: channel.value.id, channelThreadId: channel.value.threadId }))
+/** A task added here belongs to this channel; in Everything it belongs to Everything alone. */
+const addChannelId = computed(() => channel.value.id === EVERYTHING_CHANNEL_ID ? null : channel.value.id)
+
+const chatStatus = computed(() => {
+  const base = taskStates?.chatActivity.value
+  if (!base) return () => ({ state: 'started' as const, update: '', unread: false, at: '' })
+  return chatStatusReader({ ...base, lookedUpOutcomes: lookedUpOutcomes.value })
+})
+
+const view = computed(() => buildTasks({
+  todos: todos.value,
+  cards: inboxCards.items.value,
+  openedCardIds: inboxCards.openedIds.value,
+  answeringCardIds: inboxCards.answeringIds.value,
+  chatStatus: chatStatus.value,
+  chatTitle: props.chatTitle,
+  scope: scope.value,
+  // The search looks through everything.
+  filter: searching.value ? 'all' : filter.value,
+  now: props.now,
+}))
+const groups = computed(() => searching.value ? searchTasks(view.value.groups, query.value) : view.value.groups)
+const shownGroups = computed(() => groups.value.filter((group) => group.rows.length > 0))
+const resolvedShown = computed(() => resolvedOpen.value || (searching.value && query.value.trim() !== ''))
+
+// Started tasks whose chat has no known reply get it looked up, as the bell does for chats.
+watch(() => shownGroups.value.flatMap((group) => group.rows.flatMap((row) => row.lookupThreadId ? [{ threadId: row.lookupThreadId, activityAt: row.at }] : [])), wantOutcomes, { immediate: true })
+
+const emptyTitle = computed(() => channel.value.id === EVERYTHING_CHANNEL_ID ? 'Nothing to do' : `No tasks in ${channel.value.name}`)
+const emptyText = computed(() => channel.value.id === EVERYTHING_CHANNEL_ID
+  ? 'Tasks your chats suggest, cards they post and your own to-dos show up here. Add one below.'
+  : 'Ask this channel’s chat to suggest some, or add one below.')
+
+/** The undo at the foot: a decision answered from its row, for a few seconds. */
+const undoOffer = computed(() => {
+  const waiting = inboxCards.waitingAnswer.value
+  return waiting ? { id: `card:${waiting.id.toString()}`, message: waiting.message } : null
+})
+
+watch(() => inboxCards.inlineError.value, (message) => { if (message) error.value = message })
+
+function clearError(): void {
+  error.value = ''
+  inboxCards.clearInlineError()
+}
+
+function relativeTime(value: string): string {
+  const formatted = formatCompactRelativeTime(value, props.now)
+  return formatted === 'n/a' ? '' : formatted
+}
+
+function startSearch(): void {
+  search.value = ''
+  void nextTick(() => searchInput.value?.focus())
+}
+
+function endSearch(): void {
+  search.value = null
+}
+
+function failed(cause: unknown, fallback: string): void {
+  error.value = cause instanceof Error ? cause.message : fallback
+}
+
+/** A to-do opens as its conversation once started, else as its page. */
+function openTodo(row: TaskRow): void {
+  const todo = row.todo?.item
+  if (!todo || isSaving(todo.id)) return
+  if (taskStates) taskStates.openTask(todo.id)
+  else openTaskPage(todo.id)
+}
+
+function openCard(id: string): void {
+  inboxCards.openCard(id)
+}
+
+function chooseOption(row: TaskRow, option: string): void {
+  if (row.card?.item.status === 'open') inboxCards.chooseLater(row.card.item, option)
+}
+
+function undo(): void {
+  const waiting = inboxCards.waitingAnswer.value
+  if (waiting) inboxCards.undoWaitingAnswer(waiting.id)
+}
+
+/** Ticking a task off marks its chat done too; unticking brings the chat back. */
+async function toggleTodo(row: TaskRow): Promise<void> {
+  const todo = row.todo?.item
+  if (!todo) return
+  const completing = !todo.completedAtIso
+  error.value = ''
+  try {
+    await updateTodo(todo.id, { completed: completing })
+    if (!todo.threadId) return
+    if (completing) await setDone(todo.threadId, true)
+    else if (doneAtByThreadId.value[todo.threadId]) await setDone(todo.threadId, false)
+  } catch (cause) {
+    failed(cause, completing ? 'Could not tick off the task' : 'Could not bring the task back')
+  }
+}
+
+async function deleteTodo(row: TaskRow): Promise<void> {
+  const todo = row.todo?.item
+  if (!todo) return
+  error.value = ''
+  try {
+    await removeTodo(todo.id)
+  } catch (cause) {
+    failed(cause, 'Could not delete the task')
+  }
+}
+
+/**
+ * The channel a card belongs to: the channel whose chat posted it, or the channel of the task
+ * whose chat posted it; Everything otherwise.
+ */
+function cardChannelId(threadId: string): string {
+  const owner = channels.channelForThread(threadId)
+  if (owner) return owner.id
+  const task = todos.value.find((todo) => todo.threadId === threadId)
+  return task ? todoChannelId(task) : EVERYTHING_CHANNEL_ID
+}
+
+/**
+ * `?card=<id>`: a card's push. Its sheet opens here, and the list behind it moves to the card's
+ * channel when the one on show would not list it.
+ */
+watch(() => [route.query.card, inboxCards.loaded.value] as const, ([value]) => {
+  const id = typeof value === 'string' ? value.trim() : ''
+  if (!id) return
+  const card = inboxCards.itemById(id)
+  if (card) {
+    const taskThreadIds = new Set(todos.value.flatMap((todo) => todo.threadId && todoChannelId(todo) === scope.value.channelId ? [todo.threadId] : []))
+    if (!cardInScope(card, scope.value, taskThreadIds)) channels.setCurrent(cardChannelId(card.threadId))
+  } else if (!inboxCards.loaded.value) {
+    return
+  }
+  inboxCards.openCard(id)
+  const next = { ...route.query }
+  delete next.card
+  void router.replace({ query: next })
+}, { immediate: true })
+
+// A new channel shows from the top, on Today.
+watch(() => channel.value.id, () => {
+  search.value = null
+  if (listRef.value) listRef.value.scrollTop = 0
+})
+
+void refreshTodos()
+void inboxCards.refresh()
+
+defineExpose({ startSearch })
+</script>
+
+<style scoped>
+.tasks-screen {
+  --inbox-bg: var(--content-bg);
+  position: relative;
+  display: flex;
+  width: 100%;
+  max-width: calc(var(--chat-column-width, 760px) + 2rem);
+  min-height: 0;
+  flex: 1;
+  flex-direction: column;
+  margin: 0 auto;
+  color: var(--text-primary);
+}
+
+.tasks-toolbar {
+  display: flex;
+  flex: none;
+  min-height: 52px;
+  align-items: center;
+  gap: 12px;
+  padding: 0 16px 6px;
+}
+
+.tasks-tabs {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+}
+
+.tasks-tab {
+  display: inline-flex;
+  min-height: 44px;
+  align-items: center;
+  padding: 0 2px;
+  color: var(--text-tertiary);
+  font-size: 22px;
+  font-weight: 400;
+  line-height: 28px;
+  letter-spacing: -0.01em;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.tasks-tab.is-active {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.tasks-tab-label {
+  position: relative;
+  z-index: 0;
+}
+
+/* Duet marks the open tab with a soft bar behind the lower half of its word. */
+.tasks-tab.is-active .tasks-tab-label::after {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  right: -6px;
+  bottom: 3px;
+  left: -6px;
+  height: 10px;
+  border-radius: 6px;
+  background: var(--surface-active);
+}
+
+.tasks-search-open {
+  display: inline-flex;
+  width: 44px;
+  height: 44px;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  margin: 0 -10px 0 auto;
+  border-radius: var(--radius-pill);
+  color: var(--text-secondary);
+  -webkit-tap-highlight-color: transparent;
+}
+
+.tasks-search-open svg {
+  width: 21px;
+  height: 21px;
+}
+
+.tasks-search {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 10px;
+}
+
+.tasks-search-field {
+  display: flex;
+  min-width: 0;
+  height: 46px;
+  flex: 1;
+  align-items: center;
+  gap: 10px;
+  padding: 0 16px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-card);
+  box-shadow: inset 0 0 0 1.5px var(--border-strong);
+  color: var(--text-tertiary);
+}
+
+.tasks-search-field:focus-within {
+  box-shadow: inset 0 0 0 1.5px var(--text-tertiary);
+}
+
+.tasks-search-field svg {
+  width: 19px;
+  height: 19px;
+  flex: none;
+}
+
+.tasks-search-field input {
+  min-width: 0;
+  flex: 1;
+  border: 0;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 16px;
+  outline: none;
+}
+
+.tasks-search-field input::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+}
+
+.tasks-search-cancel {
+  min-height: 46px;
+  flex: none;
+  padding: 0 16px;
+  border-radius: var(--radius-pill);
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+  color: var(--text-primary);
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.tasks-list {
+  position: relative;
+  min-height: 0;
+  flex: 1 1 auto;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-bottom: 104px;
+  -webkit-overflow-scrolling: touch;
+}
+
+.tasks-list.is-searching {
+  padding-bottom: 24px;
+}
+
+.tasks-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 16px 6px;
+  padding: 8px 6px 8px 14px;
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--status-danger) 12%, transparent);
+  color: var(--status-danger);
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.tasks-status span {
+  min-width: 0;
+  flex: 1;
+}
+
+.tasks-status-dismiss {
+  display: inline-flex;
+  width: 36px;
+  height: 36px;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-pill);
+}
+
+.tasks-status-dismiss svg {
+  width: 16px;
+  height: 16px;
+}
+
+.tasks-group {
+  position: relative;
+  padding-bottom: 6px;
+}
+
+.tasks-group-title {
+  min-width: 0;
+  margin: 0;
+  padding: 18px 16px 4px;
+  color: var(--text-tertiary);
+  font-size: 15px;
+  font-weight: 500;
+  line-height: 20px;
+}
+
+.tasks-group:first-of-type .tasks-group-title {
+  padding-top: 6px;
+}
+
+.tasks-group-count {
+  font-weight: 400;
+}
+
+/* Duet's "Resolved · 2 ›". */
+.tasks-group-toggle {
+  display: inline-flex;
+  min-height: 44px;
+  align-items: center;
+  gap: 4px;
+  margin: -12px 0;
+  color: inherit;
+  font: inherit;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.tasks-group-toggle svg {
+  width: 17px;
+  height: 17px;
+}
+
+.tasks-more {
+  display: flex;
+  min-height: 44px;
+  align-items: center;
+  padding: 0 16px 0 50px;
+  color: var(--text-tertiary);
+  font-size: 15px;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.tasks-more.is-centred {
+  padding: 0 16px;
+}
+
+.tasks-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 12vh 32px 32px;
+  text-align: center;
+}
+
+.tasks-empty-title {
+  margin: 0;
+  color: var(--text-primary);
+  font-family: var(--font-serif);
+  font-size: 28px;
+  line-height: 1.2;
+}
+
+.tasks-empty-text {
+  max-width: 340px;
+  margin: 0;
+  color: var(--text-tertiary);
+  font-size: 15px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.tasks-empty-spinner {
+  width: 22px;
+  height: 22px;
+  color: var(--text-tertiary);
+  animation: tasks-spin 800ms linear infinite;
+}
+
+@keyframes tasks-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* The foot: an undo note, then "Add a task…" floating over the end of the list, as in Duet. */
+.tasks-bottom {
+  position: absolute;
+  z-index: 15;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  display: flex;
+  flex-direction: column;
+  pointer-events: none;
+}
+
+.tasks-bottom-undo {
+  padding: 0 16px;
+}
+
+.tasks-bottom-add {
+  padding: 20px 16px 10px;
+  background: linear-gradient(to bottom, transparent, var(--content-bg) 20px);
+}
+
+.tasks-bottom-add > *,
+.tasks-bottom-undo :deep(*) {
+  pointer-events: auto;
+}
+
+.tasks-bottom-add :deep(.add-todo) {
+  --add-todo-shadow: var(--shadow-float);
+}
+
+.tasks-tab:focus-visible,
+.tasks-search-open:focus-visible,
+.tasks-search-cancel:focus-visible,
+.tasks-group-toggle:focus-visible,
+.tasks-more:focus-visible,
+.tasks-status-dismiss:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .tasks-search-open:hover {
+    background: var(--surface-hover);
+    color: var(--text-primary);
+  }
+
+  .tasks-group-toggle:hover,
+  .tasks-more:hover {
+    color: var(--text-primary);
+  }
+}
+
+@media (min-width: 768px) {
+  .tasks-toolbar {
+    padding-top: 4px;
+  }
+
+  .tasks-tab {
+    min-height: 40px;
+    font-size: 20px;
+  }
+
+  .tasks-group-title {
+    font-size: 14px;
+  }
+
+  .tasks-bottom-add {
+    padding-bottom: 16px;
+  }
+}
+</style>

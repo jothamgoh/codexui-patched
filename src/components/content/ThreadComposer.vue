@@ -655,6 +655,8 @@ const props = defineProps<{
   phone?: boolean
   /** Phones: offer "New chat" in the "+" sheet. */
   newChatAvailable?: boolean
+  /** What the empty field says instead of naming the agent: "Add a reply" on a task's page. */
+  placeholder?: string
 }>()
 
 export type FileAttachment = FileAttachmentParam
@@ -994,7 +996,7 @@ const composerWidth = ref(0)
 let composerResizeObserver: ResizeObserver | null = null
 const placeholderText = computed(() => {
   if (!props.activeThreadId) return 'Select a thread to send a message'
-  const name = composerPlaceholder(props.provider)
+  const name = props.placeholder?.trim() || composerPlaceholder(props.provider)
   return !isPhone.value && composerWidth.value >= 560 ? `${name} · @ to mention, / for commands` : name
 })
 

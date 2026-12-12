@@ -4,7 +4,7 @@
       <Transition name="drawer">
         <div v-if="!isSidebarCollapsed" class="mobile-drawer-backdrop" @click="$emit('close-sidebar')">
           <aside class="mobile-drawer" @click.stop>
-            <slot name="sidebar" />
+            <slot name="drawer" />
           </aside>
         </div>
       </Transition>
@@ -25,6 +25,10 @@
 
     <section class="desktop-main">
       <slot name="content" />
+      <!-- Phones show the sidebar (the chats, tools and accounts) as the Chats tab's page. -->
+      <div v-if="isMobile && mobileSidebarPage" class="mobile-sidebar-page">
+        <slot name="sidebar" />
+      </div>
     </section>
   </div>
 </template>
@@ -36,10 +40,14 @@ import { keepFieldAboveKeyboard, measureKeyboardLayout, raisesKeyboard } from '.
 
 const props = withDefaults(
   defineProps<{
+    /** Desktop: the sidebar is hidden. Phones: the drawer (the channels) is closed. */
     isSidebarCollapsed?: boolean
+    /** Phones: show the sidebar as a page over the content, under its header and above its tab bar. */
+    mobileSidebarPage?: boolean
   }>(),
   {
     isSidebarCollapsed: false,
+    mobileSidebarPage: false,
   },
 )
 
@@ -249,8 +257,22 @@ function onResizeHandleMouseDown(event: MouseEvent): void {
 
 .desktop-main {
   @apply min-h-0 overflow-y-hidden overflow-x-visible;
+  position: relative;
   background: var(--content-bg);
   overscroll-behavior: none;
+}
+
+/* The Chats tab: the sidebar's chats scroll under the floating header and above the tab bar. */
+.mobile-sidebar-page {
+  position: absolute;
+  z-index: 10;
+  inset: 0;
+  overflow-y: auto;
+  padding-top: calc(max(8px, env(safe-area-inset-top, 0px)) + 56px);
+  padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 80px);
+  background: var(--content-bg);
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
 }
 
 .mobile-drawer-backdrop {
@@ -259,8 +281,8 @@ function onResizeHandleMouseDown(event: MouseEvent): void {
 }
 
 /*
- * The phone drawer, after Claude Duet: the sidebar on its own rounded surface, with larger
- * rounded rows, quieter badges and row actions, and pill filters.
+ * The phone drawer, after Claude Duet: the channels on their own rounded surface. The Chats
+ * page below takes the sidebar's rows, larger and rounder, with quieter badges and pill filters.
  */
 .mobile-drawer {
   @apply absolute top-0 left-0 bottom-0 overflow-y-auto;
@@ -275,7 +297,7 @@ function onResizeHandleMouseDown(event: MouseEvent): void {
   overscroll-behavior: contain;
 }
 
-.mobile-drawer :deep(.sidebar-primary-link) {
+.mobile-sidebar-page :deep(.sidebar-primary-link) {
   height: auto;
   min-height: 48px;
   gap: 14px;
@@ -285,13 +307,13 @@ function onResizeHandleMouseDown(event: MouseEvent): void {
   font-size: 16px;
 }
 
-.mobile-drawer :deep(.sidebar-primary-link-icon) {
+.mobile-sidebar-page :deep(.sidebar-primary-link-icon) {
   width: 22px;
   height: 22px;
   color: var(--text-secondary);
 }
 
-.mobile-drawer :deep(.thread-status-filter) {
+.mobile-sidebar-page :deep(.thread-status-filter) {
   min-height: 36px;
   border: 0;
   border-radius: var(--radius-pill);
@@ -301,44 +323,44 @@ function onResizeHandleMouseDown(event: MouseEvent): void {
   font-size: 13px;
 }
 
-.mobile-drawer :deep(.thread-status-filter[data-active='true']) {
+.mobile-sidebar-page :deep(.thread-status-filter[data-active='true']) {
   background: var(--text-primary);
   color: var(--content-bg);
 }
 
-.mobile-drawer :deep(.thread-tree-header-row) {
+.mobile-sidebar-page :deep(.thread-tree-header-row) {
   border-color: var(--border-subtle);
 }
 
-.mobile-drawer :deep(.thread-row) {
+.mobile-sidebar-page :deep(.thread-row) {
   min-height: 48px;
   border-radius: 14px;
 }
 
-.mobile-drawer :deep(.thread-row[data-active='true']) {
+.mobile-sidebar-page :deep(.thread-row[data-active='true']) {
   background: var(--surface-card);
   box-shadow: none;
 }
 
-.mobile-drawer :deep(.thread-row-title) {
+.mobile-sidebar-page :deep(.thread-row-title) {
   color: var(--text-primary);
   font-size: 16px;
   line-height: 22px;
 }
 
-.mobile-drawer :deep(.thread-row-provider) {
+.mobile-sidebar-page :deep(.thread-row-provider) {
   border: 0;
   padding: 0;
   color: var(--text-faint);
 }
 
-.mobile-drawer :deep(.thread-rename-button),
-.mobile-drawer :deep(.thread-archive-button:not([data-confirm='true'])) {
+.mobile-sidebar-page :deep(.thread-rename-button),
+.mobile-sidebar-page :deep(.thread-archive-button:not([data-confirm='true'])) {
   color: var(--text-faint);
 }
 
-.mobile-drawer :deep(.thread-rename-button .thread-icon),
-.mobile-drawer :deep(.thread-archive-button .thread-icon) {
+.mobile-sidebar-page :deep(.thread-rename-button .thread-icon),
+.mobile-sidebar-page :deep(.thread-archive-button .thread-icon) {
   width: 18px;
   height: 18px;
 }

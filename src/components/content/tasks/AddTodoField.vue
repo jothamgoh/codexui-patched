@@ -8,9 +8,9 @@
     @focusout="onFocusOut"
   >
     <div v-if="open" class="add-todo-extras" @pointerdown="keepFieldFocus">
-      <DueChips v-model="dueAtIso" :now="now" label="Due date for the new to-do" :disabled="busy" />
+      <DueChips v-model="dueAtIso" :now="now" label="Due date for the new task" :disabled="busy" />
       <div v-if="text.trim()" class="add-todo-actions">
-        <button type="submit" class="add-todo-button" :disabled="busy || dictating">Add to-do</button>
+        <button type="submit" class="add-todo-button" :disabled="busy || dictating">Add task</button>
         <button type="button" class="add-todo-button is-primary" :disabled="busy || dictating" @click="submit('start')">
           <Play aria-hidden="true" />
           Start now
@@ -20,8 +20,8 @@
     <div class="add-todo-field">
       <DictationField
         v-model="text"
-        label="Add a to-do"
-        placeholder="Add a to-do…"
+        label="Add a task"
+        :placeholder="placeholder"
         enterkeyhint="done"
         autocomplete="off"
         maxlength="500"
@@ -43,15 +43,18 @@ import DueChips from './DueChips.vue'
 
 /**
  * Claude Duet's "Add a task…" field: type or dictate a to-do and give it a date with the
- * chips that open beside it. Enter (or "Add to-do") keeps it for later; "Start now" adds it
- * and goes straight to starting it as a chat. At the bottom of the phone inbox, at the top
- * of the desktop panel.
+ * chips that open beside it. Enter (or "Add task") keeps it for later; "Start now" adds it
+ * and goes straight to starting it as a chat. At the foot of the Tasks screen; a task added
+ * in a channel's Tasks belongs to that channel.
  */
-defineProps<{
+const props = withDefaults(defineProps<{
   placement: 'top' | 'bottom'
   /** The time now, in ms, for the date chips. */
   now: number
-}>()
+  /** The channel a new task belongs to; null for Everything. */
+  channelId?: string | null
+  placeholder?: string
+}>(), { channelId: null, placeholder: 'Add a task…' })
 
 const emit = defineEmits<{
   (event: 'added'): void
@@ -86,13 +89,13 @@ async function submit(then: 'add' | 'start'): Promise<void> {
   busy.value = true
   error.value = ''
   try {
-    const todo = await addTodo({ text: value, dueAtIso: dueAtIso.value })
+    const todo = await addTodo({ text: value, dueAtIso: dueAtIso.value, channelId: props.channelId })
     text.value = ''
     dueAtIso.value = null
     emit('added')
     if (then === 'start' && todo) emit('start', todo)
   } catch (cause) {
-    error.value = cause instanceof Error ? cause.message : 'Could not add the to-do.'
+    error.value = cause instanceof Error ? cause.message : 'Could not add the task.'
   } finally {
     busy.value = false
   }

@@ -43,9 +43,13 @@ export function inboxSnoozeChoices(now: Date): Array<{ label: string; untilIso: 
   ]
 }
 
-/** The link a card's push notification opens: the inbox with that card's sheet open. */
+/**
+ * The link a card's push notification opens: the Tasks tab with that card's sheet open. Pushes
+ * sent before cards moved to Tasks say `/#/?activity=all&card=<id>`; the app still opens those
+ * on the card (see landingRoute).
+ */
 export function inboxCardLink(id: string): string {
-  return `/#/?activity=all&card=${encodeURIComponent(id)}`
+  return `/#/tasks?card=${encodeURIComponent(id)}`
 }
 
 const KIND_NOUN: Record<InboxKind, string> = { decision: 'question', review: 'review', fyi: 'note' }

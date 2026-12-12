@@ -157,8 +157,11 @@ export async function listTodos(): Promise<TodoItem[]> {
   return (await readData<{ todos: TodoItem[] }>(await fetch('/codex-api/todos'), 'load to-dos')).todos
 }
 
-/** POST /codex-api/todos { text, note?, cwd?, dueAtIso?, steps?, updates?, resources? } → { data: { todo, todos } } */
-export async function createTodo(input: { text: string; note?: string | null; cwd?: string | null; dueAtIso?: string | null }): Promise<{ todo: TodoItem; todos: TodoItem[] }> {
+/**
+ * POST /codex-api/todos { text, note?, cwd?, dueAtIso?, channelId?, steps?, updates?, resources? } →
+ * { data: { todo, todos } }. A to-do added in a channel's Tasks view carries the channel's id.
+ */
+export async function createTodo(input: { text: string; note?: string | null; cwd?: string | null; dueAtIso?: string | null; channelId?: string | null }): Promise<{ todo: TodoItem; todos: TodoItem[] }> {
   return readData(await fetch('/codex-api/todos', jsonRequest('POST', input)), 'add the to-do')
 }
 

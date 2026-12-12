@@ -1,0 +1,708 @@
+<template>
+  <div class="task-brief">
+    <textarea
+      v-if="showTitle"
+      ref="titleRef"
+      v-model="title"
+      class="task-title"
+      rows="1"
+      aria-label="Task"
+      placeholder="Task"
+      maxlength="500"
+      enterkeyhint="done"
+      @input="fit($event.target as HTMLTextAreaElement)"
+      @keydown.enter.exact.prevent="($event.target as HTMLTextAreaElement).blur()"
+      @blur="saveText"
+    />
+    <textarea
+      ref="noteRef"
+      v-model="note"
+      class="task-note"
+      rows="1"
+      aria-label="Description"
+      :placeholder="suggested ? 'Why it matters' : 'Add a note'"
+      maxlength="1000"
+      @input="fit($event.target as HTMLTextAreaElement)"
+      @blur="saveText"
+    />
+    <div class="task-meta">
+      <span v-if="noticed">{{ suggested ? 'Noticed' : 'Added' }} {{ noticed }}</span>
+      <span v-if="followedBy" class="task-followed">
+        Followed by
+        <button type="button" class="task-followed-chat" :title="`Open ${followedBy.title}`" @click="emit('openThread', followedBy.threadId)">{{ followedBy.title }}</button>
+      </span>
+      <button
+        type="button"
+        class="task-due"
+        :class="{ 'is-set': due, 'is-overdue': due?.overdue }"
+        :aria-expanded="dueOpen"
+        @click="dueOpen = !dueOpen"
+      >
+        <CalendarDays aria-hidden="true" />
+        <span>{{ due ? `Due ${due.label}` : 'Due date' }}</span>
+      </button>
+    </div>
+    <DueChips
+      v-if="dueOpen"
+      class="task-due-chips"
+      :model-value="todo.dueAtIso"
+      :now="now"
+      label="Due date"
+      @update:model-value="emit('save', { dueAtIso: $event })"
+    />
+
+    <section v-if="stepViews.length > 0" class="task-section" :aria-label="stepsTitle">
+      <h2 class="task-section-title">{{ stepsTitle }}</h2>
+      <ol class="task-steps">
+        <li v-for="step in stepViews" :key="step.key" class="task-step" :class="`is-${step.state}`">
+          <span class="task-step-glyph" aria-hidden="true">
+            <svg v-if="step.state === 'done'" viewBox="0 0 20 20" class="task-glyph-done"><circle cx="10" cy="10" r="8" /><path d="M6.4 10.3l2.4 2.3 4.8-4.9" /></svg>
+            <svg v-else-if="step.state === 'working'" viewBox="0 0 20 20" class="task-glyph-working"><circle cx="10" cy="10" r="7.5" /></svg>
+            <svg v-else-if="step.state === 'waiting'" viewBox="0 0 20 20" class="task-glyph-waiting"><circle cx="10" cy="10" r="7.5" /></svg>
+            <svg v-else viewBox="0 0 20 20" class="task-glyph-todo"><circle cx="10" cy="10" r="7.5" /></svg>
+          </span>
+          <span class="task-step-text">{{ step.text }}<span v-if="step.state !== 'todo'" class="sr-only"> ({{ STEP_STATE_WORDS[step.state] }})</span></span>
+        </li>
+      </ol>
+    </section>
+
+    <div v-if="stepViews.length > 0 && (todo.updates.length > 0 || resources.length > 0)" class="task-wave" aria-hidden="true" />
+
+    <section v-if="todo.updates.length > 0" class="task-section" aria-label="Decisions and updates">
+      <h2 class="task-section-title">Decisions and updates</h2>
+      <ul class="task-updates">
+        <li v-for="(update, index) in todo.updates" :key="index">
+          <component
+            :is="update.link ? linkTag(update.link) : 'div'"
+            class="task-update"
+            :class="{ 'is-link': update.link }"
+            v-bind="update.link ? linkAttrs(update.link) : {}"
+            @click="update.link && onLinkClick($event, update.link)"
+          >
+            <span class="task-update-glyph" aria-hidden="true">
+              <ArrowUpRight v-if="update.link" />
+              <span v-else class="task-update-dot" />
+            </span>
+            <span class="task-update-body">
+              <span class="task-update-text">{{ update.text }}<span v-if="update.source" class="task-update-source"> · {{ update.source }}</span></span>
+              <span class="task-update-time">{{ update.link && copiedKey === linkKey(update.link) ? 'Path copied' : updateTime(update.atIso) }}</span>
+            </span>
+          </component>
+        </li>
+      </ul>
+    </section>
+
+    <section v-if="resources.length > 0" class="task-section" aria-label="Resources">
+      <h2 class="task-section-title">Resources</h2>
+      <ul class="task-resources">
+        <li v-for="resource in resources" :key="resource.key">
+          <component
+            :is="linkTag(resource.link)"
+            class="task-resource"
+            v-bind="linkAttrs(resource.link)"
+            @click="onLinkClick($event, resource.link)"
+          >
+            <span class="task-resource-tile" aria-hidden="true">
+              <MessageCircle v-if="resource.link.kind === 'chat'" />
+              <FileText v-else-if="resource.link.kind === 'file'" />
+              <Globe v-else />
+            </span>
+            <span class="task-resource-text">
+              <span class="task-resource-title">{{ resource.title }}</span>
+              <span v-if="resource.detail || copiedKey === linkKey(resource.link)" class="task-resource-detail">
+                {{ copiedKey === linkKey(resource.link) ? 'Path copied' : resource.detail }}
+              </span>
+            </span>
+          </component>
+        </li>
+      </ul>
+    </section>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
+import { ArrowUpRight, CalendarDays, FileText, Globe, MessageCircle } from '@lucide/vue'
+import type { TodoItem, TodoLink, TodoPatch } from '../../../api/chatTasks'
+import { isSuggestedTodo, taskTimeLabel, todoDue } from '../../../utils/inboxTasks'
+import type { InboxTone } from '../../../utils/notificationActivity'
+import { planProgress, type ChatPlan } from '../chat/plan'
+import DueChips from './DueChips.vue'
+
+export type TaskChatState = { label: string; tone: InboxTone; update: string; agent: 'Claude' | 'Codex' }
+export type TaskResourceView = { key: string; title: string; detail: string; link: TodoLink }
+
+type StepState = 'todo' | 'working' | 'waiting' | 'current' | 'done'
+
+const STEP_STATE_WORDS: Record<Exclude<StepState, 'todo'>, string> = {
+  working: 'in progress',
+  waiting: 'waiting for you',
+  current: 'next',
+  done: 'done',
+}
+
+/**
+ * A task's brief, as Duet's task page lists it: the title and description (both editable in
+ * place), when it was noticed, who follows it and when it is due, the suggested steps (once
+ * started, its chat's plan with the current step lit), a wavy line, the decisions and updates
+ * behind it, and the chats, files and links it came from. The task page shows it for a task not
+ * started; a started task's conversation shows it under "Details".
+ */
+const props = withDefaults(defineProps<{
+  todo: TodoItem
+  now: number
+  /** A started to-do's chat. */
+  chat?: TaskChatState | null
+  /** The started chat's plan, when it published one. */
+  plan?: ChatPlan | null
+  resources?: TaskResourceView[]
+  /** The chat that follows this started task and hears how it goes. */
+  followedBy?: { threadId: string; title: string } | null
+  /** Show the editable title; a started task's header shows it instead. */
+  showTitle?: boolean
+}>(), { chat: null, plan: null, resources: () => [], followedBy: null, showTitle: true })
+
+const emit = defineEmits<{
+  (event: 'save', patch: TodoPatch): void
+  (event: 'openThread', threadId: string): void
+  (event: 'copyPath', path: string): void
+}>()
+
+const title = ref('')
+const note = ref('')
+const dueOpen = ref(false)
+const copiedKey = ref('')
+const titleRef = ref<HTMLTextAreaElement | null>(null)
+const noteRef = ref<HTMLTextAreaElement | null>(null)
+let copiedTimer: ReturnType<typeof setTimeout> | null = null
+
+const started = computed(() => Boolean(props.todo.threadId))
+const suggested = computed(() => isSuggestedTodo(props.todo))
+const nowDate = computed(() => new Date(props.now))
+const due = computed(() => todoDue(props.todo.dueAtIso, nowDate.value))
+const noticed = computed(() => taskTimeLabel(props.todo.createdAtIso, nowDate.value))
+const stepsTitle = computed(() => started.value ? `What ${props.chat?.agent ?? 'Claude'} is doing` : 'Suggested steps')
+
+/**
+ * Before the start, the suggested steps. Once started, the chat's plan when it has one, its
+ * current step lit as the chat is: working, waiting for Jo, or between replies.
+ */
+const stepViews = computed<Array<{ key: string; text: string; state: StepState }>>(() => {
+  const plan = started.value ? props.plan : null
+  if (plan && plan.steps.length > 0) {
+    const current = planProgress(plan).number - 1
+    const tone = props.chat?.tone
+    const currentState: StepState = tone === 'working' ? 'working' : tone === 'attention' ? 'waiting' : 'current'
+    return plan.steps.map((step, index) => ({
+      key: `plan:${index.toString()}`,
+      text: step.status === 'inProgress' && step.activeText ? step.activeText : step.text,
+      state: step.status === 'completed' ? 'done' : index === current ? currentState : 'todo',
+    }))
+  }
+  return props.todo.steps.map((text, index) => ({ key: `step:${index.toString()}`, text, state: 'todo' }))
+})
+
+function fit(field: HTMLTextAreaElement | null): void {
+  if (!field) return
+  field.style.height = 'auto'
+  field.style.height = `${field.scrollHeight.toString()}px`
+}
+
+/** Takes the to-do's text afresh, as when the page opens on it. */
+async function reset(): Promise<void> {
+  title.value = props.todo.text
+  note.value = props.todo.note ?? ''
+  dueOpen.value = false
+  copiedKey.value = ''
+  await nextTick()
+  fit(titleRef.value)
+  fit(noteRef.value)
+}
+
+watch(() => props.todo.id, () => void reset(), { immediate: true })
+
+// A chat or another device may change the text while it shows; take it unless it is being edited.
+watch(() => props.todo.text, (text) => {
+  if (document.activeElement !== titleRef.value) {
+    title.value = text
+    void nextTick(() => fit(titleRef.value))
+  }
+})
+watch(() => props.todo.note, (value) => {
+  if (document.activeElement !== noteRef.value) {
+    note.value = value ?? ''
+    void nextTick(() => fit(noteRef.value))
+  }
+})
+
+/** Text and description save when they lose focus, and when the page closes. */
+function saveText(): void {
+  const todo = props.todo
+  const patch: TodoPatch = {}
+  const nextTitle = title.value.trim()
+  if (props.showTitle && nextTitle && nextTitle !== todo.text) patch.text = nextTitle
+  if (!nextTitle) title.value = todo.text
+  const nextNote = note.value.trim()
+  if (nextNote !== (todo.note ?? '').trim()) patch.note = nextNote || null
+  if (Object.keys(patch).length > 0) emit('save', patch)
+}
+
+/** The title as typed, so Start can wait for one. */
+const typedTitle = computed(() => title.value)
+
+function linkKey(link: TodoLink): string {
+  return `${link.kind}:${link.target}`
+}
+
+/** Web pages open in a new tab as links do; chats open here; a file's path is copied. */
+function linkTag(link: TodoLink): string {
+  return link.kind === 'url' ? 'a' : 'button'
+}
+
+function linkAttrs(link: TodoLink): Record<string, string> {
+  if (link.kind === 'url') return { href: link.target, target: '_blank', rel: 'noreferrer noopener' }
+  return { type: 'button', title: link.kind === 'file' ? `Copy ${link.target}` : 'Open the chat' }
+}
+
+function onLinkClick(event: MouseEvent, link: TodoLink): void {
+  if (link.kind === 'url') return
+  event.preventDefault()
+  if (link.kind === 'chat') {
+    emit('openThread', link.target)
+    return
+  }
+  emit('copyPath', link.target)
+  copiedKey.value = linkKey(link)
+  if (copiedTimer) clearTimeout(copiedTimer)
+  copiedTimer = setTimeout(() => { copiedKey.value = '' }, 1800)
+}
+
+function updateTime(iso: string): string {
+  return taskTimeLabel(iso, nowDate.value)
+}
+
+onBeforeUnmount(() => {
+  if (copiedTimer) clearTimeout(copiedTimer)
+})
+
+defineExpose({ saveText, reset, typedTitle })
+</script>
+
+<style scoped>
+.task-brief {
+  display: flex;
+  flex-direction: column;
+}
+
+.task-title,
+.task-note {
+  width: 100%;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-primary);
+  resize: none;
+  overflow: hidden;
+}
+
+.task-title {
+  font-size: 23px;
+  font-weight: 500;
+  line-height: 1.25;
+  letter-spacing: -0.01em;
+}
+
+.task-note {
+  margin-top: 12px;
+  font-size: 16px;
+  line-height: 1.42;
+}
+
+.task-note:first-child {
+  margin-top: 0;
+}
+
+.task-title::placeholder,
+.task-note::placeholder {
+  color: var(--text-faint);
+}
+
+.task-title:focus-visible,
+.task-note:focus-visible {
+  outline: none;
+  box-shadow: 0 2px 0 var(--border-strong);
+}
+
+.task-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  margin-top: 8px;
+  color: var(--text-tertiary);
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.task-followed {
+  display: inline-flex;
+  min-width: 0;
+  max-width: 100%;
+  align-items: baseline;
+  gap: 4px;
+}
+
+/* The chat's name, in the link colour; a 44 px tall target around one line. */
+.task-followed-chat {
+  min-width: 0;
+  min-height: 44px;
+  margin: -12px 0;
+  padding: 12px 0;
+  overflow: hidden;
+  border: 0;
+  background: none;
+  color: var(--status-working);
+  font: inherit;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.task-followed-chat:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -8px;
+  border-radius: 6px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .task-followed-chat:hover {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+}
+
+/* A quiet chip; a 44 px target on phones without looking it. */
+.task-due {
+  position: relative;
+  display: inline-flex;
+  height: 26px;
+  align-items: center;
+  gap: 5px;
+  padding: 0 9px;
+  border-radius: var(--radius-pill);
+  box-shadow: inset 0 0 0 1px var(--border-soft);
+  color: var(--text-tertiary);
+  font-size: 13px;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.task-due::before {
+  content: '';
+  position: absolute;
+  inset: -9px -4px;
+}
+
+.task-due svg {
+  width: 14px;
+  height: 14px;
+}
+
+.task-due.is-set {
+  color: var(--text-secondary);
+}
+
+.task-due.is-overdue {
+  color: var(--status-attention);
+}
+
+.task-due-chips {
+  margin-top: 12px;
+}
+
+.task-section {
+  margin-top: 28px;
+}
+
+.task-section-title {
+  margin: 0 0 8px;
+  color: var(--text-primary);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 20px;
+}
+
+.task-steps,
+.task-updates,
+.task-resources {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.task-steps {
+  gap: 8px;
+}
+
+/* Duet's indent: the text starts 48 px in, after a 20 px glyph. */
+.task-step {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  color: var(--text-secondary);
+  font-size: 16px;
+  line-height: 1.38;
+}
+
+.task-step-glyph {
+  display: inline-flex;
+  width: 20px;
+  height: 22px;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+}
+
+.task-step-glyph svg {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke-width: 1.6;
+}
+
+.task-glyph-todo {
+  stroke: var(--text-faint);
+  stroke-dasharray: 2.9 2.99;
+}
+
+.task-glyph-working {
+  stroke: var(--status-working);
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-dasharray: 30 47.1;
+  transform-origin: 50% 50%;
+  animation: task-spin 1.1s linear infinite;
+}
+
+.task-glyph-waiting {
+  stroke: var(--status-attention);
+  stroke-width: 2;
+}
+
+.task-glyph-done circle {
+  fill: color-mix(in srgb, var(--status-ready) 18%, transparent);
+  stroke: none;
+}
+
+.task-glyph-done path {
+  stroke: var(--status-ready);
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+@keyframes task-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.task-step.is-working,
+.task-step.is-waiting,
+.task-step.is-current {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.task-step.is-done {
+  color: var(--text-tertiary);
+}
+
+/* Duet's wavy rule between what Claude will do and what it knows. */
+.task-wave {
+  height: 8px;
+  margin: 28px 0 0;
+  background: var(--text-faint);
+  opacity: 0.7;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='15' height='8'%3E%3Cpath d='M0 4.6 Q3.75 1.4 7.5 4 T15 4' fill='none' stroke='black' stroke-width='1.2'/%3E%3C/svg%3E") repeat-x 0 50% / 15px 8px;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='15' height='8'%3E%3Cpath d='M0 4.6 Q3.75 1.4 7.5 4 T15 4' fill='none' stroke='black' stroke-width='1.2'/%3E%3C/svg%3E") repeat-x 0 50% / 15px 8px;
+}
+
+.task-wave + .task-section {
+  margin-top: 24px;
+}
+
+.task-updates {
+  gap: 4px;
+}
+
+.task-update {
+  display: flex;
+  width: 100%;
+  align-items: flex-start;
+  gap: 12px;
+  margin: 0 -8px;
+  padding: 5px 8px;
+  border-radius: 14px;
+  color: var(--text-primary);
+  font-size: 16px;
+  line-height: 1.38;
+  text-align: left;
+  text-decoration: none;
+  -webkit-tap-highlight-color: transparent;
+  box-sizing: content-box;
+}
+
+.task-update.is-link:active,
+.task-resource:active {
+  background: var(--surface-hover);
+}
+
+.task-update-glyph {
+  display: inline-flex;
+  width: 20px;
+  height: 22px;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-secondary);
+}
+
+.task-update-glyph svg {
+  width: 18px;
+  height: 18px;
+}
+
+.task-update-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-pill);
+  background: var(--text-tertiary);
+}
+
+.task-update-body {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+}
+
+.task-update-text {
+  overflow-wrap: anywhere;
+}
+
+.task-update-source {
+  color: var(--text-tertiary);
+}
+
+.task-update-time {
+  color: var(--text-tertiary);
+  font-size: 13.5px;
+  line-height: 18px;
+}
+
+.task-resources {
+  gap: 4px;
+}
+
+.task-resource {
+  display: flex;
+  width: 100%;
+  min-height: 52px;
+  align-items: center;
+  gap: 12px;
+  margin: 0 -8px;
+  padding: 6px 8px;
+  border-radius: 14px;
+  color: var(--text-primary);
+  text-align: left;
+  text-decoration: none;
+  -webkit-tap-highlight-color: transparent;
+  box-sizing: content-box;
+}
+
+.task-resource-tile {
+  display: inline-flex;
+  width: 36px;
+  height: 36px;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  border-radius: 11px;
+  background: var(--surface-card);
+  box-shadow: inset 0 0 0 1px var(--border-subtle);
+  color: var(--text-secondary);
+}
+
+.task-resource-tile svg {
+  width: 18px;
+  height: 18px;
+}
+
+.task-resource-text {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+}
+
+.task-resource-title,
+.task-resource-detail {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.task-resource-title {
+  font-size: 15.5px;
+  line-height: 21px;
+}
+
+.task-resource-detail {
+  color: var(--text-tertiary);
+  font-size: 13.5px;
+  line-height: 18px;
+}
+
+.task-update:focus-visible,
+.task-resource:focus-visible,
+.task-due:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .task-update.is-link:hover,
+  .task-resource:hover {
+    background: var(--surface-hover);
+  }
+
+  .task-due:hover {
+    background: var(--surface-hover);
+    color: var(--text-primary);
+  }
+}
+
+@media (min-width: 768px) {
+  .task-title {
+    font-size: 24px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .task-glyph-working {
+    animation: none;
+  }
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+</style>

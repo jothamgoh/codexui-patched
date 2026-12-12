@@ -21,7 +21,7 @@ import { arrivedTodoIds } from '../utils/inboxTasks'
  * the arrivals, which the inbox shows gently.
  */
 
-export type NewTodo = { text: string; note?: string | null; cwd?: string | null; dueAtIso?: string | null }
+export type NewTodo = { text: string; note?: string | null; cwd?: string | null; dueAtIso?: string | null; channelId?: string | null }
 
 /** How long a to-do that arrived on its own is marked as new. */
 const ARRIVAL_MS = 2600
@@ -76,6 +76,7 @@ function readTodo(value: unknown): TodoItem | null {
     threadId: text(raw.threadId),
     cwd: text(raw.cwd),
     dueAtIso: text(raw.dueAtIso),
+    channelId: text(raw.channelId),
     ...readBrief(raw),
   }
 }
@@ -163,6 +164,7 @@ async function addTodo(input: NewTodo): Promise<TodoItem | null> {
     threadId: null,
     cwd: input.cwd ?? null,
     dueAtIso: input.dueAtIso ?? null,
+    channelId: input.channelId ?? null,
     suggestedByThreadId: null,
     follow: false,
     steps: [],
@@ -173,7 +175,7 @@ async function addTodo(input: NewTodo): Promise<TodoItem | null> {
   await change(
     (list) => [draft, ...list],
     (list) => list.filter((item) => item.id !== localId),
-    () => createTodo({ text: todoText, note: draft.note, cwd: draft.cwd, dueAtIso: draft.dueAtIso }),
+    () => createTodo({ text: todoText, note: draft.note, cwd: draft.cwd, dueAtIso: draft.dueAtIso, ...(draft.channelId ? { channelId: draft.channelId } : {}) }),
     (result) => {
       saved = readTodo(result.todo)
       settle(result, localId)

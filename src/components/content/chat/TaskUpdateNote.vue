@@ -1,29 +1,36 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { MessageCircle } from '@lucide/vue'
 import { todoPageHref } from '../../../api/chatTasks'
-import { chatPageHref } from '../../../utils/taskLinks'
+import { useTaskStates } from '../../../composables/useTaskStates'
+import type { InboxTone } from '../../../utils/notificationActivity'
+import { taskLiveState } from '../../../utils/tasksView'
 import type { TaskNote, TaskNoteEvent } from '../../../utils/taskNotes'
 
 /**
- * A [Task] note in the chat that follows the task, shown as Duet shows a session it follows: a
- * status glyph, the task as a link to its page, what happened in a coloured word, "Open chat",
- * and the start of the chat's reply, a few lines until expanded.
+ * A [Task] note in a chat that follows the task, as Duet's channel feed shows a task's update:
+ * a connector header naming the task and how it is doing now ("Book the Nagano rental car ·
+ * Working"), which opens the task, and under it the start of the task's reply in a bubble, a few
+ * lines until expanded.
  */
 const props = defineProps<{
   note: TaskNote
-  /** The task's chat when the note does not name it, as done and deleted notes do not. */
-  chatId?: string
 }>()
 
-const WORDS: Record<TaskNoteEvent, string> = {
-  finished: 'Finished',
-  failed: 'Stopped with an error',
-  done: 'Done',
-  deleted: 'Deleted',
+/** What the note said happened, for a task the app no longer knows. */
+const EVENT_STATES: Record<TaskNoteEvent, { label: string; tone: InboxTone }> = {
+  finished: { label: 'Ready for review', tone: 'ready' },
+  failed: { label: 'Failed', tone: 'danger' },
+  done: { label: 'Done', tone: 'quiet' },
+  deleted: { label: 'Deleted', tone: 'quiet' },
 }
 
-const word = computed(() => WORDS[props.note.event])
-const chat = computed(() => props.note.chatId || props.chatId || '')
+const taskStates = useTaskStates()
+const row = computed(() => taskStates?.rowsById.value.get(props.note.todoId) ?? null)
+const deleted = computed(() => props.note.event === 'deleted' || (taskStates !== null && row.value === null && taskStates.rowsById.value.size > 0))
+/** The task's state now, not when the note was written: a later reply may have it working again. */
+const state = computed(() => deleted.value ? EVENT_STATES.deleted : row.value ? taskLiveState(row.value) : EVENT_STATES[props.note.event])
+const title = computed(() => row.value?.title || props.note.title)
 const expanded = ref(false)
 const clamps = ref(false)
 const excerptRef = ref<HTMLElement | null>(null)
@@ -48,39 +55,38 @@ watch(() => props.note.excerpt, () => void nextTick(measure))
 </script>
 
 <template>
-  <div class="task-update" :data-event="note.event" data-task-update>
-    <span class="task-update-glyph" aria-hidden="true">
-      <svg v-if="note.event === 'finished' || note.event === 'done'" viewBox="0 0 20 20"><circle cx="10" cy="10" r="8" /><path d="M6.4 10.3l2.4 2.3 4.8-4.9" /></svg>
-      <svg v-else-if="note.event === 'failed'" viewBox="0 0 20 20"><circle cx="10" cy="10" r="8" /><path d="M10 6.2v4.6M10 13.6v.2" /></svg>
-      <svg v-else viewBox="0 0 20 20"><circle cx="10" cy="10" r="7.5" /><path d="M6.6 13.4l6.8-6.8" /></svg>
-    </span>
-    <div class="task-update-body">
-      <p class="task-update-head">
-        <span class="task-update-what">
-          <a
-            v-if="note.event !== 'deleted'"
-            class="md-task-link task-update-title"
-            :href="todoPageHref(note.todoId)"
-            :data-todo-link="note.todoId"
-          >{{ note.title }}</a>
-          <span v-else class="task-update-title">{{ note.title }}</span>
-          <span class="task-update-sep" aria-hidden="true"> · </span>
-          <span class="task-update-word">{{ word }}</span>
-        </span>
-        <a v-if="chat" class="md-chat-link task-update-open" :href="chatPageHref(chat)" :data-thread-link="chat">Open chat</a>
-      </p>
-      <template v-if="note.excerpt">
-        <p ref="excerptRef" class="task-update-excerpt" :class="{ 'is-clamped': !expanded }">{{ note.excerpt }}</p>
-        <button
-          v-if="clamps || expanded"
-          type="button"
-          class="task-update-more"
-          :aria-expanded="expanded"
-          @click="expanded = !expanded"
-        >
-          {{ expanded ? 'Show less' : 'Show more' }}
-        </button>
-      </template>
+  <div class="task-update" :data-event="note.event" :data-tone="state.tone" data-task-update>
+    <a
+      v-if="!deleted"
+      class="task-update-head"
+      :href="todoPageHref(note.todoId)"
+      :data-todo-link="note.todoId"
+      :aria-label="`${title}, ${state.label}. Open the task.`"
+    >
+      <span class="task-update-connector" aria-hidden="true" />
+      <MessageCircle class="task-update-icon" aria-hidden="true" />
+      <span class="task-update-title">{{ title }}</span>
+      <span class="task-update-sep" aria-hidden="true">·</span>
+      <span class="task-update-word">{{ state.label }}</span>
+    </a>
+    <p v-else class="task-update-head is-gone">
+      <span class="task-update-connector" aria-hidden="true" />
+      <MessageCircle class="task-update-icon" aria-hidden="true" />
+      <span class="task-update-title">{{ title }}</span>
+      <span class="task-update-sep" aria-hidden="true">·</span>
+      <span class="task-update-word">Deleted</span>
+    </p>
+    <div v-if="note.excerpt" class="task-update-bubble">
+      <p ref="excerptRef" class="task-update-excerpt" :class="{ 'is-clamped': !expanded }">{{ note.excerpt }}</p>
+      <button
+        v-if="clamps || expanded"
+        type="button"
+        class="task-update-more"
+        :aria-expanded="expanded"
+        @click="expanded = !expanded"
+      >
+        {{ expanded ? 'Show less' : 'Show more' }}
+      </button>
     </div>
   </div>
 </template>
@@ -88,124 +94,106 @@ watch(() => props.note.excerpt, () => void nextTick(measure))
 <style scoped>
 .task-update {
   display: flex;
-  gap: 10px;
   width: 100%;
   max-width: var(--conversation-readable-width, 100%);
   min-width: 0;
+  flex-direction: column;
+  gap: 4px;
+}
+
+/* Duet's connector: a thin hook from the feed's edge into the task's name. */
+.task-update-head {
+  position: relative;
+  display: flex;
+  min-height: 44px;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  padding: 0 4px 0 26px;
   color: var(--text-secondary);
   font-size: 15px;
-  line-height: 22px;
+  line-height: 20px;
+  text-decoration: none;
+  -webkit-tap-highlight-color: transparent;
 }
 
-.task-update-glyph {
-  display: inline-flex;
-  width: 20px;
-  height: 22px;
-  flex: none;
-  align-items: center;
-  justify-content: center;
-}
-
-.task-update-glyph svg {
-  width: 18px;
-  height: 18px;
-  fill: none;
-  stroke-width: 1.8;
-  stroke-linecap: round;
-  stroke-linejoin: round;
-}
-
-.task-update[data-event='finished'] .task-update-glyph circle {
-  fill: color-mix(in srgb, var(--status-ready) 18%, transparent);
-  stroke: none;
-}
-
-.task-update[data-event='finished'] .task-update-glyph path {
-  stroke: var(--status-ready);
-}
-
-.task-update[data-event='done'] .task-update-glyph circle {
-  fill: color-mix(in srgb, var(--text-tertiary) 18%, transparent);
-  stroke: none;
-}
-
-.task-update[data-event='done'] .task-update-glyph path {
-  stroke: var(--text-tertiary);
-}
-
-.task-update[data-event='failed'] .task-update-glyph circle {
-  fill: color-mix(in srgb, var(--status-danger) 18%, transparent);
-  stroke: none;
-}
-
-.task-update[data-event='failed'] .task-update-glyph path {
-  stroke: var(--status-danger);
-  stroke-width: 2;
-}
-
-.task-update[data-event='deleted'] .task-update-glyph svg {
-  stroke: var(--text-faint);
-  stroke-width: 1.6;
-}
-
-.task-update-body {
-  display: flex;
-  min-width: 0;
-  flex: 1;
-  flex-direction: column;
-  gap: 2px;
-}
-
-/* "Open chat" follows on the same line when it fits, else starts the next one, as Duet's "Open session" does. */
-.task-update-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  column-gap: 14px;
-  margin: 0;
-  overflow-wrap: anywhere;
-}
-
-.task-update-what {
-  min-width: 0;
-}
-
-.task-update-title:not(a) {
+:root body a.task-update-head[data-todo-link] {
   color: var(--text-secondary);
+  text-decoration: none;
+}
+
+.task-update-connector {
+  position: absolute;
+  top: 50%;
+  left: 8px;
+  width: 12px;
+  height: 22px;
+  border-top: 1.5px solid var(--text-faint);
+  border-left: 1.5px solid var(--text-faint);
+  border-top-left-radius: 9px;
+}
+
+.task-update-icon {
+  width: 17px;
+  height: 17px;
+  flex: none;
+  stroke-width: 1.8;
+}
+
+.task-update-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+a.task-update-head:hover .task-update-title {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.task-update-head.is-gone .task-update-title {
   text-decoration: line-through;
   text-decoration-color: color-mix(in srgb, currentColor 50%, transparent);
 }
 
 .task-update-sep {
+  flex: none;
   color: var(--text-faint);
 }
 
 .task-update-word {
-  font-weight: 600;
-}
-
-.task-update[data-event='finished'] .task-update-word {
-  color: var(--status-ready);
-}
-
-.task-update[data-event='failed'] .task-update-word {
-  color: var(--status-danger);
-}
-
-.task-update[data-event='done'] .task-update-word,
-.task-update[data-event='deleted'] .task-update-word {
-  color: var(--text-tertiary);
-}
-
-/* The chat link reads as an action, not as underlined prose. */
-:root body a.md-chat-link.task-update-open[data-thread-link] {
-  text-decoration: none;
+  flex: none;
   white-space: nowrap;
 }
 
+.task-update[data-tone='working'] .task-update-word { color: var(--status-working); }
+.task-update[data-tone='ready'] .task-update-word { color: var(--status-ready); }
+.task-update[data-tone='attention'] .task-update-word { color: var(--status-attention); }
+.task-update[data-tone='danger'] .task-update-word { color: var(--status-danger); }
+.task-update[data-tone='quiet'] .task-update-word { color: var(--text-tertiary); }
+
+.task-update-head:focus-visible {
+  border-radius: 12px;
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* The task's reply, in a bubble as the feed's replies are. */
+.task-update-bubble {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 12px 16px;
+  border-radius: var(--radius-bubble);
+  background: var(--bubble-assistant-bg);
+  color: var(--text-primary);
+  font-size: 16px;
+  line-height: 1.5;
+}
+
 .task-update-excerpt {
-  margin: 2px 0 0;
-  color: var(--text-secondary);
+  margin: 0;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
@@ -214,14 +202,14 @@ watch(() => props.note.excerpt, () => void nextTick(measure))
   display: -webkit-box;
   overflow: hidden;
   -webkit-box-orient: vertical;
-  -webkit-line-clamp: 3;
-  line-clamp: 3;
+  -webkit-line-clamp: 5;
+  line-clamp: 5;
 }
 
 .task-update-more {
   align-self: flex-start;
-  min-height: 32px;
-  margin: -4px 0 -6px;
+  min-height: 36px;
+  margin: 0 0 -6px;
   padding: 4px 0;
   border: 0;
   background: none;

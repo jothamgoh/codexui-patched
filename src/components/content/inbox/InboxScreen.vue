@@ -105,8 +105,6 @@
           :mic="false"
         />
 
-        <AddTodoField v-if="!searching && !isMobile" class="inbox-add is-top" placement="top" :now="now" @added="emit('todoAdded')" @start="emit('startNewTodo', $event)" />
-
         <div
           ref="scrollContainer"
           class="inbox-list"
@@ -157,27 +155,11 @@
               </div>
               <template v-if="section.id !== 'done' || doneOpen">
                 <template v-for="row in section.rows" :key="row.key">
-                  <TodoRow
-                    v-if="row.todo"
-                    :row="row"
-                    :todo="row.todo"
-                    :time="relativeTime(row.at)"
-                    :arriving="arrivedTodoIds.includes(row.todo.item.id)"
-                    :saving="isSavingTodo(row.todo.item.id)"
-                    :shortcut="shortcutFor(row)"
-                    @open="emit('openRow', row)"
-                    @details="emit('todoDetails', row)"
-                    @toggle="emit('toggleTodo', row)"
-                    @start="emit('startTodo', row)"
-                    @delete="emit('deleteTodo', row)"
-                  />
                   <InboxRow
-                    v-else
                     :state="row.state"
                     :state-label="row.stateLabel"
                     :title="row.title"
                     :update="row.update"
-                    :context="row.context"
                     :time="relativeTime(row.at)"
                     :unread="row.unread"
                     :has-actions="Boolean(row.item)"
@@ -191,19 +173,6 @@
                     @dismiss="emit('dismissRow', row)"
                     @toggle-done="emit('toggleDone', row)"
                   >
-                    <InboxCardOptions
-                      v-if="row.card && row.card.item.status === 'open' && row.card.options.length > 0"
-                      :title="row.title"
-                      :options="row.card.options"
-                      @choose="emit('chooseOption', row, $event)"
-                    />
-                    <InboxCardThumb
-                      v-else-if="row.card?.thumbnail"
-                      :src="row.card.thumbnail.src"
-                      :label="row.card.thumbnail.label"
-                      :title="row.title"
-                      @open="emit('openRow', row)"
-                    />
                     <InboxAnswer
                       v-if="section.id === 'needs_you' && answerFor(row) && (answerFor(row)!.answer.kind === 'choice' || expandedKey === row.key)"
                       :answer="answerFor(row)!.answer"
@@ -246,16 +215,13 @@
           <div v-else class="inbox-empty">
             <p class="inbox-empty-title">{{ filter === 'unread' ? 'Nothing unread' : "You're all caught up" }}</p>
             <p class="inbox-empty-text">
-              {{ filter === 'unread' ? 'Switch to All to see recent activity.' : 'Chat activity will appear here, with your to-dos.' }}
+              {{ filter === 'unread' ? 'Switch to All to see recent activity.' : 'Chat activity will appear here.' }}
             </p>
           </div>
         </div>
 
-        <div class="inbox-bottom" :class="{ 'has-add': showBottomAdd }">
+        <div class="inbox-bottom">
           <InboxUndoToast class="inbox-bottom-undo" :offer="undoOffer" @undo="emit('undo')" @expire="emit('expireUndo')" />
-          <div v-if="showBottomAdd" class="inbox-bottom-add">
-            <AddTodoField class="inbox-add is-bottom" placement="bottom" :now="now" @added="emit('todoAdded')" @start="emit('startNewTodo', $event)" />
-          </div>
         </div>
 
         <slot />
@@ -268,9 +234,7 @@
 import { computed, nextTick, ref, watch } from 'vue'
 import { DialogContent, DialogPortal, DialogRoot, DialogTitle } from 'reka-ui'
 import { CheckCheck, ChevronDown, ChevronRight, CircleAlert, LoaderCircle, Search, Settings, X } from '@lucide/vue'
-import type { TodoItem } from '../../../api/chatTasks'
 import type { VoiceCommandResponse } from '../../../api/voice'
-import { useMobile } from '../../../composables/useMobile'
 import type { UiServerRequestReply, UiThread } from '../../../types/codex'
 import type { InboxAnswer as InboxAnswerData } from '../../../utils/inboxAnswers'
 import type { InboxRow as InboxRowData, InboxSection, InboxSectionId } from '../../../utils/notificationActivity'
@@ -281,11 +245,7 @@ import { IDLE_MIC_STATUS, type VoiceMicStatus } from '../../../utils/voiceMic'
 import ThreadHelpers from '../ThreadHelpers.vue'
 import VoiceCommandMic from '../VoiceCommandMic.vue'
 import VoiceNote from '../VoiceNote.vue'
-import AddTodoField from '../tasks/AddTodoField.vue'
-import TodoRow from '../tasks/TodoRow.vue'
 import InboxAnswer from './InboxAnswer.vue'
-import InboxCardOptions from './InboxCardOptions.vue'
-import InboxCardThumb from './InboxCardThumb.vue'
 import InboxHealthCard from './InboxHealthCard.vue'
 import InboxRow from './InboxRow.vue'
 import InboxUndoToast from './InboxUndoToast.vue'
@@ -293,9 +253,9 @@ import InboxUndoToast from './InboxUndoToast.vue'
 export type InboxRowAnswer = { answer: InboxAnswerData; sending: boolean; error: string }
 
 /**
- * The inbox in Claude Duet's style: full screen on a phone, a panel on the right on a wider
- * screen. The panel component owns the data and the actions; this screen lays them out and
- * reports taps.
+ * The bell in Claude Duet's style: full screen on a phone, a panel on the right on a wider
+ * screen. It lists chat activity only; to-dos and cards are in Tasks. The panel component owns
+ * the data and the actions; this screen lays them out and reports taps.
  */
 const props = defineProps<{
   sections: InboxSection[]
@@ -324,11 +284,9 @@ const props = defineProps<{
   answers: Record<string, InboxRowAnswer>
   /** The approval row whose answer is open. */
   expandedKey: string
-  arrivedTodoIds: string[]
-  isSavingTodo: (id: string) => boolean
   /** The time now, in ms. */
   now: number
-  /** What the last change did (a decision answered from its row, many rows marked done), while it can still be undone. */
+  /** What the last "Mark all done" did, while it can still be undone. */
   undoOffer: { id: number | string; message: string } | null
   /** What stops Codex or Claude from running chats; empty when all is well. */
   healthProblems: ProviderHealthProblem[]
@@ -346,15 +304,6 @@ const emit = defineEmits<{
   (event: 'toggleDone', row: InboxRowData): void
   (event: 'toggleAnswer', row: InboxRowData): void
   (event: 'respond', reply: UiServerRequestReply): void
-  /** A decision card's option, tapped under its row. */
-  (event: 'chooseOption', row: InboxRowData, option: string): void
-  (event: 'toggleTodo', row: InboxRowData): void
-  (event: 'startTodo', row: InboxRowData): void
-  (event: 'deleteTodo', row: InboxRowData): void
-  (event: 'todoDetails', row: InboxRowData): void
-  (event: 'todoAdded'): void
-  /** "Start now" on a to-do just added. */
-  (event: 'startNewTodo', todo: TodoItem): void
   (event: 'readAll'): void
   /** "Mark all done" on Ready for review: the rows it shows, under any search or filter. */
   (event: 'markAllDone', rows: InboxRowData[]): void
@@ -373,7 +322,6 @@ const emit = defineEmits<{
 }>()
 
 const SECTION_TITLES: Record<InboxSectionId, string> = {
-  todo: 'To do',
   needs_you: 'Needs you',
   working: 'Working',
   ready: 'Ready for review',
@@ -384,7 +332,6 @@ const SECTION_TITLES: Record<InboxSectionId, string> = {
 
 /** The `?activity=` sections a voice command or link can open the inbox on. */
 const LANDING_MARKERS: Record<InboxSectionId, ActivityFocus | undefined> = {
-  todo: 'todos',
   needs_you: 'needs_you',
   working: 'running',
   ready: 'unread',
@@ -393,8 +340,6 @@ const LANDING_MARKERS: Record<InboxSectionId, ActivityFocus | undefined> = {
   done: undefined,
 }
 
-/** The add field sits at the bottom of a phone, within thumb reach, and at the top of a panel. */
-const { isMobile } = useMobile()
 const scrollContainer = ref<HTMLElement | null>(null)
 const searchInput = ref<HTMLInputElement | null>(null)
 const micRef = ref<{ retry: () => void } | null>(null)
@@ -408,7 +353,6 @@ const query = computed({
 const doneOpen = computed(() => props.doneExpanded || (searching.value && query.value.trim() !== ''))
 const shownSections = computed(() => props.sections.filter((section) => section.rows.length > 0))
 const hasRows = computed(() => shownSections.value.length > 0)
-const showBottomAdd = computed(() => !searching.value && isMobile.value)
 
 /** The group's rows that can be marked done. */
 function doneableCount(section: InboxSection): number {
@@ -732,7 +676,7 @@ defineExpose({ scrollContainer })
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 104px);
+  padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 32px);
   -webkit-overflow-scrolling: touch;
 }
 
@@ -907,10 +851,7 @@ defineExpose({ scrollContainer })
   color: var(--text-tertiary);
 }
 
-/*
- * The foot of the inbox: an undo note, and on a phone the "Add a to-do…" bar under it, which
- * floats over the end of the list as Duet's "Add a task…" does.
- */
+/* The foot of the bell: the undo note after "Mark all done". */
 /* Above everything the list paints, its headings' actions and a landing's tint included. */
 .inbox-bottom {
   position: absolute;
@@ -924,24 +865,7 @@ defineExpose({ scrollContainer })
 }
 
 .inbox-bottom-undo {
-  padding: 0 16px;
-}
-
-.inbox-bottom:not(.has-add) .inbox-bottom-undo {
-  padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 16px);
-}
-
-.inbox-bottom-add {
-  padding: 24px 16px calc(env(safe-area-inset-bottom, 0px) + 14px);
-  background: linear-gradient(to bottom, transparent, var(--inbox-bg) 22px);
-}
-
-.inbox-bottom-add > * {
-  pointer-events: auto;
-}
-
-.inbox-add.is-bottom {
-  --add-todo-shadow: var(--shadow-float);
+  padding: 0 16px calc(env(safe-area-inset-bottom, 0px) + 16px);
 }
 
 .inbox-mic-status {
@@ -1127,23 +1051,6 @@ defineExpose({ scrollContainer })
 
   .inbox-search-field input {
     font-size: 15px;
-  }
-
-  .inbox-add.is-top {
-    flex: none;
-    padding: 6px 16px 8px;
-  }
-
-  .inbox-add.is-top :deep([data-dictation-target]) {
-    height: 46px;
-    font-size: 15px;
-  }
-
-  .inbox-add.is-top :deep(.dictation-field-mic) {
-    top: 5px;
-    right: 5px;
-    width: 36px;
-    height: 36px;
   }
 
   .inbox-list {

@@ -20,6 +20,9 @@
       <span v-if="idea" class="todo-row-idea" aria-hidden="true">
         <Lightbulb />
       </span>
+      <span v-else-if="live" class="todo-row-glyph" aria-hidden="true">
+        <InboxGlyph :state="row.state" />
+      </span>
       <button
         v-else
         class="todo-row-check"
@@ -78,20 +81,22 @@
 import { computed } from 'vue'
 import { Check, Lightbulb, RotateCcw, Trash2 } from '@lucide/vue'
 import { isSuggestedTodo } from '../../../utils/inboxTasks'
-import { INBOX_STATE_TONES, type InboxRow, type InboxTodo, type InboxTone } from '../../../utils/notificationActivity'
+import { INBOX_STATE_TONES, type InboxTone } from '../../../utils/notificationActivity'
+import type { TaskRow, TaskTodo } from '../../../utils/tasksView'
+import InboxGlyph from '../inbox/InboxGlyph.vue'
 import { useRowGestures } from '../inbox/useRowGestures'
 
 /**
- * A to-do in the inbox, as in Duet's Tasks list: a square tick box, the text, then its due
- * date and note on one line, and a Start pill. A task a chat suggested shows a lightbulb and
- * the first lines of why it matters instead. Once started, the line is its chat's state. A tap
- * or a long press opens its task page; a swipe to the left deletes it, a swipe to the right
- * ticks it off.
+ * A to-do in Tasks, as in Duet's list: a square tick box, the text, then its due date and note
+ * on one line, and a Start pill. A task a chat suggested shows a lightbulb and the first lines of
+ * why it matters instead. Once started, it leads with its chat's status glyph and the line is its
+ * chat's state. A tap or a long press opens the task; a swipe to the left deletes it, a swipe to
+ * the right ticks it off.
  */
 const props = withDefaults(defineProps<{
-  row: InboxRow
+  row: Pick<TaskRow, 'title' | 'state' | 'stateLabel' | 'update' | 'unread'>
   /** The row's to-do: its item, due date and whether it was started. */
-  todo: InboxTodo
+  todo: TaskTodo
   time: string
   /** Just arrived from a chat or another device. */
   arriving?: boolean
@@ -113,6 +118,8 @@ const completed = computed(() => Boolean(todo.value.item.completedAtIso))
 /** A suggested task not started yet: Duet's lightbulb, and why it matters. */
 const idea = computed(() => isSuggestedTodo(todo.value.item) && !todo.value.started && !completed.value)
 const why = computed(() => todo.value.item.note?.replace(/\s+/gu, ' ').trim() ?? '')
+/** A started task still open shows its chat's glyph: working, waiting on Jo, ready for review. */
+const live = computed(() => todo.value.started && !completed.value)
 
 type LinePart = { text: string; tone?: InboxTone | 'overdue' }
 const lineParts = computed<LinePart[]>(() => {
@@ -242,6 +249,17 @@ function onClick(): void {
   width: 21px;
   height: 21px;
   stroke-width: 1.6;
+}
+
+/* A started task's status glyph, where a to-do has its tick box. */
+.todo-row-glyph {
+  display: inline-flex;
+  width: 50px;
+  height: 46px;
+  flex: none;
+  align-items: flex-start;
+  justify-content: flex-end;
+  padding: 13px 13px 0 0;
 }
 
 /* A 44 px target around Duet's 22 px rounded square. */

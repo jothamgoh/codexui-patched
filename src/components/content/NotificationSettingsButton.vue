@@ -1,5 +1,6 @@
 <template>
   <InboxTrigger
+    v-if="!hideTrigger"
     :class="{ 'is-covered': isOpen }"
     :running="runningActivity.length > 0"
     :needs-you="needsYouCount"
@@ -27,7 +28,7 @@
     :helpers-loading="helpersLoading"
     :helpers-error="helpersError"
     :history-busy="historyBusy"
-    :history-error="historyError || inboxCards.inlineError.value"
+    :history-error="historyError"
     :landing-voice="landing?.voice ?? null"
     :show-landing-note="showLandingNote"
     :highlighted-section="highlightedSection"
@@ -35,8 +36,6 @@
     :shortcut-for="shortcutFor"
     :answers="answers"
     :expanded-key="expandedAnswerKey"
-    :arrived-todo-ids="arrivedTodoIds"
-    :is-saving-todo="isSavingTodo"
     :now="relativeTimeNow"
     :undo-offer="undoOffer"
     :health-problems="healthProblems"
@@ -46,17 +45,10 @@
     @toggle-done="void toggleRowDone($event)"
     @toggle-answer="expandedAnswerKey = expandedAnswerKey === $event.key ? '' : $event.key"
     @respond="respond"
-    @toggle-todo="void toggleTodo($event)"
-    @start-todo="startTodo"
-    @delete-todo="void deleteTodoRow($event)"
-    @todo-details="openTodoDetails"
-    @todo-added="activityFilter = 'all'"
-    @start-new-todo="startTask($event.id)"
     @read-all="void markAllActivityRead()"
     @mark-all-done="markAllDone"
-    @choose-option="chooseCardOption"
-    @undo="undoLatest"
-    @expire-undo="expireUndo"
+    @undo="void undoDoneBatch()"
+    @expire-undo="doneBatch = null"
     @open-accounts="openAccounts"
     @open-settings="settingsOpen = true"
     @toggle-earlier="earlierExpanded = !earlierExpanded"
@@ -81,18 +73,6 @@
       @delete="void deleteActionRow()"
     />
   </InboxScreen>
-  <TaskPageHost
-    :threads="threads"
-    :chat-state-for="taskChatState"
-    :now="relativeTimeNow"
-    :folders="newChatFolders ?? []"
-    :default-cwd="newChatCwd ?? ''"
-    :home-directory="homeDirectory ?? ''"
-    :start-chat="startChat"
-    @open-thread="openThread"
-    @started="isOpen = false"
-  />
-  <InboxCardSheet :threads="threads" @open-chat="openThread" />
   <ChatPip :pip="shownPip" @open="openPip" @dismiss="chatPip.dismiss" />
 </template>
 
@@ -102,22 +82,17 @@ import { useRoute } from 'vue-router'
 import BottomSheet from '@/components/ui/sheet/BottomSheet.vue'
 import {
   dismissWebPushHistoryActivity,
-  getWebPushHistory,
   markWebPushHistoryRead,
   markWebPushHistoryUnread,
-  type WebPushHistory,
-  type WebPushHistoryItem,
-  type WebPushLatestReply,
 } from '../../api/webPush'
 import { updateSharedThreadReadState } from '../../api/codexGateway'
 import { readThreadSummaryOnce } from '../../api/threadSummaryCache'
-import { subscribeInPageRpcNotifications } from '../../api/codexRpcClient'
+import { useChatActivityFeed } from '../../composables/useChatActivityFeed'
 import { useInboxCards } from '../../composables/useInboxCards'
 import { useProviderHealth } from '../../composables/useProviderHealth'
 import { useTaskPage } from '../../composables/useTaskPage'
 import { useThreadDone } from '../../composables/useThreadDone'
 import { useThreadOutcomes } from '../../composables/useThreadOutcomes'
-import { useTodos } from '../../composables/useTodos'
 import { useWebPushNotifications } from '../../composables/useWebPushNotifications'
 import { useRelativeTimeClock } from '../../composables/useRelativeTimeClock'
 import type { UiServerRequest, UiServerRequestReply, UiThread } from '../../types/codex'
@@ -127,40 +102,26 @@ import type { SetThreadPinnedIntent } from '../../utils/pinnedThreads'
 import type { ThreadSourceMap } from '../../utils/threadHelpers'
 import {
   buildInbox,
-  INBOX_STATE_TONES,
-  isCoveredByCard,
   isThreadRunning,
   MAX_RECENT_ACTIVITY_ITEMS,
-  readLiveStep,
   searchInbox,
   selectNotificationActivity,
   selectPinnedActivity,
   shortcutTargets,
   shownInboxCards,
-  undeliveredInboxCards,
   type InboxRow,
-  type InboxTone,
   type RecentActivityItem,
 } from '../../utils/notificationActivity'
 import { planPanelVoiceLanding, type ActivityFocus, type ActivityLanding } from '../../utils/voiceLanding'
 import type { VoiceCommandResponse } from '../../api/voice'
 import ChatPip from './inbox/ChatPip.vue'
-import InboxCardSheet from './inbox/InboxCardSheet.vue'
 import InboxRowActions from './inbox/InboxRowActions.vue'
 import InboxScreen, { type InboxRowAnswer } from './inbox/InboxScreen.vue'
 import InboxSettings, { refreshNotificationSettings } from './inbox/InboxSettings.vue'
 import InboxTrigger from './inbox/InboxTrigger.vue'
-import TaskPageHost from './tasks/TaskPageHost.vue'
 import { useChatPip } from './inbox/useChatPip'
 
-type ManualThreadUnreadOverride = {
-  unread: boolean
-  activityAt: string
-}
-
 type ActivityFilter = 'all' | 'unread'
-
-type FolderOption = { value: string; label: string }
 
 /** What one "Mark all done" changed, while its undo is on offer. */
 type DoneBatch = {
@@ -179,6 +140,12 @@ const LANDING_HIGHLIGHT_MS = 2400
 const LANDING_SCROLL_WAIT_MS = 6000
 const relativeTimeNow = useRelativeTimeClock()
 
+/**
+ * The bell: chat activity, the way Jo reads his chats as notifications. Needs you (chats waiting
+ * on an approval or a question), Working, Ready for review, Pinned, Earlier and Done, with mark
+ * done, read all, search and swipe. To-dos and the cards chats post live in Tasks. It also hosts
+ * the floating card for a chat that needs Jo.
+ */
 const props = defineProps<{
   threads: UiThread[]
   activeThreadId: string
@@ -191,16 +158,8 @@ const props = defineProps<{
   readAtByThreadId?: Record<string, string>
   /** Erase a chat for good; rejects with the reason it could not. */
   deleteThread: (threadId: string) => Promise<void>
-  /** The new-chat screen's folders, for starting a to-do as a chat. */
-  newChatFolders?: FolderOption[]
-  /** The folder a new chat starts in: the last one used. */
-  newChatCwd?: string
-  homeDirectory?: string
-  /**
-   * Starts a chat with this first message in this folder the way the new-chat screen does,
-   * opens it, and answers with its id.
-   */
-  startChat?: (text: string, cwd: string) => Promise<string>
+  /** Leave the bell button out of the header (a phone's task page); the bell still opens with ⌘J and links. */
+  hideTrigger?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -232,13 +191,12 @@ const doneExpanded = ref(false)
 const searchQuery = ref<string | null>(null)
 /** The approval row whose answer is open under it. */
 const expandedAnswerKey = ref('')
-/** What each running reply is doing now, from live notifications. */
-const liveSteps = ref<Record<string, string>>({})
 
-const { todos, arrivedIds: arrivedTodoIds, isSaving: isSavingTodo, updateTodo, removeTodo, refresh: refreshTodos } = useTodos()
-const { openTaskPage, closeTaskPage, startTask, closeStart } = useTaskPage()
+const feed = useChatActivityFeed()
+const { history, latestByThreadId, dismissedActivityByThreadId, manualUnreadByThreadId, liveSteps, historyBusy, historyError, historyLoaded, refreshHistory, markThreadHistoryRead, applyHistoryResult, isThreadUnread } = feed
+const { closeTaskPage, closeStart } = useTaskPage()
 const { doneAtByThreadId, setDone, setManyDone, refresh: refreshDone } = useThreadDone()
-/** Cards chats posted to the inbox: decisions, reviews and FYIs. */
+/** Decision cards, for the floating card: an open decision needs Jo as a question does. */
 const inboxCards = useInboxCards()
 /** The last "Mark all done", while it can be undone. */
 const doneBatch = ref<DoneBatch | null>(null)
@@ -252,19 +210,10 @@ watch(() => route.fullPath, (next, previous) => {
 })
 const inboxScreenRef = ref<{ scrollContainer: HTMLElement | null } | null>(null)
 const activityFilter = ref<ActivityFilter>('all')
-const history = ref<WebPushHistoryItem[]>([])
-/** Each chat's newest reply, from servers that send it with the history. */
-const latestByThreadId = ref<Record<string, WebPushLatestReply>>({})
-const dismissedActivityByThreadId = ref<Record<string, string>>({})
 /** The row whose Delete chat button waits for its confirming tap, or is deleting. */
 const pendingDelete = ref<{ itemId: string; deleting: boolean } | null>(null)
-const manualUnreadByThreadId = ref<Record<string, ManualThreadUnreadOverride>>({})
 /** Pinned chats outside the loaded sidebar pages, fetched when the inbox opens. */
 const fetchedPinnedThreadById = ref<Record<string, UiThread>>({})
-const historyBusy = ref(false)
-const historyError = ref('')
-/** Set once the first history load has settled, so its outcomes are known before any lookup. */
-const historyLoaded = ref(false)
 /** The last replies looked up for finished chats with no outcome of their own. */
 const { outcomes: lookedUpOutcomes, want: wantOutcomes } = useThreadOutcomes()
 const markAllReadBusy = ref(false)
@@ -293,14 +242,9 @@ const activity = computed(() => selectNotificationActivity({
 const threadHelpers = computed(() => activity.value.threadHelpers)
 const requestAttention = computed(() => activity.value.requestAttention)
 const waitingThreadIds = computed(() => activity.value.waitingThreadIds)
-/** Cards on show now: not snoozed, and not being answered. */
-const shownCards = computed(() => shownInboxCards(inboxCards.items.value, relativeTimeNow.value, inboxCards.answeringIds.value))
-const decisionCards = computed(() => shownCards.value.filter((card) => card.kind === 'decision'))
-/** Answers that could not reach their chat; they wait for a Retry under Needs you. */
-const undeliveredCards = computed(() => undeliveredInboxCards(inboxCards.items.value, inboxCards.answeringIds.value))
-/** Reviews and FYIs not opened yet, which count as unread news. */
-const unreadCards = computed(() => shownCards.value.filter((card) => card.kind !== 'decision' && !inboxCards.openedIds.value.has(card.id)))
-const needsYouCount = computed(() => requestAttention.value.length + decisionCards.value.length + undeliveredCards.value.length)
+const decisionCards = computed(() => shownInboxCards(inboxCards.items.value, relativeTimeNow.value, inboxCards.answeringIds.value).filter((card) => card.kind === 'decision'))
+/** Chats waiting on an approval or a question. */
+const needsYouCount = computed(() => requestAttention.value.length)
 const runningActivity = computed(() => activity.value.runningActivity)
 const allRecentHistory = computed(() => activity.value.allRecentHistory)
 const unreadActivity = computed(() => activity.value.unreadActivity)
@@ -320,12 +264,8 @@ const inboxSections = computed(() => buildInbox({
   earlierLimit: earlierExpanded.value || searching.value ? MAX_RECENT_ACTIVITY_ITEMS : EARLIER_LIMIT,
   now: relativeTimeNow.value,
   doneAtByThreadId: doneAtByThreadId.value,
-  todos: todos.value,
   latestByThreadId: latestByThreadId.value,
   lookedUpOutcomes: lookedUpOutcomes.value,
-  cards: inboxCards.items.value,
-  openedCardIds: inboxCards.openedIds.value,
-  answeringCardIds: inboxCards.answeringIds.value,
 }))
 const shownSections = computed(() => searching.value ? searchInbox(inboxSections.value, searchQuery.value ?? '') : inboxSections.value)
 /** The rows on screen, top to bottom: a closed Done group shows none. */
@@ -337,19 +277,15 @@ watch(() => isOpen.value && historyLoaded.value
   ? visibleRows.value.flatMap((row) => row.lookupThreadId ? [{ threadId: row.lookupThreadId, activityAt: row.at }] : [])
   : [], wantOutcomes, { immediate: true })
 
-/** What a row's ⌘ number opens: its chat. A to-do not started has none. */
+/** What a row's ⌘ number opens: its chat. */
 function shortcutKey(row: InboxRow): string {
-  const { target } = row
-  if (target.kind === 'todo') return target.todo.threadId ?? ''
-  if (target.kind === 'recent') return target.item.threadId
-  if (target.kind === 'card') return `card:${target.card.id}`
-  return target.threadId
+  return row.target.kind === 'recent' ? row.target.item.threadId : row.target.threadId
 }
 
 const shortcutIds = computed(() => {
   const needsYou = shownSections.value.find((section) => section.id === 'needs_you')?.rows ?? []
   return shortcutTargets({
-    waitingThreadIds: needsYou.flatMap((row) => row.target.kind === 'thread' || row.target.kind === 'card' ? [shortcutKey(row)] : []),
+    waitingThreadIds: needsYou.map(shortcutKey),
     sections: [visibleRows.value.map(shortcutKey).filter(Boolean)],
   })
 })
@@ -372,21 +308,14 @@ const answers = computed(() => {
   return result
 })
 
-const allRows = computed(() => inboxSections.value.flatMap((section) => section.rows))
-
-/** A started to-do's chat as its row shows it, for the task page's pill. */
-function taskChatState(todoId: string): { label: string; tone: InboxTone; update: string } | null {
-  const row = allRows.value.find((candidate) => candidate.todo?.item.id === todoId && candidate.todo.started)
-  return row ? { label: row.stateLabel, tone: INBOX_STATE_TONES[row.state], update: row.update } : null
-}
-
-/** The floating card for a chat that needs Jo, on the home screen and in other chats. */
+/** The floating card for a chat that needs Jo, on the chat screens. */
 const chatPip = useChatPip({
   activity,
   activeThreadId: computed(() => props.activeThreadId),
   decisionCards,
 })
-const shownPip = computed(() => !isOpen.value && (route.name === 'home' || route.name === 'thread') ? chatPip.card.value : null)
+const PIP_ROUTES = new Set(['new-chat', 'thread', 'channel', 'task'])
+const shownPip = computed(() => !isOpen.value && PIP_ROUTES.has(String(route.name)) ? chatPip.card.value : null)
 
 /** The floating card opens its chat, or the inbox card it stands for. */
 function openPip(threadId: string): void {
@@ -395,12 +324,7 @@ function openPip(threadId: string): void {
   else openThread(threadId)
 }
 
-/** A chat whose card stands for it is not counted again as unread. */
-const unreadChats = computed(() => unreadActivity.value.filter((item) => {
-  const updatedAt = props.threads.find((thread) => thread.id === item.threadId)?.updatedAtIso ?? ''
-  return !isCoveredByCard(inboxCards.items.value, item.threadId, Date.parse(updatedAt) > Date.parse(item.completedAt) ? updatedAt : item.completedAt)
-}))
-const unreadAttentionCount = computed(() => unreadChats.value.length + unreadCards.value.length)
+const unreadAttentionCount = computed(() => unreadActivity.value.length)
 const totalAttentionCount = computed(() => unreadAttentionCount.value + needsYouCount.value)
 const activitySummary = computed(() => {
   const parts: string[] = []
@@ -417,7 +341,7 @@ const showLandingNote = computed(() => {
   if (!value?.voice?.note) return false
   const liveCount: Record<ActivityFocus, number> = {
     all: 0,
-    todos: todos.value.filter((todo) => !todo.completedAtIso).length,
+    todos: 0,
     needs_you: needsYouCount.value,
     running: runningActivity.value.length,
     unread: unreadAttentionCount.value,
@@ -436,9 +360,11 @@ const threadActivitySignature = computed(() =>
 watch(isOpen, (open) => {
   settingsOpen.value = false
   actionRow.value = null
-  closeStart()
-  // The inbox coming up (⌘J, a link) covers whatever task page showed.
-  if (open) closeTaskPage()
+  // The inbox coming up (⌘J, a link) covers whatever task page or Start sheet showed.
+  if (open) {
+    closeStart()
+    closeTaskPage()
+  }
   expandedAnswerKey.value = ''
   searchQuery.value = null
   doneBatch.value = null
@@ -454,9 +380,7 @@ watch(isOpen, (open) => {
   void refreshHistory()
   void fetchMissingPinnedThreads()
   void initializeWebPushNotifications(true)
-  void refreshTodos()
   void refreshDone()
-  void inboxCards.refresh()
   refreshNotificationSettings()
 })
 
@@ -512,49 +436,13 @@ function stopLandingScroll(): void {
 
 onBeforeUnmount(() => {
   clearLanding()
-  unsubscribeLiveSteps()
   if (refreshTimer) clearTimeout(refreshTimer)
 })
 
-const unsubscribeLiveSteps = subscribeInPageRpcNotifications((notification) => {
-  const live = readLiveStep(notification)
-  if (!live || (liveSteps.value[live.threadId] ?? '') === live.step) return
-  const next = { ...liveSteps.value }
-  if (live.step) next[live.threadId] = live.step
-  else delete next[live.threadId]
-  liveSteps.value = next
-})
-
-void refreshHistory()
 void initializeWebPushNotifications()
-
-async function refreshHistory(): Promise<void> {
-  historyBusy.value = true
-  historyError.value = ''
-  try {
-    const result = await getWebPushHistory()
-    applyHistoryResult(result)
-  } catch (error) {
-    historyError.value = error instanceof Error ? error.message : 'Could not load recent notifications'
-  } finally {
-    historyBusy.value = false
-    historyLoaded.value = true
-  }
-}
-
-async function markThreadHistoryRead(threadId: string): Promise<void> {
-  try {
-    const result = await markWebPushHistoryRead({ threadId })
-    applyHistoryResult(result)
-  } catch {
-    // Navigation should still work if the activity read marker cannot be saved.
-  }
-}
 
 async function markAllActivityRead(): Promise<void> {
   if (markAllReadBusy.value || unreadAttentionCount.value === 0) return
-  inboxCards.markOpened(unreadCards.value.map((card) => card.id))
-  if (unreadActivity.value.length === 0) return
 
   const threadsToMark = props.threads.filter((thread) =>
     !isThreadRunning(thread) && (
@@ -641,7 +529,6 @@ function openActivityCenter(next: ActivityLanding): void {
   landing.value = next
   if (isOpen.value) applyLandingFocus(next.focus)
   else isOpen.value = true
-  if (next.card) inboxCards.openCard(next.card)
 }
 
 function applyLandingFocus(focus: ActivityFocus): void {
@@ -652,7 +539,7 @@ function applyLandingFocus(focus: ActivityFocus): void {
   if (landingHighlightTimer) clearTimeout(landingHighlightTimer)
   landingHighlightTimer = null
   if (listElement.value) listElement.value.scrollTop = 0
-  pendingLandingFocus.value = focus === 'all' ? null : focus
+  pendingLandingFocus.value = focus === 'all' || focus === 'todos' ? null : focus
   if (landingScrollTimer) clearTimeout(landingScrollTimer)
   // Stop following after a few seconds, so a later update cannot yank the list.
   landingScrollTimer = setTimeout(stopLandingScroll, LANDING_SCROLL_WAIT_MS)
@@ -700,11 +587,7 @@ function selectActivityShortcut(index: number): boolean {
 }
 
 function openInboxRow(row: InboxRow): void {
-  const { target } = row
-  if (target.kind === 'card') inboxCards.openCard(target.card.id)
-  else if (target.kind === 'recent') openThread(target.item.threadId)
-  else if (target.kind === 'todo') openTodoDetails(row)
-  else openThread(target.threadId)
+  openThread(shortcutKey(row))
 }
 
 /** Finished rows can be dismissed; under Unread only a notification can, not a chat row. */
@@ -757,7 +640,6 @@ function markAllDone(rows: InboxRow[]): void {
   const threadIds = [...new Set(marked.map(rowThreadId))]
   if (threadIds.length === 0) return
   const readItems = marked.flatMap((row) => row.unread && row.item ? [row.item] : [])
-  inboxCards.sendWaitingAnswer()
   const id = ++doneBatchCount
   historyError.value = ''
   const saving = setManyDone(threadIds, true).then(
@@ -791,31 +673,8 @@ async function undoDoneBatch(): Promise<void> {
   }
 }
 
-/** A decision's option tapped in its row: sent after a few seconds unless undone. */
-function chooseCardOption(row: InboxRow, option: string): void {
-  if (row.target.kind !== 'card') return
-  // One offer at a time: the last "Mark all done" is saved already and stops offering its undo.
-  doneBatch.value = null
-  inboxCards.chooseLater(row.target.card, option)
-}
-
-/** The undo note at the foot of the inbox: a card's answer on its way, else the last "Mark all done". */
-const undoOffer = computed(() => {
-  const waiting = inboxCards.waitingAnswer.value
-  if (waiting) return { id: `card:${waiting.id.toString()}`, message: waiting.message }
-  return doneBatch.value ? { id: `done:${doneBatch.value.id.toString()}`, message: doneBatch.value.message } : null
-})
-
-function undoLatest(): void {
-  const waiting = inboxCards.waitingAnswer.value
-  if (waiting) inboxCards.undoWaitingAnswer(waiting.id)
-  else void undoDoneBatch()
-}
-
-function expireUndo(): void {
-  if (inboxCards.waitingAnswer.value) inboxCards.sendWaitingAnswer()
-  else doneBatch.value = null
-}
+/** The undo note at the foot of the bell: the last "Mark all done". */
+const undoOffer = computed(() => doneBatch.value ? { id: `done:${doneBatch.value.id.toString()}`, message: doneBatch.value.message } : null)
 
 /** One after the other: each reply carries the whole history and replaces it. */
 async function setActivityUnread(items: RecentActivityItem[], unread: boolean): Promise<void> {
@@ -858,50 +717,6 @@ async function deleteActionRow(): Promise<void> {
 function respond(reply: UiServerRequestReply): void {
   expandedAnswerKey.value = ''
   emit('respondServerRequest', reply)
-}
-
-// --- To-dos ----------------------------------------------------------------------
-
-function todoFailed(error: unknown, fallback: string): void {
-  historyError.value = error instanceof Error ? error.message : fallback
-}
-
-/** Ticking a to-do off marks its chat done too, and unticking brings the chat back. */
-async function toggleTodo(row: InboxRow): Promise<void> {
-  const todo = row.todo?.item
-  if (!todo) return
-  const completing = !todo.completedAtIso
-  historyError.value = ''
-  try {
-    await updateTodo(todo.id, { completed: completing })
-    if (!todo.threadId) return
-    if (completing) await setDone(todo.threadId, true)
-    else if (doneAtByThreadId.value[todo.threadId]) await setDone(todo.threadId, false)
-  } catch (error) {
-    todoFailed(error, completing ? 'Could not tick off the to-do' : 'Could not bring the to-do back')
-  }
-}
-
-/** A to-do's row opens its task page, started or not; the page opens its chat. */
-function openTodoDetails(row: InboxRow): void {
-  const todo = row.todo?.item
-  if (!todo || isSavingTodo(todo.id)) return
-  openTaskPage(todo.id)
-}
-
-async function deleteTodoRow(row: InboxRow): Promise<void> {
-  const todo = row.todo?.item
-  if (!todo) return
-  historyError.value = ''
-  try {
-    await removeTodo(todo.id)
-  } catch (error) {
-    todoFailed(error, 'Could not delete the to-do')
-  }
-}
-
-function startTodo(row: InboxRow): void {
-  if (row.todo) startTask(row.todo.item.id)
 }
 
 defineExpose({
@@ -993,20 +808,5 @@ async function setRecentActivityUnread(
     historyError.value = error instanceof Error ? error.message : 'Could not update this notification'
     void refreshHistory()
   }
-}
-
-function applyHistoryResult(result: WebPushHistory): void {
-  history.value = result.items
-  dismissedActivityByThreadId.value = Object.fromEntries(
-    (result.dismissals ?? []).map((item) => [item.threadId, item.activityAt]),
-  )
-  // Older servers send no latest replies; keep the last ones known rather than lose the lines.
-  if (result.latestByThreadId) latestByThreadId.value = result.latestByThreadId
-}
-
-function isThreadUnread(thread: UiThread): boolean {
-  const override = manualUnreadByThreadId.value[thread.id]
-  if (override && override.activityAt === thread.updatedAtIso) return override.unread
-  return thread.unread
 }
 </script>

@@ -13,15 +13,7 @@
             @busy-change="dictating = $event"
           />
         </div>
-        <button class="start-where" type="button" :disabled="busy" aria-label="Choose where the chat starts" @click="whereOpen = true">
-          <IconTablerFolder class="start-where-icon" aria-hidden="true" />
-          <span class="start-where-label">Where</span>
-          <span class="start-where-value">
-            <span class="start-where-name">{{ folderLabel }}</span>
-            <span v-if="folderPath" class="start-where-path">{{ folderPath }}</span>
-          </span>
-          <ChevronRight class="start-where-chevron" aria-hidden="true" />
-        </button>
+        <FolderField v-model="cwd" :folders="folders" :home-directory="homeDirectory" :disabled="busy" aria-label="Choose where the chat starts" />
       </div>
       <p v-if="error" class="start-error" role="alert">{{ error }}</p>
       <div class="start-actions">
@@ -31,34 +23,16 @@
         </button>
       </div>
     </div>
-    <BottomSheet v-model:open="whereOpen" title="Where to start">
-      <FolderPickerPanel
-        sheet
-        :model-value="cwd"
-        :options="folders"
-        :home-directory="homeDirectory"
-        @select="chooseFolder"
-        @add="addFolder"
-        @browse="browse"
-        @close="whereOpen = false"
-      />
-      <p v-if="folderNote" class="start-error" role="alert">{{ folderNote }}</p>
-    </BottomSheet>
-    <HostFolderPicker v-model:open="browserOpen" :initial-path="cwd" :roots="folders.map((option) => ({ path: option.value, name: option.label }))" @select="chooseFolder" />
   </BottomSheet>
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue'
-import { ChevronRight } from '@lucide/vue'
+import { computed, ref, watch } from 'vue'
 import type { TodoItem } from '../../../api/chatTasks'
 import BottomSheet from '@/components/ui/sheet/BottomSheet.vue'
 import { todoChatMessage } from '../../../utils/inboxTasks'
-import { displayFolderPath } from '../../../utils/phoneChrome'
-import IconTablerFolder from '../../icons/IconTablerFolder.vue'
 import DictationField from '../DictationField.vue'
-import FolderPickerPanel from '../chrome/FolderPickerPanel.vue'
-import HostFolderPicker from '../HostFolderPicker.vue'
+import FolderField from '../chrome/FolderField.vue'
 
 type FolderOption = { value: string; label: string }
 
@@ -89,16 +63,12 @@ const cwd = ref('')
 const busy = ref(false)
 const dictating = ref(false)
 const error = ref('')
-const folderNote = ref('')
-const whereOpen = ref(false)
-const browserOpen = ref(false)
 
 watch(() => props.todo?.id, () => {
   const todo = props.todo
   message.value = todo ? todoChatMessage(todo, props.chatTitle) : ''
   cwd.value = todo?.cwd?.trim() || props.defaultCwd.trim()
   error.value = ''
-  folderNote.value = ''
 }, { immediate: true })
 
 /** A brief gets room to read; a plain to-do, a few lines. */
@@ -107,35 +77,7 @@ const messageRows = computed(() => {
   return Math.min(12, Math.max(4, lines))
 })
 
-const folderLabel = computed(() => {
-  if (!cwd.value) return 'Choose a folder'
-  return props.folders.find((option) => option.value === cwd.value)?.label ?? cwd.value.replace(/\/+$/u, '').split('/').at(-1) ?? cwd.value
-})
-const folderPath = computed(() => cwd.value ? displayFolderPath(cwd.value, props.homeDirectory) : '')
 const canStart = computed(() => !busy.value && !dictating.value && Boolean(message.value.trim()) && Boolean(cwd.value))
-
-function chooseFolder(value: string): void {
-  cwd.value = value.trim()
-  folderNote.value = ''
-  whereOpen.value = false
-}
-
-/** A typed path is used as it is; making a new project folder is the new-chat screen's job. */
-function addFolder(value: string): void {
-  const path = value.trim()
-  const home = props.homeDirectory.replace(/\/+$/u, '')
-  const absolute = path.startsWith('/') ? path : path.startsWith('~/') && home ? `${home}${path.slice(1)}` : ''
-  if (!absolute) {
-    folderNote.value = 'Enter the folder’s full path, or make the project from New chat first.'
-    return
-  }
-  chooseFolder(absolute)
-}
-
-function browse(): void {
-  whereOpen.value = false
-  void nextTick(() => { browserOpen.value = true })
-}
 
 async function start(): Promise<void> {
   const todo = props.todo
@@ -191,74 +133,6 @@ async function start(): Promise<void> {
 .start-message :deep([data-dictation-target]:focus-visible) {
   outline: none;
   box-shadow: none;
-}
-
-.start-where {
-  display: flex;
-  width: 100%;
-  min-height: 60px;
-  align-items: center;
-  gap: 12px;
-  padding: 10px 12px 10px 16px;
-  border-radius: 18px;
-  background: var(--surface-hover);
-  color: var(--text-primary);
-  text-align: left;
-  -webkit-tap-highlight-color: transparent;
-}
-
-:global(html[data-theme='dark']) .start-where {
-  background: color-mix(in srgb, var(--surface-hover) 70%, var(--surface-card));
-}
-
-.start-where:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
-
-.start-where-icon {
-  width: 20px;
-  height: 20px;
-  flex: none;
-  color: var(--text-secondary);
-}
-
-.start-where-label {
-  flex: none;
-  font-size: 16px;
-}
-
-.start-where-value {
-  display: flex;
-  min-width: 0;
-  flex: 1;
-  flex-direction: column;
-  align-items: flex-end;
-  text-align: right;
-}
-
-.start-where-name {
-  max-width: 100%;
-  overflow: hidden;
-  font-size: 15px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.start-where-path {
-  max-width: 100%;
-  overflow: hidden;
-  color: var(--text-tertiary);
-  font-size: 13px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.start-where-chevron {
-  width: 18px;
-  height: 18px;
-  flex: none;
-  color: var(--text-tertiary);
 }
 
 .start-error {

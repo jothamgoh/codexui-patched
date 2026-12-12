@@ -1,0 +1,78 @@
+import type { LocationQuery, LocationQueryRaw, RouteLocationRaw } from 'vue-router'
+import type { Channel } from '../types/channels'
+
+/**
+ * Where the app's addresses lead, kept free of Vue so the tests can load it. The phone has three
+ * tabs, as Duet does: Chat (a channel's conversation), Tasks and Chats (Jo's Mac mini chats). A
+ * chat, a started task, the new-chat screen and the hubs open full screen, without the tab bar.
+ */
+
+export type PhoneTab = 'chat' | 'tasks' | 'chats'
+
+/** The tab a route belongs to; null for the full-screen pages. */
+export function phoneTabFor(routeName: unknown): PhoneTab | null {
+  if (routeName === 'channel') return 'chat'
+  if (routeName === 'tasks') return 'tasks'
+  if (routeName === 'chats') return 'chats'
+  return null
+}
+
+/** The card an old push link names: `/#/?activity=all&card=<id>`, from before cards moved to Tasks. */
+export function legacyCardFromQuery(query: LocationQuery): string {
+  return query.activity !== undefined && typeof query.card === 'string' ? query.card.trim() : ''
+}
+
+/**
+ * Where `/#/` lands, keeping what its query asks for:
+ * - an old card push (`?activity=all&card=<id>`) opens Tasks with that card's sheet;
+ * - `?activity=todos`, a chat's link to the to-do list, opens Tasks;
+ * - a voice command's new chat (`?voice=<code>`) opens the new-chat screen with it typed in;
+ * - anything else opens the current channel's chat, where `?todo=<id>` opens a task page over it
+ *   and `?activity=<section>` the bell.
+ */
+export function landingRoute(query: LocationQuery, channelId: string): RouteLocationRaw {
+  const card = legacyCardFromQuery(query)
+  if (card) return { name: 'tasks', query: { card } }
+  if (query.activity === 'todos') return { name: 'tasks', query: {} }
+  if (typeof query.voice === 'string' && query.activity === undefined) return { name: 'new-chat', query }
+  return { name: 'channel', params: { channelId }, query }
+}
+
+/** The Tasks address that opens a card's sheet, as a card's push link does. */
+export function tasksCardQuery(cardId: string): LocationQueryRaw {
+  return { card: cardId }
+}
+
+/** The channel whose chat this is, if any. */
+export function channelForThread(threadId: string, channels: readonly Channel[]): Channel | null {
+  return threadId ? channels.find((channel) => channel.threadId === threadId) ?? null : null
+}
+
+/** A chat opens where it lives: a channel's chat in the Chat tab, any other chat full screen. */
+export function chatRoute(threadId: string, channels: readonly Channel[]): RouteLocationRaw {
+  const channel = channelForThread(threadId, channels)
+  return channel ? { name: 'channel', params: { channelId: channel.id } } : { name: 'thread', params: { threadId } }
+}
+
+/** A started task opens as its conversation; one not started, as its page over the current view. */
+export function taskRoute(todoId: string): RouteLocationRaw {
+  return { name: 'task', params: { todoId } }
+}
+
+/**
+ * What the back button of a full-screen page does: go back in the app's own history when there is
+ * one (vue-router records the page before in `history.state.back`), else open the Chats tab, where
+ * every chat is.
+ */
+export function backAction(historyState: unknown): 'history' | 'chats' {
+  const back = historyState && typeof historyState === 'object' ? (historyState as { back?: unknown }).back : null
+  return typeof back === 'string' && back !== '' ? 'history' : 'chats'
+}
+
+/** An overlay that a full-screen page reopens when Jo goes back to it: the bell he opened the chat from. */
+export type ReturnOverlay = 'bell'
+
+export function returnOverlayFrom(historyState: unknown): ReturnOverlay | null {
+  const value = historyState && typeof historyState === 'object' ? (historyState as { returnTo?: unknown }).returnTo : null
+  return value === 'bell' ? 'bell' : null
+}

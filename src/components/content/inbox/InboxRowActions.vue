@@ -4,7 +4,7 @@
       <div class="inbox-actions-item">
         <p class="inbox-actions-title">{{ row.title }}</p>
         <p class="inbox-actions-line">
-          <span :class="`is-${INBOX_STATE_TONES[row.state]}`">{{ row.stateLabel }}</span><template v-if="row.context"> · {{ row.context }}</template><template v-if="row.update"> · {{ row.update }}</template>
+          <span :class="`is-${INBOX_STATE_TONES[row.state]}`">{{ row.stateLabel }}</span><template v-if="row.update"> · {{ row.update }}</template>
         </p>
       </div>
       <div class="inbox-actions-group">

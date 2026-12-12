@@ -1,4 +1,6 @@
 import { createRouter, createWebHashHistory } from 'vue-router'
+import { readCurrentChannelId } from '../composables/useChannels'
+import { landingRoute } from '../utils/appRoutes'
 
 const EmptyRouteView = {
   render: () => null,
@@ -7,9 +9,35 @@ const EmptyRouteView = {
 const router = createRouter({
   history: createWebHashHistory(),
   routes: [
+    // `/#/` lands on the channel Jo was last in, keeping what its query asks for (see landingRoute).
     {
       path: '/',
       name: 'home',
+      redirect: (to) => landingRoute(to.query, readCurrentChannelId()),
+    },
+    {
+      path: '/channel/:channelId',
+      name: 'channel',
+      component: EmptyRouteView,
+    },
+    {
+      path: '/tasks',
+      name: 'tasks',
+      component: EmptyRouteView,
+    },
+    {
+      path: '/chats',
+      name: 'chats',
+      component: EmptyRouteView,
+    },
+    {
+      path: '/task/:todoId',
+      name: 'task',
+      component: EmptyRouteView,
+    },
+    {
+      path: '/new',
+      name: 'new-chat',
       component: EmptyRouteView,
     },
     {
@@ -46,7 +74,7 @@ const router = createRouter({
     // (tests/voicePages.e2e.mjs checks it).
     {
       path: '/new-thread',
-      redirect: { name: 'home' },
+      redirect: { name: 'new-chat' },
     },
     { path: '/:pathMatch(.*)*', redirect: { name: 'home' } },
   ],

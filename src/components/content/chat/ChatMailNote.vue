@@ -13,8 +13,6 @@ import TaskUpdateNote from './TaskUpdateNote.vue'
  */
 const props = defineProps<{
   parts: ChatMailPart[]
-  /** The chat a task was started as, for notes that do not name it. */
-  chatIdFor: (todoId: string) => string
 }>()
 const emit = defineEmits<{ openCard: [cardId: string] }>()
 
@@ -32,7 +30,7 @@ const groups = computed(() => props.parts.reduce<Group[]>((list, part) => {
 <template>
   <div class="chat-mail" data-chat-mail>
     <template v-for="(group, index) in groups" :key="index">
-      <TaskUpdateNote v-if="group.kind === 'task'" :note="group.note" :chat-id="chatIdFor(group.note.todoId)" />
+      <TaskUpdateNote v-if="group.kind === 'task'" :note="group.note" />
       <div v-else class="chat-mail-inbox">
         <InboxReplyNote :replies="group.replies" @open="emit('openCard', $event)" />
       </div>

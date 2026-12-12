@@ -2,12 +2,12 @@
   <section ref="conversationRootRef" class="conversation-root">
     <p v-if="isLoading && pendingRequests.length === 0" class="conversation-loading">Loading messages...</p>
 
-    <p
-      v-else-if="messages.length === 0 && pendingRequests.length === 0 && automationProposals.length === 0 && !liveOverlay"
+    <div
+      v-else-if="messages.length === 0 && pendingRequests.length === 0 && automationProposals.length === 0 && !liveOverlay && runningTasks.length === 0"
       class="conversation-empty"
     >
-      No messages in this thread yet.
-    </p>
+      <slot name="empty">No messages in this thread yet.</slot>
+    </div>
 
     <ul v-else ref="conversationListRef" class="conversation-list"
       :style="{ overflowAnchor: userHasScrolledAwayFromBottom ? 'auto' : 'none' }"
@@ -24,7 +24,11 @@
         </div>
       </li>
 
-      <li v-if="chatTodo" class="conversation-item todo-origin-item">
+      <li v-if="$slots.before" class="conversation-item conversation-before-item">
+        <slot name="before" />
+      </li>
+
+      <li v-else-if="chatTodo" class="conversation-item todo-origin-item">
         <button type="button" class="todo-origin" data-todo-origin @click="openTaskPage(chatTodo.id)">
           <CircleCheck v-if="chatTodo.completedAtIso" class="todo-origin-icon" aria-hidden="true" />
           <Circle v-else class="todo-origin-icon" aria-hidden="true" />
@@ -93,10 +97,10 @@
           </div>
           <div v-else class="message-stack" :data-role="message.role">
             <TaskNotificationNote v-if="isTaskNotification(message)" :text="message.text" />
+            <RelayedMessageBubble v-else-if="relayedFor(message)" :message="relayedFor(message)!" />
             <ChatMailNote
               v-else-if="taskMailFor(message).length > 0"
               :parts="taskMailFor(message)"
-              :chat-id-for="(todoId) => todoById.get(todoId)?.threadId ?? ''"
               @open-card="openInboxCard"
             />
             <article
@@ -447,6 +451,11 @@
               :question="question" :draft="asyncQuestionDraftFor(question)" :answer="asyncQuestionAnswers.get(question.id)"
               :thread-id="activeThreadId" :submit="submitQuestionAnswer" />
           </template>
+        </div></div>
+      </li>
+      <li v-for="task in runningTasks" :key="`task-live:${task.key}`" class="conversation-item task-live-item" data-role="system">
+        <div class="message-row"><div class="message-stack">
+          <TaskLiveRow :row="task" @open="task.todo && taskStates?.openTask(task.todo.item.id)" />
         </div></div>
       </li>
       <li ref="bottomAnchorRef" class="conversation-bottom-anchor" />
@@ -842,7 +851,7 @@ import {
 } from '../../api/requestUserInput'
 import type { RequestQuestionDraft } from '../../api/requestUserInput'
 import { Circle, CircleCheck, MessageSquare, MessageSquarePlus, MessageSquareQuote } from '@lucide/vue'
-import { RouterLink, useRoute, useRouter } from 'vue-router'
+import { RouterLink, useRouter } from 'vue-router'
 import {
   DialogContent,
   DialogDescription,
@@ -901,6 +910,8 @@ import MessageMenuSheet from './chat/MessageMenuSheet.vue'
 import { replyQuote, useMessageMenu } from './chat/useMessageMenu'
 import MessageActionsButton from './chat/MessageActionsButton.vue'
 import TaskNotificationNote from './chat/TaskNotificationNote.vue'
+import RelayedMessageBubble from './chat/RelayedMessageBubble.vue'
+import TaskLiveRow from './chat/TaskLiveRow.vue'
 import ChatMailNote from './chat/ChatMailNote.vue'
 import StreamMark from './chat/StreamMark.vue'
 import PlanPill from './chat/PlanPill.vue'
@@ -915,6 +926,8 @@ import type { InboxReply } from '../../utils/inbox'
 import { useChatTodos } from './chat/useChatTodos'
 import { withTaskLinkStates } from './chat/appLinks'
 import { useTaskPage } from '../../composables/useTaskPage'
+import { useTaskStates } from '../../composables/useTaskStates'
+import { parseRelayedMessage, type RelayedMessage } from '../../utils/relayedMessages'
 import { todoLinkState } from '../../utils/inboxTasks'
 import type { ChangedFile } from './chat/chatDetails'
 import { firstNewRowId, timeLabelsByRowId, turnTimesFrom } from './chat/streamMarks'
@@ -1406,11 +1419,13 @@ const { detailsThreadId, openChatDetails, closeChatDetails } = useChatDetailsShe
 /** The to-do this chat was started from, and to-dos by id for the to-do tool's rows. */
 const { chatTodo, todoById } = useChatTodos(toRef(props, 'activeThreadId'))
 const router = useRouter()
-const route = useRoute()
 const { openTaskPage } = useTaskPage()
-/** Opens the inbox on its To do group, through the same ?activity= link voice results use. */
+const taskStates = useTaskStates()
+/** The tasks this chat follows (or its channel holds) that are at work now: live rows end the feed. */
+const runningTasks = computed(() => taskStates && props.activeThreadId ? taskStates.runningFor(props.activeThreadId) : [])
+/** Opens the Tasks tab, where the to-dos are. */
 function openTodoList(): void {
-  void router.replace({ query: { ...route.query, activity: 'todos' } })
+  void router.push({ name: 'tasks' })
 }
 
 /** A to-do tool row opens its task page; one that names no to-do, the inbox's To do group. */
@@ -1561,6 +1576,11 @@ function inboxRepliesFor(message: UiMessage): InboxReply[] {
   return parts.flatMap((part) => part.kind === 'inbox' ? [part.reply] : [])
 }
 
+/** A message another chat sent this one (`[From channel “…”] …`); null for any other. */
+function relayedFor(message: UiMessage): RelayedMessage | null {
+  return message.role === 'user' ? parseRelayedMessage(message.text) : null
+}
+
 /** A message CodexUI sent with [Task] notes about the tasks this chat follows, part by part; [] for any other. */
 function taskMailFor(message: UiMessage): ChatMailPart[] {
   const parts = message.role === 'user' ? parseChatMail(message.text) : []
@@ -1580,7 +1600,7 @@ const messageMenuPreview = computed(() => messageMenu.menuMessage.value?.text.re
 /** Jo's messages and the agent's replies get the "⋯" menu; background task notes and task updates do not. */
 function hasMessageActions(message: UiMessage): boolean {
   if (message.role !== 'user' && message.role !== 'assistant') return false
-  if (isTaskNotification(message) || taskMailFor(message).length > 0 || message.asyncQuestions?.length) return false
+  if (isTaskNotification(message) || relayedFor(message) || taskMailFor(message).length > 0 || message.asyncQuestions?.length) return false
   return messageMenu.actionsFor(message).length > 0
 }
 
@@ -3974,6 +3994,13 @@ onBeforeUnmount(() => {
 
 .todo-origin-item {
   justify-content: center;
+}
+
+/* What a screen shows above the transcript, such as a started task's details. */
+.conversation-before-item {
+  width: 100%;
+  max-width: var(--conversation-readable-width);
+  margin: 0 auto;
 }
 
 .todo-origin {

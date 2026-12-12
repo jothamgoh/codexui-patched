@@ -12,9 +12,10 @@
             class="content-title-button"
             aria-haspopup="dialog"
             :title="titleHint || undefined"
+            :aria-label="titleHint ? `${title}: ${titleHint}` : undefined"
             @click="emit('title-click')"
-          >{{ title }}</button>
-          <template v-else>{{ title }}</template>
+          ><slot name="title">{{ title }}</slot></button>
+          <template v-else><slot name="title">{{ title }}</slot></template>
         </h1>
         <ChevronDown v-if="titleClickable && !isMobile" class="content-title-chevron" aria-hidden="true" />
         <div v-if="$slots.meta" class="content-meta">

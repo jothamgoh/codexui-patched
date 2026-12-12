@@ -15,7 +15,7 @@ async function loadModule(path) {
 }
 
 const { summarizeShellCommand, describeFinishedCommand } = await loadModule('../src/api/toolCallPresentation.ts')
-const { buildFoldedConversation, liveActivityLabel, segmentSummary, stepGroupTitle, workStepFor } = await loadModule('../src/components/content/chat/workLog.ts')
+const { buildFoldedConversation, liveActivityLabel, recoveredFailureIds, segmentSummary, stepGroupTitle, workStepFor } = await loadModule('../src/components/content/chat/workLog.ts')
 const { normalizeThreadMessagesV2 } = await loadModule('../src/api/normalizers/v2.ts')
 
 const user = (id, turnId, text = 'Fix the finance job') => ({ id, role: 'user', text, messageType: 'userMessage', turnId, turnIndex: 0 })
@@ -229,6 +229,72 @@ test('inbox cards a chat posted follow their turn\'s reply, like to-do calls', (
   const card = { id: 'ib1', role: 'system', text: 'Which cache?', messageType: 'dynamicToolCall', turnId: 't1', turnIndex: 0, inboxPost: { cardId: 'ibx_1', kind: 'decision', title: 'Which cache?', status: 'completed', resultText: '' } }
   const result = conversation([user('u1', 't1'), command('c1', 't1'), card, command('c2', 't1'), say('a1', 't1', 'I asked you in the inbox.', 'final_answer')])
   assert.deepEqual(result.rows.map((row) => row.id), ['u1', 'work:c1', 'a1', 'ib1'])
+})
+
+const todoCall = (id, turnId, action, status, resultText = '') => ({
+  id, role: 'system', text: '', messageType: 'mcpToolCall', turnId, turnIndex: 0,
+  todoTool: { action, text: 'Test a sharper positioning', note: '', dueAtIso: null, todoId: '', status, count: null, resultText },
+})
+const cardCall = (id, turnId, status, resultText = '') => ({
+  id, role: 'system', text: '', messageType: 'dynamicToolCall', turnId, turnIndex: 0,
+  inboxPost: { cardId: status === 'completed' ? 'ibx_1' : '', kind: 'review', title: 'Report', status, resultText },
+})
+const rowIds = (result) => result.rows.map((row) => row.messageType === 'workLog' ? 'work' : row.id)
+const loggedSteps = (result) => [...result.runs.values()].flatMap((run) => run.parts)
+  .flatMap((part) => part.kind === 'segment' ? part.segment.entries : [])
+  .flatMap((entry) => entry.kind === 'steps' ? entry.steps : [])
+
+test('a to-do call that failed and then worked in the same reply folds into the work log; one nothing fixed stays a row', () => {
+  const tooLong = 'steps[0] is longer than 200 characters.'
+  const fixed = conversation([
+    user('u1', 't1'),
+    command('c1', 't1'),
+    todoCall('td1', 't1', 'add', 'failed', tooLong),
+    todoCall('td2', 't1', 'add', 'completed'),
+    say('a1', 't1', 'I added a suggested task.', 'final_answer'),
+  ])
+  assert.deepEqual(rowIds(fixed), ['u1', 'work', 'a1', 'td2'], 'only the call that worked shows as a row')
+  const retried = loggedSteps(fixed).find((step) => step.id === 'td1')
+  assert.deepEqual({ label: retried.label, status: retried.status, error: retried.message.toolCall.description }, { label: 'Retried a to-do update', status: 'failed', error: tooLong })
+
+  const unfixed = conversation([user('u1', 't1'), todoCall('td1', 't1', 'complete', 'failed', 'No to-do has the id x.'), say('a1', 't1', 'I could not find it.', 'final_answer')])
+  assert.deepEqual(rowIds(unfixed), ['u1', 'a1', 'td1'], 'a failure nothing recovered from stays a row after the reply')
+})
+
+test('only a later success of the same tool in the same reply recovers a failure, and looking up the list fixes nothing else', () => {
+  const ids = (messages) => [...recoveredFailureIds(messages)].sort()
+  assert.deepEqual(ids([todoCall('a', 't1', 'add', 'failed'), todoCall('b', 't1', 'add', 'completed')]), ['a'])
+  assert.deepEqual(ids([todoCall('a', 't1', 'add', 'failed'), todoCall('b', 't1', 'start', 'completed')]), ['a'], 'starting the task instead counts')
+  assert.deepEqual(ids([todoCall('a', 't1', 'add', 'failed'), todoCall('b', 't2', 'add', 'completed')]), [], 'a later reply is not a retry')
+  assert.deepEqual(ids([todoCall('b', 't1', 'add', 'completed'), todoCall('a', 't1', 'add', 'failed')]), [], 'a success before the failure fixes nothing')
+  assert.deepEqual(ids([todoCall('a', 't1', 'complete', 'failed'), todoCall('b', 't1', 'list', 'completed')]), [], 'looking up the list fixes nothing')
+  assert.deepEqual(ids([todoCall('a', 't1', 'list', 'failed'), todoCall('b', 't1', 'list', 'completed')]), ['a'])
+  assert.deepEqual(ids([cardCall('a', 't1', 'failed'), todoCall('b', 't1', 'add', 'completed')]), [], 'another tool fixes nothing')
+  assert.deepEqual(ids([cardCall('a', 't1', 'failed'), cardCall('b', 't1', 'inProgress')]), [], 'a retry still running fixes nothing yet')
+  assert.deepEqual(ids([cardCall('a', 't1', 'failed'), cardCall('b', 't1', 'completed')]), ['a'])
+  assert.deepEqual(ids([
+    command('c1', 't1', { command: 'npm test', status: 'failed', exitCode: 1 }),
+    command('c2', 't1', { command: 'git status' }),
+    command('c3', 't1', { command: 'npm test --silent', status: 'failed', exitCode: 1 }),
+    command('c4', 't1', { command: 'npm test --silent' }),
+  ]), ['c3'], 'a command is retried only by the same command')
+})
+
+test('an inbox card retried and a tool retried show no failure: the card folds into the log, the tool loses its pill', () => {
+  const result = conversation([
+    user('u1', 't1'),
+    tool('w1', 't1', { label: 'Navigate', detail: 'browser', status: 'failed', statusLabel: 'Failed', tone: 'error', description: 'Timeout' }),
+    tool('w2', 't1', { label: 'Navigate', detail: 'browser' }),
+    cardCall('ib1', 't1', 'failed', 'evidence[0].path must be an absolute path.'),
+    cardCall('ib2', 't1', 'completed'),
+    tool('x1', 't1', { label: 'Screenshot', detail: 'browser', status: 'failed', statusLabel: 'Failed', tone: 'error' }),
+    say('a1', 't1', 'The report is in your inbox.', 'final_answer'),
+  ])
+  assert.deepEqual(rowIds(result), ['u1', 'work', 'a1', 'ib2'])
+  const run = [...result.runs.values()][0]
+  assert.deepEqual(run.parts.map((part) => part.kind === 'pill' ? `pill:${part.pill.step.id}` : 'segment'), ['segment', 'pill:x1'], 'only the failure nothing fixed is a pill')
+  assert.deepEqual(loggedSteps(result).map((step) => `${step.id}:${step.status}`), ['w1:failed', 'w2:done', 'ib1:failed'])
+  assert.equal(loggedSteps(result)[2].label, 'Retried a card for your inbox')
 })
 
 test('plan updates do not show as work log steps', () => {

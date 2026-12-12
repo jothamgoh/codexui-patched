@@ -1,4 +1,4 @@
-import type { UiMessage } from '../../../types/codex'
+import type { ToolCallData, UiMessage } from '../../../types/codex'
 import { describeFinishedCommand, summarizeShellCommand } from '../../../api/toolCallPresentation'
 
 /**
@@ -170,6 +170,73 @@ function toolLabel(message: UiMessage, category: WorkStepCategory, running: bool
       return `${running ? 'Updating' : 'Updated'} the plan${detail ? ` · ${detail}` : ''}`
     default:
       return detail ? `${toolCall.label} · ${detail}` : toolCall.label
+  }
+}
+
+/**
+ * Which tool a call used, for telling a retry from other work: a to-do or inbox call by its tool,
+ * another tool by its name and server, a command by its exact text. Null for anything else.
+ */
+function retryKey(message: UiMessage): string | null {
+  if (message.todoTool) return 'todo_update'
+  if (message.inboxPost) return 'inbox_post'
+  if (message.commandExecution) return `command:${message.commandExecution.command.trim()}`
+  if (message.toolCall) return `${message.toolCall.kind}:${message.toolCall.label}:${message.toolCall.detail}`
+  return null
+}
+
+function callFailed(message: UiMessage): boolean {
+  if (message.todoTool) return message.todoTool.status === 'failed'
+  if (message.inboxPost) return message.inboxPost.status === 'failed'
+  if (message.commandExecution) return commandStatus(message) === 'failed'
+  return message.toolCall?.status === 'failed'
+}
+
+function callSucceeded(message: UiMessage): boolean {
+  if (message.todoTool) return message.todoTool.status === 'completed'
+  if (message.inboxPost) return message.inboxPost.status === 'completed'
+  if (message.commandExecution) return commandStatus(message) === 'done'
+  return message.toolCall?.status === 'completed'
+}
+
+/**
+ * Failed calls a later call of the same tool in the same reply made good, as when a chat fixes
+ * its arguments and tries again. Looking up the to-dos makes good only a failed look-up.
+ */
+export function recoveredFailureIds(messages: readonly UiMessage[]): Set<string> {
+  const recovered = new Set<string>()
+  const waiting = new Map<string, UiMessage[]>()
+  for (const message of messages) {
+    const key = message.turnId ? retryKey(message) : null
+    if (!key) continue
+    const turnKey = `${message.turnId ?? ''}\n${key}`
+    if (callFailed(message)) {
+      waiting.set(turnKey, [...(waiting.get(turnKey) ?? []), message])
+      continue
+    }
+    if (!callSucceeded(message)) continue
+    const failed = waiting.get(turnKey) ?? []
+    const lookUp = message.todoTool?.action === 'list'
+    for (const failure of failed) {
+      if (!lookUp || failure.todoTool?.action === 'list') recovered.add(failure.id)
+    }
+    waiting.set(turnKey, failed.filter((failure) => !recovered.has(failure.id)))
+  }
+  return recovered
+}
+
+/** A to-do or inbox call that failed before a retry worked: a quiet step in the work log, its error in the step's sheet. */
+function retriedCallStep(message: UiMessage): WorkStep {
+  const todo = message.todoTool
+  const error = todo?.resultText ?? message.inboxPost?.resultText ?? ''
+  const toolCall: ToolCallData = message.toolCall ?? { kind: 'mcp', label: todo ? 'Todo update' : 'Inbox post', detail: 'codexui', status: 'failed', progress: '' }
+  return {
+    id: message.id,
+    category: 'tool',
+    label: todo ? 'Retried a to-do update' : 'Retried a card for your inbox',
+    code: false,
+    status: 'failed',
+    message: { ...message, toolCall: { ...toolCall, description: toolCall.description || error } },
   }
 }
 
@@ -388,10 +455,13 @@ export function buildFoldedConversation(input: FoldedConversationInput): FoldedC
   }
 
   const toolRows: UiMessage[] = []
+  // A failure the chat recovered from by trying again is history, not news: it folds into the log.
+  const recovered = recoveredFailureIds(messages)
   for (const message of messages) {
     // Chats manage Jo's to-dos and post inbox cards through tools; each call shows as its own row after the reply.
     if (message.todoTool || message.inboxPost) {
-      toolRows.push(message)
+      if (recovered.has(message.id)) fold(message, { kind: 'step', step: retriedCallStep(message) })
+      else toolRows.push(message)
       continue
     }
     // Plan updates show as the plan pill and in the chat details, not as steps.
@@ -433,7 +503,7 @@ export function buildFoldedConversation(input: FoldedConversationInput): FoldedC
     }
     const step = workStepFor(message)
     if (!step) continue
-    if (step.status === 'failed' && isShown(message) && message.toolCall?.tone !== 'warning') {
+    if (step.status === 'failed' && isShown(message) && message.toolCall?.tone !== 'warning' && !recovered.has(message.id)) {
       fold(message, { kind: 'pill', pill: { kind: 'failure', key: `failure:${message.id}`, step } })
     } else if (step.status === 'declined') {
       fold(message, { kind: 'pill', pill: { kind: 'declined', key: `declined:${message.id}`, step } })

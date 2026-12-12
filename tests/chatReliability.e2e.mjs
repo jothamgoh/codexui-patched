@@ -17,15 +17,17 @@ import {normalizeThreadMessagesV2} from '/src/api/normalizers/v2.ts';
 import '/src/style.css';
 const count=Number(new URLSearchParams(location.search).get('count')||2000);
 const text='A useful result with **formatting**, a [link](https://example.com), and detail.\\n\\n'+Array.from({length:12},(_,i)=>'- Detail '+i+' describes the work, checks and next steps.').join('\\n');
-const state=reactive({messages:Array.from({length:count},(_,i)=>({id:'message-'+i,role:i%3===0?'user':'assistant',text:i%3===0?'Request '+i:'Result '+i+'\\n\\n'+text,turnId:'turn-'+Math.floor(i/3),turnIndex:Math.floor(i/3)})), activeThreadId:'chat-1', submits:0,loading:true,pending:[],overlay:null,replies:[]});
+const state=reactive({messages:Array.from({length:count},(_,i)=>({id:'message-'+i,role:i%3===0?'user':'assistant',text:i%3===0?'Request '+i:'Result '+i+'\\n\\n'+text,turnId:'turn-'+Math.floor(i/3),turnIndex:Math.floor(i/3)})), activeThreadId:'chat-1', submits:0,loading:true,pending:[],overlay:null,replies:[],phone:false});
 setTimeout(()=>{state.loading=false},75);
+// As App.vue does (useMobile), the composer lays out for a phone below 768 px.
+const phoneQuery=matchMedia('(max-width: 767px)');state.phone=phoneQuery.matches;phoneQuery.addEventListener('change',event=>{state.phone=event.matches});
 window.fixture=state;
 window.loadActivityHistory=(items)=>{state.live=false;state.activeThreadId='chat-1';state.messages=normalizeThreadMessagesV2({thread:{cwd:'/project',turns:[{id:'activity-turn',status:'completed',items}]}})};
 window.startActivityStream=async()=>{const {useDesktopState}=await import('/src/composables/useDesktopState.ts');window.desktop=useDesktopState();desktop.selectedThreadId.value='chat-1';desktop.startPolling();state.live=true};
 const pinia=createPinia();
 const router=createRouter({history:createMemoryHistory(),routes:[{path:'/',component:{render:()=>null}},{path:'/thread/:threadId',name:'thread',component:{render:()=>null}}]});
 window.fixtureRouter=router;
-const App={setup(){const store=useComposerDraftStore();window.drafts=store;return()=>h('div',{style:'height:100dvh;display:flex;flex-direction:column'},[h('div',{style:'min-height:0;flex:1;display:flex;flex-direction:column'},[h(Conversation,{messages:state.live?desktop.messages.value:state.messages,pendingRequests:state.pending,liveOverlay:state.overlay,isLoading:state.loading,activeThreadId:state.activeThreadId,scrollState:null,onRespondServerRequest:(reply)=>{state.replies.push(reply);state.pending.find(request=>request.id===reply.id).replyState='sending'},onAddResponseAnnotation:(a)=>store.draftFor(state.activeThreadId).responseTextAnnotations.push(a)})]), h(Composer,{activeThreadId:state.activeThreadId,models:['gpt-6-astra'],selectedModel:'gpt-6-astra',selectedReasoningEffort:'low',disabled:false,isTurnInProgress:false,installedSkills:[],onSubmit:()=>state.submits++})])}};
+const App={setup(){const store=useComposerDraftStore();window.drafts=store;return()=>h('div',{style:'height:100dvh;display:flex;flex-direction:column'},[h('div',{style:'min-height:0;flex:1;display:flex;flex-direction:column'},[h(Conversation,{messages:state.live?desktop.messages.value:state.messages,pendingRequests:state.pending,liveOverlay:state.overlay,isLoading:state.loading,activeThreadId:state.activeThreadId,scrollState:null,onRespondServerRequest:(reply)=>{state.replies.push(reply);state.pending.find(request=>request.id===reply.id).replyState='sending'},onAddResponseAnnotation:(a)=>store.draftFor(state.activeThreadId).responseTextAnnotations.push(a)})]), h(Composer,{activeThreadId:state.activeThreadId,models:['gpt-6-astra'],selectedModel:'gpt-6-astra',selectedReasoningEffort:'low',disabled:false,isTurnInProgress:false,installedSkills:[],phone:state.phone,onSubmit:()=>state.submits++})])}};
 createApp(App).use(pinia).use(router).mount('#app');
 `
 await writeFile(`${output}/fixture.js`, fixture)
@@ -273,20 +275,27 @@ try {
  const mainInput=page.locator('.thread-composer-input');
  for(const [label,width,height] of [['desktop',1100,850],['mobile',390,844]]){
    await page.setViewportSize({width,height});
+   await mainComposer.locator(label==='mobile'?'.thread-composer-shell.is-duet':'.thread-composer-shell.is-card').waitFor();
    await mainInput.fill('Typed context.');
+   const composerHeight=()=>mainComposer.locator('.thread-composer-shell').evaluate(shell=>shell.getBoundingClientRect().height);
+   const idleHeight=await composerHeight();
    const attemptsBeforeCancel=mainTranscriptions;
    await mainComposer.getByRole('button',{name:'Start dictation',exact:true}).click();
    const mic=mainComposer.getByRole('button',{name:'Stop dictation',exact:true});
    await mic.waitFor();
    assert.equal(await mic.getAttribute('aria-pressed'),'true');
+   // Routine speech status is announced but never shown: it stays screen-reader-only, and the
+   // composer keeps its height (the phone pill pads its paragraphs, so the clipped box is not 1 px).
    const quietStatus=mainComposer.locator('[data-dictation-status]');
-   const statusBounds=await quietStatus.boundingBox();
-   assert.ok(statusBounds.height<=1&&statusBounds.width<=1,'Routine speech status is available to screen readers without adding visible prose');
+   assert.equal(await quietStatus.getAttribute('role'),'status');
+   assert.equal(await quietStatus.getAttribute('class'),'sr-only','Routine speech status is available to screen readers without adding visible prose');
+   assert.equal(await composerHeight(),idleHeight,'Recording adds no visible line to the composer');
    // Sending while dictating transcribes first (564ef87), so Send stays available.
    assert.equal(await mainComposer.getByRole('button',{name:'Transcribe and send',exact:true}).isEnabled(),true);
    if(label==='mobile'){
-     assert.ok((await mic.boundingBox()).height>=44);
-     assert.ok((await mainComposer.getByRole('button',{name:'Cancel dictation',exact:true}).boundingBox()).width>=44);
+     // Duet's phone pill has 40 px round buttons (dbbcc5c); the desktop card keeps 36 px.
+     assert.ok((await mic.boundingBox()).height>=40);
+     assert.ok((await mainComposer.getByRole('button',{name:'Cancel dictation',exact:true}).boundingBox()).width>=40);
    }
    await page.screenshot({path:`${output}/main-dictation-${label}.png`});
    await mainComposer.getByRole('button',{name:'Cancel dictation',exact:true}).click();
@@ -309,7 +318,8 @@ try {
    assert.equal(await page.evaluate(()=>fixture.submits),0,'Finishing dictation does not send');
    assert.equal(await mainComposer.locator('[data-dictation-status]').getAttribute('class'),'sr-only');
  }
- // Persisted activity cards retain names, task context, lifecycle labels and child links.
+ // Persisted helpers fold into their turn's work log at every width (Duet's conversation, cb18cfd),
+ // as rows that keep their names, task context, lifecycle and links to the helper's chat.
  const activity=(id,kind,agentPath,extra={})=>({id,type:'subAgentActivity',kind,agentPath,agentThreadId:'child-'+id,...extra});
  const activities=[
    {id:'activity-request',type:'userMessage',content:[{type:'text',text:'Review the mobile UI and check the release.'}]},
@@ -321,21 +331,24 @@ try {
  ];
  await page.setViewportSize({width:1100,height:850});
  await page.evaluate(items=>loadActivityHistory(items),activities);
- await page.locator('.subagent-activity-card').last().waitFor();
- assert.equal(await page.locator('.subagent-activity-card').count(),5);
+ await page.locator('[data-work-line]').filter({hasText:'5 helpers'}).click();
+ const helpers=page.locator('.work-helper');
+ await helpers.nth(4).waitFor();
+ assert.equal(await helpers.count(),5);
+ assert.deepEqual(await helpers.evaluateAll(rows=>rows.map(row=>[row.querySelector('.work-helper-name').textContent,row.dataset.agentStatus])),[['Design review','active'],['Ada','updated'],['Docs review','completed'],['Release check','interrupted'],['Helper','unknown']]);
+ assert.match(await helpers.first().innerText(),/Check the mobile layout, touch targets, and visual hierarchy\./);
  assert.equal(await page.getByText('Unsupported item: subAgentActivity',{exact:true}).count(),0);
  assert.equal(await page.locator('.message-raw-details').count(),0);
- assert.equal(await page.locator('.subagent-activity-card[data-agent-status="unknown"] a').count(),0);
+ assert.equal(await page.locator('.work-helper[data-agent-status="unknown"][href]').count(),0);
  await page.screenshot({path:`${output}/subagent-activity-desktop.png`});
- await page.getByRole('link',{name:'Open Design review subagent',exact:true}).focus();
+ await page.getByRole('link',{name:'Open the helper Design review',exact:true}).focus();
  await page.keyboard.press('Enter');
  assert.equal(await page.evaluate(()=>fixtureRouter.currentRoute.value.params.threadId),'child-design');
- // Phones fold helpers into the turn's work log as compact rows that keep their links.
+ // Phones show the same rows, links included, within the screen.
  await page.setViewportSize({width:390,height:844});
- await page.locator('[data-work-line]').filter({hasText:'5 helpers'}).click();
- assert.equal(await page.locator('.work-helper').count(),5);
+ await helpers.nth(4).waitFor();
  assert.equal(await page.locator('.work-helper[data-agent-status="unknown"][href]').count(),0);
- assert.equal(await page.getByRole('link',{name:'Open Design review subagent',exact:true}).count(),1);
+ assert.equal(await page.getByRole('link',{name:'Open the helper Design review',exact:true}).count(),1);
  await page.screenshot({path:`${output}/subagent-activity-mobile.png`});
  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
  await page.setViewportSize({width:1100,height:850});
@@ -345,13 +358,14 @@ try {
  await page.evaluate(()=>startActivityStream());
  const notify=async(method,item,threadId='chat-1')=>page.evaluate(({method,item,threadId})=>activityStream.onmessage({data:JSON.stringify({method,params:{threadId,turnId:'activity-turn',item}})}),{method,item,threadId});
  await notify('item/completed',activity('live','started','/root/live_review'));
- await page.locator('[data-agent-thread-id="child-live"][data-agent-status="active"]').waitFor();
+ await page.locator('[data-work-line]').filter({hasText:'1 helper'}).click();
+ await page.locator('.work-helper[data-agent-thread-id="child-live"][data-agent-status="active"]').waitFor();
  await notify('item/started',activity('other','started','/root/other_chat'),'different-parent');
- assert.equal(await page.locator('.subagent-activity-card').count(),1);
+ assert.equal(await helpers.count(),1);
  await notify('item/completed',activity('live','completed','/root/live_review',{prompt:'The UI review is complete.'}));
- await page.locator('[data-agent-thread-id="child-live"][data-agent-status="completed"]').waitFor();
- assert.equal(await page.locator('.subagent-activity-card').count(),1);
- assert.equal(await page.locator('.subagent-activity-task').textContent(),'The UI review is complete.');
+ await page.locator('.work-helper[data-agent-thread-id="child-live"][data-agent-status="completed"]').waitFor();
+ assert.equal(await helpers.count(),1);
+ assert.equal(await helpers.locator('.work-row-text').textContent(),'Live review · The UI review is complete.');
  await page.evaluate(()=>desktop.stopPolling());
  results.subagentActivity={persisted:true,liveNotifications:true,childNavigation:true,unknownFallback:true,mobileOverflow:false};
  assert.deepEqual(errors,[]);

@@ -1033,6 +1033,42 @@ test('forgets kept definitions only of the tools named, and leaves other transcr
   }
 })
 
+test("a running Claude chat restarts when a host tool's description changes, so its next reply gets it", async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'codexui-claude-tool-restart-'))
+  const offers = { on: false }
+  const backend = new ClaudeBackend(join(directory, 'threads.json'), {
+    accountSwitcherPath: null,
+    claudeConfigDir: directory,
+    tools: [{ name: 'todo_update', description: 'Without offers.', describe: async () => (offers.on ? 'With offers.' : 'Without offers.'), shape: {}, handler: async () => '' }],
+  })
+  backend.readRuntime = async () => ({ connected: true, account: {}, models: [] })
+  backend.refreshClaudeSessionStates = async () => ({ uncertain: false, states: new Map() })
+  const sessionId = '77777777-6666-5555-4444-333333333333'
+  const started = []
+  backend.createRunner = async (threadId, runnerSessionId, stored, runnerCwd, settingsKey, instructions, descriptions) => {
+    started.push(descriptions)
+    const runner = { sessionId: runnerSessionId, threadId, cwd: runnerCwd, settingsKey, query: { close: () => {} }, closed: false, totalUsage: {}, contextWindow: 200000, input: { push: () => true, release: () => {} }, activeTurn: null, pushedCommands: new Map(), backgroundTasks: [], idleTimer: null, cuaTurnFile: null }
+    backend.runners.set(runnerSessionId, runner)
+    return runner
+  }
+  const reply = async () => {
+    await backend.rpc('turn/start', { threadId: `claude-${sessionId}`, cwd: directory, input: [{ type: 'text', text: 'Hello' }] })
+    backend.runners.get(sessionId).activeTurn = null
+  }
+  try {
+    await reply()
+    await reply()
+    offers.on = true
+    await reply()
+    assert.deepEqual(started, [['Without offers.'], ['With offers.']], 'the same description keeps the process; a new one starts another')
+  } finally {
+    backend.runners.clear()
+    backend.dispose()
+    await backend.store.writeChain
+    await rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 })
+  }
+})
+
 test('loads guarded Mac control for Claude runners and waits for approval', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'codexui-claude-computer-use-'))
   const configPath = join(directory, 'computer-use.mcp.json')

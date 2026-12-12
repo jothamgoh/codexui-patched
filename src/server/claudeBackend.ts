@@ -980,8 +980,9 @@ export type ClaudeHostTool = {
   name: string
   description: string
   /**
-   * For a description that follows a setting: read each time a chat's Claude Code starts, in place
-   * of `description`, which stands in when it fails.
+   * For a description that follows a setting: read at the start of each reply, in place of
+   * `description`, which stands in when it fails. A change restarts the chat's Claude Code process,
+   * so the next reply gets it.
    */
   describe?: () => Promise<string>
   /** A zod raw shape describing the tool input. */
@@ -2212,13 +2213,14 @@ export class ClaudeBackend {
       ...(existing ? {} : { createdAtMs: Date.now() }),
     })
     const instructions = await this.instructionsFor(threadId)
-    const settingsKey = `${stored.model}|${stored.effort ?? ''}|${cwd}${instructions ? `|${instructions}` : ''}`
+    const descriptions = await this.describeTools()
+    const settingsKey = [stored.model, stored.effort ?? '', cwd, ...(instructions ? [instructions] : []), ...descriptions].join('|')
     // A chat continued elsewhere since this process last ran must reload its history.
     if (runner && (runner.closed || runner.settingsKey !== settingsKey || external.since)) {
       this.closeRunner(sessionId)
       runner = undefined
     }
-    if (!runner) runner = await this.createRunner(threadId, sessionId, stored, cwd, settingsKey, instructions)
+    if (!runner) runner = await this.createRunner(threadId, sessionId, stored, cwd, settingsKey, instructions, descriptions)
 
     const turn = this.beginTurn(runner, readString(userMessage.uuid), cwd, userMessage)
     turn.goalContinuation = extra.goalContinuation === true
@@ -2290,6 +2292,8 @@ export class ClaudeBackend {
     cwd: string,
     settingsKey: string,
     instructions: string | null = null,
+    /** describeTools() as the reply that starts this process read it; read now when left out. */
+    descriptions: string[] | null = null,
   ): Promise<SessionRunner> {
     const sdk = await this.sdk()
     // A missing or broken computer-use plugin must not stop the chat itself.
@@ -2422,7 +2426,7 @@ export class ClaudeBackend {
     const mcpServers: NonNullable<Options['mcpServers']> = {}
     if (computerUseMcp) mcpServers.cua_repl = computerUseMcp
     if (this.tools.length > 0) {
-      const described = await this.describeTools()
+      const described = descriptions ?? await this.describeTools()
       mcpServers[HOST_TOOL_SERVER] = sdk.createSdkMcpServer({
           name: HOST_TOOL_SERVER,
           version: '1.0.0',

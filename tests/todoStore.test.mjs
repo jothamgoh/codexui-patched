@@ -345,3 +345,21 @@ test("only a suggested to-do is followed: by default, until turned off, and also
   assert.throws(() => parseTodoPatch({ follow: 'yes' }), /follow must be true or false/u)
   assert.equal(parseNewTodo({ text: 'x', follow: false }).follow, false)
 })
+
+test('subscribers hear every saved change, before and after, and nothing for a change that saves nothing', async (t) => {
+  const { stateFilePath } = await scratchFile(t)
+  const store = new TodoStore({ stateFilePath, now: tickingClock() })
+  const heard = []
+  const unsubscribe = store.subscribe(({ before, after, todos }) => heard.push([before?.text ?? null, after?.text ?? null, after?.completedAtIso ? 'done' : 'open', todos.length]))
+  const { todo } = await store.create(draft('Book the car'))
+  await store.update(todo.id, { completed: true })
+  await store.update(todo.id, { completed: true })
+  await store.delete(todo.id)
+  unsubscribe()
+  await store.create(draft('Unheard'))
+  assert.deepEqual(heard, [
+    [null, 'Book the car', 'open', 1],
+    ['Book the car', 'Book the car', 'done', 1],
+    ['Book the car', null, 'open', 0],
+  ])
+})

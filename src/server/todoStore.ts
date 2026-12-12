@@ -30,6 +30,14 @@ export type NewTodo = Pick<TodoItem, 'text' | 'note' | 'cwd' | 'dueAtIso'> & {
   resources?: TodoResource[]
 }
 export type TodoChange = { todo: TodoItem; todos: TodoItem[] }
+/** One saved change, as subscribers hear it, whoever made it: a chat, the user, the server. */
+export type TodoStoreChange = {
+  /** The to-do before the change; null when it was just added. */
+  before: TodoItem | null
+  /** The to-do after the change; null when it was deleted. */
+  after: TodoItem | null
+  todos: TodoItem[]
+}
 /** A patch, or one worked out from the to-do as it is now: how additions append without a race. */
 export type TodoPatchInput = TodoPatch | ((current: TodoItem) => TodoPatch)
 
@@ -293,6 +301,7 @@ export class TodoStore {
   private readonly stateFilePath: string
   private readonly now: () => Date
   private operationQueue: Promise<void> = Promise.resolve()
+  private readonly listeners = new Set<(change: TodoStoreChange) => void>()
 
   constructor(options: TodoStoreOptions) {
     this.stateFilePath = options.stateFilePath
@@ -301,6 +310,12 @@ export class TodoStore {
 
   list(): Promise<TodoItem[]> {
     return this.enqueue(() => this.load())
+  }
+
+  /** Calls `listener` after every saved change, in the order they were saved. */
+  subscribe(listener: (change: TodoStoreChange) => void): () => void {
+    this.listeners.add(listener)
+    return () => this.listeners.delete(listener)
   }
 
   create(input: NewTodo): Promise<TodoChange> {
@@ -325,6 +340,7 @@ export class TodoStore {
       }
       const todos = capTodos([todo, ...current])
       await this.write(todos)
+      this.notify({ before: null, after: todo, todos })
       return { todo, todos }
     })
   }
@@ -359,6 +375,7 @@ export class TodoStore {
       const todo = { ...patched, updatedAtIso: nowIso }
       const todos = current.map((entry) => (entry.id === id ? todo : entry))
       await this.write(todos)
+      this.notify({ before: existing, after: todo, todos })
       return { todo, todos }
     })
   }
@@ -371,8 +388,19 @@ export class TodoStore {
       if (!todo) return null
       const todos = current.filter((entry) => entry !== todo)
       await this.write(todos)
+      this.notify({ before: todo, after: null, todos })
       return { todo, todos }
     })
+  }
+
+  private notify(change: TodoStoreChange): void {
+    for (const listener of this.listeners) {
+      try {
+        listener(change)
+      } catch (error) {
+        console.warn('[todos] A change listener failed:', error instanceof Error ? error.message : error)
+      }
+    }
   }
 
   private enqueue<T>(operation: () => Promise<T>): Promise<T> {

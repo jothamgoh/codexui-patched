@@ -48,6 +48,8 @@ import { createClaudeTodoTool } from './claudeTodoTool'
 import { createTodoTool, TODO_DYNAMIC_TOOL_SPEC, TODO_TOOL_INSTRUCTIONS } from './todoTool'
 import { TODO_TOOL_NAME, TODOS_UPDATED_METHOD } from '../api/chatTasks'
 import { ChatMailbox } from './chatMailbox'
+import { TaskFollower } from './taskFollower'
+import { TaskNoteStore } from './taskNoteStore'
 import { createClaudeInboxTool } from './claudeInboxTool'
 import { createInboxRoutes } from './inboxRoutes'
 import { InboxService } from './inboxService'
@@ -574,6 +576,7 @@ const THREAD_METADATA_STATE_FILENAME = 'codexui-thread-metadata.json'
 const THREAD_DONE_STATE_FILENAME = 'codexui-thread-done.json'
 const TODOS_STATE_FILENAME = 'codexui-todos.json'
 const INBOX_STATE_FILENAME = 'codexui-inbox.json'
+const TASK_NOTES_STATE_FILENAME = 'codexui-task-notes.json'
 let globalStateMutationQueue: Promise<void> = Promise.resolve()
 
 async function readCodexGlobalStateFile(): Promise<Record<string, unknown>> {
@@ -1691,7 +1694,7 @@ function getSharedBridgeState(): SharedBridgeState {
     },
   })
   const mailbox = new ChatMailbox({
-    // Inbox answers go back to Codex and Claude chats alike.
+    // Inbox answers and task notes go to Codex and Claude chats alike.
     rpc: (method, params) => chatBackends.rpc(method, params),
     isReplying: (threadId) => activeTurns.replyThreadIds().includes(threadId),
   })
@@ -1700,6 +1703,15 @@ function getSharedBridgeState(): SharedBridgeState {
     rpc: (method, params) => chatBackends.rpc(method, params),
     publish: (method, params) => appServer.publishLocalNotification(method, params),
     mailbox,
+  })
+  const taskFollower = new TaskFollower({
+    todos: todoStore,
+    notes: new TaskNoteStore({ stateFilePath: join(getCodexHomeDir(), TASK_NOTES_STATE_FILENAME) }),
+    mailbox,
+    isWorking: (threadId) => activeTurns.replyThreadIds().includes(threadId) || activeTurns.backgroundThreadIds().includes(threadId),
+    isWaitingOnUser: async (threadId) => chatBackends.listPendingServerRequests().some((request) => asRecord(request.params)?.threadId === threadId)
+      || (await inbox.read()).items.some((item) => item.status === 'open' && item.kind !== 'fyi' && item.threadId === threadId),
+    publishTodos: (todos) => appServer.publishLocalNotification(TODOS_UPDATED_METHOD, { todos }),
   })
   const inboxTool = createInboxTool(inbox)
   const claude = new ClaudeBackend(join(getCodexHomeDir(), 'codexui-claude-threads.json'), {
@@ -1748,8 +1760,13 @@ function getSharedBridgeState(): SharedBridgeState {
   // After the turn tracker, so a finished reply already counts as over.
   claude.onNotification((notification) => mailbox.handleNotification(notification))
   appServer.onNotification((notification) => mailbox.handleNotification(notification))
+  claude.onNotification((notification) => taskFollower.handleNotification(notification))
+  appServer.onNotification((notification) => taskFollower.handleNotification(notification))
   void mailbox.start().catch((error) => {
     console.warn('[mailbox] Failed to start:', getErrorMessage(error, 'Unknown mailbox error'))
+  })
+  void taskFollower.start().catch((error) => {
+    console.warn('[task-follow] Failed to start:', getErrorMessage(error, 'Unknown task follower error'))
   })
   const interrupted = takeInterruptedTurns(join(getCodexHomeDir(), INTERRUPTED_TURNS_FILE))
   if (interrupted.length > 0) {

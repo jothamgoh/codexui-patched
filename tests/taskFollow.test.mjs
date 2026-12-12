@@ -1,0 +1,336 @@
+import assert from 'node:assert/strict'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import test from 'node:test'
+import { build } from 'esbuild'
+
+/** Bundles the modules together, so they share one copy of each class, as they do in the server. */
+async function loadModules(...paths) {
+  const { outputFiles } = await build({
+    stdin: {
+      contents: paths.map((path) => `export * from ${JSON.stringify(fileURLToPath(new URL(path, import.meta.url)))}`).join('\n'),
+      resolveDir: fileURLToPath(new URL('.', import.meta.url)),
+    },
+    bundle: true,
+    write: false,
+    format: 'esm',
+    platform: 'node',
+    logLevel: 'silent',
+  })
+  return import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].contents).toString('base64')}`)
+}
+
+const {
+  ChatMailbox,
+  InboxService,
+  InboxStore,
+  MAX_DELIVERY_ATTEMPTS,
+  TaskFollower,
+  TaskNoteStore,
+  TodoStore,
+  parseChatMail,
+} = await loadModules(
+  '../src/server/chatMailbox.ts',
+  '../src/server/inboxService.ts',
+  '../src/server/inboxStore.ts',
+  '../src/server/taskFollower.ts',
+  '../src/server/taskNoteStore.ts',
+  '../src/server/todoStore.ts',
+  '../src/utils/chatMail.ts',
+)
+
+const SETTLE_MS = 40
+
+/** Chats behind a fake rpc: turn/start takes messages until told to fail. */
+function fakeChats() {
+  const calls = []
+  const failures = []
+  return {
+    calls,
+    failures,
+    rpc: async (method, params) => {
+      calls.push({ method, params })
+      if (method === 'thread/read') return { thread: { id: params.threadId, name: 'A chat', cwd: '/work' } }
+      if (method === 'turn/start' && failures.length > 0) throw new Error(failures.shift())
+      return { turn: { id: `turn-${String(calls.length)}` } }
+    },
+    sent: (threadId) => calls
+      .filter((call) => call.method === 'turn/start' && (!threadId || call.params.threadId === threadId))
+      .map((call) => call.params.input[0].text),
+  }
+}
+
+/**
+ * The follower as the server wires it: a to-do store, a note store, a mailbox with the inbox and the
+ * follower as sources, and chats that reply when the test says so.
+ */
+async function setUp(t, { directory: given } = {}) {
+  const directory = given ?? await mkdtemp(join(tmpdir(), 'codexui-follow-'))
+  const chats = fakeChats()
+  const replying = new Set()
+  const background = new Set()
+  const waitingOnUser = new Set()
+  const published = []
+  const todos = new TodoStore({ stateFilePath: join(directory, 'todos.json') })
+  const notes = new TaskNoteStore({ stateFilePath: join(directory, 'notes.json') })
+  const mailbox = new ChatMailbox({ rpc: chats.rpc, isReplying: (threadId) => replying.has(threadId), settleDelayMs: 0, retryIntervalMs: 60_000 })
+  const inbox = new InboxService({ store: new InboxStore({ stateFilePath: join(directory, 'inbox.json') }), rpc: chats.rpc, publish() {}, mailbox })
+  const follower = new TaskFollower({
+    todos,
+    notes,
+    mailbox,
+    isWorking: (threadId) => replying.has(threadId) || background.has(threadId),
+    isWaitingOnUser: async (threadId) => waitingOnUser.has(threadId),
+    publishTodos: (list) => published.push(list),
+    settleMs: SETTLE_MS,
+    continuationSettleMs: SETTLE_MS * 4,
+  })
+  t.after(async () => {
+    follower.stop()
+    mailbox.stop()
+    // Let writes already under way land before the folder goes.
+    await delay(SETTLE_MS)
+    await Promise.all([todos.list(), notes.ready()])
+    if (!given) await rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 })
+  })
+  await follower.start()
+  /** Hands a notification to the mailbox, then the follower, as the bridge does. */
+  const emit = (method, params) => {
+    if (method === 'turn/started') replying.add(params.threadId)
+    if (method === 'turn/completed') replying.delete(params.threadId)
+    mailbox.handleNotification({ method, params })
+    follower.handleNotification({ method, params })
+  }
+  let turns = 0
+  /** One reply of a chat, from start to end. */
+  const reply = (threadId, text, { status = 'completed', error = null, extra = {} } = {}) => {
+    const turn = { id: `t-${String(++turns)}` }
+    emit('turn/started', { threadId, turn })
+    if (text) emit('item/completed', { threadId, turnId: turn.id, item: { type: 'agentMessage', id: `m-${String(turns)}`, text } })
+    emit('turn/completed', { threadId, turn: { ...turn, status, items: [], error: error ? { message: error } : null }, ...extra })
+    return turn.id
+  }
+  /** A task chat-c suggested, started as chat-t. */
+  const startTask = async (text = 'Book the Nagano rental car', fields = {}) => {
+    const { todo } = await todos.create({ text, note: null, cwd: null, dueAtIso: null, suggestedByThreadId: 'chat-c', ...fields })
+    return (await todos.update(todo.id, { threadId: fields.threadId ?? 'chat-t' })).todo
+  }
+  /** Every stored note, as the file has them. */
+  const storedNotes = async () => {
+    await notes.ready()
+    return JSON.parse(await readFile(join(directory, 'notes.json'), 'utf8')).notes
+  }
+  return { directory, chats, replying, background, waitingOnUser, published, todos, notes, storedNotes, mailbox, inbox, follower, emit, reply, startTask }
+}
+
+async function eventually(check, timeoutMs = 2_000) {
+  const started = Date.now()
+  for (;;) {
+    try {
+      return await check()
+    } catch (error) {
+      if (Date.now() - started > timeoutMs) throw error
+    }
+    await new Promise((resolve) => setTimeout(resolve, 5))
+  }
+}
+
+const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+
+test("a started task's chat finishing a reply sends the suggesting chat one note once it stays idle", async (t) => {
+  const { chats, reply, startTask } = await setUp(t)
+  const todo = await startTask()
+  reply('chat-t', 'Booked a 4WD at Iiyama station.\n\nPickup 23 Jan, 10:00.')
+  await delay(SETTLE_MS / 2)
+  assert.deepEqual(chats.sent(), [], 'nothing before the chat has stayed idle')
+  await eventually(() => assert.equal(chats.sent().length, 1))
+  assert.deepEqual(chats.sent('chat-c'), [
+    `[Task] “Book the Nagano rental car” finished a reply (task ${todo.id}, chat chat-t):\nBooked a 4WD at Iiyama station.\nPickup 23 Jan, 10:00.`,
+  ])
+  await delay(SETTLE_MS * 2)
+  assert.equal(chats.sent().length, 1, 'one note per finished reply')
+})
+
+test('replies in a row make one note, carrying the last one', async (t) => {
+  const { chats, reply, startTask } = await setUp(t)
+  await startTask()
+  reply('chat-t', 'Comparing cars now.')
+  await delay(SETTLE_MS / 2)
+  reply('chat-t', 'Tabirai has the best 4WD.')
+  await delay(SETTLE_MS / 2)
+  reply('chat-t', 'Booked the Tabirai 4WD.')
+  await eventually(() => assert.equal(chats.sent().length, 1))
+  await delay(SETTLE_MS * 2)
+  assert.equal(chats.sent().length, 1)
+  assert.match(chats.sent()[0], /finished a reply \(task [^)]+, chat chat-t\):\nBooked the Tabirai 4WD\.$/u)
+})
+
+test('a failed reply says it stopped with an error', async (t) => {
+  const { chats, reply, startTask } = await setUp(t)
+  const todo = await startTask()
+  reply('chat-t', 'Half way.', { status: 'failed', error: 'Claude hit its usage limit.' })
+  await eventually(() => assert.equal(chats.sent().length, 1))
+  assert.equal(chats.sent()[0], `[Task] “Book the Nagano rental car” stopped with an error (task ${todo.id}, chat chat-t):\nClaude hit its usage limit.`)
+})
+
+test('no note while the chat waits on the user or still works, nor for a reply the user stopped', async (t) => {
+  const { chats, reply, startTask, waitingOnUser, background, emit } = await setUp(t)
+  await startTask()
+
+  waitingOnUser.add('chat-t')
+  reply('chat-t', 'I posted a decision card: which car?')
+  await delay(SETTLE_MS * 3)
+  assert.deepEqual(chats.sent(), [], 'the user is asked directly')
+
+  background.add('chat-t')
+  waitingOnUser.delete('chat-t')
+  reply('chat-t', 'Started the price check in the background.')
+  await delay(SETTLE_MS * 3)
+  assert.deepEqual(chats.sent(), [], 'background work still runs')
+  background.delete('chat-t')
+  emit('thread/backgroundTasks/updated', { threadId: 'chat-t', tasks: [] })
+  await eventually(() => assert.equal(chats.sent().length, 1))
+  assert.match(chats.sent()[0], /\nStarted the price check in the background\.$/u)
+
+  reply('chat-t', 'Stopped half way', { status: 'interrupted' })
+  await delay(SETTLE_MS * 3)
+  assert.equal(chats.sent().length, 1, 'an interrupted reply is not news')
+})
+
+test('a chat is never told about itself, nor about tasks it does not follow or the user added', async (t) => {
+  const { chats, reply, startTask, todos } = await setUp(t)
+  const own = await startTask('Fix the build in this chat', { threadId: 'chat-c' })
+  const quiet = await startTask('Water the plants', { follow: false, threadId: 'chat-q' })
+  const jos = (await todos.create({ text: 'Call the bank', note: null, cwd: null, dueAtIso: null })).todo
+  await todos.update(jos.id, { threadId: 'chat-j' })
+
+  reply('chat-c', 'Fixed it.')
+  reply('chat-q', 'Watered.')
+  reply('chat-j', 'Called.')
+  await todos.update(own.id, { completed: true })
+  await todos.update(quiet.id, { completed: true })
+  await todos.delete(jos.id)
+  await delay(SETTLE_MS * 3)
+  assert.deepEqual(chats.sent(), [])
+})
+
+test('follow: false stops the notes, and true starts them again', async (t) => {
+  const { chats, reply, startTask, todos } = await setUp(t)
+  const todo = await startTask()
+  await todos.update(todo.id, { follow: false })
+  reply('chat-t', 'Booked.')
+  await delay(SETTLE_MS * 3)
+  await todos.update(todo.id, { completed: true })
+  await delay(SETTLE_MS)
+  assert.deepEqual(chats.sent(), [])
+
+  await todos.update(todo.id, { completed: false, follow: true })
+  reply('chat-t', 'Changed the booking.')
+  await eventually(() => assert.equal(chats.sent().length, 1))
+})
+
+test('done by anyone sends the done note at once while the chat is idle, and ends the following', async (t) => {
+  const { chats, reply, startTask, todos } = await setUp(t)
+  const todo = await startTask()
+  await todos.update(todo.id, { completed: true })
+  await eventually(() => assert.deepEqual(chats.sent('chat-c'), [`[Task] “Book the Nagano rental car” was marked done (task ${todo.id}).`]))
+  reply('chat-t', 'One more thing about the car.')
+  await delay(SETTLE_MS * 3)
+  assert.equal(chats.sent().length, 1, 'no notes once done')
+})
+
+test("done while its chat replies waits for that reply's note: both go out as one message", async (t) => {
+  const { chats, emit, startTask, todos } = await setUp(t)
+  const todo = await startTask()
+  emit('turn/started', { threadId: 'chat-t', turn: { id: 'last' } })
+  await todos.update(todo.id, { completed: true })
+  await delay(SETTLE_MS * 2)
+  assert.deepEqual(chats.sent(), [], 'the done note waits for the reply')
+  emit('item/completed', { threadId: 'chat-t', item: { type: 'agentMessage', text: 'Booked, and marked the task done.' } })
+  emit('turn/completed', { threadId: 'chat-t', turn: { id: 'last', status: 'completed' } })
+  await eventually(() => assert.equal(chats.sent().length, 1))
+  assert.deepEqual(parseChatMail(chats.sent()[0]).map((part) => [part.note.event, part.note.excerpt]), [
+    ['finished', 'Booked, and marked the task done.'],
+    ['done', ''],
+  ])
+})
+
+test('deleting sends a deleted note and ends the following', async (t) => {
+  const { chats, reply, startTask, todos } = await setUp(t)
+  const todo = await startTask()
+  reply('chat-t', 'Comparing cars.')
+  await todos.delete(todo.id)
+  await eventually(() => assert.equal(chats.sent().length, 1))
+  assert.deepEqual(parseChatMail(chats.sent()[0]).map((part) => part.note.event), ['finished', 'deleted'], 'the reply it was settling on goes first')
+  reply('chat-t', 'Still here.')
+  await delay(SETTLE_MS * 3)
+  assert.equal(chats.sent().length, 1)
+})
+
+test('a note waits while the following chat replies, then goes out with its inbox answers in one message, in time order', async (t) => {
+  const { chats, reply, startTask, replying, inbox, emit } = await setUp(t)
+  const todo = await startTask()
+  const { item } = await inbox.post('chat-c', { kind: 'review', priority: 'normal', title: 'Approve the budget', summary: 'Up to 200 a day.', recommendation: '', options: [], evidence: [], replacesItemId: '' })
+  replying.add('chat-c')
+  reply('chat-t', 'Booked the car.')
+  await inbox.answer(item.id, { verdict: 'approve' })
+  await delay(SETTLE_MS * 3)
+  assert.deepEqual(chats.sent(), [], 'nothing goes to a chat mid-reply')
+
+  emit('turn/completed', { threadId: 'chat-c', turn: { id: 'c-1', status: 'completed' } })
+  await eventually(() => assert.equal(chats.sent().length, 1))
+  assert.deepEqual(parseChatMail(chats.sent()[0]).map((part) => part.kind === 'task' ? `task ${part.note.todoId}` : `inbox ${part.reply.cardId}`), [
+    `inbox ${item.id}`,
+    `task ${todo.id}`,
+  ], 'the answer came first; the note once the task chat had stayed idle')
+})
+
+test('notes survive a restart: waiting ones go out, held ones are let go', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'codexui-follow-'))
+  t.after(() => rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 }))
+  const first = await setUp(t, { directory })
+  const todo = await first.startTask()
+  const other = await first.startTask('Renew the passport', { threadId: 'chat-p' })
+  first.replying.add('chat-c')
+  first.reply('chat-t', 'Booked.')
+  first.emit('turn/started', { threadId: 'chat-p', turn: { id: 'p-1' } })
+  await first.todos.update(other.id, { completed: true })
+  await eventually(async () => assert.equal((await first.notes.ready()).length, 1))
+  assert.equal((await first.notes.heldFor('chat-p')).length, 1)
+  first.follower.stop()
+  first.mailbox.stop()
+
+  const second = await setUp(t, { directory: first.directory })
+  await second.mailbox.start()
+  await eventually(() => assert.equal(second.chats.sent('chat-c').length, 1))
+  assert.deepEqual(parseChatMail(second.chats.sent('chat-c')[0]).map((part) => [part.note.event, part.note.todoId]), [
+    ['finished', todo.id],
+    ['done', other.id],
+  ])
+})
+
+test("a note its chat never takes stops the following after the last try", async (t) => {
+  const { chats, reply, startTask, mailbox, todos, published, storedNotes } = await setUp(t)
+  const todo = await startTask()
+  chats.failures.push(...Array.from({ length: MAX_DELIVERY_ATTEMPTS }, () => 'thread not found'))
+  const warnings = []
+  const warn = console.warn
+  console.warn = (...args) => warnings.push(args.join(' '))
+  t.after(() => { console.warn = warn })
+  reply('chat-t', 'Booked.')
+  for (let attempt = 1; attempt <= MAX_DELIVERY_ATTEMPTS; attempt += 1) {
+    if (attempt > 1) mailbox.wake('chat-c')
+    await eventually(async () => assert.equal((await storedNotes())[0]?.delivery.attempts, attempt))
+  }
+  assert.equal(chats.sent().length, MAX_DELIVERY_ATTEMPTS)
+  assert.equal((await storedNotes())[0].delivery.state, 'failed')
+  await eventually(async () => assert.equal((await todos.list())[0].follow, false))
+  assert.equal(published.at(-1)[0].follow, false, 'open pages hear it')
+  assert.ok(warnings.some((line) => line.includes(`Stopped following "Book the Nagano rental car" (task ${todo.id})`) && line.includes('thread not found')), warnings.join('\n'))
+  mailbox.wake('chat-c')
+  reply('chat-t', 'Anything else?')
+  await delay(SETTLE_MS * 3)
+  assert.equal(chats.sent().length, MAX_DELIVERY_ATTEMPTS, 'nothing more')
+})

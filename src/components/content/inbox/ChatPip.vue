@@ -139,6 +139,13 @@ watch(() => [props.pip?.threadId, route.fullPath], () => { void nextTick(schedul
   color: #fff;
 }
 
+/* Over a started task's sheet, below that sheet's header, which sits lower than a screen's. */
+@media (max-width: 767px) {
+  :global(html.has-task-sheet .chat-pip) {
+    top: calc(var(--sheet-top-gap, calc(env(safe-area-inset-top, 0px) + 10px)) + 64px);
+  }
+}
+
 .chat-pip-open {
   display: flex;
   width: 100%;

@@ -1,5 +1,5 @@
 <template>
-  <DesktopLayout :is-sidebar-collapsed="isSidebarCollapsed" :mobile-sidebar-page="isChatsRoute" @close-sidebar="setSidebarCollapsed(true)">
+  <DesktopLayout :class="{ 'has-task-sheet': taskSheet }" :is-sidebar-collapsed="isSidebarCollapsed" :mobile-sidebar-page="isChatsRoute" @close-sidebar="setSidebarCollapsed(true)">
     <template #drawer>
       <section class="channels-drawer" aria-label="Channels">
         <p class="channels-drawer-title">Channels</p>
@@ -167,11 +167,13 @@
 
     <template #content>
       <section
+        ref="contentRootRef"
         class="content-root"
         :class="{
           'has-workspace-review': workspaceReviewOpen,
           'has-floating-header': phoneHeaderOverlay,
           'has-tab-bar': phoneTab !== null,
+          'is-task-sheet': taskSheet,
         }"
       >
         <ContentHeader
@@ -194,7 +196,7 @@
               <HeaderRoundButton v-else-if="phoneTab === 'chats'" class="phone-header-search" :aria-label="`Search chats`" title="Search chats" @click="openChatSearch">
                 <Search :stroke-width="1.75" aria-hidden="true" />
               </HeaderRoundButton>
-              <HeaderRoundButton v-else class="phone-header-back" aria-label="Back" title="Back" @click="void goBack()">
+              <HeaderRoundButton v-else class="phone-header-back" aria-label="Back" title="Back" @click="taskSheet ? void taskSheetDrag.dismiss() : void goBack()">
                 <ArrowLeft :stroke-width="1.75" aria-hidden="true" />
               </HeaderRoundButton>
             </template>
@@ -532,6 +534,13 @@
       </section>
     </template>
   </DesktopLayout>
+  <!-- Phones: what a started task's sheet covers, the screen it was opened from, receded behind it. -->
+  <Teleport to="body">
+    <div v-if="taskSheet" class="task-presenting" aria-hidden="true" inert>
+      <div ref="presentingScreenRef" class="task-presenting-screen" />
+      <div class="task-presenting-dim" :style="presentingDimStyle" />
+    </div>
+  </Teleport>
   <TaskPageHost
     :threads="notificationThreads"
     :now="clockNow"
@@ -674,6 +683,9 @@ import IconTablerPuzzle from './components/icons/IconTablerPuzzle.vue'
 import IconTablerSearch from './components/icons/IconTablerSearch.vue'
 import { useDesktopState } from './composables/useDesktopState'
 import { useMobile } from './composables/useMobile'
+import { useSheetDrag } from './composables/useSheetDrag'
+import { recedeScreen } from './utils/presentingScreen'
+import { showSnapshot, snapshotScreen, type ScreenSnapshot } from './utils/screenSnapshot'
 import { usePinnedThreads } from './composables/usePinnedThreads'
 import { useAutomations } from './composables/useAutomations'
 import { useTheme } from './composables/useTheme'
@@ -1516,6 +1528,70 @@ function backInHistory(): Promise<void> {
     router.back()
   })
 }
+
+// --- A started task's sheet (phones) ------------------------------------------------------
+
+/**
+ * Phones show a started task as an iOS page sheet over the screen it was opened from: a still
+ * copy of that screen recedes behind it, a pull down from the header (or from the conversation
+ * scrolled to its top) slides the sheet away, and the app goes back to that screen.
+ */
+const taskSheet = computed(() => isMobile.value && isTaskRoute.value)
+const contentRootRef = ref<HTMLElement | null>(null)
+const presentingScreenRef = ref<HTMLElement | null>(null)
+const presentingDimStyle = ref<Record<string, string>>({})
+let presentingSnapshot: ScreenSnapshot | null = null
+
+function showPresenting(amount: number, transition: string): void {
+  recedeScreen(presentingScreenRef.value, amount, transition)
+  presentingDimStyle.value = { opacity: String(amount), transition: transition === 'none' ? 'none' : `opacity ${transition}` }
+}
+
+const taskSheetDrag = useSheetDrag({
+  sheet: contentRootRef,
+  scroller: () => contentRootRef.value?.querySelector<HTMLElement>('.conversation-list') ?? null,
+  // The floating header lets taps through to the chat, so its place, not its element, marks it.
+  isHandle: (_target, point) => {
+    const header = contentRootRef.value?.querySelector('.content-header')
+    return Boolean(header && point.y <= header.getBoundingClientRect().bottom)
+  },
+  enabled: () => taskSheet.value,
+  onDismiss: () => void leaveTaskSheet(),
+  onProgress: (progress, transition) => showPresenting(1 - progress, transition),
+})
+
+/** After the sheet slid away: back to the screen it covers, then the sheet's place is the page's again. */
+async function leaveTaskSheet(): Promise<void> {
+  await goBack()
+  await nextTick()
+  taskSheetDrag.reset()
+}
+
+// The screen a task is opened from, copied just before the task's page replaces it.
+const stopSnapshots = router.beforeEach((to, from) => {
+  if (isMobile.value && to.name === 'task' && from.name !== 'task' && from.matched.length > 0) {
+    const screen = document.querySelector<HTMLElement>('.desktop-main')
+    presentingSnapshot = screen ? snapshotScreen(screen) : null
+  }
+})
+onUnmounted(stopSnapshots)
+
+// The floating ask card moves down with the sheet's header (ChatPip.vue).
+watch(taskSheet, (sheet) => document.documentElement.classList.toggle('has-task-sheet', sheet), { immediate: true })
+
+watch(taskSheet, async (sheet, wasSheet) => {
+  if (!sheet) {
+    if (wasSheet) taskSheetDrag.reset()
+    presentingSnapshot = null
+    return
+  }
+  await nextTick()
+  if (presentingScreenRef.value && presentingSnapshot) showSnapshot(presentingScreenRef.value, presentingSnapshot)
+  if (wasSheet) return
+  // Rises with the sheet; with reduced motion the sheet is simply there and the screen receded.
+  showPresenting(1, 'none')
+  taskSheetDrag.present()
+}, { flush: 'post' })
 
 function failTaskAction(todoId: string, cause: unknown, fallback: string): void {
   taskActionError.value = { todoId, message: cause instanceof Error ? cause.message : fallback }
@@ -3041,6 +3117,60 @@ async function submitFirstMessageForNewThread(
 /* The tab bar under the composer keeps clear of the home indicator, so the composer need not. */
 .content-root.has-tab-bar {
   --duet-composer-bottom: 8px;
+}
+
+/*
+ * Phones: a started task is an iOS page sheet. The page's own backgrounds step aside so the screen
+ * it covers (.task-presenting, a still copy) shows above the sheet's rounded top, receded and dimmed.
+ */
+@media (max-width: 767px) {
+  .desktop-layout.has-task-sheet,
+  .desktop-layout.has-task-sheet :deep(.desktop-main) {
+    background: transparent;
+  }
+
+  .content-root.is-task-sheet {
+    --phone-header-space: 64px;
+    height: calc(100% - var(--sheet-top-gap, calc(env(safe-area-inset-top, 0px) + 10px)));
+    margin-top: var(--sheet-top-gap, calc(env(safe-area-inset-top, 0px) + 10px));
+    overflow: hidden;
+    border-radius: 14px 14px 0 0;
+    box-shadow: 0 -1px 0 var(--border-subtle), var(--shadow-float);
+    will-change: transform;
+  }
+
+  /* Inside the sheet the status bar is above, not over, the header. */
+  .content-root.is-task-sheet :deep(.content-header.is-phone) {
+    padding-top: 8px;
+  }
+}
+
+.task-presenting {
+  position: fixed;
+  z-index: -1;
+  inset: 0;
+  overflow: hidden;
+  background: #000;
+}
+
+.task-presenting-screen {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  overflow: hidden;
+  background: var(--content-bg);
+}
+
+.task-presenting-screen > :deep(*) {
+  flex: 1;
+  min-height: 0;
+}
+
+.task-presenting-dim {
+  position: absolute;
+  inset: 0;
+  background: rgb(0 0 0 / 0.32);
+  pointer-events: none;
 }
 
 .task-chat-empty {

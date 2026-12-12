@@ -1,8 +1,9 @@
 // Reported to the server on each page load, so a device still running an
 // older worker can be told apart from one that never receives pushes.
 const SW_VERSION = 'receipts-3'
-const NOTIFICATION_ICON = '/icons/agents-192.png'
-const NOTIFICATION_BADGE = '/icons/agents-192.png'
+const NOTIFICATION_ICON = '/icons/app-192.png'
+/** Android draws the badge from its alpha alone: a white mark on transparency. */
+const NOTIFICATION_BADGE = '/icons/badge-96.png'
 
 self.addEventListener('install', () => {
   self.skipWaiting()

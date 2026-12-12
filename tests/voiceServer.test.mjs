@@ -439,7 +439,7 @@ test('every voice secret is kept from agent processes', () => {
 
 test('custom push payloads always show and only link inside the app', () => {
   const payload = push.buildCustomPayload({ title: 'Sent ✓ · Stripe webhook bug', body: 'Tap to watch', url: '/#/thread/abc', tag: 'voice:1' })
-  assert.deepEqual({ ...payload }, { title: 'Sent ✓ · Stripe webhook bug', body: 'Tap to watch', url: '/#/thread/abc', tag: 'voice:1', mode: 'always', icon: '/icons/agents-192.png', badge: '/icons/agents-192.png' })
+  assert.deepEqual({ ...payload }, { title: 'Sent ✓ · Stripe webhook bug', body: 'Tap to watch', url: '/#/thread/abc', tag: 'voice:1', mode: 'always', icon: '/icons/app-192.png', badge: '/icons/badge-96.png' })
   for (const url of ['https://evil.example/', 'javascript:alert(1)', '/thread/abc', '#/thread/abc', '//evil.example/#/', '']) {
     assert.equal(push.buildCustomPayload({ title: 't', body: 'b', url, tag: 'x' }).url, '/#/', url)
   }

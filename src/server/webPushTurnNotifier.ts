@@ -146,6 +146,9 @@ const STATE_FILE_ENV = 'CODEXUI_WEB_PUSH_STATE_FILE'
 const VAPID_PUBLIC_KEY_ENV = 'CODEXUI_WEB_PUSH_PUBLIC_KEY'
 const VAPID_PRIVATE_KEY_ENV = 'CODEXUI_WEB_PUSH_PRIVATE_KEY'
 const VAPID_SUBJECT_ENV = 'CODEXUI_WEB_PUSH_SUBJECT'
+const NOTIFICATION_ICON = '/icons/app-192.png'
+/** Android draws the badge from its alpha alone, so it is a white mark on transparency. */
+const NOTIFICATION_BADGE = '/icons/badge-96.png'
 const DEFAULT_VAPID_SUBJECT = 'https://github.com/jothamgoh/codexui-patched'
 const DEFAULT_NOTIFICATION_BODY = 'Codex finished responding'
 const STATE_VERSION = 1
@@ -446,8 +449,8 @@ function buildPayload(turn: CompletedTurn, mode: NotificationMode): PushPayload 
     url: `/#/thread/${encodeURIComponent(turn.threadId)}`,
     tag: `${turn.threadId}:${turn.turnId}`,
     mode,
-    icon: '/icons/agents-192.png',
-    badge: '/icons/agents-192.png',
+    icon: NOTIFICATION_ICON,
+    badge: NOTIFICATION_BADGE,
   }
 }
 
@@ -459,8 +462,8 @@ export function buildInputRequestPayload(event: InputRequestNotification, thread
     url: `/#/thread/${encodeURIComponent(event.threadId)}`,
     tag: event.id,
     mode,
-    icon: '/icons/agents-192.png',
-    badge: '/icons/agents-192.png',
+    icon: NOTIFICATION_ICON,
+    badge: NOTIFICATION_BADGE,
   }
 }
 
@@ -471,8 +474,8 @@ function buildTestPayload(mode: NotificationMode, destination: string): PushPayl
     url: normalizeDestination(destination),
     tag: 'codexui-test',
     mode,
-    icon: '/icons/agents-192.png',
-    badge: '/icons/agents-192.png',
+    icon: NOTIFICATION_ICON,
+    badge: NOTIFICATION_BADGE,
   }
 }
 
@@ -484,8 +487,8 @@ export function buildCustomPayload(notification: CustomNotification): PushPayloa
     url: normalizeDestination(notification.url),
     tag: readString(notification.tag).slice(0, 200) || 'codexui-custom',
     mode: 'always',
-    icon: '/icons/agents-192.png',
-    badge: '/icons/agents-192.png',
+    icon: NOTIFICATION_ICON,
+    badge: NOTIFICATION_BADGE,
   }
 }
 

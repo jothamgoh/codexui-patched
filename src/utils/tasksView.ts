@@ -236,6 +236,29 @@ export function taskLiveState(row: Pick<TaskRow, 'state' | 'stateLabel'>): { lab
   return { label: row.stateLabel, tone: INBOX_STATE_TONES[row.state] }
 }
 
+/**
+ * Whether a task that repeats waits between runs, in Repeating: done, or not started (Jo's own or
+ * suggested), or its chat's last reply over. While a run of it is live, its row is its chat's.
+ */
+function restsBetweenRuns(todo: TodoItem, row: TaskRow): boolean {
+  if (todo.completedAtIso || row.state === 'done') return true
+  const rank = todoRank(todo, row)
+  return rank === 'todo' || rank === 'suggested'
+}
+
+/** A repeating task's words between runs, as its row in Repeating says them: "Repeats daily at 8:45 AM" and "next tomorrow". */
+function restingWords(timing: RepeatTiming, now: number, zone: string): { repeat: NonNullable<TaskTodo['repeat']>; label: string; update: string } {
+  const repeat = { when: timing.when, next: nextRunWords(timing.nextAtIso, now, zone, timing.when), resting: true, failed: timing.failure }
+  return { repeat, label: `Repeats ${repeat.when}`, update: repeat.failed ? `last run failed: ${repeat.failed}` : `next ${repeat.next}` }
+}
+
+/** What a repeating task's page says under its title between runs, as its row does; null while a run is live. */
+export function restingRepeatLine(todo: TodoItem, row: TaskRow, timing: RepeatTiming, now: number, timeZone: string): { label: string; update: string } | null {
+  if (!restsBetweenRuns(todo, row)) return null
+  const { label, update } = restingWords(timing, now, timeZone)
+  return { label, update }
+}
+
 /** An open row and where it goes; a repeating one sorts by its next run (`nextAt`) and shows in Today when it runs or ran today. */
 type Ranked = { rank: TaskRank; channelId: string; row: TaskRow; updatedAt: number; nextAt?: number; today?: boolean }
 
@@ -318,22 +341,19 @@ export function buildTasks(input: TasksInput): TasksView {
   const ranked: Ranked[] = []
   const resolved: TaskRow[] = []
   const zone = input.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone
-  const repeatOf = (timing: RepeatTiming, resting: boolean): NonNullable<TaskTodo['repeat']> => (
-    { when: timing.when, next: nextRunWords(timing.nextAtIso, now, zone, timing.when), resting, failed: timing.failure }
-  )
+  const repeatOf = (timing: RepeatTiming): NonNullable<TaskTodo['repeat']> => ({ ...restingWords(timing, now, zone).repeat, resting: false })
   /**
    * A repeating task between runs: in Repeating, saying when it runs next, whatever its chat did
    * last, or why its last run failed: a run that couldn't start leaves its task as it was.
    */
   const resting = (item: TodoItem, row: TaskRow & { todo: TaskTodo }, timing: RepeatTiming): Ranked => {
     const { lookupThreadId: _lookup, resolvedAt: _resolved, ...kept } = row
-    const repeat = repeatOf(timing, true)
+    const { repeat, label, update } = restingWords(timing, now, zone)
     const ranToday = timing.lastRunAtIso !== null && daysFromToday(timing.lastRunAtIso, now, zone) === 0
-    const update = repeat.failed ? `last run failed: ${repeat.failed}` : `next ${repeat.next}`
     return {
       rank: 'repeating',
       channelId: todoChannelId(item),
-      row: { ...kept, stateLabel: `Repeats ${repeat.when}`, update, at: timing.lastRunAtIso ?? '', todo: { ...row.todo, due: null, startable: false, repeat } },
+      row: { ...kept, stateLabel: label, update, at: timing.lastRunAtIso ?? '', todo: { ...row.todo, due: null, startable: false, repeat } },
       updatedAt: timeOrZero(item.updatedAtIso),
       nextAt: timeOrZero(timing.nextAtIso),
       today: ranToday || daysFromToday(timing.nextAtIso, now, zone) <= 0,
@@ -342,11 +362,10 @@ export function buildTasks(input: TasksInput): TasksView {
   // sortOpenTodos puts Jo's own to-dos in due order; the sort below keeps it.
   for (const item of sortOpenTodos(scopedTodos.filter((entry) => !entry.completedAtIso))) {
     const row = taskTodoRow(item, input.chatStatus, now, input.chatTitle)
-    const rank = todoRank(item, row)
     const timing = input.repeats?.get(item.id)
-    if (timing && (row.state === 'done' || rank === 'todo' || rank === 'suggested')) ranked.push(resting(item, row, timing))
+    if (timing && restsBetweenRuns(item, row)) ranked.push(resting(item, row, timing))
     else if (row.state === 'done') resolved.push(row)
-    else ranked.push({ rank, channelId: todoChannelId(item), row: timing ? { ...row, todo: { ...row.todo, repeat: repeatOf(timing, false) } } : row, updatedAt: timeOrZero(item.updatedAtIso) })
+    else ranked.push({ rank: todoRank(item, row), channelId: todoChannelId(item), row: timing ? { ...row, todo: { ...row.todo, repeat: repeatOf(timing) } } : row, updatedAt: timeOrZero(item.updatedAtIso) })
   }
   for (const item of scopedTodos) {
     if (!item.completedAtIso) continue

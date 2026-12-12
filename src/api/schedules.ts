@@ -10,6 +10,13 @@ function asRecord(value: unknown): Record<string, unknown> | null {
   return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null
 }
 
+/** A request the server refused, with its message and status: 409 when a task's last run is still going, say. */
+export class ScheduleRequestFailed extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message)
+  }
+}
+
 /** Errors carry the server's message, such as "Runs must be at least an hour apart.", for the page to show as is. */
 async function request<T>(path: string, init: RequestInit | undefined, read: (data: unknown) => T | null, action: string): Promise<T> {
   let response: Response
@@ -21,7 +28,7 @@ async function request<T>(path: string, init: RequestInit | undefined, read: (da
   const payload = asRecord(await response.json().catch(() => null))
   if (!response.ok) {
     const message = payload?.error
-    throw new Error(typeof message === 'string' && message ? message : `Couldn’t ${action} (error ${String(response.status)}).`)
+    throw new ScheduleRequestFailed(typeof message === 'string' && message ? message : `Couldn’t ${action} (error ${String(response.status)}).`, response.status)
   }
   const value = read(payload?.data)
   if (value === null) throw new Error(`Couldn’t ${action}: CodexUI sent back something this page can’t read.`)

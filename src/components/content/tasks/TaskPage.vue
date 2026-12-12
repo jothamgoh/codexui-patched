@@ -39,7 +39,7 @@
         </header>
 
         <div ref="scrollRef" class="task-page-scroll" tabindex="-1">
-          <div v-if="todo" class="task-page-body">
+          <div v-if="todo" class="task-page-body" :class="{ 'has-next-run': repeatLine }">
             <TaskBrief
               ref="briefRef"
               :todo="todo"
@@ -75,9 +75,20 @@
               <Trash2 aria-hidden="true" />
               <span v-if="confirmingDelete">Delete</span>
             </button>
-            <button v-if="started" type="button" class="task-primary" title="Open chat (⌘↩)" @click="emit('openChat')">Open chat</button>
-            <button v-else-if="todo.queued" type="button" class="task-primary is-secondary" :disabled="!typedTitle.trim()" title="Start now, before the chat that queued it does (⌘↩)" @click="startTask">Start now</button>
-            <button v-else type="button" class="task-primary" :disabled="!typedTitle.trim()" title="Start task (⌘↩)" @click="startTask">Start task</button>
+            <div class="task-primary-place">
+              <!-- A repeating task says when it runs next, by the button that runs it now. -->
+              <p v-if="repeatLine" class="task-next-run" data-task-next-run>
+                <Repeat aria-hidden="true" />
+                <span>{{ repeatLine }}</span>
+              </p>
+              <button v-if="action === 'openChat'" type="button" class="task-primary" title="Open chat (⌘↩)" @click="emit('openChat')">Open chat</button>
+              <button v-else-if="action === 'runNow' || action === 'runStarting'" type="button" class="task-primary" :disabled="runBusy" title="Run it now, as its repeat does (⌘↩)" data-task-run-now @click="runNow">
+                <Play v-if="!runBusy" aria-hidden="true" />
+                {{ runBusy ? 'Starting…' : 'Run now' }}
+              </button>
+              <button v-else-if="action === 'startNow'" type="button" class="task-primary is-secondary" :disabled="!typedTitle.trim()" title="Start now, before the chat that queued it does (⌘↩)" @click="startTask">Start now</button>
+              <button v-else type="button" class="task-primary" :disabled="!typedTitle.trim()" title="Start task (⌘↩)" @click="startTask">Start task</button>
+            </div>
           </div>
         </footer>
       </DialogContent>
@@ -88,11 +99,12 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { DialogContent, DialogOverlay, DialogPortal, DialogRoot, DialogTitle } from 'reka-ui'
-import { Check, ChevronLeft, TextAlignStart, Trash2, X } from '@lucide/vue'
+import { Check, ChevronLeft, Play, Repeat, TextAlignStart, Trash2, X } from '@lucide/vue'
 import type { TodoItem } from '../../../api/chatTasks'
 import { useMobile } from '../../../composables/useMobile'
 import { useSheetDrag } from '../../../composables/useSheetDrag'
 import { appScreen, recedeScreen } from '../../../utils/presentingScreen'
+import type { TaskPageAction } from '../../../utils/schedulesView'
 import type { ChatPlan } from '../chat/plan'
 import TaskBrief, { type TaskChatState, type TaskEdit, type TaskResourceView } from './TaskBrief.vue'
 import type { TaskStateLine } from './useTaskView'
@@ -102,10 +114,11 @@ import type { TaskStateLine } from './useTaskView'
  * A to-do's task page, as in Claude Duet: a round back button, the title in a pill with the
  * task's state under it, as its row says it, and a round ✓ (mark done); then the task's brief
  * (TaskBrief). A wide "Start task" stays pinned at the bottom beside a round Delete; a task a chat
- * queued offers a lesser "Start now". A started task opens as its conversation instead (the task
- * route); this page still shows one that a link names before its chat is known, and a task a chat
- * works on here, each with "Open chat". Full screen on a phone, a centred panel on a wider
- * screen. TaskPageHost gives it its data and carries out what it asks.
+ * queued offers a lesser "Start now", and a task that repeats offers "Run now", with when it runs
+ * next above it (`action`, see taskPageAction). A started task opens as its conversation instead
+ * (the task route); this page still shows one that a link names before its chat is known, and a
+ * task a chat works on here, each with "Open chat". Full screen on a phone, a centred panel on a
+ * wider screen. TaskPageHost gives it its data and carries out what it asks.
  */
 const props = withDefaults(defineProps<{
   open: boolean
@@ -122,14 +135,21 @@ const props = withDefaults(defineProps<{
   resources?: TaskResourceView[]
   /** The chat that follows this started task and hears how it goes. */
   followedBy?: { threadId: string; title: string } | null
+  /** What the wide button does. */
+  action?: TaskPageAction
+  /** For a task that repeats: "Next run tomorrow 8:45 AM", by its Run now. */
+  repeatLine?: string
+  /** Run now was tapped and its run is on its way. */
+  running?: boolean
   error?: string
-}>(), { missing: false, chat: null, state: null, plan: null, resources: () => [], followedBy: null, error: '' })
+}>(), { missing: false, chat: null, state: null, plan: null, resources: () => [], followedBy: null, action: 'start', repeatLine: '', running: false, error: '' })
 
 const emit = defineEmits<{
   (event: 'close'): void
   (event: 'save', edit: TaskEdit): void
   (event: 'toggleDone'): void
   (event: 'start'): void
+  (event: 'runNow'): void
   (event: 'openChat'): void
   (event: 'openThread', threadId: string): void
   (event: 'copyPath', path: string): void
@@ -143,7 +163,8 @@ const briefRef = ref<InstanceType<typeof TaskBrief> | null>(null)
 let confirmTimer: ReturnType<typeof setTimeout> | null = null
 
 const done = computed(() => Boolean(props.todo?.completedAtIso))
-const started = computed(() => Boolean(props.todo?.threadId))
+/** Run now waits for its run: while it asks, and until a new chat for it starts. */
+const runBusy = computed(() => props.running || props.action === 'runStarting')
 /** The title as typed, so Start waits for one. */
 const typedTitle = computed(() => briefRef.value?.typedTitle ?? props.todo?.text ?? '')
 
@@ -212,6 +233,12 @@ function startTask(): void {
   emit('start')
 }
 
+function runNow(): void {
+  if (runBusy.value) return
+  saveText()
+  emit('runNow')
+}
+
 function onDelete(): void {
   if (!confirmingDelete.value) {
     confirmingDelete.value = true
@@ -223,11 +250,12 @@ function onDelete(): void {
   emit('delete')
 }
 
-/** ⌘↩ (Ctrl+↩) starts the task, or opens its chat once started. */
+/** ⌘↩ (Ctrl+↩) does what the wide button does: starts the task, runs it now, or opens its chat. */
 function onKeydown(event: KeyboardEvent): void {
   if (event.key !== 'Enter' || !(event.metaKey || event.ctrlKey) || !props.todo) return
   event.preventDefault()
-  if (started.value) emit('openChat')
+  if (props.action === 'openChat') emit('openChat')
+  else if (props.action === 'runNow' || props.action === 'runStarting') runNow()
   else if (typedTitle.value.trim()) startTask()
 }
 
@@ -460,6 +488,10 @@ onBeforeUnmount(() => {
   padding: 14px var(--task-side) calc(128px + env(safe-area-inset-bottom, 0px));
 }
 
+.task-page-body.has-next-run {
+  padding-bottom: calc(154px + env(safe-area-inset-bottom, 0px));
+}
+
 .task-round:focus-visible,
 .task-delete:focus-visible,
 .task-primary:focus-visible {
@@ -512,8 +544,42 @@ onBeforeUnmount(() => {
 
 .task-actions {
   display: flex;
-  align-items: center;
+  align-items: flex-end;
   gap: 12px;
+}
+
+.task-primary-place {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 6px;
+}
+
+/* "Next run tomorrow 8:45 AM", centred over the button that runs it now. */
+.task-next-run {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 14px;
+  line-height: 20px;
+  text-align: center;
+}
+
+.task-next-run svg {
+  width: 15px;
+  height: 15px;
+  flex: none;
+}
+
+.task-next-run span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .task-delete {
@@ -548,16 +614,23 @@ onBeforeUnmount(() => {
 
 .task-primary {
   display: inline-flex;
+  width: 100%;
   min-height: 52px;
-  flex: 1;
   align-items: center;
   justify-content: center;
+  gap: 8px;
   border-radius: var(--radius-pill);
   background: var(--surface-inverse);
   color: var(--content-bg);
   font-size: 17px;
   font-weight: 600;
   -webkit-tap-highlight-color: transparent;
+}
+
+.task-primary svg {
+  width: 18px;
+  height: 18px;
+  fill: currentColor;
 }
 
 .task-primary:disabled {
@@ -640,6 +713,10 @@ onBeforeUnmount(() => {
 
   .task-page-body {
     padding-bottom: 120px;
+  }
+
+  .task-page-body.has-next-run {
+    padding-bottom: 146px;
   }
 
   .task-page-bar {

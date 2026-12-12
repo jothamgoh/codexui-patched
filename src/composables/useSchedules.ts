@@ -1,8 +1,8 @@
 import { computed, ref, shallowRef } from 'vue'
-import { getSchedules, readSchedulesSnapshot } from '../api/schedules'
+import { getSchedules, readSchedulesSnapshot, runTaskRepeat, ScheduleRequestFailed } from '../api/schedules'
 import { subscribeCodexInPageNotifications } from '../api/codexGateway'
-import { SCHEDULES_UPDATED_METHOD, type SchedulesSnapshot } from '../types/schedules'
-import { checkInSchedule, repeatTimings, taskSchedule } from '../utils/schedulesView'
+import { SCHEDULES_UPDATED_METHOD, type ScheduleRun, type SchedulesSnapshot } from '../types/schedules'
+import { checkInSchedule, repeatTimings, RUN_STILL_GOING, taskRunGoing, taskSchedule } from '../utils/schedulesView'
 
 /**
  * The schedules, one copy for the page: what GET /codex-api/schedules answers, kept live by
@@ -47,6 +47,22 @@ function start(): void {
 
 const timings = computed(() => repeatTimings(snapshot.value))
 
+/**
+ * Runs a task's repeat now, as its Run now does, and answers the run. The server refuses (409)
+ * while the task's last run is still going: then it throws saying so in plain words.
+ */
+async function runTaskNow(todoId: string): Promise<ScheduleRun> {
+  try {
+    const { run } = await runTaskRepeat(todoId)
+    await refresh()
+    return run
+  } catch (cause) {
+    if (!(cause instanceof ScheduleRequestFailed) || cause.status !== 409) throw cause
+    await refresh()
+    throw taskRunGoing(snapshot.value, todoId) ? new Error(RUN_STILL_GOING) : cause
+  }
+}
+
 export function useSchedules() {
   start()
   return {
@@ -59,5 +75,6 @@ export function useSchedules() {
     taskSchedule: (todoId: string) => taskSchedule(snapshot.value, todoId),
     checkInSchedule: (channelId: string) => checkInSchedule(snapshot.value, channelId),
     refresh,
+    runTaskNow,
   }
 }

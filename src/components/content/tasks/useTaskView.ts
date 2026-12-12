@@ -1,6 +1,7 @@
 import { computed, ref, watch, type Ref } from 'vue'
 import { isFollowedTodo } from '../../../api/chatTasks'
 import { readThreadSummaryOnce } from '../../../api/threadSummaryCache'
+import { useSchedules } from '../../../composables/useSchedules'
 import { useTaskStates } from '../../../composables/useTaskStates'
 import { useTodos } from '../../../composables/useTodos'
 import type { UiThread } from '../../../types/codex'
@@ -8,6 +9,7 @@ import { chatResourceDetail, todoResources } from '../../../utils/inboxTasks'
 import { INBOX_STATE_TONES, type InboxTone } from '../../../utils/notificationActivity'
 import { displayFolderPath } from '../../../utils/phoneChrome'
 import { linkFallbackLabel } from '../../../utils/taskLinks'
+import { restingRepeatLine } from '../../../utils/tasksView'
 import type { TaskChatState, TaskResourceView } from './TaskBrief.vue'
 import { useTaskChatPlan } from './useTaskChatPlan'
 
@@ -22,6 +24,7 @@ export type TaskStateLine = { label: string; tone: InboxTone; detail: string }
 export function useTaskView(todoId: Readonly<Ref<string | null>>, options: { threads: Readonly<Ref<UiThread[]>>; now: Readonly<Ref<number>>; homeDirectory: Readonly<Ref<string>> }) {
   const { todos, loaded } = useTodos()
   const taskStates = useTaskStates()
+  const schedules = useSchedules()
   /** Chats a task links to that the loaded list does not have, read once. */
   const fetchedThreads = ref<Record<string, UiThread>>({})
 
@@ -50,12 +53,16 @@ export function useTaskView(todoId: Readonly<Ref<string | null>>, options: { thr
 
   /**
    * Where the task is, as its row in Tasks says it: "Suggested · waiting for you to start",
-   * "Queued · Everything starts it", its chat's state, "Working · in Everything", "Done by you".
+   * "Queued · Everything starts it", its chat's state, "Working · in Everything", "Done by you",
+   * and for a task that repeats, between runs, "Repeats daily at 8:45 AM · next tomorrow".
    */
   const state = computed<TaskStateLine | null>(() => {
     const item = todo.value
     const row = item ? taskStates?.rowsById.value.get(item.id) : undefined
     if (!item || !row) return null
+    const timing = schedules.repeatTimings.value.get(item.id)
+    const resting = timing ? restingRepeatLine(item, row, timing, options.now.value, schedules.snapshot.value?.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone) : null
+    if (resting) return { label: resting.label, tone: 'quiet', detail: resting.update }
     if (row.state === 'done' && item.completedAtIso) return { label: row.update, tone: 'quiet', detail: '' }
     return { label: row.stateLabel, tone: INBOX_STATE_TONES[row.state], detail: row.update }
   })

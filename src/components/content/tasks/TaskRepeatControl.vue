@@ -147,7 +147,7 @@ import { computed, ref } from 'vue'
 import { ChevronRight, Play, Repeat } from '@lucide/vue'
 import BottomSheet from '@/components/ui/sheet/BottomSheet.vue'
 import type { TodoItem } from '../../../api/chatTasks'
-import { runTaskRepeat, setTaskRepeat } from '../../../api/schedules'
+import { setTaskRepeat } from '../../../api/schedules'
 import { useSchedules } from '../../../composables/useSchedules'
 import type { ScheduleChatMode } from '../../../types/schedules'
 import { dayClockWords, ruleWords } from '../../../utils/scheduleParts'
@@ -312,8 +312,7 @@ async function runNow(): Promise<void> {
   starting.value = true
   error.value = ''
   try {
-    await runTaskRepeat(props.todo.id)
-    await schedules.refresh()
+    await schedules.runTaskNow(props.todo.id)
   } catch (cause) {
     failed(cause, 'Couldn’t start the run.')
   } finally {

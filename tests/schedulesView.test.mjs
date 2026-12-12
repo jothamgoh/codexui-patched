@@ -21,6 +21,7 @@ async function loadModules(...paths) {
 
 const {
   repeatFormOf, repeatRequestOf, checkInFormOf, checkInRuleOf, runViews, latestRun, repeatTimings, weekDayAt, dayClockWords, daysFromToday, nextRunWords,
+  taskPageAction, taskRunGoing, nextRunLine,
 } = await loadModules('../src/utils/schedulesView.ts', '../src/utils/scheduleParts.ts')
 
 const SINGAPORE = 'Asia/Singapore'
@@ -142,4 +143,42 @@ test("a repeat's next run says only what its rule's words don't: the day unless 
     next('2027-01-01T09:00:00', 'by the rule FREQ=MONTHLY;BYMONTHDAY=1;BYHOUR=9;BYMINUTE=0'),
     next('2026-12-21T09:00:00', 'every Monday at 9:00 AM'),
   ], ['tomorrow', 'today', '12:30 PM', 'tomorrow 12:30 AM', 'Mon', 'Mon', 'Fri 1 Jan, 9:00 AM', 'Mon 21 Dec'])
+})
+
+test("a task page's wide button: Run now for a task that repeats, its chat while a run is live, else Start", () => {
+  const todo = (fields = {}) => ({ threadId: null, ...fields })
+  const schedule = (chat = 'fresh') => ({ id: 'sch-1', chat })
+  const run = (number, status, threadId = null) => ({ id: `run-${String(number)}`, scheduleId: 'sch-1', number, status, threadId, occurrenceIso: sgtIso('2026-12-12T08:45:00') })
+
+  // No repeat: as before.
+  assert.equal(taskPageAction(todo(), null, []), 'start')
+  assert.equal(taskPageAction(todo({ queued: { byThreadId: 'claude-a', reason: null } }), null, []), 'startNow')
+  assert.equal(taskPageAction(todo({ threadId: 'claude-a' }), null, []), 'openChat')
+
+  // A repeat between runs runs now, even once a run has given it a chat: Start would skip the repeat's prompt, effort and chat.
+  assert.equal(taskPageAction(todo(), schedule(), []), 'runNow')
+  assert.equal(taskPageAction(todo({ threadId: 'claude-old' }), schedule(), [run(1, 'finished', 'claude-old')]), 'runNow')
+  assert.equal(taskPageAction(todo(), schedule(), [run(1, 'failed'), run(2, 'skipped')]), 'runNow')
+  assert.equal(taskPageAction(todo(), schedule(), [{ ...run(5, 'started', 'claude-x'), scheduleId: 'sch-other' }]), 'runNow', "another schedule's run")
+
+  // A live run: its chat once known, else it waits while a new chat starts; a run in the task's own chat is there.
+  assert.equal(taskPageAction(todo(), schedule(), [run(1, 'finished'), run(2, 'waiting')]), 'runStarting')
+  assert.equal(taskPageAction(todo({ threadId: 'claude-old' }), schedule('fresh'), [run(2, 'waiting')]), 'runStarting', "a fresh run's chat is not the task's old one")
+  assert.equal(taskPageAction(todo(), schedule(), [run(2, 'started', 'claude-new')]), 'openChat')
+  assert.equal(taskPageAction(todo({ threadId: 'claude-own' }), schedule('same'), [run(2, 'waiting')]), 'openChat')
+
+  // Whether Run now was refused because a run is going, by the snapshot read after the refusal.
+  const snapshot = (runs) => ({ schedules: [{ id: 'sch-1', owner: { kind: 'task', todoId: 'td-1' } }], runs })
+  assert.equal(taskRunGoing(snapshot([run(1, 'finished'), run(2, 'started', 'claude-a')]), 'td-1'), true)
+  assert.equal(taskRunGoing(snapshot([run(1, 'waiting'), run(2, 'failed')]), 'td-1'), false, 'only the newest run counts')
+  assert.equal(taskRunGoing(snapshot([run(1, 'waiting')]), 'td-other'), false)
+  assert.equal(taskRunGoing(null, 'td-1'), false)
+})
+
+test('a repeating task says by its Run now when it runs next, or why it does not', () => {
+  assert.equal(nextRunLine({ enabled: true }, sgtIso('2026-12-13T08:45:00'), NOW, SINGAPORE), 'Next run tomorrow 8:45 AM')
+  assert.equal(nextRunLine({ enabled: true }, sgtIso('2026-12-12T21:00:00'), NOW, SINGAPORE), 'Next run today 9:00 PM')
+  assert.equal(nextRunLine({ enabled: true }, sgtIso('2026-12-15T08:45:00'), NOW, SINGAPORE), 'Next run Tue 8:45 AM')
+  assert.equal(nextRunLine({ enabled: false }, sgtIso('2026-12-13T08:45:00'), NOW, SINGAPORE), 'Repeat is off')
+  assert.equal(nextRunLine({ enabled: true }, null, NOW, SINGAPORE), 'No more runs to come')
 })

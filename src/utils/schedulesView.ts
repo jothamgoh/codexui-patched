@@ -244,3 +244,50 @@ export function repeatTimings(snapshot: SchedulesSnapshot | null): Map<string, R
   }
   return timings
 }
+
+// ── The task page ───────────────────────────────────────────────────────
+
+/** Waiting for its chat, or with its reply running. */
+function isLive(run: Pick<ScheduleRun, 'status'> | null): boolean {
+  return run?.status === 'waiting' || run?.status === 'started'
+}
+
+/** Whether a task's newest run is still going: waiting for its chat, or replying. */
+export function taskRunGoing(snapshot: Pick<SchedulesSnapshot, 'schedules' | 'runs'> | null, todoId: string): boolean {
+  const schedule = taskSchedule(snapshot, todoId)
+  return schedule !== null && isLive(latestRun(snapshot?.runs ?? [], schedule.id))
+}
+
+/**
+ * What a task page's wide button does. A task that repeats runs now as its repeat does, with the
+ * repeat's own prompt, effort and chat (`runNow`); while a run is live it opens that run's chat
+ * (`openChat`), or waits while a new chat starts for it (`runStarting`). Any other task starts as a
+ * chat (`start`, or `startNow` for one a chat queued), and once started opens its chat.
+ */
+export type TaskPageAction = 'start' | 'startNow' | 'openChat' | 'runNow' | 'runStarting'
+
+export function taskPageAction(
+  todo: { threadId: string | null; queued?: unknown },
+  schedule: Pick<Schedule, 'id' | 'chat'> | null,
+  runs: readonly ScheduleRun[],
+): TaskPageAction {
+  if (schedule) {
+    const latest = latestRun(runs, schedule.id)
+    if (!latest || !isLive(latest)) return 'runNow'
+    // A run in the task's own chat runs there; a new chat is known once it starts.
+    const chat = latest.threadId ?? (schedule.chat === 'same' ? todo.threadId : null)
+    return chat ? 'openChat' : 'runStarting'
+  }
+  if (todo.threadId) return 'openChat'
+  return todo.queued ? 'startNow' : 'start'
+}
+
+/** The line by a repeating task's Run now: "Next run tomorrow 8:45 AM", or why none is coming. */
+export function nextRunLine(schedule: Pick<Schedule, 'enabled'>, nextIso: string | null, nowMs: number, timeZone: string): string {
+  if (!schedule.enabled) return 'Repeat is off'
+  if (!nextIso) return 'No more runs to come'
+  return `Next run ${dayClockWords(nextIso, nowMs, timeZone)}`
+}
+
+/** What a page says when Run now is refused because the task's last run is still going. */
+export const RUN_STILL_GOING = 'The last run is still going, so this one didn’t start. Try again once it finishes.'

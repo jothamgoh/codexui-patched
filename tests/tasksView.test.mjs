@@ -20,6 +20,7 @@ const {
   cardInScope,
   EVERYTHING_SCOPE,
   resolvedByDay,
+  restingRepeatLine,
   runningTasksFor,
   searchTasks,
   taskDoneByLabel,
@@ -580,6 +581,31 @@ test("a repeating task whose chat was marked done waits in Repeating; Today show
   const today = tasksFor(input, { filter: 'today' })
   assert.deepEqual(openTitles(today), ['Back up the photos', 'Check the job boards'], 'runs later today, ran this morning')
   assert.equal(today.hiddenToday, 2, '"2 more in All"')
+})
+
+test("a repeating task's page says under its title what its row in Repeating says; nothing while a run is live", () => {
+  const input = {
+    threads: [thread('radar-run', { inProgress: true, updatedAtIso: minutesAgo(1) })],
+    todos: [
+      todo('radar', { text: 'Job radar', threadId: 'radar-run', suggestedByThreadId: 'everything-chat' }),
+      todo('report', { text: 'Weekly report', suggestedByThreadId: 'everything-chat' }),
+      todo('inbox', { text: 'Tidy the inbox', completedAtIso: minutesAgo(200) }),
+    ],
+    repeats: new Map([
+      ['radar', timing('daily at 8:45 AM', '2026-12-13T08:45:00', '2026-12-12T11:59:00')],
+      ['report', timing('every Monday at 9:00 AM', '2026-12-14T09:00:00')],
+      ['inbox', timing('daily at 8:45 AM', '2026-12-13T08:45:00', '2026-12-12T08:45:00', 'it stopped with an error.')],
+    ]),
+  }
+  const view = tasksFor(input)
+  const rows = taskRowsByTodoId(input.todos, chatStatusFor(input), NOW)
+  const page = (id) => restingRepeatLine(input.todos.find((entry) => entry.id === id), rows.get(id), input.repeats.get(id), NOW, SINGAPORE)
+  for (const [id, title] of [['report', 'Weekly report'], ['inbox', 'Tidy the inbox']]) {
+    const row = rowFor(view, title)
+    assert.deepEqual(page(id), { label: row.stateLabel, update: row.update }, title)
+  }
+  assert.deepEqual(page('report'), { label: 'Repeats every Monday at 9:00 AM', update: 'next Mon' }, 'not "Suggested · waiting for you to start": its runs start it')
+  assert.equal(page('radar'), null, 'a live run: the page says its chat\'s state')
 })
 
 test("a task's repeat that is switched off, or never runs again, leaves its row as it was", () => {

@@ -9,11 +9,15 @@
     :plan="page.plan.value"
     :resources="page.resources.value"
     :followed-by="page.followedBy.value"
+    :action="action"
+    :repeat-line="repeatLine"
+    :running="running"
     :error="error"
     @close="closeTaskPage"
     @save="void save($event)"
     @toggle-done="void toggleDone()"
     @start="page.todo.value && startTask(page.todo.value.id)"
+    @run-now="void runNow()"
     @open-chat="openChat"
     @open-thread="openThread"
     @copy-path="void copyText($event)"
@@ -35,11 +39,14 @@
 import { computed, onBeforeUnmount, onMounted, ref, toRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import type { TodoItem } from '../../../api/chatTasks'
+import { useSchedules } from '../../../composables/useSchedules'
 import { useTaskPage } from '../../../composables/useTaskPage'
 import { useThreadDone } from '../../../composables/useThreadDone'
 import { useTodos } from '../../../composables/useTodos'
 import type { UiThread } from '../../../types/codex'
 import { taskRoute } from '../../../utils/appRoutes'
+import { plainErrorText } from '../../../utils/plainErrors'
+import { nextRunLine, taskPageAction } from '../../../utils/schedulesView'
 import { appLinkFromClick } from '../chat/appLinks'
 import { copyText } from '../chat/clipboard'
 import StartTodoSheet from './StartTodoSheet.vue'
@@ -83,6 +90,23 @@ const waitingTodoId = ref('')
 const page = useTaskView(pageTodoId, { threads: toRef(props, 'threads'), now: toRef(props, 'now'), homeDirectory: toRef(props, 'homeDirectory') })
 const startingTodo = computed(() => todos.value.find((item) => item.id === startingTodoId.value) ?? null)
 
+/**
+ * A task that repeats runs now from its page as its repeat does, with the repeat's own prompt,
+ * effort and chat, and says when it runs next; while a run is live, the page opens its chat.
+ */
+const schedules = useSchedules()
+const pageSchedule = computed(() => page.todo.value ? schedules.taskSchedule(page.todo.value.id) : null)
+const action = computed(() => page.todo.value ? taskPageAction(page.todo.value, pageSchedule.value, schedules.snapshot.value?.runs ?? []) : 'start')
+const repeatLine = computed(() => {
+  const schedule = pageSchedule.value
+  const snapshot = schedules.snapshot.value
+  return schedule && snapshot ? nextRunLine(schedule, snapshot.nextRuns[schedule.id] ?? null, props.now, snapshot.timeZone) : ''
+})
+/** Run now asked for a run that has not started yet. */
+const running = ref(false)
+/** The run Run now started here: once its chat is known, the page opens it, as Start does. */
+const pageRun = ref<{ todoId: string; runId: string } | null>(null)
+
 /** Opens a task where it lives; one the list has not loaded yet waits for it. */
 function open(todoId: string): void {
   const todo = todos.value.find((item) => item.id === todoId)
@@ -115,7 +139,42 @@ watch(loaded, (isLoaded) => { if (isLoaded && waitingTodoId.value) open(waitingT
 
 watch(pageTodoId, (id) => {
   error.value = ''
+  if (pageRun.value?.todoId !== id) pageRun.value = null
   if (id) void refresh()
+})
+
+/** Runs the page's repeating task now; its chat opens once it has started. */
+async function runNow(): Promise<void> {
+  const item = page.todo.value
+  if (!item || running.value) return
+  error.value = ''
+  running.value = true
+  try {
+    const run = await schedules.runTaskNow(item.id)
+    if (pageTodoId.value === item.id) pageRun.value = { todoId: item.id, runId: run.id }
+  } catch (cause) {
+    failed(cause, 'Couldn’t start the run')
+  } finally {
+    running.value = false
+  }
+}
+
+// The run's chat opens once it is the task's chat; a run that couldn't start says why.
+watch(() => {
+  const asked = pageRun.value
+  const run = asked ? schedules.snapshot.value?.runs.find((entry) => entry.id === asked.runId) ?? null : null
+  return { asked, run, threadId: page.todo.value?.threadId ?? null }
+}, ({ asked, run, threadId }) => {
+  if (!asked || !run || pageTodoId.value !== asked.todoId) return
+  if (run.status === 'waiting' || run.status === 'started') {
+    if (run.threadId && run.threadId === threadId) {
+      pageRun.value = null
+      openChat()
+    }
+    return
+  }
+  pageRun.value = null
+  if (run.status !== 'finished') error.value = `The run didn’t start: ${plainErrorText(run.reason) || 'it stopped with an error.'}`
 })
 
 // `/#/?todo=<id>` opens the task wherever the app is, then leaves the address as it was.

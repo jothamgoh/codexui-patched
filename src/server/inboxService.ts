@@ -1,6 +1,7 @@
 import { INBOX_UPDATED_METHOD } from '../api/inbox'
 import type { InboxAnswer, InboxSnapshot, OpenInboxItem, ResolvedInboxItem } from '../types/inbox'
 import { inboxReplyText } from '../utils/inbox'
+import { INBOX_ALERT_METHOD, shouldAlertInboxItem } from './inboxAlert'
 import type { InboxPostDraft, InboxStore } from './inboxStore'
 
 type Rpc = (method: string, params: unknown) => Promise<unknown>
@@ -114,6 +115,7 @@ export class InboxService {
     const thread = await this.readThreadSummary(threadId)
     const { snapshot, item, replacedId } = await this.store.post({ ...request, threadId, threadTitle: thread.title, cwd: thread.cwd })
     this.publishSnapshot(snapshot)
+    if (shouldAlertInboxItem(item)) this.publish(INBOX_ALERT_METHOD, { item })
     return { item, replacedId }
   }
 

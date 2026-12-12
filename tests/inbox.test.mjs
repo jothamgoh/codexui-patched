@@ -38,9 +38,14 @@ const {
   INBOX_TOOL_INSTRUCTIONS,
   createClaudeInboxTool,
   createInboxRoutes,
+  INBOX_ALERT_METHOD,
+  inboxCardPush,
+  inboxCardWaitsOutQuietHours,
+  shouldAlertInboxItem,
   INBOX_TOOL_NAME,
   INBOX_UPDATED_METHOD,
   compareInboxItems,
+  inboxCardLink,
   inboxReplyText,
   inboxSnoozeChoices,
   parseInboxReplies,
@@ -52,6 +57,7 @@ const {
   '../src/server/inboxTool.ts',
   '../src/server/claudeInboxTool.ts',
   '../src/server/inboxRoutes.ts',
+  '../src/server/inboxAlert.ts',
   '../src/api/inbox.ts',
   '../src/utils/inbox.ts',
 )
@@ -59,6 +65,7 @@ const { AutomationService, AUTOMATION_DYNAMIC_TOOL_SPEC, TODO_DYNAMIC_TOOL_SPEC,
   '../src/server/automationService.ts',
   '../src/server/todoTool.ts',
 )
+const { createTurnNotificationRouter } = await loadModules('../src/server/turnNotificationRouter.ts')
 const { BackendRouter } = await loadModules('../src/server/backendRouter.ts')
 
 const T0 = Date.parse('2026-12-12T02:00:00.000Z')
@@ -542,6 +549,97 @@ test('the routes answer with the whole inbox and report problems as { error } wi
   assert.deepEqual(await request('POST', `/codex-api/inbox/${review.id}/retry`), { status: 409, body: { error: 'Only an answer that could not be delivered can be retried.' } })
   assert.deepEqual(await request('GET', `/codex-api/inbox/${review.id}/answer`), { status: 404, body: { unhandled: true } })
   assert.deepEqual(await request('POST', `/codex-api/inbox/${review.id}/delete`), { status: 404, body: { unhandled: true } })
+})
+
+// ── Alerts ──
+
+test('a new card that needs an answer is handed to the notification router; FYIs and low-priority cards are not', async (t) => {
+  const { store } = await setUpStore(t)
+  const { service, published } = setUpService(store)
+  const { item } = await service.post('thread-a', draft({ kind: 'decision', options: ['A', 'B'] }))
+  assert.deepEqual(published.map((entry) => entry.method), [INBOX_UPDATED_METHOD, INBOX_ALERT_METHOD])
+  assert.deepEqual(published[1].params, { item })
+
+  published.length = 0
+  await service.post('thread-a', draft({ kind: 'fyi' }))
+  await service.post('thread-a', draft({ kind: 'review', priority: 'low' }))
+  assert.deepEqual(published.map((entry) => entry.method), [INBOX_UPDATED_METHOD, INBOX_UPDATED_METHOD])
+})
+
+test('a card alert says what is needed and from which chat, and opens the card', () => {
+  const item = { ...draft({ kind: 'decision', title: 'Pick a database' }), id: 'ibx_0123456789ab', status: 'open', snoozedUntilIso: '' }
+  assert.deepEqual(inboxCardPush(item), {
+    title: 'Decision needed · Dark mode',
+    body: 'Pick a database',
+    url: inboxCardLink('ibx_0123456789ab'),
+    tag: 'inbox:ibx_0123456789ab',
+  })
+  assert.equal(inboxCardPush({ ...item, kind: 'review', threadTitle: '' }).title, 'Ready for review')
+  assert.equal(inboxCardPush({ ...item, kind: 'idea' }).title, 'New idea · Dark mode')
+  assert.equal(shouldAlertInboxItem(item), true)
+  assert.equal(shouldAlertInboxItem({ ...item, kind: 'fyi' }), false)
+  assert.equal(shouldAlertInboxItem({ ...item, priority: 'low' }), false)
+  assert.deepEqual(['decision', 'review', 'idea'].map((kind) => inboxCardWaitsOutQuietHours({ ...item, kind })), [false, false, true])
+})
+
+function routerHarness({ quiet = false } = {}) {
+  let listener = null
+  const webPush = []
+  const telegram = []
+  const held = []
+  const router = createTurnNotificationRouter({
+    bridge: {
+      listThreads: async () => ({ data: [], nextCursor: null }),
+      readThread: async () => ({ thread: {} }),
+      subscribeNotifications(next) {
+        listener = next
+        return () => { listener = null }
+      },
+    },
+    telegramTurnNotifier: {
+      handleNotification() {},
+      async sendScheduledMessage(text, path) { telegram.push({ text, path }) },
+    },
+    webPushTurnNotifier: {
+      handleNotification() { return null },
+      async removeThreadHistory() {},
+      async sendScheduledNotification(push) { webPush.push(push) },
+    },
+    quietHours: { isQuiet: () => quiet, hold: (push) => held.push(push) },
+    backfillRequestTimeoutMs: 20,
+  })
+  return { emit: (notification) => listener?.(notification), router, webPush, telegram, held }
+}
+
+test('a new card alerts devices and Telegram like a chat alert; answering a card alerts nobody', async (t) => {
+  const harness = routerHarness()
+  t.after(() => harness.router.dispose())
+  const item = { ...draft({ kind: 'review', title: 'Dark mode is ready' }), id: 'ibx_0123456789ab', status: 'open', snoozedUntilIso: '' }
+  harness.emit({ method: INBOX_ALERT_METHOD, params: { item }, atIso: '2026-12-12T09:00:00.000Z' })
+  harness.emit({ method: INBOX_UPDATED_METHOD, params: { snapshot: { items: [item] } }, atIso: '2026-12-12T09:01:00.000Z' })
+  await delay(10)
+  assert.deepEqual(harness.webPush, [inboxCardPush(item)])
+  assert.deepEqual(harness.telegram, [{ text: 'Ready for review · Dark mode', path: inboxCardLink(item.id) }], 'Telegram names the chat and leaves the card in the app')
+  assert.deepEqual(harness.held, [])
+})
+
+test('in quiet hours decisions and reviews still alert, while ideas wait for the summary', async (t) => {
+  const harness = routerHarness({ quiet: true })
+  t.after(() => harness.router.dispose())
+  const card = (kind, id) => ({ ...draft({ kind, title: `A ${kind}` }), id, status: 'open', snoozedUntilIso: '' })
+  harness.emit({ method: INBOX_ALERT_METHOD, params: { item: card('decision', 'ibx_000000000001') }, atIso: '2026-12-12T15:00:00.000Z' })
+  harness.emit({ method: INBOX_ALERT_METHOD, params: { item: card('review', 'ibx_000000000002') }, atIso: '2026-12-12T15:00:00.000Z' })
+  harness.emit({ method: INBOX_ALERT_METHOD, params: { item: card('idea', 'ibx_000000000003') }, atIso: '2026-12-12T15:01:00.000Z' })
+  await delay(10)
+  assert.deepEqual(harness.webPush.map((push) => push.tag), ['inbox:ibx_000000000001', 'inbox:ibx_000000000002'])
+  assert.equal(harness.telegram.length, 2)
+  assert.deepEqual(harness.held, [{
+    id: 'inbox:ibx_000000000003',
+    kind: 'alert',
+    title: 'New idea: A idea',
+    url: inboxCardLink('ibx_000000000003'),
+    atIso: '2026-12-12T15:01:00.000Z',
+  }])
 })
 
 // ── The answer message ──

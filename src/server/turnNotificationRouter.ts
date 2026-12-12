@@ -17,6 +17,8 @@ import { collectProjectBoardNotifications, projectBoardThreadIds } from './proje
 import { readInputRequestNotification, type InputRequestNotification } from '../utils/inputRequestNotifications'
 import { readTurnContinuation, type TurnContinuation } from '../utils/turnContinuation'
 import { CLAUDE_SIGN_IN_EXPIRED_METHOD, claudeSignInExpiredPush, type ClaudeSignInExpired } from './claudeSignInAlert.js'
+import { INBOX_ALERT_METHOD, inboxCardPush, inboxCardSummaryLine, inboxCardWaitsOutQuietHours } from './inboxAlert.js'
+import type { InboxItem } from '../types/inbox'
 import type { HeldPush } from './notificationDigests.js'
 import type { CustomNotification, RecordedTurn, RecordOptions } from './webPushTurnNotifier.js'
 
@@ -42,6 +44,11 @@ type TurnNotificationSink = {
   handleInputRequest?: (event: InputRequestNotification, threadTitle: string) => void | Promise<unknown>
 }
 
+type TelegramNotificationSink = TurnNotificationSink & {
+  /** Sends a line and a link, as chat alerts go, while Telegram alerts are on. */
+  sendScheduledMessage?: (text: string, path: string) => Promise<unknown>
+}
+
 type WebPushNotificationSink = Omit<TurnNotificationSink, 'handleNotification' | 'handleProjectBoardNotification'> & {
   /** With `silent`, records without alerting; returns what it recorded, if anything. */
   handleNotification: (notification: BridgeNotification, options?: RecordOptions) => RecordedTurn | null | void
@@ -50,6 +57,8 @@ type WebPushNotificationSink = Omit<TurnNotificationSink, 'handleNotification' |
   resolveProjectBoardQuestions?: (questionIds: string[], atIso: string) => Promise<void>
   syncProjectBoardNativeRequests?: (pendingEventIds: string[], atIso: string) => Promise<void>
   sendCustomNotification?: (notification: CustomNotification) => Promise<unknown>
+  /** Alerts every device the way it takes chat alerts, without an inbox entry. */
+  sendScheduledNotification?: (notification: CustomNotification) => Promise<unknown>
 }
 
 /** Quiet hours as notificationScheduler.ts runs them. */
@@ -64,11 +73,11 @@ export type TurnNotificationRouter = {
 
 type TurnNotificationRouterOptions = {
   bridge: NotificationBridge
-  telegramTurnNotifier: TurnNotificationSink
+  telegramTurnNotifier: TelegramNotificationSink
   webPushTurnNotifier: WebPushNotificationSink
   /**
-   * While quiet, finished chats, board updates and alerts go to the inbox without a push and wait
-   * for one summary; questions and approvals still alert.
+   * While quiet, finished chats, board updates, alerts and new idea cards go to the inbox without a
+   * push and wait for one summary; questions, approvals, and decision and review cards still alert.
    */
   quietHours?: QuietHours
   threadLookupTimeoutMs?: number
@@ -435,6 +444,22 @@ export function createTurnNotificationRouter(
           console.warn('[web-push] Failed to send the Claude sign-in alert:', error instanceof Error ? error.message : error)
         })
       }
+      return
+    }
+    if (notification.method === INBOX_ALERT_METHOD) {
+      // The inbox service already chose which new cards alert; see shouldAlertInboxItem.
+      const { item } = notification.params as { item: InboxItem }
+      const push = inboxCardPush(item)
+      if (quietNow() && inboxCardWaitsOutQuietHours(item)) {
+        options.quietHours?.hold({ id: push.tag, kind: 'alert', title: inboxCardSummaryLine(item), url: push.url, atIso: notification.atIso || new Date().toISOString() })
+        return
+      }
+      const warn = (channel: string) => (error: unknown) => {
+        console.warn(`[${channel}] Failed to send an inbox card alert:`, error instanceof Error ? error.message : error)
+      }
+      void options.webPushTurnNotifier.sendScheduledNotification?.(push).catch(warn('web-push'))
+      // Like questions, the message names the chat and leaves the card itself in the app.
+      void options.telegramTurnNotifier.sendScheduledMessage?.(push.title, push.url).catch(warn('telegram'))
       return
     }
     if (notification.method === 'codexui/projectBoards/batchCompleted') {

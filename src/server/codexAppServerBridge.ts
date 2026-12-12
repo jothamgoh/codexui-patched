@@ -53,6 +53,7 @@ import { ClaudeBackend, isClaudeModelId, isClaudeThreadId } from './claudeBacken
 import { createClaudeAutomationTool } from './claudeAutomationTool'
 import { createClaudeTodoTool } from './claudeTodoTool'
 import { createTodoTool } from './todoTool'
+import { createTaskSchedules } from './taskSchedules'
 import { TODO_TOOL_NAME, TODOS_UPDATED_METHOD } from '../api/chatTasks'
 import { ChatMailbox } from './chatMailbox'
 import { createUserMessageSender, type SendUserMessage } from './userMessage'
@@ -1848,6 +1849,15 @@ function getSharedBridgeState(): SharedBridgeState {
     publish: (method, params) => appServer.publishLocalNotification(method, params),
     timeZone: () => readHomeTimeZone(getCodexHomeDir()),
   })
+  // Task repeats: each run reopens its task, in the task's chat or a new one.
+  const taskSchedules = createTaskSchedules({
+    scheduler,
+    todos: todoStore,
+    channelChat: async (channelId) => (await channels.ensureChat(channelId)).threadId,
+    publishTodos: (todos) => appServer.publishLocalNotification(TODOS_UPDATED_METHOD, { todos }),
+    timeZone: () => readHomeTimeZone(getCodexHomeDir()),
+  })
+  scheduler.addOwner(taskSchedules.owner)
   // First of all listeners: a scheduled run's reply gets its tag (codexuiRun) before anyone reads it.
   claude.onNotification((notification) => scheduler.handleNotification(notification))
   appServer.onNotification((notification) => scheduler.handleNotification(notification))

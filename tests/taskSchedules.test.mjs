@@ -1,0 +1,332 @@
+import assert from 'node:assert/strict'
+import { mkdtemp, readFile, realpath, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import test from 'node:test'
+import { build } from 'esbuild'
+
+/** Bundles the modules together, so they share one copy of each class, as the server's bundle does. */
+async function loadModules(...paths) {
+  const { outputFiles } = await build({
+    stdin: {
+      contents: paths.map((path) => `export * from ${JSON.stringify(fileURLToPath(new URL(path, import.meta.url)))}`).join('\n'),
+      resolveDir: fileURLToPath(new URL('.', import.meta.url)),
+    },
+    bundle: true,
+    write: false,
+    format: 'esm',
+    platform: 'node',
+    external: ['@anthropic-ai/claude-agent-sdk'],
+    logLevel: 'silent',
+  })
+  return import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].contents).toString('base64')}`)
+}
+
+const {
+  Scheduler,
+  ScheduleStore,
+  createProcessLease,
+  ChatMailbox,
+  TodoStore,
+  createTodoTool,
+  createTaskSchedules,
+  TaskFollower,
+  TaskNoteStore,
+  parseChatMail,
+  TASK_BRIEF_LIFECYCLE,
+  TODOS_UPDATED_METHOD,
+} = await loadModules(
+  '../src/server/scheduler.ts',
+  '../src/server/schedules.ts',
+  '../src/server/processLease.ts',
+  '../src/server/chatMailbox.ts',
+  '../src/server/todoStore.ts',
+  '../src/server/todoTool.ts',
+  '../src/server/taskSchedules.ts',
+  '../src/server/taskFollower.ts',
+  '../src/server/taskNoteStore.ts',
+  '../src/utils/chatMail.ts',
+  '../src/utils/inboxTasks.ts',
+  '../src/api/chatTasks.ts',
+)
+
+const SINGAPORE = 'Asia/Singapore'
+const EVERYTHING_CHAT = 'claude-everything'
+const TRAVEL = 'ch_000000a1b2c3'
+const TRAVEL_CHAT = 'claude-travel'
+const DAILY_0900 = { kind: 'repeat', rrule: 'FREQ=DAILY;BYHOUR=9;BYMINUTE=0' }
+const AGAIN = "It's time to do this task again, as its brief describes."
+
+/** An instant from a wall-clock time in Singapore, such as '2026-12-14T09:00:00'. */
+const sgt = (wall) => Date.parse(`${wall}+08:00`)
+const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+const owned = (todo) => ({ kind: 'task', todoId: todo.id })
+const completed = (threadId, turnId, reply = '') => ({
+  method: 'turn/completed',
+  params: { threadId, turn: { id: turnId, status: 'completed', items: reply ? [{ type: 'agentMessage', text: reply }] : [] } },
+})
+
+async function eventually(check) {
+  let lastError
+  for (let attempt = 0; attempt < 400; attempt += 1) {
+    try {
+      return await check()
+    } catch (error) {
+      lastError = error
+    }
+    await delay(5)
+  }
+  throw lastError
+}
+
+/**
+ * CodexUI's pieces as the bridge wires them, on scratch files and a fake clock: the scheduler with
+ * the task owner, a real chat mailbox and task follower over fake chats, the real todo_update tool
+ * whose task chats are fakes, and two channels with chats. The clock only moves when a test moves it.
+ */
+async function setUp(t) {
+  const directory = await realpath(await mkdtemp(join(tmpdir(), 'codexui-task-schedules-')))
+  // node:test runs after-hooks in the order they were added, so one hook stops everything the test
+  // started, newest first, before the folder its state files live in is removed.
+  const cleanups = []
+  t.after(async () => {
+    for (const cleanup of cleanups.reverse()) await cleanup()
+    await rm(directory, { recursive: true, force: true })
+  })
+  const clock = { now: sgt('2026-12-14T08:00:00'), zone: SINGAPORE }
+  const files = {
+    schedules: join(directory, 'codexui-schedules.json'),
+    lock: join(directory, 'codexui-scheduler.lock'),
+    todos: join(directory, 'codexui-todos.json'),
+    notes: join(directory, 'codexui-task-notes.json'),
+  }
+  const todos = new TodoStore({ stateFilePath: files.todos, now: () => new Date(clock.now) })
+
+  // Chats: what each was sent, and which reply now.
+  const chats = { sent: [], replying: new Set(), turns: 0 }
+  const rpc = async (method, params) => {
+    if (method !== 'turn/start') return {}
+    chats.turns += 1
+    chats.sent.push({ threadId: params.threadId, text: params.input[0].text, params })
+    return { turn: { id: `turn-${String(chats.turns)}` } }
+  }
+  const sentTo = (threadId) => chats.sent.filter((entry) => entry.threadId === threadId)
+
+  const channels = [
+    { id: 'everything', name: 'Everything', icon: 'layers', color: 'orange', purpose: '', cwd: directory, threadId: EVERYTHING_CHAT, createdAtIso: '2026-12-01T00:00:00.000Z', updatedAtIso: '2026-12-01T00:00:00.000Z' },
+    { id: TRAVEL, name: 'Travel', icon: 'plane', color: 'blue', purpose: '', cwd: directory, threadId: TRAVEL_CHAT, createdAtIso: '2026-12-01T00:00:00.000Z', updatedAtIso: '2026-12-01T00:00:00.000Z' },
+  ]
+  const channelChats = []
+  const published = []
+  // New task chats: each start answers the next claude-run-N and its first reply.
+  const chatStarts = []
+  const tool = createTodoTool({
+    store: todos,
+    publish: (list) => published.push({ method: TODOS_UPDATED_METHOD, params: { todos: list } }),
+    readThreadCwd: async () => directory,
+    readChannels: async () => channels,
+    taskChats: {
+      ready: async () => {},
+      checkFolder: async (cwd) => cwd,
+      start: async (input) => {
+        chatStarts.push(input)
+        return { threadId: `claude-run-${String(chatStarts.length)}`, turnId: `turn-run-${String(chatStarts.length)}` }
+      },
+      send: async () => {},
+      chatTitle: async () => '',
+    },
+  })
+
+  const mailbox = new ChatMailbox({ rpc, isReplying: (threadId) => chats.replying.has(threadId), settleDelayMs: 0, retryIntervalMs: 60_000 })
+  const notes = new TaskNoteStore({ stateFilePath: files.notes })
+  const follower = new TaskFollower({
+    todos,
+    notes,
+    mailbox,
+    isWorking: (threadId) => chats.replying.has(threadId),
+    chatsWaitingOnUser: async () => new Set(),
+    publishTodos: () => {},
+    settleMs: 0,
+  })
+  const scheduler = new Scheduler({
+    store: new ScheduleStore({ stateFilePath: files.schedules }),
+    lease: createProcessLease(files.lock, { pid: 101, isAlive: () => true }),
+    mailbox,
+    todos,
+    startTask: (input) => tool.startTask(input),
+    publish: (method, params) => published.push({ method, params }),
+    timeZone: () => clock.zone,
+    now: () => clock.now,
+    // Only the test moves the clock and checks it.
+    timers: { setTimeout: () => ({ unref() {} }), clearTimeout() {} },
+    log: () => {},
+  })
+  const taskSchedules = createTaskSchedules({
+    scheduler,
+    todos,
+    channelChat: async (channelId) => {
+      channelChats.push(channelId)
+      return channels.find((channel) => channel.id === channelId).threadId
+    },
+    publishTodos: (list) => published.push({ method: TODOS_UPDATED_METHOD, params: { todos: list } }),
+    timeZone: () => clock.zone,
+    now: () => clock.now,
+  })
+  scheduler.addOwner(taskSchedules.owner)
+  cleanups.push(async () => {
+    follower.stop()
+    mailbox.stop()
+    scheduler.dispose()
+    await Promise.race([scheduler.settled(), delay(500)])
+    // Notes are marked sent after they go out: let those writes land.
+    await eventually(async () => assert.deepEqual(await notes.ready(), []))
+  })
+  await follower.start()
+  await scheduler.start()
+
+  /** A turn event as the bridge hands it on: the scheduler first, then the mailbox, then the follower. */
+  const emit = (notification) => {
+    scheduler.handleNotification(notification)
+    mailbox.handleNotification(notification)
+    follower.handleNotification(notification)
+    return notification.params
+  }
+  /** One check of the clock at a wall-clock time in Singapore, and the runs it started. */
+  const tickAt = async (wall) => {
+    clock.now = sgt(wall)
+    await scheduler.tick()
+    await scheduler.settled()
+  }
+  /** A to-do, with the fields given, such as a chat that suggested it. */
+  const task = async (text, fields = {}) => {
+    const { todo } = await todos.create({ text, note: null, cwd: directory, dueAtIso: null, ...fields })
+    return todo
+  }
+  const todo = async (id) => (await todos.list()).find((entry) => entry.id === id)
+  const runs = async () => JSON.parse(await readFile(files.schedules, 'utf8')).runs
+  return { directory, clock, todos, tool, chats, sentTo, chatStarts, channelChats, published, notes, scheduler, taskSchedules, emit, tickAt, task, todo, runs }
+}
+
+/** The one [Repeat] part of a message, read as the chat page reads it. */
+function repeatOf(text) {
+  const parts = parseChatMail(text)
+  assert.deepEqual(parts.map((part) => part.kind), ['repeat'], text)
+  return parts[0].repeat
+}
+
+// ── Runs ────────────────────────────────────────────────────────────────────
+
+test("a same-chat run waits for a busy chat, then goes to the task's chat as a [Repeat] part on the chat's own model and effort", async (t) => {
+  const env = await setUp(t)
+  const plants = await env.task('Water the plants', { suggestedByThreadId: EVERYTHING_CHAT })
+  await env.todos.update(plants.id, { threadId: 'claude-plants' })
+  await env.scheduler.create({ owner: owned(plants), rule: DAILY_0900 })
+  env.chats.replying.add('claude-plants')
+
+  await env.tickAt('2026-12-14T09:00:00.050')
+  await env.tickAt('2026-12-14T09:30:00')
+  const [waiting] = await env.runs()
+  assert.deepEqual([waiting.status, waiting.threadId, waiting.delivery?.state], ['waiting', 'claude-plants', 'waiting'])
+  assert.deepEqual(env.chats.sent, [], 'nothing goes to a chat mid-reply')
+  assert.equal((await env.runs()).length, 1, 'it waits as one run')
+
+  env.chats.replying.delete('claude-plants')
+  env.emit(completed('claude-plants', 'turn-jo'))
+  await eventually(async () => assert.equal((await env.runs())[0].status, 'started'))
+  const [sent] = env.sentTo('claude-plants')
+  assert.deepEqual(Object.keys(sent.params).sort(), ['input', 'threadId'], 'no model and no effort: the chat keeps its own')
+  assert.deepEqual(repeatOf(sent.text), {
+    todoId: plants.id,
+    title: 'Water the plants',
+    when: 'daily at 9:00 AM',
+    run: 1,
+    text: `${AGAIN}\n\n${TASK_BRIEF_LIFECYCLE}`,
+  })
+  assert.equal(env.chatStarts.length, 0, 'no new chat')
+})
+
+test("a fresh run starts a new chat each time: the task's chat is the newest, and the run log keeps the earlier ones", async (t) => {
+  const env = await setUp(t)
+  const jobs = await env.task('Check the job boards', { suggestedByThreadId: EVERYTHING_CHAT })
+  const prompt = 'List the roles posted since the last run.'
+  await env.scheduler.create({ owner: owned(jobs), rule: { kind: 'repeat', rrule: 'FREQ=DAILY;BYHOUR=8;BYMINUTE=45' }, chat: 'fresh', effort: 'low', prompt })
+
+  await env.tickAt('2026-12-14T08:45:00.050')
+  let [first] = await env.runs()
+  assert.deepEqual([first.status, first.threadId, first.turnId], ['started', 'claude-run-1', 'turn-run-1'])
+  assert.equal(env.chatStarts[0].effort, 'low', "a new chat starts at the schedule's effort")
+  const opening = repeatOf(env.chatStarts[0].message)
+  assert.deepEqual({ ...opening, text: '' }, { todoId: jobs.id, title: 'Check the job boards', when: 'daily at 8:45 AM', run: 1, text: '' })
+  assert.ok(opening.text.startsWith(`${prompt}\n\nCheck the job boards\n\n`), 'the prompt, then the brief')
+  assert.ok(opening.text.endsWith(TASK_BRIEF_LIFECYCLE), "the brief ends saying the chat marks the task done")
+  const ended = env.emit(completed('claude-run-1', 'turn-run-1', 'Two new roles.'))
+  assert.deepEqual(ended.codexuiRun, { notify: 'always', title: 'Repeat · Check the job boards' })
+  await env.scheduler.settled()
+  // The run's chat finishes the task, as a task's chat does.
+  await env.tool.run('claude-run-1', { action: 'complete' }, 'turn-run-1')
+
+  await env.tickAt('2026-12-15T08:45:00.050')
+  const runs = await env.runs()
+  assert.deepEqual(runs.map((run) => [run.status, run.threadId]), [['finished', 'claude-run-1'], ['started', 'claude-run-2']], 'the earlier chat stays in the log')
+  const task = await env.todo(jobs.id)
+  assert.deepEqual([task.threadId, task.completedAtIso], ['claude-run-2', null], 'the newest chat is the task\'s, and the task is open again')
+  assert.equal(repeatOf(env.chatStarts[1].message).run, 2)
+  assert.deepEqual(env.chatStarts.map((start) => start.effort), ['low', 'low'])
+})
+
+test("a done task reopens for each run in its own chat, and the run's chat marks it done; its follower hears both as [Task] notes", async (t) => {
+  const env = await setUp(t)
+  const plants = await env.task('Water the plants', { suggestedByThreadId: EVERYTHING_CHAT })
+  // Done by the chat that follows it, which hears no note about what it did itself.
+  await env.todos.update(plants.id, { threadId: 'claude-plants', completed: true }, EVERYTHING_CHAT)
+  await env.scheduler.create({ owner: owned(plants), rule: DAILY_0900 })
+
+  for (const [day, run] of [['2026-12-14', 1], ['2026-12-15', 2]]) {
+    const published = env.published.length
+    await env.tickAt(`${day}T09:00:00.050`)
+    await eventually(async () => assert.equal((await env.runs()).at(-1).status, 'started'))
+    assert.equal((await env.todo(plants.id)).completedAtIso, null, 'the run opened the task again')
+    assert.ok(env.published.slice(published).some((entry) => entry.method === TODOS_UPDATED_METHOD && entry.params.todos.some((todo) => todo.id === plants.id && !todo.completedAtIso)), 'open pages hear it')
+    assert.equal(repeatOf(env.sentTo('claude-plants').at(-1).text).run, run)
+
+    // The run's reply: its chat does the work, marks the task done, and ends.
+    const { turnId } = (await env.runs()).at(-1)
+    env.chats.replying.add('claude-plants')
+    assert.match(await env.tool.run('claude-plants', { action: 'complete' }, turnId), /^Marked done: "Water the plants"/u)
+    env.chats.replying.delete('claude-plants')
+    env.emit(completed('claude-plants', turnId, `Watered all six (day ${String(run)}).`))
+    await env.scheduler.settled()
+    assert.equal((await env.runs()).at(-1).status, 'finished')
+    const done = await env.todo(plants.id)
+    assert.deepEqual([Boolean(done.completedAtIso), done.completedBy], [true, { kind: 'chat', threadId: 'claude-plants' }])
+    await eventually(() => assert.equal(env.sentTo(EVERYTHING_CHAT).length, run))
+    const notes = parseChatMail(env.sentTo(EVERYTHING_CHAT).at(-1).text)
+    assert.deepEqual(notes.map((part) => [part.note.event, part.note.excerpt]), [['finished', `Watered all six (day ${String(run)}).`], ['done', '']])
+  }
+})
+
+test("a run keeps the follower's notes as the user left them; a task nobody follows is started for its channel's chat", async (t) => {
+  const env = await setUp(t)
+  const quiet = await env.task('Check the job boards', { suggestedByThreadId: EVERYTHING_CHAT })
+  await env.todos.update(quiet.id, { follow: false })
+  const followed = await env.task('Check the exchange rate', { suggestedByThreadId: EVERYTHING_CHAT })
+  const own = await env.task('Water the plants', { channelId: TRAVEL })
+  await env.scheduler.create({ owner: owned(quiet), rule: DAILY_0900, chat: 'fresh' })
+  await env.scheduler.create({ owner: owned(followed), rule: DAILY_0900, chat: 'fresh' })
+  // In its own chat: the first run starts the task.
+  await env.scheduler.create({ owner: owned(own), rule: DAILY_0900 })
+
+  await env.tickAt('2026-12-14T09:00:00.050')
+  assert.deepEqual((await env.runs()).map((run) => run.status), ['started', 'started', 'started'])
+  const after = await Promise.all([quiet, followed, own].map((task) => env.todo(task.id)))
+  assert.deepEqual(after.map((task) => [task.suggestedByThreadId, task.follow]), [[EVERYTHING_CHAT, false], [EVERYTHING_CHAT, true], [TRAVEL_CHAT, true]])
+  assert.deepEqual(env.channelChats, [TRAVEL], "only the task nobody follows asks for its channel's chat")
+
+  for (const task of after) env.emit(completed(task.threadId, `turn-run-${task.threadId.slice('claude-run-'.length)}`, `Done: ${task.text}.`))
+  await eventually(() => assert.equal(env.sentTo(EVERYTHING_CHAT).length + env.sentTo(TRAVEL_CHAT).length, 2))
+  await delay(30)
+  const heard = (threadId) => env.sentTo(threadId).flatMap((entry) => parseChatMail(entry.text).map((part) => part.note.title))
+  assert.deepEqual(heard(EVERYTHING_CHAT), ['Check the exchange rate'], 'no note for the task whose notes the user turned off')
+  assert.deepEqual(heard(TRAVEL_CHAT), ['Water the plants'])
+})

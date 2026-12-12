@@ -1,0 +1,329 @@
+import { todoPageHref, type TodoItem } from '../api/chatTasks'
+import { EVERYTHING_CHANNEL_ID } from '../types/channels'
+import { SCHEDULE_CHAT_MODES, type Schedule, type ScheduleChatMode, type ScheduleRun } from '../types/schedules'
+import { TASK_BRIEF_LIFECYCLE } from '../utils/inboxTasks'
+import { dayTimeWords, repeatPartBody, repeatPartText, ruleWords, type RepeatNote } from '../utils/scheduleParts'
+import { taskNoteTitle } from '../utils/taskNotes'
+import type { ScheduleOwnerAdapter, Scheduler } from './scheduler'
+import { dueOccurrence, TASK_GRACE_MS } from './scheduleRules'
+import { latestClaims, ScheduleRequestError } from './schedules'
+import type { TodoStore } from './todoStore'
+
+/**
+ * Task repeats: tasks that run again on a schedule (types/schedules.ts). This is the scheduler's
+ * owner of task schedules, and what todo_update repeat and list need. Every run reopens its task. A
+ * run in the task's own chat ("same") reaches that chat as a [Repeat] part through the chat mailbox,
+ * once the chat is not replying; the first run, before the task has a chat, starts it. A "fresh" run
+ * starts a new chat each time, and the run log keeps the earlier ones. The run's chat marks the task
+ * done when its work is complete, as every task's chat does, and the chat that follows the task
+ * hears how it went as [Task] notes.
+ */
+
+export const REPEAT_EVERY = ['day', 'weekday', 'week', 'hour'] as const
+const REPEAT_FIELDS = ['every', 'at', 'on', 'rule', 'chat', 'prompt']
+
+/** todo_update's `repeat`, for Codex chats (claudeTodoTool.ts gives Claude chats the same). */
+export const REPEAT_INPUT_SCHEMA = {
+  anyOf: [
+    {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        every: { type: 'string', enum: [...REPEAT_EVERY] },
+        at: { type: 'string' },
+        on: { type: 'string' },
+        rule: { type: 'string' },
+        chat: { type: 'string', enum: [...SCHEDULE_CHAT_MODES] },
+        prompt: { type: 'string' },
+      },
+    },
+    { type: 'string' },
+    { type: 'null' },
+  ],
+  description: 'For repeat: { every: "day", "weekday", "week" or "hour"; at: the time, such as "08:45" (for hour, the minutes past, such as ":30"); on: the days for week, such as "mon" or "mon, thu"; chat: "same" for the task\'s own chat (the default) or "fresh" for a new chat each run; prompt: what each run should do, when not the task\'s brief }; or an RRULE such as "FREQ=MONTHLY;BYMONTHDAY=1;BYHOUR=9;BYMINUTE=0", also as rule in place of every; or null to stop it. Runs are at least an hour apart; a change keeps what it leaves out.',
+} as const
+
+/** A task's repeat as list shows it. */
+export type RepeatSummary = {
+  /** When it runs, in plain words: "daily at 8:45 AM". */
+  when: string
+  chat: ScheduleChatMode
+  /** The next run, such as "Mon 14 Dec, 8:45 AM"; null when there is none. */
+  next: string | null
+  /** Switched off. */
+  off?: true
+}
+
+/** What todo_update repeat and list need (todoTool.ts). */
+export type TaskRepeats = {
+  /** Sets the task's repeat from todo_update's `repeat`, or stops it with null. Answers what to tell the chat; throws ScheduleRequestError. */
+  set: (todo: TodoItem, value: unknown) => Promise<string>
+  /** Each task's repeat, by task id. */
+  list: () => Promise<Map<string, RepeatSummary>>
+  /** Whether chats may offer to repeat work: the schedules' chatOffers setting, off until the user turns it on. */
+  offersOn: () => Promise<boolean>
+}
+
+type TaskSchedulesOptions = {
+  scheduler: Pick<Scheduler, 'read' | 'create' | 'update' | 'delete'>
+  todos: Pick<TodoStore, 'list' | 'update'>
+  /**
+   * A channel's chat, made if it has none. A run of a task nobody follows starts it for the chat
+   * of the task's channel, Everything's for a task in none, which follows it from then on.
+   */
+  channelChat: (channelId: string) => Promise<string>
+  /** Tells open pages the to-dos changed, when a run reopens a task. */
+  publishTodos: (todos: TodoItem[]) => void
+  /** The home time zone, whose clock rules are read on. */
+  timeZone: () => string
+  now?: () => number
+}
+
+/** What a run in the task's own chat asks when its schedule has no prompt of its own. */
+const AGAIN = "It's time to do this task again, as its brief describes."
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null
+}
+
+function isOneOf<T extends string>(values: readonly T[], value: unknown): value is T {
+  return typeof value === 'string' && (values as readonly string[]).includes(value)
+}
+
+function todoIdOf(schedule: Schedule): string {
+  if (schedule.owner.kind !== 'task') throw new Error(`Schedule ${schedule.id} is not a task's.`)
+  return schedule.owner.todoId
+}
+
+// ── todo_update repeat ──────────────────────────────────────────────────
+
+const DAY_CODES: Record<string, string> = {
+  mo: 'MO', mon: 'MO', monday: 'MO',
+  tu: 'TU', tue: 'TU', tues: 'TU', tuesday: 'TU',
+  we: 'WE', wed: 'WE', wednesday: 'WE',
+  th: 'TH', thu: 'TH', thur: 'TH', thurs: 'TH', thursday: 'TH',
+  fr: 'FR', fri: 'FR', friday: 'FR',
+  sa: 'SA', sat: 'SA', saturday: 'SA',
+  su: 'SU', sun: 'SU', sunday: 'SU',
+}
+const WEEK = ['MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU']
+
+/** A time of day from `at`: "08:45", "8:45 AM", "9 pm"; ":30" names only the minutes, for every hour. */
+function readClock(value: unknown): { hour: number | null; minute: number } {
+  const text = typeof value === 'string' ? value.trim().toLowerCase() : ''
+  const minutesOnly = /^:(\d{2})$/u.exec(text)
+  const twelve = /^(\d{1,2})(?::(\d{2}))?\s*([ap])\.?m\.?$/u.exec(text)
+  const twentyFour = /^(\d{1,2}):(\d{2})$/u.exec(text)
+  const minute = Number((minutesOnly?.[1] ?? twelve?.[2] ?? twentyFour?.[2]) ?? 0)
+  let hour: number | null = null
+  if (twelve) {
+    const clock = Number(twelve[1])
+    hour = clock >= 1 && clock <= 12 ? (clock % 12) + (twelve[3] === 'p' ? 12 : 0) : -1
+  } else if (twentyFour) {
+    hour = Number(twentyFour[1])
+  }
+  if ((!minutesOnly && !twelve && !twentyFour) || minute > 59 || (hour !== null && (hour < 0 || hour > 23))) {
+    throw new ScheduleRequestError(`at is a time such as "08:45" or "8:45 AM"${text ? `, not "${text}"` : ''}.`)
+  }
+  return { hour, minute }
+}
+
+/** Days from `on`: "mon", "mon, thu", ["monday", "thursday"]; Monday first, each once. */
+function readDays(value: unknown): string[] {
+  const entries = Array.isArray(value) ? value : typeof value === 'string' ? value.split(/[\s,]+/u) : []
+  const codes = new Set<string>()
+  for (const entry of entries) {
+    const name = typeof entry === 'string' ? entry.trim().toLowerCase().replace(/\.$/u, '') : ''
+    if (!name) continue
+    const code = DAY_CODES[name] ?? DAY_CODES[name.replace(/s$/u, '')]
+    if (!code) throw new ScheduleRequestError(`on is a day such as "mon", or days such as "mon, thu"; not "${String(entry)}".`)
+    codes.add(code)
+  }
+  if (codes.size === 0) throw new ScheduleRequestError('on is a day such as "mon", or days such as "mon, thu".')
+  return WEEK.filter((code) => codes.has(code))
+}
+
+/** A field of an RRULE, such as BYDAY; '' when it has none. */
+function ruleField(schedule: Schedule | null, name: string): string {
+  if (schedule?.rule.kind !== 'repeat') return ''
+  const field = schedule.rule.rrule.split(';').find((entry) => entry.startsWith(`${name}=`))
+  return field?.slice(name.length + 1) ?? ''
+}
+
+/** A whole number a rule field holds alone, such as BYHOUR=8; null for none, or for a list. */
+function ruleNumber(schedule: Schedule | null, name: string): number | null {
+  const value = ruleField(schedule, name)
+  return /^\d{1,2}$/u.test(value) ? Number(value) : null
+}
+
+/** The weekday it is now on the home clock, as an RRULE names it: "MO". */
+function todayCode(now: Date, timeZone: string): string {
+  const day = new Intl.DateTimeFormat('en-US', { timeZone, weekday: 'short' }).format(now).toLowerCase()
+  return DAY_CODES[day] ?? 'MO'
+}
+
+/**
+ * The RRULE `{ every, at?, on? }` asks for. What it leaves out stays as the task's repeat has it,
+ * else at is 9:00 AM (on the hour, for every hour), and on is today.
+ */
+function everyRule(record: Record<string, unknown>, current: Schedule | null, timeZone: string, now: Date): string {
+  const { every } = record
+  if (!isOneOf(REPEAT_EVERY, every)) throw new ScheduleRequestError('every is "day", "weekday", "week" or "hour".')
+  if (record.on !== undefined && every !== 'week') throw new ScheduleRequestError('on is for every: "week". Use every: "weekday" for Monday to Friday.')
+  const given = record.at === undefined ? null : readClock(record.at)
+  const minute = given ? given.minute : ruleNumber(current, 'BYMINUTE') ?? 0
+  if (every === 'hour') return `FREQ=HOURLY;BYMINUTE=${minute.toString()}`
+  if (given && given.hour === null) throw new ScheduleRequestError(`at needs an hour for every: "${every}", such as "08:45".`)
+  const hour = given?.hour ?? ruleNumber(current, 'BYHOUR') ?? 9
+  const at = `BYHOUR=${hour.toString()};BYMINUTE=${minute.toString()}`
+  if (every === 'day') return `FREQ=DAILY;${at}`
+  if (every === 'weekday') return `FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR;${at}`
+  const kept = ruleField(current, 'BYDAY')
+  const days = record.on !== undefined ? readDays(record.on) : WEEK.includes(kept) ? [kept] : [todayCode(now, timeZone)]
+  return `FREQ=WEEKLY;BYDAY=${days.join(',')};${at}`
+}
+
+/**
+ * The schedule changes todo_update's `repeat` asks for: a rule from every (everyRule), from rule or
+ * from a bare RRULE, and chat and prompt as given, which the scheduler checks. Fields left out
+ * aren't changed. Throws ScheduleRequestError.
+ */
+function readRepeat(value: unknown, current: Schedule | null, timeZone: string, now: Date): Record<string, unknown> {
+  if (typeof value === 'string') return { rule: { kind: 'repeat', rrule: value } }
+  const record = asRecord(value)
+  if (!record) throw new ScheduleRequestError('repeat is { every, at, on, chat, prompt }, an RRULE, or null to stop it.')
+  const unknown = Object.keys(record).filter((key) => !REPEAT_FIELDS.includes(key))
+  if (unknown.length > 0) throw new ScheduleRequestError(`repeat takes every, at, on, rule, chat and prompt, not ${unknown.join(', ')}.`)
+  if (record.every !== undefined && record.rule !== undefined) throw new ScheduleRequestError('Give every or rule, not both.')
+  if (record.every === undefined && (record.at !== undefined || record.on !== undefined)) {
+    throw new ScheduleRequestError('Give every with at and on, such as { every: "week", on: "mon", at: "09:00" }.')
+  }
+  if (record.rule !== undefined && typeof record.rule !== 'string') throw new ScheduleRequestError('rule is an RRULE, such as "FREQ=MONTHLY;BYMONTHDAY=1;BYHOUR=9;BYMINUTE=0".')
+  const changes: Record<string, unknown> = {}
+  if (typeof record.rule === 'string') changes.rule = { kind: 'repeat', rrule: record.rule }
+  if (record.every !== undefined) changes.rule = { kind: 'repeat', rrule: everyRule(record, current, timeZone, now) }
+  if (!changes.rule && !current) throw new ScheduleRequestError('Say when it repeats: { every: "day", at: "08:45" }, or an RRULE.')
+  if (record.chat !== undefined) changes.chat = record.chat
+  if (record.prompt !== undefined) changes.prompt = record.prompt
+  return changes
+}
+
+function chatWords(chat: ScheduleChatMode): string {
+  return chat === 'fresh' ? 'in a new chat each time' : 'in its own chat'
+}
+
+/** The schedule's next occurrence after now, as ISO; null when its rule has none, or can't be searched. */
+function nextRunIso(schedule: Schedule, runs: readonly ScheduleRun[], nowMs: number, timeZone: string): string | null {
+  const { ruleIso } = latestClaims(runs, schedule.id)
+  try {
+    // With everything up to now counted as claimed, what is left is the first occurrence after now.
+    const due = dueOccurrence(schedule.rule, new Date(nowMs), new Date(nowMs).toISOString(), TASK_GRACE_MS, {
+      timeZone,
+      startIso: schedule.ruleStartIso,
+      anchorIso: ruleIso && ruleIso >= schedule.ruleStartIso ? ruleIso : null,
+    })
+    return due.kind === 'none' ? due.nextIso : null
+  } catch {
+    return null
+  }
+}
+
+// ── The owner ───────────────────────────────────────────────────────────
+
+/** The scheduler's owner of task schedules (Scheduler.addOwner), and what todo_update needs (TodoTool.useRepeats). */
+export function createTaskSchedules(options: TaskSchedulesOptions): { owner: ScheduleOwnerAdapter; repeats: TaskRepeats } {
+  const { scheduler, todos, channelChat, publishTodos, timeZone } = options
+  const now = options.now ?? Date.now
+
+  const findTodo = async (todoId: string): Promise<TodoItem | null> => (await todos.list()).find((todo) => todo.id === todoId) ?? null
+
+  /** A run's [Repeat] part: which run it is counts the schedule's runs that reached their chat. */
+  const noteFor = async (schedule: Schedule, run: ScheduleRun, todo: TodoItem, text: string): Promise<RepeatNote> => {
+    const { runs } = await scheduler.read()
+    const before = runs.filter((entry) => entry.scheduleId === schedule.id && entry.id !== run.id && entry.startedAtIso).length
+    return { todoId: todo.id, title: taskNoteTitle(todo.text), when: ruleWords(schedule.rule, timeZone()), run: before + 1, text }
+  }
+
+  /** Every run opens its task again; one open already stays as it is. */
+  const reopen = async (todo: TodoItem): Promise<void> => {
+    if (!todo.completedAtIso) return
+    const change = await todos.update(todo.id, { completed: false })
+    if (change) publishTodos(change.todos)
+  }
+
+  const owner: ScheduleOwnerAdapter = {
+    kind: 'task',
+    graceMs: TASK_GRACE_MS,
+    describe: async (schedule) => {
+      const todoId = todoIdOf(schedule)
+      const todo = await findTodo(todoId)
+      return { title: todo ? `Repeat · ${taskNoteTitle(todo.text)}` : 'Repeat', url: `/${todoPageHref(todoId)}` }
+    },
+    target: async (schedule, run) => {
+      const todoId = todoIdOf(schedule)
+      const todo = await findTodo(todoId)
+      if (!todo) throw new Error(`No to-do has the id ${todoId}.`)
+      if (schedule.chat === 'same' && todo.threadId) {
+        await reopen(todo)
+        return { kind: 'chat', threadId: todo.threadId }
+      }
+      // The scheduler reopens a done task before it starts it. The chat that follows the task starts
+      // it, keeping its notes as the user left them; a task nobody follows, its channel's chat.
+      const follower = todo.suggestedByThreadId
+      return {
+        kind: 'newChat',
+        start: {
+          todoId,
+          threadId: follower ?? await channelChat(todo.channelId ?? EVERYTHING_CHANNEL_ID),
+          ...(follower ? { follow: todo.follow } : {}),
+          ...(schedule.chat === 'fresh' ? { fresh: true } : {}),
+          ...(schedule.effort ? { effort: schedule.effort } : {}),
+          lead: repeatPartText(await noteFor(schedule, run, todo, schedule.prompt ?? '')),
+        },
+      }
+    },
+    message: async (schedule, run) => {
+      const todo = await findTodo(todoIdOf(schedule))
+      // A deleted task's schedule goes with it.
+      if (!todo) return null
+      return repeatPartBody(await noteFor(schedule, run, todo, `${schedule.prompt ?? AGAIN}\n\n${TASK_BRIEF_LIFECYCLE}`))
+    },
+  }
+
+  const repeats: TaskRepeats = {
+    set: async (todo, value) => {
+      const current = (await scheduler.read()).schedules.find((schedule) => schedule.owner.kind === 'task' && schedule.owner.todoId === todo.id) ?? null
+      if (value === null) {
+        if (!current) return `"${todo.text}" doesn't repeat.`
+        await scheduler.delete(current.id)
+        return `"${todo.text}" no longer repeats.`
+      }
+      const zone = timeZone()
+      const changes = readRepeat(value, current, zone, new Date(now()))
+      const { schedule, snapshot } = current
+        ? await scheduler.update(current.id, { ...changes, enabled: true })
+        : await scheduler.create({ owner: { kind: 'task', todoId: todo.id }, ...changes })
+      const next = nextRunIso(schedule, snapshot.runs, now(), zone)
+      return `"${todo.text}" repeats ${ruleWords(schedule.rule, zone)}, ${chatWords(schedule.chat)}.${next ? ` Next run: ${dayTimeWords(next, zone)}.` : ''}`
+    },
+    list: async () => {
+      const { schedules, runs } = await scheduler.read()
+      const zone = timeZone()
+      const summaries = new Map<string, RepeatSummary>()
+      for (const schedule of schedules) {
+        if (schedule.owner.kind !== 'task') continue
+        const next = schedule.enabled ? nextRunIso(schedule, runs, now(), zone) : null
+        summaries.set(schedule.owner.todoId, {
+          when: ruleWords(schedule.rule, zone),
+          chat: schedule.chat,
+          next: next ? dayTimeWords(next, zone) : null,
+          ...(schedule.enabled ? {} : { off: true as const }),
+        })
+      }
+      return summaries
+    },
+    offersOn: async () => (await scheduler.read()).settings.chatOffers,
+  }
+
+  return { owner, repeats }
+}

@@ -1,23 +1,16 @@
-import type { TodoItem } from '../api/chatTasks'
-import { sortOpenTodos } from '../utils/inboxTasks'
-import { zonedClock } from './notificationSchedule'
 import type { CustomNotification } from './webPushTurnNotifier'
 
 /**
- * What the scheduled pushes say: the morning brief, and the one summary that quiet hours fold
- * their held pushes into. Both are a title and segments joined by " · ", which fit the push body
- * (webPushTurnNotifier cuts it at 180 characters) by naming fewer things, never by losing a count.
+ * The one summary quiet hours fold their held pushes into: a title and segments joined by " · ",
+ * which fit the push body (webPushTurnNotifier cuts it at 180 characters) by naming fewer things,
+ * never by losing a count.
  */
 
 const MAX_BODY_LENGTH = 180
 const MAX_NAME_LENGTH = 48
 const SEPARATOR = ' · '
 
-export const MORNING_BRIEF_TAG = 'codexui-morning-brief'
 export const AWAY_SUMMARY_TAG = 'codexui-away-summary'
-
-/** What the brief counts: open to-dos, and the inbox's Needs you and unread totals. */
-export type BriefInputs = { todos: TodoItem[]; needsYou: number; unread: number }
 
 /** A push quiet hours held back, kept for the summary when they end. */
 export type HeldPush = {
@@ -32,7 +25,7 @@ export type HeldPush = {
   threadId?: string
 }
 
-/** A count that may name what it counts: "2 to-dos due today: A, B". */
+/** A count that may name what it counts: "2 chats finished: A, B". */
 type Segment = { lead: string; names?: string[] }
 
 function count(amount: number, one: string, many = `${one}s`): string {
@@ -65,47 +58,6 @@ function bodyOf(segments: Segment[]): string {
     spare -= text.length - segment.lead.length
     return text
   }).join(SEPARATOR)
-}
-
-/**
- * "Good morning · 2 to-dos due today: Renew the JetKVM warranty, Check backups · 1 chat needs
- * you · 5 unread", keeping only the segments that apply; null when there is nothing to say.
- * Due dates are read as calendar days in `timeZone`; overdue to-dos lead their names.
- */
-export function composeMorningBrief(input: BriefInputs & { now: number; timeZone: string }): CustomNotification | null {
-  const today = zonedClock(input.now, input.timeZone).date
-  const overdue: string[] = []
-  const dueToday: string[] = []
-  for (const todo of sortOpenTodos(input.todos.filter((item) => !item.completedAtIso))) {
-    const dueAt = Date.parse(todo.dueAtIso ?? '')
-    if (!Number.isFinite(dueAt)) continue
-    const day = zonedClock(dueAt, input.timeZone).date
-    if (day < today) overdue.push(todo.text)
-    else if (day === today) dueToday.push(todo.text)
-  }
-
-  const segments: Segment[] = []
-  const todoLead = [
-    dueToday.length > 0 ? `${count(dueToday.length, 'to-do')} due today` : '',
-    overdue.length > 0 ? (dueToday.length > 0 ? `${overdue.length.toString()} overdue` : `${count(overdue.length, 'to-do')} overdue`) : '',
-  ].filter(Boolean).join(', ')
-  if (todoLead) segments.push({ lead: todoLead, names: [...overdue, ...dueToday] })
-  if (input.needsYou > 0) segments.push({ lead: `${count(input.needsYou, 'chat needs', 'chats need')} you` })
-  if (input.unread > 0) segments.push({ lead: `${input.unread.toString()} unread` })
-  if (segments.length === 0) return null
-
-  return {
-    title: 'Good morning',
-    body: bodyOf(segments),
-    // The inbox, on its To do group when to-dos lead the brief.
-    url: todoLead ? '/#/?activity=todos' : '/#/?activity=all',
-    tag: MORNING_BRIEF_TAG,
-  }
-}
-
-/** The held pushes the morning brief stands for: its unread count covers chats and board updates. */
-export function isCoveredByBrief(push: HeldPush): boolean {
-  return push.kind !== 'alert'
 }
 
 /**

@@ -134,7 +134,7 @@ export type WebPushTurnNotifier = {
   sendCustomNotification: (notification: CustomNotification) => Promise<{ sent: number; failed: number }>
   /**
    * Alerts every device the way it takes chat alerts ("Only when unfocused" stays quiet in front
-   * of an open app), without an inbox entry: the morning brief and the quiet-hours summary.
+   * of an open app), without an inbox entry: the quiet-hours summary.
    */
   sendScheduledNotification: (notification: CustomNotification) => Promise<void>
   readHistory: () => Promise<{ items: StoredNotificationHistoryItem[]; dismissals: StoredNotificationDismissal[] }>

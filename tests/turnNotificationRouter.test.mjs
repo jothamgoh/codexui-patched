@@ -49,9 +49,18 @@ const signInAlertSource = await readFile(new URL('../src/server/claudeSignInAler
 const signInAlertModuleUrl = `data:text/javascript;base64,${Buffer.from(ts.transpileModule(signInAlertSource, {
   compilerOptions: { module: ts.ModuleKind.ES2022, target: ts.ScriptTarget.ES2022 },
 }).outputText).toString('base64')}`
+const inboxUtilitySource = await readFile(new URL('../src/utils/inbox.ts', import.meta.url), 'utf8')
+const inboxUtilityModuleUrl = `data:text/javascript;base64,${Buffer.from(ts.transpileModule(inboxUtilitySource, {
+  compilerOptions: { module: ts.ModuleKind.ES2022, target: ts.ScriptTarget.ES2022 },
+}).outputText).toString('base64')}`
+const inboxAlertSource = (await readFile(new URL('../src/server/inboxAlert.ts', import.meta.url), 'utf8'))
+  .replaceAll("from '../utils/inbox'", `from '${inboxUtilityModuleUrl}'`)
+const inboxAlertModuleUrl = `data:text/javascript;base64,${Buffer.from(ts.transpileModule(inboxAlertSource, {
+  compilerOptions: { module: ts.ModuleKind.ES2022, target: ts.ScriptTarget.ES2022 },
+}).outputText).toString('base64')}`
 const { createTurnNotificationRouter } = await importTypeScriptModule(
   '../src/server/turnNotificationRouter.ts',
-  [['../utils/codexThreadSource.js', threadSourceModuleUrl], ['./projectBoardNotificationEvents.js', boardEventModuleUrl], ['../utils/projectBoardNotifications', boardUtilityModuleUrl], ['../utils/inputRequestNotifications', inputRequestModuleUrl], ['../utils/turnContinuation', turnContinuationModuleUrl], ['./claudeSignInAlert.js', signInAlertModuleUrl]],
+  [['../utils/codexThreadSource.js', threadSourceModuleUrl], ['./projectBoardNotificationEvents.js', boardEventModuleUrl], ['../utils/projectBoardNotifications', boardUtilityModuleUrl], ['../utils/inputRequestNotifications', inputRequestModuleUrl], ['../utils/turnContinuation', turnContinuationModuleUrl], ['./claudeSignInAlert.js', signInAlertModuleUrl], ['./inboxAlert.js', inboxAlertModuleUrl]],
 )
 
 const delay = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds))

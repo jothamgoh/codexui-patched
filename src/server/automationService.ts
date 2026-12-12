@@ -165,18 +165,20 @@ export class AutomationService {
     return this.publish(await this.store.updateRun(id, changes))
   }
 
-  augmentThreadStartParams(params: unknown): Record<string, unknown> {
+  /** `without` names extra tools this chat must not get, such as the inbox tool for project-board chats. */
+  augmentThreadStartParams(params: unknown, { without = [] }: { without?: readonly string[] } = {}): Record<string, unknown> {
     const record = asRecord(params) ?? {}
     const currentTools = Array.isArray(record.dynamicTools) ? record.dynamicTools : []
     const replaced = new Set(['automation_update', ...this.extraDynamicTools.map(({ spec }) => spec.name)])
     const tools = currentTools.filter((entry) => !replaced.has(readString(asRecord(entry)?.name)))
+    const extras = this.extraDynamicTools.filter(({ spec }) => !without.includes(spec.name))
     return {
       ...record,
-      dynamicTools: [...tools, this.dynamicToolSpec, ...this.extraDynamicTools.map(({ spec }) => spec)],
+      dynamicTools: [...tools, this.dynamicToolSpec, ...extras.map(({ spec }) => spec)],
       developerInstructions: [
         readString(record.developerInstructions),
         'You can manage scheduled tasks with automation_update. For an unconfirmed or ambiguous schedule, propose it first. Existing-chat tasks use kind heartbeat and the current thread ID. New-chat project tasks use kind cron and a cwd. Use scheduleType recurring plus an RRULE for repeating work. Use scheduleType once plus runAtIso for a one-time task. Interpret RRULE wall-clock time and one-time requests in Singapore time (Asia/Singapore, GMT+8).',
-        ...this.extraDynamicTools.map(({ instructions }) => instructions),
+        ...extras.map(({ instructions }) => instructions),
       ].filter(Boolean).join('\n\n'),
     }
   }

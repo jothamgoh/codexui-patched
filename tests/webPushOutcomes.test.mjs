@@ -203,11 +203,11 @@ test('a scheduled push reaches each device in its own alert mode and stays out o
   const { open } = await setUp(t, { subscriptions: [device('phone', 'unfocused'), device('desk', 'always')] })
   const { notifier, history } = open()
 
-  await notifier.sendScheduledNotification({ title: 'Good morning', body: '2 to-dos due today: A, B · 5 unread', url: '/#/?activity=todos', tag: 'codexui-morning-brief' })
+  await notifier.sendScheduledNotification({ title: 'While you were away', body: '2 chats finished: A, B', url: '/#/?activity=all', tag: 'codexui-away-summary' })
   assert.deepEqual(
     globalThis.__recordedPushes.map(({ title, body, url, tag, mode }) => ({ title, body, url, tag, mode })).sort((left, right) => left.mode.localeCompare(right.mode)),
-    ['always', 'unfocused'].map((mode) => ({ title: 'Good morning', body: '2 to-dos due today: A, B · 5 unread', url: '/#/?activity=todos', tag: 'codexui-morning-brief', mode })),
-    'a device set to "Only when unfocused" keeps that for the brief too',
+    ['always', 'unfocused'].map((mode) => ({ title: 'While you were away', body: '2 chats finished: A, B', url: '/#/?activity=all', tag: 'codexui-away-summary', mode })),
+    'a device set to "Only when unfocused" keeps that for the summary too',
   )
   assert.deepEqual((await history()).items, [])
 })

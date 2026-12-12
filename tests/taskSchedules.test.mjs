@@ -361,6 +361,10 @@ test("todo_update repeat sets, changes and stops a task's repeat, with chat offe
   ;[schedule] = schedules
   assert.deepEqual([schedules.length, schedule.rule.rrule, schedule.chat, schedule.prompt], [1, 'FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR;BYHOUR=8;BYMINUTE=45', 'fresh', 'Only roles in Singapore.'])
   assert.match(await call({ action: 'repeat', todoId: jobs.id, repeat: 'FREQ=WEEKLY;BYDAY=MO;BYHOUR=9;BYMINUTE=0' }), /^"Check the job boards" repeats every Monday at 9:00 AM, in a new chat each time\. Next run: Mon 14 Dec, 9:00 AM\.$/u)
+  // A fresh run's effort, as a moved job keeps it, goes when runs move to the task's own chat.
+  await env.scheduler.update(schedule.id, { effort: 'low' })
+  assert.match(await call({ action: 'repeat', todoId: jobs.id, repeat: { chat: 'same' } }), /, in its own chat\./u)
+  assert.deepEqual([(await env.scheduler.read()).schedules[0].chat, (await env.scheduler.read()).schedules[0].effort], ['same', null])
 
   // null stops it: Monday 9:00 comes and nothing runs.
   assert.equal(await call({ action: 'repeat', todoId: jobs.id, repeat: null }), '"Check the job boards" no longer repeats.')

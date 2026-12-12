@@ -204,6 +204,8 @@ function readRepeat(value: unknown, current: Schedule | null, timeZone: string, 
   if (record.every !== undefined) changes.rule = { kind: 'repeat', rrule: everyRule(record, current, timeZone, now) }
   if (!changes.rule && !current) throw new ScheduleRequestError('Say when it repeats: { every: "day", at: "08:45" }, or an RRULE.')
   if (record.chat !== undefined) changes.chat = record.chat
+  // A chat that exists keeps its own effort: a fresh run's goes when runs move to the task's chat.
+  if (record.chat === 'same') changes.effort = null
   if (record.prompt !== undefined) changes.prompt = record.prompt
   return changes
 }

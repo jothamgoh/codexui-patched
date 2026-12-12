@@ -79,7 +79,7 @@ export function createServer(options: ServerOptions = {}): ServerInstance {
     app.use(authSession.middleware)
   }
 
-  // 2. Notification preferences: Telegram, the morning brief and quiet hours
+  // 2. Notification preferences: Telegram and quiet hours
   app.use(telegramTurnNotifier.handleRequest)
   app.use(notificationScheduler.handleRequest)
 

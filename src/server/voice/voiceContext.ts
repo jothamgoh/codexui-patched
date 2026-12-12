@@ -125,8 +125,7 @@ export function boardInputs(snapshot: ProjectBoardSnapshot | null) {
   return { boardThreadIds, boardActivity: collectProjectBoardActivity(snapshot), boardActivityTitles, boardAttention }
 }
 
-/** The panel's selection from server state: its chats, board inputs and sections. The morning brief counts it too. */
-export function selectSnapshotActivity(snapshot: VoiceSourceSnapshot) {
+export function buildVoiceContext(snapshot: VoiceSourceSnapshot): VoiceContext {
   const threads = flagThreads(snapshot)
   const board = boardInputs(snapshot.boardSnapshot)
   const pendingRequests = snapshot.pendingRequests.map((request) => {
@@ -150,11 +149,7 @@ export function selectSnapshotActivity(snapshot: VoiceSourceSnapshot) {
     pinnedThreadIds: snapshot.pinnedThreadIds,
     readAtByThreadId: snapshot.readState.readAtByThreadId,
   })
-  return { threads, board, selection }
-}
 
-export function buildVoiceContext(snapshot: VoiceSourceSnapshot): VoiceContext {
-  const { threads, board, selection } = selectSnapshotActivity(snapshot)
   const chats = new Map(selection.activityThreads.map((thread) => [thread.id, thread]))
   const projectLabel = (thread: UiThread) => snapshot.workspaceRoots.labels[thread.cwd] || thread.projectName
   const used = new Set<string>()

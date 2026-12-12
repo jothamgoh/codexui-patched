@@ -66,29 +66,22 @@ function manualTimers() {
  * Schedulers on one state file in a temporary folder, with a settable clock, recorded sends and
  * timers that never fire on their own. `open()` again is a server restart.
  */
-async function setUp(t, { inputs = { todos: [], needsYou: 0, unread: 3 }, titles = {}, state } = {}) {
+async function setUp(t, { titles = {}, state } = {}) {
   const directory = await mkdtemp(join(tmpdir(), 'codexui-schedule-'))
   const stateFilePath = join(directory, 'codexui-notification-schedule.json')
   if (state) await writeFile(stateFilePath, JSON.stringify(state))
   const harness = {
     now: sgt('07:00'),
-    inputs,
     sent: [],
     logs: [],
     stateFilePath,
     scheduler: null,
     timers: null,
-    /** What the scheduler reads while it puts the brief together. */
-    onReadInputs: () => undefined,
     open() {
       harness.scheduler?.dispose()
       harness.timers = manualTimers()
       harness.scheduler = createNotificationScheduler({
         stateFilePath,
-        readBriefInputs: async () => {
-          harness.onReadInputs()
-          return harness.inputs
-        },
         readChatTitles: async () => titles,
         send: async (push) => { harness.sent.push(push) },
         now: () => harness.now,
@@ -116,72 +109,30 @@ async function setUp(t, { inputs = { todos: [], needsYou: 0, unread: 3 }, titles
 
 const chatPush = (threadId, kind = 'finished', atIso = '2026-12-12T17:00:00Z') =>
   ({ id: `${threadId}:turn`, kind, title: `Chat ${threadId}`, url: `/#/thread/${threadId}`, atIso, threadId })
-const alertPush = { id: 'codexui-claude-sign-in', kind: 'alert', title: 'Claude sign-in expired', url: '/#/', atIso: '2026-12-12T18:00:00Z' }
-const quietState = (briefEnabled = true) => ({
-  schedule: { timeZone: 'Asia/Singapore', morningBrief: { enabled: briefEnabled, time: '08:00' }, quietHours: { enabled: true, from: '23:00', to: '08:00' } },
-})
+const quietState = { schedule: { timeZone: 'Asia/Singapore', quietHours: { enabled: true, from: '23:00', to: '08:00' } } }
 
-// --- The morning brief -----------------------------------------------------------------------
-
-test('the brief goes out at 08:00 once, and a restart later that morning does not repeat it', async (t) => {
-  const harness = await setUp(t)
-  await harness.checkAt(sgt('07:59'))
-  assert.equal(harness.sent.length, 0)
-  await harness.checkAt(sgt('08:00'))
-  await harness.checkAt(sgt('08:01'))
-  assert.deepEqual(harness.sent, [{ title: 'Good morning', body: '3 unread', url: '/#/?activity=all', tag: 'codexui-morning-brief' }])
-  assert.equal((await harness.saved()).lastBriefDate, '2026-12-13', 'the date is saved next to the other state')
-
-  harness.open()
-  await harness.checkAt(sgt('08:30'))
-  assert.equal(harness.sent.length, 1, 'restarted at 08:30, it remembers this morning')
-  await harness.checkAt(sgt('07:59', '2026-12-14'))
-  await harness.checkAt(sgt('08:00', '2026-12-14'))
-  assert.equal(harness.sent.length, 2, 'and sends again the next morning')
-})
-
-test('a server down at 08:00 catches up once when it starts before noon, and not after', async (t) => {
-  const late = await setUp(t)
-  await late.checkAt(sgt('09:30'))
-  await late.checkAt(sgt('09:31'))
-  assert.equal(late.sent.length, 1)
-
-  const afterNoon = await setUp(t)
-  await afterNoon.checkAt(sgt('12:30'))
-  assert.equal(afterNoon.sent.length, 0)
-})
-
-test('with nothing to say no brief goes out, and none later that day', async (t) => {
-  const harness = await setUp(t, { inputs: { todos: [], needsYou: 0, unread: 0 } })
-  await harness.checkAt(sgt('08:00'))
-  harness.inputs = { todos: [], needsYou: 0, unread: 4 }
-  await harness.checkAt(sgt('08:05'))
-  harness.open()
-  await harness.checkAt(sgt('09:00'))
-  assert.equal(harness.sent.length, 0)
-  assert.match(harness.logs.join('\n'), /Nothing to say/u)
-})
+// --- Quiet hours ---------------------------------------------------------------------------------
 
 test('the timer first checks after the start delay, then at the start of every minute', async (t) => {
-  const harness = await setUp(t)
+  const harness = await setUp(t, { state: quietState })
   assert.equal(harness.timers.armed.length, 1)
   assert.equal(harness.timers.armed[0].delayMs, 30_000, 'it lets the chat backends start first')
   harness.now = sgt('07:59:30')
+  harness.scheduler.hold(chatPush('a'))
   await harness.timers.fire()
   assert.equal(harness.timers.armed.length, 2)
   assert.equal(harness.timers.armed[1].delayMs, 30_050, 'just after 08:00:00')
+  assert.equal(harness.sent.length, 0, 'still quiet at 07:59')
   harness.now = sgt('08:00:00.050')
   await harness.timers.fire()
-  assert.equal(harness.sent.length, 1, 'the re-armed timer sent the brief at 08:00')
+  assert.equal(harness.sent.length, 1, 'the re-armed timer sent the summary as quiet hours ended at 08:00')
   assert.equal(harness.timers.armed[2].delayMs, 60_000, 'and checks again a minute later')
   harness.scheduler.dispose()
   assert.equal(harness.timers.armed[2].cleared, true, 'disposing stops the timer')
 })
 
-// --- Quiet hours ---------------------------------------------------------------------------------
-
 test('quiet hours hold pushes and end with one summary of them', async (t) => {
-  const harness = await setUp(t, { state: quietState(false), titles: { b: 'Fix the login bug' } })
+  const harness = await setUp(t, { state: quietState, titles: { b: 'Fix the login bug' } })
   harness.now = sgt('22:59', '2026-12-12')
   assert.equal(harness.scheduler.isQuiet(), false)
   harness.now = sgt('23:30', '2026-12-12')
@@ -204,32 +155,8 @@ test('quiet hours hold pushes and end with one summary of them', async (t) => {
   assert.deepEqual((await harness.saved()).held, [])
 })
 
-test('a brief due when quiet hours end stands for the held chats; only alerts still get a summary', async (t) => {
-  const harness = await setUp(t, { state: quietState(true) })
-  harness.now = sgt('01:00')
-  harness.scheduler.hold(chatPush('a'))
-  harness.scheduler.hold(alertPush)
-  await harness.checkAt(sgt('08:00'))
-  assert.deepEqual(harness.sent.map((push) => `${push.title} · ${push.body}`), [
-    'Good morning · 3 unread',
-    'While you were away · Claude sign-in expired',
-  ], 'the brief first, then the alert it does not cover')
-})
-
-test('a push held while the brief is put together waits for the summary', async (t) => {
-  const harness = await setUp(t, { state: { schedule: { ...quietState(true).schedule, morningBrief: { enabled: true, time: '07:30' } } } })
-  harness.now = sgt('01:00')
-  harness.scheduler.hold(chatPush('before'))
-  harness.onReadInputs = () => harness.scheduler.hold(chatPush('during', 'finished', '2026-12-12T23:30:00Z'))
-  await harness.checkAt(sgt('07:30'))
-  assert.deepEqual(harness.sent.map((push) => push.title), ['Good morning'], 'the brief goes out during quiet hours')
-  await harness.checkAt(sgt('08:00'))
-  assert.deepEqual(harness.sent.map((push) => push.body), ['3 unread', '1 chat finished: Chat during'])
-  assert.equal(harness.sent[1].url, '/#/thread/during', 'one held chat opens that chat')
-})
-
 test('held pushes survive a restart and go out when the server starts after quiet hours', async (t) => {
-  const harness = await setUp(t, { state: quietState(false) })
+  const harness = await setUp(t, { state: quietState })
   harness.now = sgt('01:00')
   harness.scheduler.hold(chatPush('a'))
   await new Promise((resolve) => setTimeout(resolve, 20))
@@ -240,7 +167,7 @@ test('held pushes survive a restart and go out when the server starts after quie
 })
 
 test('turning quiet hours off sends what they held at the next check', async (t) => {
-  const harness = await setUp(t, { state: quietState(false) })
+  const harness = await setUp(t, { state: quietState })
   harness.now = sgt('01:00')
   harness.scheduler.hold(chatPush('a'))
   const server = await serve(t, harness.scheduler)
@@ -284,10 +211,10 @@ test('GET answers the defaults; PUT changes only what it names, is saved, and a 
   const server = await serve(t, harness.scheduler)
   assert.deepEqual(await server.get(), {
     status: 200,
-    body: { data: { timeZone: 'Asia/Singapore', morningBrief: { enabled: true, time: '08:00' }, quietHours: { enabled: false, from: '23:00', to: '08:00' } } },
+    body: { data: { timeZone: 'Asia/Singapore', quietHours: { enabled: false, from: '23:00', to: '08:00' } } },
   })
-  const changed = await server.put({ morningBrief: { time: '07:15' }, quietHours: { enabled: true, from: '22:30' } })
-  const expected = { timeZone: 'Asia/Singapore', morningBrief: { enabled: true, time: '07:15' }, quietHours: { enabled: true, from: '22:30', to: '08:00' } }
+  const changed = await server.put({ quietHours: { enabled: true, from: '22:30' } })
+  const expected = { timeZone: 'Asia/Singapore', quietHours: { enabled: true, from: '22:30', to: '08:00' } }
   assert.deepEqual(changed, { status: 200, body: { data: expected } })
   assert.deepEqual((await server.get()).body.data, expected)
   assert.deepEqual((await harness.saved()).schedule, expected)
@@ -301,7 +228,7 @@ test('PUT refuses bad input with 400 and keeps the settings; other methods and p
   const server = await serve(t, harness.scheduler)
   const before = (await server.get()).body.data
   for (const [body, message] of [
-    [{ morningBrief: { time: '8 o\'clock' } }, /morningBrief\.time must be a time/u],
+    [{ quietHours: { to: '8 o\'clock' } }, /quietHours\.to must be a time/u],
     [{ quietHours: { from: '08:00' } }, /different start and end/u],
     [{ timeZone: 'Nowhere/Town' }, /IANA time zone/u],
     ['{not json', /JSON object/u],
@@ -319,10 +246,31 @@ test('a damaged state file falls back on the defaults and is replaced on the nex
   const harness = await setUp(t)
   await writeFile(harness.stateFilePath, '{ damaged')
   const server = await serve(t, harness.open())
-  assert.equal((await server.get()).body.data.morningBrief.time, '08:00')
+  assert.deepEqual((await server.get()).body.data.quietHours, { enabled: false, from: '23:00', to: '08:00' })
   assert.match(harness.logs.join('\n'), /not valid JSON/u)
-  assert.equal((await server.put({ morningBrief: { enabled: false } })).status, 200)
-  assert.equal((await harness.saved()).schedule.morningBrief.enabled, false)
+  assert.equal((await server.put({ quietHours: { enabled: true } })).status, 200)
+  assert.equal((await harness.saved()).schedule.quietHours.enabled, true)
+})
+
+test('a morningBrief or lastBriefDate from an older version, saved or sent, is ignored without error', async (t) => {
+  const quietHours = { enabled: true, from: '23:00', to: '08:00' }
+  const harness = await setUp(t, {
+    state: {
+      version: 1,
+      schedule: { timeZone: 'Asia/Singapore', morningBrief: { enabled: true, time: '08:00' }, quietHours },
+      lastBriefDate: '2026-12-12',
+      held: [chatPush('a')],
+    },
+  })
+  const server = await serve(t, harness.scheduler)
+  const expected = { timeZone: 'Asia/Singapore', quietHours }
+  assert.deepEqual((await server.get()).body.data, expected, 'the saved quiet hours apply, and nothing about a brief comes back')
+  await harness.checkAt(sgt('08:00'))
+  assert.deepEqual(harness.sent.map((push) => `${push.title} · ${push.body}`), ['While you were away · 1 chat finished: Chat a'], 'no brief, and the summary keeps the held chat')
+  assert.deepEqual(await server.put({ morningBrief: { enabled: false }, lastBriefDate: '2026-12-13' }), { status: 200, body: { data: expected } })
+  const saved = await harness.saved()
+  assert.deepEqual(saved.schedule, expected)
+  assert.equal('lastBriefDate' in saved, false, 'the next save leaves both out of the file')
 })
 
 // --- Channels -----------------------------------------------------------------------------------------
@@ -349,12 +297,12 @@ test('Telegram sends a scheduled message with its link only while its alerts are
     await rm(directory, { recursive: true, force: true })
   })
 
-  await createTelegramTurnNotifier().sendScheduledMessage('Good morning · 3 unread', '/#/?activity=all')
-  assert.deepEqual(requests.map((request) => request.body.text), ['Good morning · 3 unread\nhttps://agents.example.test/#/?activity=all'])
+  await createTelegramTurnNotifier().sendScheduledMessage('While you were away · 2 chats finished', '/#/?activity=all')
+  assert.deepEqual(requests.map((request) => request.body.text), ['While you were away · 2 chats finished\nhttps://agents.example.test/#/?activity=all'])
   assert.equal(requests[0].url, 'https://api.telegram.org/bottest-token/sendMessage')
 
   process.env.CODEXUI_TELEGRAM_NOTIFICATIONS = 'off'
-  await createTelegramTurnNotifier().sendScheduledMessage('Good morning · 3 unread', '/#/?activity=all')
+  await createTelegramTurnNotifier().sendScheduledMessage('While you were away · 2 chats finished', '/#/?activity=all')
   assert.equal(requests.length, 1, 'Telegram alerts turned off send nothing')
 })
 

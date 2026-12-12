@@ -207,3 +207,42 @@ test("each source hears which reply its send started, and whether another source
   await eventually(() => assert.equal(notes.sends.length, 3))
   assert.deepEqual(notes.sends[2], { ids: ['n4'], error: 'Session is busy in another app', turn: { id: '', shared: false } })
 })
+
+test('a send the user writes during makes a shared reply, never a quiet one; sources hear every write', async () => {
+  const chats = fakeChats()
+  /** Set to a chat: the user writes to it while the next turn/start goes out. */
+  const writeDuringSend = { threadId: '' }
+  const mailbox = new ChatMailbox({
+    rpc: async (method, params) => {
+      if (method === 'turn/start' && writeDuringSend.threadId === params.threadId) {
+        writeDuringSend.threadId = ''
+        mailbox.userWrote(params.threadId)
+      }
+      return chats.rpc(method, params)
+    },
+    isReplying: () => false,
+    settleDelayMs: 0,
+    retryIntervalMs: 60_000,
+  })
+  const notes = memorySource()
+  const heard = []
+  mailbox.addSource({ ...notes.mail, quiet: true, userWrote: (threadId) => heard.push(threadId) })
+
+  notes.add({ id: 'n1', threadId: 'chat-c', text: '[Task] Alone', atIso: NOW })
+  mailbox.wake('chat-c')
+  await eventually(() => assert.equal(notes.sends.length, 1))
+  assert.deepEqual(notes.sends[0].turn, { id: 'turn-2', shared: false })
+
+  // The user's message lands while the next one goes out: the reply that follows answers them too.
+  writeDuringSend.threadId = 'chat-c'
+  notes.add({ id: 'n2', threadId: 'chat-c', text: '[Task] With the user', atIso: NOW })
+  mailbox.wake('chat-c')
+  await eventually(() => assert.equal(notes.sends.length, 2))
+  assert.deepEqual(notes.sends[1].turn, { id: 'turn-4', shared: true })
+  const params = { threadId: 'chat-c', turn: { id: 'turn-4', status: 'completed' } }
+  mailbox.handleNotification({ method: 'turn/completed', params })
+  assert.equal(isFollowUpTurn(params), false, 'a reply that answers the user alerts as usual')
+
+  mailbox.userWrote('chat-other')
+  assert.deepEqual(heard, ['chat-c', 'chat-other'])
+})

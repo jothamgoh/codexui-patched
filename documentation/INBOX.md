@@ -67,13 +67,60 @@ Rename the toggle to “Theme”.
 - An answer waits while its chat is mid-reply, and goes out once the reply
   ends: the server follows each chat's turn events from Codex and Claude.
 - Answers for the same chat go out together as one message, in the order they
-  were given, separated by a blank line. `parseInboxReplies` in
-  `src/utils/inbox.ts` reads them back for display.
+  were given, separated by a blank line, with any [task notes](#task-follow-ups)
+  waiting for that chat. `parseChatMail` in `src/utils/chatMail.ts` reads them
+  back for display. The chat mailbox, `src/server/chatMailbox.ts`, does the
+  sending for both.
 - A failed send is retried every 30 seconds and after the chat's next reply.
   After 5 failures the answer is marked `failed` until the user retries it.
 - A plain "Got it" on an FYI sends nothing.
 - Answers survive a restart: the server retries waiting answers within 30
   seconds of starting.
+
+## Task follow-ups
+
+A chat that suggests a task with `todo_update` follows it, as Duet follows the
+session it sets up. Once the user starts the task, the suggesting chat (C)
+hears how the task's chat (T) is doing through `[Task]` notes:
+
+```text
+[Task] “Book the Nagano rental car” finished a reply (task 6f1c…, chat 019a…):
+Booked a 4WD at Iiyama station. Pickup 23 Jan, 10:00.
+[Task] “Book the Nagano rental car” was marked done (task 6f1c…).
+```
+
+- T finishing a reply sends a note with the first 600 or so characters of the
+  reply, once T has stayed idle for 20 seconds (2 minutes after a reply that
+  said T carries on by itself), so replies in a row make one note. A reply
+  that stopped with an error says so; one the user interrupted sends nothing.
+- No note while T is replying, runs background work, or waits on the user for
+  an approval, a question, or an open decision or review card: the user is
+  alerted directly, and T's next reply brings the news.
+- Marking the task done or deleting it, by anyone, sends a last note and ends
+  the following; reopening the task follows it again. While T is replying,
+  that note waits for T's reply note, and both go out as one message.
+- A chat is never told about itself, nor about T's own replies to `[Task]`
+  notes, so two chats that follow each other's tasks cannot trade notes.
+- Suggested tasks are followed unless the chat passes `follow: false`; the
+  user's own to-dos never are. `todo_update` `list` shows each task's state
+  (suggested, working, waiting on the user, finished or failed with when and a
+  one-line outcome, or done), its chat id and its `#/?todo=<id>` link.
+- Notes go out through the same mailbox as inbox answers, in one message with
+  any answers waiting for C. They survive a restart in
+  `$CODEX_HOME/codexui-task-notes.json` (mode 600). A note C does not take
+  after 5 tries stops the following, and the server log says so.
+- C's reply to a message of `[Task]` notes alone sends no "reply finished"
+  push, Telegram message or page alert, and stays out of the Activity list,
+  unless it fails: T's finish already alerted the user, and C asks with an
+  inbox card when it needs them. A message with an inbox answer alerts as
+  before, and so does a quiet reply the user writes into.
+- C's transcript shows each note as a task update: a status glyph, the task as
+  a link to its page, Open chat, and the start of the reply, expandable. A
+  followed task's page says which chat follows it.
+
+The code is `src/server/taskFollower.ts` with its note store, the format in
+`src/utils/taskNotes.ts`, and the alert rule in `src/utils/turnAlerts.ts`.
+`npm run test:chat-tasks` and `npm run test:inbox` cover it.
 
 ## Storage and API
 

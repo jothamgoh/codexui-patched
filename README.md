@@ -56,6 +56,10 @@ of your computer to this repository.
 - **Answer chats from one inbox.** Chats post decisions, reviews with proof
   and FYIs as inbox cards, and your answer goes back to the chat that asked.
   See the [Inbox guide](documentation/INBOX.md).
+- **Let a chat follow the tasks it suggests.** Once you start one, the chat
+  that suggested it hears when the task's chat finishes, checks the result and
+  reports back, without a second alert. See
+  [Task follow-ups](documentation/INBOX.md#task-follow-ups).
 - **Use voice and attachments.** Dictate a prompt or attach local files and
   images.
 - **Keep a draft in each chat.** Switch between chats without losing unsent

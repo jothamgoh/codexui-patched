@@ -798,9 +798,15 @@ const boardActivity = computed(() => collectProjectBoardActivity(projectBoardSna
 const pendingRequestThreadIds = computed(() => new Set(pendingServerRequests.value.map((request) => request.threadId).filter(Boolean)))
 const inboxCards = useInboxCards()
 const clockNow = useRelativeTimeClock()
-/** Chats waiting on a decision Jo has not made yet; the sidebar marks them as needing him. */
-const decisionCardThreadIds = computed(() => shownInboxCards(inboxCards.items.value, clockNow.value, inboxCards.answeringIds.value)
-  .flatMap((card) => card.kind === 'decision' ? [card.threadId] : []))
+/**
+ * Chats that finished their reply and wait on a decision Jo has not made yet: the sidebar and the
+ * chat's header say they need him. A chat still replying says it is working.
+ */
+const decisionCardThreadIds = computed(() => {
+  const replying = new Set(notificationThreads.value.flatMap((thread) => thread.inProgress ? [thread.id] : []))
+  return shownInboxCards(inboxCards.items.value, clockNow.value, inboxCards.answeringIds.value)
+    .flatMap((card) => card.kind === 'decision' && !replying.has(card.threadId) ? [card.threadId] : [])
+})
 const waitingThreadIds = computed(() => [...new Set([...pendingRequestThreadIds.value, ...decisionCardThreadIds.value])])
 const boardThreads = computed(() => Object.fromEntries(boardActivity.value.filter((item) => item.threadId).map((item) => [item.threadId, {
   boardId: item.boardId, featureId: item.featureId, title: item.title,
@@ -1103,7 +1109,7 @@ const chatStatus = computed(() => {
   const thread = selectedThread.value
   if (route.name !== 'thread' || !thread) return null
   return chatHeaderStatus({
-    needsInput: selectedThreadServerRequests.value.length > 0 || Boolean(selectedChatQuestion.value),
+    needsInput: selectedThreadServerRequests.value.length > 0 || Boolean(selectedChatQuestion.value) || decisionCardThreadIds.value.includes(thread.id),
     inProgress: thread.inProgress,
     hasBackgroundTasks: thread.hasBackgroundTasks,
     // Unknown until the server answers; the header then keeps saying "Done" for a finished chat.

@@ -29,11 +29,8 @@ function toStep(step: UiPlanStep): ChatPlanStep {
   return { text: step.text, activeText: step.activeText ?? '', status: step.status }
 }
 
-/**
- * Claude's plan as its plan tool calls left it, or null when it never made one. The calls can be
- * a chat's messages or, for a chat not on screen, its live notifications.
- */
-export function claudePlanFromMessages(messages: readonly Pick<UiMessage, 'planUpdate' | 'toolCall' | 'turnId'>[]): ChatPlan | null {
+/** Claude's plan as its plan tool calls left it, or null when it never made one. */
+export function claudePlanFromMessages(messages: readonly UiMessage[]): ChatPlan | null {
   let tasks = new Map<string, ChatPlanStep>()
   let turnId: string | null = null
   let seen = false

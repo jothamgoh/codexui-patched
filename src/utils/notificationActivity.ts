@@ -594,12 +594,12 @@ export function readLiveStep(notification: { method: string; params: unknown }):
 }
 
 /** How many of a chat's helpers are at work; one waiting on Jo counts under Needs you instead. */
-export function workingHelperCount(activity: Pick<NotificationActivity, 'threadHelpers' | 'waitingThreadIds'>, threadId: string): number {
+function workingHelperCount(activity: Pick<NotificationActivity, 'threadHelpers' | 'waitingThreadIds'>, threadId: string): number {
   return activity.threadHelpers.helpersByOwnerId[threadId]?.filter((helper) => helper.inProgress && !activity.waitingThreadIds.has(helper.id)).length ?? 0
 }
 
 /** "2 helpers working" beside a reply in progress, "Waiting on 2 helpers" once it has ended; '' for none. */
-export function helpersStepLabel(count: number, replying: boolean): string {
+function helpersStepLabel(count: number, replying: boolean): string {
   if (count === 0) return ''
   const helpers = `${count.toString()} ${count === 1 ? 'helper' : 'helpers'}`
   return replying ? `${helpers} working` : `Waiting on ${helpers}`
@@ -607,9 +607,9 @@ export function helpersStepLabel(count: number, replying: boolean): string {
 
 /**
  * What a running chat is doing when no live step says so: its helpers at work, or Claude's
- * background work that outlived the reply. The inbox's Working rows and the floating card share it.
+ * background work that outlived the reply.
  */
-export function quietRunningStep(activity: Pick<NotificationActivity, 'threadHelpers' | 'waitingThreadIds'>, thread: UiThread): string {
+function quietRunningStep(activity: Pick<NotificationActivity, 'threadHelpers' | 'waitingThreadIds'>, thread: UiThread): string {
   return helpersStepLabel(workingHelperCount(activity, thread.id), thread.inProgress)
     || (isThreadInBackground(thread) ? 'Background task running' : '')
 }

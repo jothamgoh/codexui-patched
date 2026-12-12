@@ -7,7 +7,7 @@ import ts from 'typescript'
 
 const source = await readFile(new URL('../src/server/hostFolders.ts', import.meta.url), 'utf8')
 const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ES2022, target: ts.ScriptTarget.ES2022 } }).outputText
-const { listHostFolders } = await import(`data:text/javascript;base64,${Buffer.from(compiled).toString('base64')}`)
+const { checkHostFolder, listHostFolders } = await import(`data:text/javascript;base64,${Buffer.from(compiled).toString('base64')}`)
 
 const clientSource = await readFile(new URL('../src/api/hostFolders.ts', import.meta.url), 'utf8')
 const clientCompiled = ts.transpileModule(clientSource, { compilerOptions: { module: ts.ModuleKind.ES2022, target: ts.ScriptTarget.ES2022 } }).outputText
@@ -100,4 +100,29 @@ test('large host directories return a bounded listing with an explicit truncatio
   const listing = await listHostFolders(home)
   assert.equal(listing.folders.length, 500)
   assert.equal(listing.truncated, true)
+})
+
+test('a folder picked for chats passes the picker\'s own checks and keeps the path as given', async (t) => {
+  const home = await fixture(t)
+  await mkdir(join(home, 'Project 2'))
+  await symlink(join(home, 'Project 2'), join(home, 'linked-folder'))
+  await writeFile(join(home, 'file.txt'), 'File')
+  assert.equal(await checkHostFolder(join(home, 'Project 2'), home), join(home, 'Project 2'))
+  assert.equal(await checkHostFolder(` ${join(home, 'Project 2')}/ `, home), join(home, 'Project 2'), 'tidied, without a trailing slash')
+  assert.equal(await checkHostFolder(join(home, 'linked-folder'), home), join(home, 'linked-folder'), 'a link stays a link, so its chats group with the others there')
+  assert.equal(await checkHostFolder('~/Project 2', home), join(home, 'Project 2'))
+  await assert.rejects(checkHostFolder('relative/path', home), (error) => error.statusCode === 400 && /full folder path/u.test(error.message))
+  await assert.rejects(checkHostFolder(`${home}/x\0y`, home), (error) => error.statusCode === 400)
+  await assert.rejects(checkHostFolder(join(home, 'file.txt'), home), (error) => error.statusCode === 400 && /not a file/u.test(error.message))
+  await assert.rejects(checkHostFolder(join(home, 'missing'), home), (error) => error.statusCode === 404 && /unavailable/u.test(error.message))
+})
+
+test('a folder picked for chats must be one CodexUI can open', { skip: process.getuid?.() === 0 }, async (t) => {
+  const home = await fixture(t)
+  const restricted = join(home, 'restricted')
+  await mkdir(restricted)
+  await chmod(restricted, 0)
+  try {
+    await assert.rejects(checkHostFolder(restricted, home), (error) => error.statusCode === 403 && /permissions/u.test(error.message))
+  } finally { await chmod(restricted, 0o700) }
 })

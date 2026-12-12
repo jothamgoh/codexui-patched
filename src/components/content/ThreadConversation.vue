@@ -97,7 +97,6 @@
           </div>
           <div v-else class="message-stack" :data-role="message.role">
             <TaskNotificationNote v-if="isTaskNotification(message)" :text="message.text" />
-            <RelayedMessageBubble v-else-if="relayedFor(message)" :message="relayedFor(message)!" />
             <ChatMailNote
               v-else-if="taskMailFor(message).length > 0"
               :parts="taskMailFor(message)"
@@ -910,7 +909,6 @@ import MessageMenuSheet from './chat/MessageMenuSheet.vue'
 import { replyQuote, useMessageMenu } from './chat/useMessageMenu'
 import MessageActionsButton from './chat/MessageActionsButton.vue'
 import TaskNotificationNote from './chat/TaskNotificationNote.vue'
-import RelayedMessageBubble from './chat/RelayedMessageBubble.vue'
 import TaskLiveRow from './chat/TaskLiveRow.vue'
 import ChatMailNote from './chat/ChatMailNote.vue'
 import StreamMark from './chat/StreamMark.vue'
@@ -927,7 +925,6 @@ import { useChatTodos } from './chat/useChatTodos'
 import { withTaskLinkStates } from './chat/appLinks'
 import { useTaskPage } from '../../composables/useTaskPage'
 import { useTaskStates } from '../../composables/useTaskStates'
-import { parseRelayedMessage, type RelayedMessage } from '../../utils/relayedMessages'
 import { todoLinkState } from '../../utils/inboxTasks'
 import type { ChangedFile } from './chat/chatDetails'
 import { firstNewRowId, timeLabelsByRowId, turnTimesFrom } from './chat/streamMarks'
@@ -1576,15 +1573,13 @@ function inboxRepliesFor(message: UiMessage): InboxReply[] {
   return parts.flatMap((part) => part.kind === 'inbox' ? [part.reply] : [])
 }
 
-/** A message another chat sent this one (`[From channel “…”] …`); null for any other. */
-function relayedFor(message: UiMessage): RelayedMessage | null {
-  return message.role === 'user' ? parseRelayedMessage(message.text) : null
-}
-
-/** A message CodexUI sent with [Task] notes about the tasks this chat follows, part by part; [] for any other. */
+/**
+ * A message CodexUI sent with [Task] notes about the tasks this chat follows, or with messages
+ * another chat sent this task's chat, part by part; [] for any other.
+ */
 function taskMailFor(message: UiMessage): ChatMailPart[] {
   const parts = message.role === 'user' ? parseChatMail(message.text) : []
-  return parts.some((part) => part.kind === 'task') ? parts : []
+  return parts.some((part) => part.kind !== 'inbox') ? parts : []
 }
 
 const messageMenu = useMessageMenu({
@@ -1600,7 +1595,7 @@ const messageMenuPreview = computed(() => messageMenu.menuMessage.value?.text.re
 /** Jo's messages and the agent's replies get the "⋯" menu; background task notes and task updates do not. */
 function hasMessageActions(message: UiMessage): boolean {
   if (message.role !== 'user' && message.role !== 'assistant') return false
-  if (isTaskNotification(message) || relayedFor(message) || taskMailFor(message).length > 0 || message.asyncQuestions?.length) return false
+  if (isTaskNotification(message) || taskMailFor(message).length > 0 || message.asyncQuestions?.length) return false
   return messageMenu.actionsFor(message).length > 0
 }
 

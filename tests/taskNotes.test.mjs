@@ -26,7 +26,9 @@ const {
   taskNoteText,
   taskNoteTitle,
   inboxReplyText,
-} = await loadModules('../src/utils/taskNotes.ts', '../src/utils/chatMail.ts', '../src/utils/inbox.ts')
+  parseTaskMessage,
+  taskMessageText,
+} = await loadModules('../src/utils/taskNotes.ts', '../src/utils/chatMail.ts', '../src/utils/inbox.ts', '../src/utils/taskMessages.ts')
 
 const TODO = '6f1c2a9e-0b7d-4c55-9a43-2f8e1d0c7b61'
 const CHAT = 'claude-0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0'
@@ -97,4 +99,31 @@ test('anything else is not mail, so it shows as written', () => {
   assert.deepEqual(parseChatMail(`[Inbox] Read your note “x” (card ibx_0123456789ab).\n\n[Task] not a note`), [])
   assert.equal(parseTaskNote(`[Task] “Book it” was marked done (task ${TODO}) and more.`), null)
   assert.equal(parseTaskNote(`[Task] “Book it” exploded (task ${TODO}).`), null)
+})
+
+test('a message for a task chat names its sender, a channel or a chat, and reads back as written', () => {
+  const fromChannel = { from: { kind: 'channel', name: 'Everything' }, text: 'Also check whether the policy covers the rental car excess.' }
+  assert.equal(taskMessageText(fromChannel), '[From channel “Everything”] Also check whether the policy covers the rental car excess.')
+  assert.deepEqual(parseTaskMessage(taskMessageText(fromChannel)), fromChannel)
+  const fromChat = { from: { kind: 'chat', name: 'Fix the build' }, text: 'Two things:\n\n1. Skip the flaky test.\n2. Rerun.' }
+  assert.deepEqual(parseChatMail(taskMessageText(fromChat)), [{ kind: 'message', message: fromChat }], 'blank lines inside a message stay in it')
+
+  assert.equal(
+    taskMessageText({ from: { kind: 'chat', name: '  Say “hi”\n to Ana  ' + 'x'.repeat(100) }, text: ' Hi ' }),
+    `[From chat “Say "hi" to Ana ${'x'.repeat(63)}…”] Hi`,
+    'a name stays on one line, without curly quotes, cut short',
+  )
+  assert.equal(parseTaskMessage('[From channel “Travel” Hello'), null)
+  assert.equal(parseTaskMessage('From channel “Travel”] Hello'), null)
+  assert.deepEqual(parseChatMail('[From someone “Travel”] Hello'), [], 'anything else shows as typed')
+})
+
+test('a message for a task chat that waited with inbox answers and task notes reads back part by part', () => {
+  const finished = { event: 'finished', todoId: TODO, title: 'Book the Nagano rental car', chatId: CHAT, excerpt: 'Booked it.' }
+  const message = { from: { kind: 'channel', name: 'Travel' }, text: 'Prefer a 4WD.\nAnd snow chains.' }
+  const answer = inboxReplyText({ id: 'ibx_0123456789ab', kind: 'fyi', title: 'Lift passes', status: 'resolved', resolution: { verdict: 'ack', choice: '', comment: 'Thanks.', resolvedAtIso: '' } })
+  const text = [taskNoteText(finished), taskMessageText(message), answer].join('\n\n')
+  assert.deepEqual(parseChatMail(text).map((part) => part.kind), ['task', 'message', 'inbox'])
+  assert.deepEqual(parseChatMail(text)[1], { kind: 'message', message })
+  assert.deepEqual(parseChatMail([taskMessageText(message), taskNoteText(finished)].join('\n\n')).map((part) => part.kind), ['message', 'task'])
 })

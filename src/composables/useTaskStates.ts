@@ -1,7 +1,7 @@
 import { computed, inject, provide, type ComputedRef, type InjectionKey, type Ref } from 'vue'
 import type { UiServerRequest, UiThread } from '../types/codex'
 import { chatStatusReader, selectNotificationActivity, type ChatActivityInput, type NotificationActivity } from '../utils/notificationActivity'
-import type { RelayedSender } from '../utils/relayedMessages'
+import type { TaskMessageSender } from '../utils/taskMessages'
 import { runningTasksFor, taskRowsByTodoId, type TaskRow } from '../utils/tasksView'
 import type { ThreadSourceMap } from '../utils/threadHelpers'
 import { useChatActivityFeed } from './useChatActivityFeed'
@@ -24,7 +24,7 @@ export type TaskStates = {
   /** Opens a task: its conversation once started, its page before. */
   openTask: (todoId: string) => void
   /** Opens who sent a relayed message: a channel's Chat tab, or a chat. */
-  openSender: (from: RelayedSender) => void
+  openSender: (from: TaskMessageSender) => void
 }
 
 export const TASK_STATES_KEY: InjectionKey<TaskStates> = Symbol('task-states')
@@ -38,7 +38,7 @@ export type TaskStatesSources = {
   /** The channel whose chat this is, for the live rows of a channel's tasks. */
   channelIdForThread: (threadId: string) => string | null
   openTask: (todoId: string) => void
-  openSender: (from: RelayedSender) => void
+  openSender: (from: TaskMessageSender) => void
 }
 
 /** Builds the app's task states from its chats and provides them to every screen below. */

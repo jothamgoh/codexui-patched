@@ -21,7 +21,12 @@ import {
 } from './threadMetadataStore'
 import { AutomationStore } from './automationStore'
 import { AUTOMATION_DYNAMIC_TOOL_SPEC, AutomationService } from './automationService'
-import { HostFolderError, listHostFolders } from './hostFolders'
+import { checkHostFolder, HostFolderError, listHostFolders } from './hostFolders'
+import { createChannelRoutes } from './channelRoutes'
+import { ChannelService } from './channelService'
+import { ChannelRequestError, ChannelStore } from './channelStore'
+import { createClaudeChats } from './claudeChats'
+import { TaskMessageStore, taskMessageMail } from './taskMessageStore'
 import { getCodexUiChildEnv } from './envFile'
 import {
   paginateThreadReadResult,
@@ -577,6 +582,8 @@ const THREAD_DONE_STATE_FILENAME = 'codexui-thread-done.json'
 const TODOS_STATE_FILENAME = 'codexui-todos.json'
 const INBOX_STATE_FILENAME = 'codexui-inbox.json'
 const TASK_NOTES_STATE_FILENAME = 'codexui-task-notes.json'
+const CHANNELS_STATE_FILENAME = 'codexui-channels.json'
+const TASK_MESSAGES_STATE_FILENAME = 'codexui-task-messages.json'
 let globalStateMutationQueue: Promise<void> = Promise.resolve()
 
 async function readCodexGlobalStateFile(): Promise<Record<string, unknown>> {
@@ -651,6 +658,35 @@ const threadDoneStore = new ThreadDoneStore({
 
 const todoStore = new TodoStore({
   stateFilePath: join(getCodexHomeDir(), TODOS_STATE_FILENAME),
+})
+
+/**
+ * Where new chats start, as far as the server can tell. The page remembers the folder it used last
+ * and otherwise offers the first project, so here: the active project, else the first saved one,
+ * else home.
+ */
+async function defaultChatFolder(): Promise<string> {
+  const { active, order } = await readWorkspaceRootsState()
+  for (const path of [...active, ...order]) {
+    if (isAbsolute(path) && await stat(path).then((info) => info.isDirectory(), () => false)) return path
+  }
+  return homedir()
+}
+
+/** A folder a page picked for a channel, checked as the folder picker checks one; a bad one is a 400. */
+async function checkChannelFolder(path: string): Promise<string> {
+  try {
+    return await checkHostFolder(path)
+  } catch (error) {
+    if (error instanceof HostFolderError && error.statusCode < 500) throw new ChannelRequestError(error.message, 400)
+    throw error
+  }
+}
+
+const channelStore = new ChannelStore({
+  stateFilePath: join(getCodexHomeDir(), CHANNELS_STATE_FILENAME),
+  defaultCwd: defaultChatFolder,
+  checkFolder: checkChannelFolder,
 })
 
 async function readPinnedThreadIds(): Promise<string[]> {
@@ -1668,6 +1704,7 @@ type SharedBridgeState = {
   activeTurns: ActiveTurnTracker
   /** The inbox's lookup of last replies; its caches outlive a re-created middleware. */
   threadOutcomes: ThreadOutcomeReader
+  channels: ChannelService
 }
 
 /** Chats mid-reply at shutdown, continued once after the next start. */
@@ -1702,6 +1739,37 @@ function getSharedBridgeState(): SharedBridgeState {
     publish: (method, params) => appServer.publishLocalNotification(method, params),
     mailbox,
   })
+  const taskMessages = new TaskMessageStore({ stateFilePath: join(getCodexHomeDir(), TASK_MESSAGES_STATE_FILENAME) })
+  mailbox.addSource(taskMessageMail(taskMessages))
+  const claudeChats = createClaudeChats({
+    claude: {
+      rpc: (method, params) => claude.rpc(method, params),
+      readProviderStatus: (force) => claude.readProviderStatus(force),
+      isListedChat: (threadId) => claude.isListedChat(threadId),
+    },
+    saveTitle: async (threadId, name) => {
+      await updateThreadTitle(threadId, name)
+    },
+    // New chats' configured model when it is a Claude one, else Claude's default.
+    defaults: () => {
+      const runtime = readCodexUiRuntimeConfig()
+      return { model: isClaudeModelId(runtime.defaultModel) ? runtime.defaultModel : 'claude-default', effort: runtime.defaultReasoningEffort }
+    },
+  })
+  const channels = new ChannelService({
+    store: channelStore,
+    todos: todoStore,
+    chats: claudeChats,
+    checkFolder: checkChannelFolder,
+    publish: (method, params) => appServer.publishLocalNotification(method, params),
+  })
+  /** A chat's name as pages show it: CodexUI's saved title, else the chat's own. */
+  const readChatTitle = async (threadId: string): Promise<string> => {
+    const saved = (await readThreadTitleCache()).titles[threadId]
+    if (saved) return saved
+    const thread = asRecord(asRecord(await chatBackends.rpc('thread/read', { threadId, includeTurns: false }))?.thread)
+    return typeof thread?.name === 'string' ? thread.name.trim() : ''
+  }
   const taskFollower = new TaskFollower({
     todos: todoStore,
     notes: new TaskNoteStore({ stateFilePath: join(getCodexHomeDir(), TASK_NOTES_STATE_FILENAME) }),
@@ -1722,6 +1790,17 @@ function getSharedBridgeState(): SharedBridgeState {
       return typeof thread?.cwd === 'string' && thread.cwd.trim() ? thread.cwd : null
     },
     readProgress: (todos) => taskFollower.progress(todos),
+    readChannels: async () => (await channelStore.read()).channels,
+    taskChats: {
+      ready: () => claudeChats.ready(),
+      checkFolder: (cwd) => checkHostFolder(cwd),
+      start: (input) => claudeChats.start(input),
+      send: async (message) => {
+        await taskMessages.add(message)
+        mailbox.wake(message.threadId)
+      },
+      chatTitle: readChatTitle,
+    },
   })
   const inboxTool = createInboxTool(inbox)
   const claude = new ClaudeBackend(join(getCodexHomeDir(), 'codexui-claude-threads.json'), {
@@ -1732,6 +1811,8 @@ function getSharedBridgeState(): SharedBridgeState {
       if (!automationService) throw new Error('Scheduled tasks are still starting.')
       return automationService.handleDynamicToolCall(params)
     }), createClaudeTodoTool(todoTool), createClaudeInboxTool(inboxTool)],
+    // A channel's chat is told its channel's purpose, and how to coordinate its work.
+    chatInstructions: (threadId) => channels.instructionsFor(threadId),
   })
   const chatBackends = new BackendRouter(appServer, claude)
   const automationStore = new AutomationStore({
@@ -1804,6 +1885,7 @@ function getSharedBridgeState(): SharedBridgeState {
     mailbox,
     activeTurns,
     threadOutcomes,
+    channels,
   }
   globalScope[SHARED_BRIDGE_KEY] = created
   return created
@@ -1825,7 +1907,13 @@ export function createCodexBridgeMiddleware(): CodexBridgeMiddleware {
     }
   }
 
-  const handleChatTaskRoute = createChatTaskRoutes({ threadDone: threadDoneStore, todos: todoStore, emitLocalNotification })
+  const handleChatTaskRoute = createChatTaskRoutes({
+    threadDone: threadDoneStore,
+    todos: todoStore,
+    emitLocalNotification,
+    channelExists: async (channelId) => (await channelStore.read()).channels.some((channel) => channel.id === channelId),
+  })
+  const handleChannelRoute = createChannelRoutes(shared.channels)
   const handleInboxRoute = createInboxRoutes(shared.inbox)
   const handleThreadOutcomeRoute = createThreadOutcomeRoute(shared.threadOutcomes)
 
@@ -2586,6 +2674,7 @@ export function createCodexBridgeMiddleware(): CodexBridgeMiddleware {
       }
 
       if (await handleChatTaskRoute(req, res, url)) return
+      if (await handleChannelRoute(req, res, url)) return
       if (await handleInboxRoute(req, res, url)) return
       if (await handleThreadOutcomeRoute(req, res, url)) return
 

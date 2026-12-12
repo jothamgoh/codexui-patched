@@ -102,7 +102,8 @@ Booked a 4WD at Iiyama station. Pickup 23 Jan, 10:00.
 - A chat is never told about itself, nor about T's own replies to `[Task]`
   notes, so two chats that follow each other's tasks cannot trade notes.
 - Suggested tasks are followed unless the chat passes `follow: false`; the
-  user's own to-dos never are. `todo_update` `list` shows each task's state
+  user's own to-dos never are. A chat that starts a task itself with
+  `todo_update` `start` follows it too (see [Channels](CHANNELS.md)). `todo_update` `list` shows each task's state
   (suggested, working, waiting on the user, finished or failed with when and a
   one-line outcome, or done), its chat id and its `#/?todo=<id>` link.
 - Notes go out through the same mailbox as inbox answers, in one message with

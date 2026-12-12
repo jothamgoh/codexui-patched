@@ -23,14 +23,14 @@
 import { computed } from 'vue'
 import { ChevronRight, Layers, MessageCircle } from '@lucide/vue'
 import { useTaskStates } from '../../../composables/useTaskStates'
-import type { RelayedMessage } from '../../../utils/relayedMessages'
+import type { TaskMessage } from '../../../utils/taskMessages'
 
 /**
  * A message another chat sent this one, as a task hears from the channel or chat that follows it:
  * a small bubble that says who it is from ("From Everything", a link to that channel or chat)
  * instead of Jo's own bubble.
  */
-defineProps<{ message: RelayedMessage }>()
+defineProps<{ message: TaskMessage }>()
 
 const taskStates = useTaskStates()
 const canOpen = computed(() => taskStates !== null)

@@ -410,6 +410,8 @@ type StoredThread = {
   goal?: StoredGoal | null
   /** Stopped at a usage limit with no account to switch to; continued once usage is back. */
   limitWait?: { sinceMs: number; transcriptMtimeMs: number } | null
+  /** A name given before Claude wrote the transcript; the chat's first process starts with it. */
+  title?: string
 }
 
 type StoreFile = { threads: Record<string, StoredThread> }
@@ -941,6 +943,12 @@ export type ClaudeBackendOptions = {
   /** Spawn Claude Code through a login-session host listening here. */
   hostSocketPath?: string
   tools?: ClaudeHostTool[]
+  /**
+   * Instructions one chat gets beyond what every chat gets, such as a channel's, as its system
+   * prompt; null for none. Read at the start of each reply: a change restarts the chat's Claude
+   * Code process, so the next reply follows it.
+   */
+  chatInstructions?: (threadId: string) => Promise<string | null>
   accountSwitcherPath?: string | null
   claudeConfigDir?: string
 }
@@ -956,6 +964,7 @@ export class ClaudeBackend {
   private readonly store: ClaudeThreadStore
   private readonly hostSocketPath: string
   private readonly tools: ClaudeHostTool[]
+  private readonly chatInstructions: ((threadId: string) => Promise<string | null>) | null
   private readonly claudeConfigDirectory: string
   readonly accounts: ClaudeAccountSwitcher
   private readonly metadataQueries = new Set<Query>()
@@ -999,6 +1008,7 @@ export class ClaudeBackend {
     this.cuaTurnDirectory = join(dirname(storeFilePath), 'codexui-cua-turns')
     this.hostSocketPath = options.hostSocketPath?.trim() ?? ''
     this.tools = options.tools ?? []
+    this.chatInstructions = options.chatInstructions ?? null
     this.claudeConfigDirectory = options.claudeConfigDir?.trim() || claudeConfigDir()
     this.accounts = new ClaudeAccountSwitcher({
       stateFilePath: join(dirname(storeFilePath), 'codexui-claude-accounts.json'),
@@ -1842,7 +1852,7 @@ export class ClaudeBackend {
     if (externalTurnId) summary = buildTurnsFromChain(chain, stored?.cwd ?? '', { liveTurnId: externalTurnId })
     if (transcript?.title) this.sessionTitles.set(sessionId, transcript.title)
     const meta = {
-      name: transcript?.title ?? '',
+      name: transcript?.title || stored?.title || '',
       preview: transcript?.firstPrompt ?? '',
       cwd: summary.cwd || stored?.cwd || '',
       createdAtMs: transcript?.createdAtMs ?? stored?.createdAtMs ?? null,
@@ -1922,10 +1932,13 @@ export class ClaudeBackend {
     const trimmed = name.trim()
     if (!trimmed) return {}
     const sessionId = toSessionId(threadId)
-    if (await this.findTranscriptPath(sessionId, (await this.store.get(sessionId))?.cwd ?? '')) {
+    const stored = await this.store.get(sessionId)
+    if (await this.findTranscriptPath(sessionId, stored?.cwd ?? '')) {
       const { renameSession } = await this.sdk()
       await renameSession(sessionId, trimmed)
       this.ownActivityMs.set(sessionId, Date.now())
+    } else if (stored) {
+      await this.store.update(sessionId, { title: trimmed })
     }
     this.invalidateList()
     this.sessionTitles.set(sessionId, trimmed)
@@ -2145,13 +2158,14 @@ export class ClaudeBackend {
       ...(readString(request.cwd) ? { cwd: readString(request.cwd) } : {}),
       ...(existing ? {} : { createdAtMs: Date.now() }),
     })
-    const settingsKey = `${stored.model}|${stored.effort ?? ''}|${cwd}`
+    const instructions = await this.instructionsFor(threadId)
+    const settingsKey = `${stored.model}|${stored.effort ?? ''}|${cwd}${instructions ? `|${instructions}` : ''}`
     // A chat continued elsewhere since this process last ran must reload its history.
     if (runner && (runner.closed || runner.settingsKey !== settingsKey || external.since)) {
       this.closeRunner(sessionId)
       runner = undefined
     }
-    if (!runner) runner = await this.createRunner(threadId, sessionId, stored, cwd, settingsKey)
+    if (!runner) runner = await this.createRunner(threadId, sessionId, stored, cwd, settingsKey, instructions)
 
     const turn = this.beginTurn(runner, readString(userMessage.uuid), cwd, userMessage)
     turn.goalContinuation = extra.goalContinuation === true
@@ -2164,6 +2178,16 @@ export class ClaudeBackend {
     }
     if (stored.rewindAt) await this.store.update(sessionId, { rewindAt: null })
     return { turn: { id: turn.turnId, items: [], status: 'inProgress', error: null } }
+  }
+
+  /** The chat's own instructions (ClaudeBackendOptions.chatInstructions); none when they can't be read. */
+  private async instructionsFor(threadId: string): Promise<string | null> {
+    try {
+      return (await this.chatInstructions?.(threadId)) || null
+    } catch (error) {
+      console.warn('[claude-backend] Could not read the chat\'s instructions:', error instanceof Error ? error.message : error)
+      return null
+    }
   }
 
   /** Whether another Claude Code process has written this session. */
@@ -2182,6 +2206,7 @@ export class ClaudeBackend {
     stored: StoredThread,
     cwd: string,
     settingsKey: string,
+    instructions: string | null = null,
   ): Promise<SessionRunner> {
     const sdk = await this.sdk()
     // A missing or broken computer-use plugin must not stop the chat itself.
@@ -2271,6 +2296,10 @@ export class ClaudeBackend {
       ...(stored.effort ? { effort: stored.effort } : {}),
       ...(exists ? { resume: sessionId } : { sessionId }),
       ...(exists && stored.rewindAt ? { resumeSessionAt: stored.rewindAt } : {}),
+      ...(!exists && stored.title ? { title: stored.title } : {}),
+      // Every chat's prompt is otherwise the SDK's empty custom one. Not recorded in the session,
+      // so changed instructions reach the next reply, which starts a new process for them.
+      ...(instructions ? { systemPrompt: { type: 'custom' as const, prompt: instructions, snapshot: false } } : {}),
       permissionMode: 'bypassPermissions',
       allowDangerouslySkipPermissions: true,
       // Chrome goes through computer use when it can, which works on any Claude

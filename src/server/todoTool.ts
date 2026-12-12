@@ -1,17 +1,25 @@
-import { TODO_TOOL_NAME, todoPageHref, type TodoItem, type TodoPatch } from '../api/chatTasks'
+import { TODO_TOOL_NAME, todoPageHref, type TodoItem, type TodoPatch, type TodoResource } from '../api/chatTasks'
 import { DEFAULT_AUTOMATION_TIME_ZONE } from '../types/automations'
+import { EVERYTHING_CHANNEL_ID, type Channel } from '../types/channels'
+import { todoChatMessage } from '../utils/inboxTasks'
 import { todoMarkdownLink } from '../utils/taskLinks'
+import { taskMessageText, type TaskMessageSender } from '../utils/taskMessages'
+import { taskNoteTitle } from '../utils/taskNotes'
 import type { TaskProgress } from './taskFollower'
 import { parseNewTodo, parseResources, parseTodoPatch, parseUpdates, type TodoChange, type TodoStore } from './todoStore'
 
-export const TODO_ACTIONS = ['add', 'list', 'complete', 'reopen', 'update', 'delete'] as const
+export const TODO_ACTIONS = ['add', 'list', 'complete', 'reopen', 'update', 'delete', 'start', 'message'] as const
+
+/** How many tasks one reply may start, so a chat cannot start tasks in a loop. */
+export const MAX_STARTS_PER_TURN = 3
+export const MAX_TASK_MESSAGE_LENGTH = 4000
 
 const LINK_DESCRIPTION = 'An http(s) URL, an absolute file path, or a chat id.'
 
 export const TODO_DYNAMIC_TOOL_SPEC = {
   name: TODO_TOOL_NAME,
   description:
-    "Add, list, complete, reopen, update or delete the user's to-dos, shown in CodexUI's inbox. Each opens as a task page the user can start as a chat, so add is also how you propose new work: add a suggested task instead of starting the work or posting an inbox card. A suggested task has text as an action (\"Book the Nagano rental car\"); a note saying why it matters now, then what you will do once the user starts it (\"…Once you start, I'll compare winter cars and pickup points, and leave the booking to you.\"); 2 to 5 steps; updates for the facts and decisions behind it, each with its source and a date (\"Stay booked for 23 to 30 Jan, two guests (mail, 2 Dec)\" from \"Finance Tracker\"); and resources for the chats, files and links it came from. Then name the task in your reply with the markdown link the result gives, followed by a short paragraph: what you found, what you suggest, and \"Once you start this task, I'll … and report back.\" You follow the tasks you suggest: once the user starts one, this chat gets a [Task] note each time the task's chat finishes a reply, with the start of that reply, and when someone else marks the task done or deletes it. Notes can share a message with [Inbox] answers. On a note, check the outcome, then do one thing: add a decision or update to the task with update, post a review card with inbox_post when the user should sign off, or end your turn with a one-line remark. Don't repeat the outcome to the user at length: the task's chat already alerted them. list shows each task's state; follow: false stops the notes.",
+    "Add, list, complete, reopen, update, delete, start or message the user's to-dos, shown in CodexUI's inbox. Each opens as a task page the user can start as a chat, so add is also how you propose new work: add a suggested task rather than doing work the user didn't ask for or posting an inbox card. A suggested task has text as an action (\"Book the Nagano rental car\"); a note saying why it matters now, then what you will do once the user starts it (\"…Once you start, I'll compare winter cars and pickup points, and leave the booking to you.\"); 2 to 5 steps; updates for the facts and decisions behind it, each with its source and a date (\"Stay booked for 23 to 30 Jan, two guests (mail, 2 Dec)\" from \"Finance Tracker\"); and resources for the chats, files and links it came from. Then name the task in your reply with the markdown link the result gives, followed by a short paragraph: what you found, what you suggest, and \"Once you start this task, I'll … and report back.\" start runs a task now, in a new Claude chat of its own that gets the task's brief as its first message: give todoId, or the fields add takes to create the task first. Start only work the user asked for, at most 3 tasks in one reply; anything the user didn't ask for is suggested with add, not started. message sends text to a started task's chat once that chat is not replying: use it when the user's follow-up belongs to that task. You follow the tasks you suggest or start: once one is started, this chat gets a [Task] note each time the task's chat finishes a reply, with the start of that reply, and when someone else marks the task done or deletes it. Notes can share a message with [Inbox] answers. On a note, check the outcome, then do one thing: add a decision or update to the task with update, post a review card with inbox_post when the user should sign off, or end your turn with a one-line remark. Don't repeat the outcome to the user at length: the task's chat already alerted them. list shows each task's state and channel; follow: false stops the notes.",
   inputSchema: {
     type: 'object',
     additionalProperties: false,
@@ -20,7 +28,7 @@ export const TODO_DYNAMIC_TOOL_SPEC = {
       action: { type: 'string', enum: [...TODO_ACTIONS] },
       todoId: {
         type: 'string',
-        description: 'The to-do to complete, reopen, update or delete, as add or list returned it. update can leave it out to change the to-do this chat was started from.',
+        description: 'The to-do to complete, reopen, update, delete, start or message, as add or list returned it. update can leave it out to change the to-do this chat was started from; start can leave it out to create the task first.',
       },
       text: { type: 'string', description: 'What to do, as one short action.' },
       note: {
@@ -69,14 +77,34 @@ export const TODO_DYNAMIC_TOOL_SPEC = {
         type: 'boolean',
         description: 'Whether this chat follows the task it suggested: true unless set. A followed task sends this chat a [Task] note when its chat finishes a reply and when it is marked done or deleted. false stops the notes, as for a plain reminder.',
       },
+      message: {
+        type: 'string',
+        description: "For message: what to tell the task's chat. It arrives headed with this chat's title, or its channel's name.",
+      },
     },
   },
 } satisfies Record<string, unknown>
 
 export const TODO_TOOL_INSTRUCTIONS =
-  "You can manage the user's to-dos with todo_update. Add one when the user asks you to remember something or to do it later, when work is left that only the user can do, such as signing in on a device, or to propose new work you could do once the user says go, as a suggested task. Proposals are suggested tasks, not inbox cards: inbox_post is for decisions, reviews and FYIs whose answer comes back to this chat. Don't add to-dos for your own working steps. Interpret dates in Singapore time (Asia/Singapore, GMT+8). When the date was ambiguous, pick one and tell the user which date you chose."
+  "You can manage the user's to-dos with todo_update. Add one when the user asks you to remember something or to do it later, when work is left that only the user can do, such as signing in on a device, or to propose new work you could do once the user says go, as a suggested task. Proposals are suggested tasks, not inbox cards: inbox_post is for decisions, reviews and FYIs whose answer comes back to this chat. Start a task with start only for work the user asked for, as a task or in a chat of its own; anything they didn't ask for is suggested with add, not started. Send a follow-up that belongs to a started task to its chat with message. Don't add to-dos for your own working steps. Interpret dates in Singapore time (Asia/Singapore, GMT+8). When the date was ambiguous, pick one and tell the user which date you chose."
 
 const LIST_LIMIT = 50
+/** Replies whose starts are counted; the oldest are forgotten past this. */
+const REMEMBERED_TURNS = 500
+
+/** What start and message need from the server around the tool. */
+export type TaskChats = {
+  /** Throws, saying why, unless a task's chat can start now. */
+  ready: () => Promise<void>
+  /** Checks the folder a task's chat would start in and answers the path to use, or throws why it can't. */
+  checkFolder: (cwd: string) => Promise<string>
+  /** Starts a task's chat: always a new Claude chat in `cwd`, named `name`, sent `message` first. Resolves its id. */
+  start: (input: { cwd: string; name: string; message: string }) => Promise<string>
+  /** Queues a message for a task's chat; the chat mailbox sends it once that chat is not replying. */
+  send: (message: { threadId: string; todoId: string; fromThreadId: string; text: string }) => Promise<void>
+  /** A chat's title; '' when it has none. */
+  chatTitle: (threadId: string) => Promise<string>
+}
 
 type TodoToolOptions = {
   store: TodoStore
@@ -86,6 +114,11 @@ type TodoToolOptions = {
   readThreadCwd: (threadId: string) => Promise<string | null>
   /** How each to-do is going, for list; without it list tells only done, started or not. */
   readProgress?: (todos: TodoItem[]) => Promise<Map<string, TaskProgress>>
+  /** The channels, so a channel's chat tags the tasks it adds and list names each task's channel. */
+  readChannels?: () => Promise<Channel[]>
+  /** What start and message need; without it they fail. */
+  taskChats?: TaskChats
+  maxStartsPerTurn?: number
 }
 
 export type TodoTool = ReturnType<typeof createTodoTool>
@@ -94,6 +127,10 @@ function asRecord(value: unknown): Record<string, unknown> | null {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
     ? value as Record<string, unknown>
     : null
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
 }
 
 const DUE_DATE = new Intl.DateTimeFormat('en-GB', { timeZone: DEFAULT_AUTOMATION_TIME_ZONE, weekday: 'short', day: 'numeric', month: 'short' })
@@ -122,8 +159,24 @@ function listedTodos(todos: TodoItem[]): TodoItem[] {
   return [...todos.filter((todo) => !todo.completedAtIso), ...todos.filter((todo) => todo.completedAtIso)].slice(0, LIST_LIMIT)
 }
 
+/** The channel this chat coordinates, when it is a channel's chat. */
+function channelOf(channels: Channel[], threadId: string): Channel | null {
+  return threadId ? channels.find((channel) => channel.threadId === threadId) ?? null : null
+}
+
+/** The channel a task gets from the chat that adds or starts it: null for Everything and every other chat. */
+function taskChannelId(channel: Channel | null): string | null {
+  return channel && channel.id !== EVERYTHING_CHANNEL_ID ? channel.id : null
+}
+
+/** A task's channel by name; a task without one, or whose channel is gone, is in Everything. */
+function channelName(channels: Channel[], channelId: string | null | undefined): string {
+  const named = (id: string) => channels.find((channel) => channel.id === id)?.name
+  return (channelId && named(channelId)) || named(EVERYTHING_CHANNEL_ID) || 'Everything'
+}
+
 /** Each listed to-do with how it is going, for the chat `threadId`. */
-function describeTodos(todos: TodoItem[], progress: Map<string, TaskProgress>, threadId: string): string {
+function describeTodos(todos: TodoItem[], progress: Map<string, TaskProgress>, threadId: string, channels: Channel[] | null): string {
   if (todos.length === 0) return 'The user has no to-dos.'
   const done = todos.filter((todo) => todo.completedAtIso).length
   return JSON.stringify({
@@ -141,6 +194,7 @@ function describeTodos(todos: TodoItem[], progress: Map<string, TaskProgress>, t
         chatId: todo.threadId,
         link: todoPageHref(todo.id),
         youFollow: Boolean(threadId) && todo.follow && todo.suggestedByThreadId === threadId,
+        ...(channels ? { channel: channelName(channels, todo.channelId) } : {}),
         due: todo.dueAtIso ? dueLabel(todo.dueAtIso) : null,
         cwd: todo.cwd,
         steps: todo.steps.length,
@@ -150,9 +204,33 @@ function describeTodos(todos: TodoItem[], progress: Map<string, TaskProgress>, t
   })
 }
 
+function readTodoId(args: Record<string, unknown>): string {
+  return typeof args.todoId === 'string' ? args.todoId.trim() : ''
+}
+
+function readMessage(value: unknown): string {
+  if (typeof value !== 'string' || !value.trim()) throw new Error('message is required: what to tell the task\'s chat.')
+  const text = value.trim()
+  if (text.length > MAX_TASK_MESSAGE_LENGTH) throw new Error(`message is longer than ${String(MAX_TASK_MESSAGE_LENGTH)} characters.`)
+  return text
+}
+
+/** The chats a brief links to: the one that suggested it, and those in its updates and resources. */
+function linkedChatIds(todo: TodoItem): string[] {
+  const ids = [
+    todo.suggestedByThreadId ?? '',
+    ...todo.resources.map((resource) => resource.link.kind === 'chat' ? resource.link.target : ''),
+    ...todo.updates.map((update) => update.link?.kind === 'chat' ? update.link.target : ''),
+  ]
+  return [...new Set(ids.filter(Boolean))]
+}
+
 /** The todo_update tool, for Codex chats as a dynamic tool and for Claude chats through claudeTodoTool.ts. */
 export function createTodoTool(options: TodoToolOptions) {
-  const { store, publish, readThreadCwd, readProgress } = options
+  const { store, publish, readThreadCwd, readProgress, readChannels, taskChats } = options
+  const maxStartsPerTurn = options.maxStartsPerTurn ?? MAX_STARTS_PER_TURN
+  /** Tasks each reply started, by chat and reply. */
+  const startsByTurn = new Map<string, number>()
 
   const settle = (change: TodoChange | null, todoId: string): TodoItem => {
     if (!change) throw new Error(`No to-do has the id ${todoId}.`)
@@ -160,27 +238,150 @@ export function createTodoTool(options: TodoToolOptions) {
     return change.todo
   }
 
-  /** Carries out one call from the chat `threadId` and answers with what to tell the model. */
-  const run = async (threadId: string, args: Record<string, unknown>): Promise<string> => {
+  /** Channels can't be read: every chat acts as an ordinary one, every task as Everything's. */
+  const channelsNow = async (): Promise<Channel[]> => {
+    if (!readChannels) return []
+    try {
+      return await readChannels()
+    } catch (error) {
+      console.warn('[todos] Could not read the channels:', errorMessage(error))
+      return []
+    }
+  }
+
+  const findTodo = async (todoId: string): Promise<TodoItem> => {
+    const todo = (await store.list()).find((entry) => entry.id === todoId)
+    if (!todo) throw new Error(`No to-do has the id ${todoId}.`)
+    return todo
+  }
+
+  /** Counts a start against the reply's allowance before it happens; the returned call gives it back. */
+  const reserveStart = (threadId: string, turnId: string): (() => void) => {
+    const key = `${threadId}\n${turnId}`
+    const used = startsByTurn.get(key) ?? 0
+    if (used >= maxStartsPerTurn) {
+      throw new Error(`This reply already started ${String(maxStartsPerTurn)} tasks, the most one reply may start. Suggest any further work with add, or start it in a later reply if the user asks.`)
+    }
+    startsByTurn.delete(key)
+    startsByTurn.set(key, used + 1)
+    const oldest = startsByTurn.keys().next().value
+    if (startsByTurn.size > REMEMBERED_TURNS && oldest !== undefined) startsByTurn.delete(oldest)
+    return () => {
+      const now = startsByTurn.get(key) ?? 0
+      if (now > 0) startsByTurn.set(key, now - 1)
+    }
+  }
+
+  /**
+   * Runs a to-do now as a new Claude chat with its brief, created first when no todoId is given.
+   * The chat that starts a task follows it; one that suggested it before stays linked on its page.
+   */
+  const start = async (threadId: string, turnId: string, args: Record<string, unknown>): Promise<string> => {
+    if (!taskChats) throw new Error('Starting tasks is not available here.')
+    if (!threadId) throw new Error('start could not tell which chat called it.')
+    const todoId = readTodoId(args)
+    const existing = todoId ? await findTodo(todoId) : null
+    if (existing?.completedAtIso) throw new Error(`"${existing.text}" is done. Reopen it with reopen before starting it again.`)
+    if (existing?.threadId) throw new Error(`"${existing.text}" already has a chat, ${existing.threadId}. Send it what to do with message instead.`)
+    const input = existing ? null : parseNewTodo(args)
+    const giveBack = reserveStart(threadId, turnId)
+    try {
+      const channel = channelOf(await channelsNow(), threadId)
+      const folder = existing?.cwd ?? input?.cwd ?? channel?.cwd ?? await readThreadCwd(threadId).catch(() => null)
+      if (!folder) throw new Error('Give the task a folder to run in with cwd.')
+      const cwd = await taskChats.checkFolder(folder).catch((error: unknown) => {
+        throw new Error(`The task's folder, ${folder}, can't be used: ${errorMessage(error)} Give it another with cwd.`)
+      })
+      await taskChats.ready()
+      let todo = existing
+      if (!todo && input) {
+        const created = await store.create({ ...input, cwd, suggestedByThreadId: threadId, channelId: taskChannelId(channel) }, threadId)
+        publish(created.todos)
+        todo = created.todo
+      }
+      if (!todo) throw new Error('Give todoId, or text to create the task.')
+      const before = todo.suggestedByThreadId
+      const resources: TodoResource[] = before && before !== threadId && !todo.resources.some((resource) => resource.link.kind === 'chat' && resource.link.target === before)
+        ? [...todo.resources, { label: null, detail: null, link: { kind: 'chat', target: before } }]
+        : todo.resources
+      const brief: TodoItem = { ...todo, suggestedByThreadId: threadId, resources }
+      const titles = new Map(await Promise.all(linkedChatIds(brief).map(async (id) => [id, await taskChats.chatTitle(id).catch(() => '')] as const)))
+      let chatId: string
+      try {
+        chatId = await taskChats.start({ cwd, name: taskNoteTitle(todo.text), message: todoChatMessage(brief, (id) => titles.get(id) ?? '') })
+      } catch (error) {
+        const added = existing ? '' : `"${todo.text}" is saved as a suggested task (to-do id ${todo.id}), but `
+        throw new Error(`${added}its chat could not start: ${errorMessage(error)}`)
+      }
+      const channelId = taskChannelId(channel)
+      const change = await store.update(todo.id, (current) => ({
+        threadId: chatId,
+        cwd,
+        suggestedByThreadId: threadId,
+        follow: true,
+        resources,
+        ...(current.channelId || !channelId ? {} : { channelId }),
+      }), threadId)
+      const started = settle(change, todo.id)
+      return `Started "${started.text}" in a new Claude chat, ${chatId}, with its brief as the first message. You follow it: a [Task] note comes each time its chat finishes a reply. Send it follow-ups with message. `
+        + `Its task page is ${todoPageHref(started.id)}; link it in your reply as ${todoMarkdownLink(started.text, started.id)}`
+    } catch (error) {
+      giveBack()
+      throw error
+    }
+  }
+
+  /**
+   * Queues text for a started task's chat, headed with the sender's name. A task nobody follows is
+   * followed from then on by the chat that messaged it, which hears the answer.
+   */
+  const message = async (threadId: string, args: Record<string, unknown>): Promise<string> => {
+    if (!taskChats) throw new Error('Messaging tasks is not available here.')
+    if (!threadId) throw new Error('message could not tell which chat called it.')
+    const todoId = readTodoId(args)
+    if (!todoId) throw new Error('todoId is required to message a task.')
+    const text = readMessage(args.message)
+    const todo = await findTodo(todoId)
+    if (!todo.threadId) throw new Error(`"${todo.text}" has not started, so it has no chat to message. Start it with start, or add what you meant to say to the task with update.`)
+    if (todo.completedAtIso) throw new Error(`"${todo.text}" is done. Reopen it with reopen, then send the message.`)
+    if (todo.threadId === threadId) throw new Error("This is the task's own chat: carry on here instead.")
+    const channel = channelOf(await channelsNow(), threadId)
+    const from: TaskMessageSender = channel
+      ? { kind: 'channel', name: channel.name }
+      : { kind: 'chat', name: (await taskChats.chatTitle(threadId).catch(() => '')) || 'Untitled chat' }
+    await taskChats.send({ threadId: todo.threadId, todoId: todo.id, fromThreadId: threadId, text: taskMessageText({ from, text }) })
+    let follows = todo.follow && todo.suggestedByThreadId === threadId
+    if (!todo.suggestedByThreadId) {
+      settle(await store.update(todo.id, { suggestedByThreadId: threadId, follow: true }, threadId), todo.id)
+      follows = true
+    }
+    return `Sent to the chat of "${todo.text}" (${todo.threadId}); it goes out once that chat is not replying. `
+      + (follows ? 'Its answer comes back here as a [Task] note.' : "You don't follow this task, so its answer won't come back here.")
+  }
+
+  /** Carries out one call from the chat `threadId`, in its reply `turnId`, and answers with what to tell the model. */
+  const run = async (threadId: string, args: Record<string, unknown>, turnId = ''): Promise<string> => {
     const action = typeof args.action === 'string' ? args.action : ''
     if (action === 'list') {
       const todos = await store.list()
-      return describeTodos(todos, await readProgress?.(listedTodos(todos)) ?? new Map(), threadId)
+      const channels = readChannels ? await channelsNow() : null
+      return describeTodos(todos, await readProgress?.(listedTodos(todos)) ?? new Map(), threadId, channels)
     }
     if (action === 'add') {
       const input = parseNewTodo(args)
       const cwd = input.cwd ?? (threadId ? await readThreadCwd(threadId).catch(() => null) : null)
-      const { todo, todos } = await store.create({ ...input, cwd, suggestedByThreadId: threadId || null }, threadId || null)
+      const channelId = taskChannelId(channelOf(await channelsNow(), threadId))
+      const { todo, todos } = await store.create({ ...input, cwd, suggestedByThreadId: threadId || null, channelId }, threadId || null)
       publish(todos)
       return `Added to the user's to-dos: "${todo.text}"${dueSuffix(todo)}. To-do id: ${todo.id}. `
         + `Its task page is ${todoPageHref(todo.id)}; link it in your reply as ${todoMarkdownLink(todo.text, todo.id)}`
     }
+    if (action === 'start') return start(threadId, turnId, args)
+    if (action === 'message') return message(threadId, args)
     if (action !== 'complete' && action !== 'reopen' && action !== 'update' && action !== 'delete') {
       throw new Error(`Unsupported to-do action: ${action || '(missing)'}. Use one of ${TODO_ACTIONS.join(', ')}.`)
     }
-    const todoId = typeof args.todoId === 'string' && args.todoId.trim()
-      ? args.todoId.trim()
-      : action === 'update' ? await startedFrom(threadId) : ''
+    const todoId = readTodoId(args) || (action === 'update' ? await startedFrom(threadId) : '')
     if (!todoId) throw new Error(`todoId is required to ${action} a to-do${action === 'update' ? ' that this chat was not started from' : ''}.`)
     if (action === 'delete') return `Deleted: "${settle(await store.delete(todoId, threadId || null), todoId).text}".`
     if (action !== 'update') {
@@ -210,10 +411,14 @@ export function createTodoTool(options: TodoToolOptions) {
     return (todos.find((todo) => todo.threadId === threadId && !todo.completedAtIso) ?? todos.find((todo) => todo.threadId === threadId))?.id ?? ''
   }
 
-  /** The item/tool/call handler: { threadId, arguments } in, a dynamic tool result out. */
+  /** The item/tool/call handler: { threadId, turnId, arguments } in, a dynamic tool result out. */
   const handleDynamicToolCall = async (params: unknown) => {
     const record = asRecord(params)
-    const text = await run(typeof record?.threadId === 'string' ? record.threadId : '', asRecord(record?.arguments) ?? {})
+    const text = await run(
+      typeof record?.threadId === 'string' ? record.threadId : '',
+      asRecord(record?.arguments) ?? {},
+      typeof record?.turnId === 'string' ? record.turnId : '',
+    )
     return { contentItems: [{ type: 'inputText' as const, text }], success: true }
   }
 

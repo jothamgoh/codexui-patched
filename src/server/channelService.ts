@@ -1,0 +1,146 @@
+import { CHANNELS_UPDATED_METHOD } from '../api/channels'
+import { TODOS_UPDATED_METHOD } from '../api/chatTasks'
+import { EVERYTHING_CHANNEL_ID, type Channel, type ChannelsSnapshot } from '../types/channels'
+import { ChannelRequestError, type ChannelStore } from './channelStore'
+import { ClaudeUnavailableError, type ClaudeChats } from './claudeChats'
+import type { TodoStore } from './todoStore'
+
+type ChannelServiceOptions = {
+  store: ChannelStore
+  todos: Pick<TodoStore, 'clearChannel'>
+  chats: Pick<ClaudeChats, 'start' | 'rename' | 'exists'>
+  /** Checks the channel's folder before its chat starts there; throws a ChannelRequestError. */
+  checkFolder: (path: string) => Promise<string>
+  /** Tells open pages what changed: the channels, and to-dos a removed channel left. */
+  publish: (method: string, params: unknown) => void
+}
+
+type ChannelChat = { threadId: string; snapshot: ChannelsSnapshot }
+
+function warn(error: unknown): void {
+  console.warn('[channels]', error instanceof Error ? error.message : error)
+}
+
+/**
+ * What a channel's chat is told, as its system prompt, at the start of every reply: who it is, the
+ * channel's purpose, and how it coordinates the channel's work. Kept short and in line with the
+ * todo_update and inbox_post descriptions, which carry the details.
+ */
+export function channelInstructions(channel: Pick<Channel, 'id' | 'name' | 'purpose'>): string {
+  const main = channel.id === EVERYTHING_CHANNEL_ID ? ', their main channel' : ''
+  return [
+    `You are Claude in the user's CodexUI channel “${channel.name}”${main}. A channel is one topic's place for messages and tasks, and you coordinate this topic's work.`,
+    ...(channel.purpose ? [`What the user wants you to know about this channel:\n${channel.purpose}`] : []),
+    '- Answer quick questions yourself.',
+    '- For real work the user asks for, start a task with todo_update start: it runs in its own chat, which you follow.',
+    "- Route the user's follow-ups about a started task to its chat with todo_update message, instead of doing that work here.",
+    "- Suggest work the user didn't ask for with todo_update add; don't start it.",
+    '- todo_update list shows each task\'s channel; tasks you add or start here belong to this channel.',
+    '- Post decisions and reviews with inbox_post, and act on [Task] notes as todo_update describes.',
+    '- The user often reads on a phone: keep replies short and useful.',
+  ].join('\n')
+}
+
+/**
+ * Channels, as in Claude Duet: each gives a topic its own Claude chat that knows the channel's
+ * purpose and coordinates its tasks. Every change is published to open pages.
+ */
+export class ChannelService {
+  private readonly store: ChannelStore
+  private readonly todos: ChannelServiceOptions['todos']
+  private readonly chats: ChannelServiceOptions['chats']
+  private readonly checkFolder: (path: string) => Promise<string>
+  private readonly publish: (method: string, params: unknown) => void
+  /** Chats being made, by channel, so two opens at once make one chat. */
+  private readonly ensuring = new Map<string, Promise<ChannelChat>>()
+
+  constructor(options: ChannelServiceOptions) {
+    this.store = options.store
+    this.todos = options.todos
+    this.chats = options.chats
+    this.checkFolder = options.checkFolder
+    this.publish = options.publish
+  }
+
+  read(): Promise<ChannelsSnapshot> {
+    return this.store.read()
+  }
+
+  /** The channel whose chat this is, or null for any other chat. */
+  forChat(threadId: string): Promise<Channel | null> {
+    return this.store.forChat(threadId)
+  }
+
+  /** A channel chat's instructions (channelInstructions), or null for any other chat. */
+  async instructionsFor(threadId: string): Promise<string | null> {
+    const channel = await this.store.forChat(threadId)
+    return channel ? channelInstructions(channel) : null
+  }
+
+  async create(body: unknown): Promise<{ snapshot: ChannelsSnapshot; channel: Channel }> {
+    const created = await this.store.create(body)
+    this.publishChannels(created.snapshot)
+    return created
+  }
+
+  /** A new name also renames the channel's chat. A new folder is for chats started later. */
+  async update(id: string, body: unknown): Promise<ChannelsSnapshot> {
+    const { snapshot, before, channel, changed } = await this.store.update(id, body)
+    if (!changed) return snapshot
+    this.publishChannels(snapshot)
+    if (channel.threadId && channel.name !== before.name) void this.chats.rename(channel.threadId, channel.name).catch(warn)
+    return snapshot
+  }
+
+  /** Keeps the channel's chat, which becomes an ordinary chat, and moves its tasks to Everything. */
+  async remove(id: string): Promise<ChannelsSnapshot> {
+    if (id === EVERYTHING_CHANNEL_ID) return (await this.store.remove(id)).snapshot
+    if (!(await this.store.read()).channels.some((channel) => channel.id === id)) {
+      throw new ChannelRequestError('This channel no longer exists.', 404)
+    }
+    const todos = await this.todos.clearChannel(id)
+    if (todos) this.publish(TODOS_UPDATED_METHOD, { todos })
+    const { snapshot } = await this.store.remove(id)
+    this.publishChannels(snapshot)
+    return snapshot
+  }
+
+  /**
+   * The channel's chat, made if it has none or its chat was deleted or archived: a Claude chat in
+   * the channel's folder, named after the channel.
+   */
+  ensureChat(id: string): Promise<ChannelChat> {
+    const pending = this.ensuring.get(id)
+    if (pending) return pending
+    const ensured = this.ensureChatNow(id).finally(() => this.ensuring.delete(id))
+    this.ensuring.set(id, ensured)
+    return ensured
+  }
+
+  private async ensureChatNow(id: string): Promise<ChannelChat> {
+    const snapshot = await this.store.read()
+    const channel = snapshot.channels.find((entry) => entry.id === id)
+    if (!channel) throw new ChannelRequestError('This channel no longer exists.', 404)
+    if (channel.threadId && await this.chats.exists(channel.threadId)) return { threadId: channel.threadId, snapshot }
+    try {
+      await this.checkFolder(channel.cwd)
+    } catch (error) {
+      if (!(error instanceof ChannelRequestError)) throw error
+      throw new ChannelRequestError(`The channel’s folder, ${channel.cwd}, can’t be used: ${error.message}`, error.status)
+    }
+    let threadId: string
+    try {
+      threadId = await this.chats.start({ cwd: channel.cwd, name: channel.name })
+    } catch (error) {
+      if (error instanceof ClaudeUnavailableError) throw new ChannelRequestError(error.message, 503)
+      throw error
+    }
+    const saved = await this.store.setThread(id, threadId)
+    this.publishChannels(saved.snapshot)
+    return { threadId, snapshot: saved.snapshot }
+  }
+
+  private publishChannels(snapshot: ChannelsSnapshot): void {
+    this.publish(CHANNELS_UPDATED_METHOD, { snapshot })
+  }
+}

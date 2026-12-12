@@ -1,0 +1,350 @@
+import assert from 'node:assert/strict'
+import { mkdir, mkdtemp, realpath, rm, stat } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import test from 'node:test'
+import { build } from 'esbuild'
+
+/** Bundles the modules together, so they share one copy of each class, as the server's bundle does. */
+async function loadModules(...paths) {
+  const { outputFiles } = await build({
+    stdin: {
+      contents: paths.map((path) => `export * from ${JSON.stringify(fileURLToPath(new URL(path, import.meta.url)))}`).join('\n'),
+      resolveDir: fileURLToPath(new URL('.', import.meta.url)),
+    },
+    bundle: true,
+    write: false,
+    format: 'esm',
+    platform: 'node',
+    logLevel: 'silent',
+  })
+  return import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].contents).toString('base64')}`)
+}
+
+const {
+  TodoStore, createTodoTool, MAX_STARTS_PER_TURN, TaskMessageStore, taskMessageMail, ChatMailbox, TaskFollower, TaskNoteStore,
+  checkHostFolder, todoChatMessage, isFollowedTodo, parseChatMail,
+} = await loadModules(
+  '../src/server/todoStore.ts',
+  '../src/server/todoTool.ts',
+  '../src/server/taskMessageStore.ts',
+  '../src/server/chatMailbox.ts',
+  '../src/server/taskFollower.ts',
+  '../src/server/taskNoteStore.ts',
+  '../src/server/hostFolders.ts',
+  '../src/utils/inboxTasks.ts',
+  '../src/api/chatTasks.ts',
+  '../src/utils/chatMail.ts',
+)
+
+const NOW = '2026-12-12T09:00:00.000Z'
+const TRAVEL = 'ch_0123456789ab'
+const MAIN_CHAT = 'claude-11111111-1111-4111-8111-111111111111'
+const TRAVEL_CHAT = 'claude-22222222-2222-4222-8222-222222222222'
+/** A Codex chat: tasks it starts still run as Claude chats. */
+const CODEX_CHAT = '019a2b3c-4d5e-6f70-8192-a3b4c5d6e7f8'
+
+async function eventually(check) {
+  let lastError
+  for (let attempt = 0; attempt < 200; attempt += 1) {
+    try {
+      return await check()
+    } catch (error) {
+      lastError = error
+    }
+    await new Promise((resolve) => setTimeout(resolve, 5))
+  }
+  throw lastError
+}
+
+/**
+ * The to-do tool with what start and message need: "Everything" (renamed "Main") and "Travel"
+ * channels with chats, task chats behind a fake, and a real mailbox sending task messages to a
+ * fake rpc that records what each chat was sent.
+ */
+async function setUp(t) {
+  const directory = await realpath(await mkdtemp(join(tmpdir(), 'codexui-task-chats-')))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  const folders = { main: join(directory, 'main'), travel: join(directory, 'travel'), project: join(directory, 'project') }
+  for (const folder of Object.values(folders)) await mkdir(folder)
+  const files = { todos: join(directory, 'codexui-todos.json'), messages: join(directory, 'codexui-task-messages.json'), notes: join(directory, 'codexui-task-notes.json') }
+  const store = new TodoStore({ stateFilePath: files.todos, now: () => new Date(NOW) })
+  const messages = new TaskMessageStore({ stateFilePath: files.messages, now: () => new Date(NOW) })
+  const chats = { sent: [], replying: new Set(), failures: [] }
+  const rpc = async (method, params) => {
+    if (method === 'turn/start') {
+      if (chats.failures.length > 0) throw new Error(chats.failures.shift())
+      chats.sent.push({ threadId: params.threadId, text: params.input[0].text })
+    }
+    return { turn: { id: `turn-${String(chats.sent.length)}` } }
+  }
+  const mailbox = new ChatMailbox({ rpc, isReplying: (threadId) => chats.replying.has(threadId), settleDelayMs: 0, retryIntervalMs: 60_000 })
+  mailbox.addSource(taskMessageMail(messages))
+  const channels = [
+    { id: 'everything', name: 'Main', icon: 'layers', color: 'orange', purpose: '', cwd: folders.main, threadId: MAIN_CHAT, createdAtIso: NOW, updatedAtIso: NOW },
+    { id: TRAVEL, name: 'Travel', icon: 'plane', color: 'blue', purpose: 'Trips.', cwd: folders.travel, threadId: TRAVEL_CHAT, createdAtIso: NOW, updatedAtIso: NOW },
+  ]
+  const titles = { [MAIN_CHAT]: 'Main', [TRAVEL_CHAT]: 'Travel', [CODEX_CHAT]: 'Fix the build', 'chat-old': 'Trip research' }
+  const started = []
+  const control = { notReady: '', startFailure: '' }
+  const published = []
+  const tool = createTodoTool({
+    store,
+    publish: (todos) => published.push(todos),
+    readThreadCwd: async (threadId) => (threadId === CODEX_CHAT ? folders.project : null),
+    readChannels: async () => channels,
+    taskChats: {
+      ready: async () => {
+        if (control.notReady) throw new Error(control.notReady)
+      },
+      checkFolder: (cwd) => checkHostFolder(cwd),
+      start: async (input) => {
+        if (control.startFailure) throw new Error(control.startFailure)
+        started.push(input)
+        return `claude-task-${String(started.length)}`
+      },
+      send: async (message) => {
+        await messages.add(message)
+        mailbox.wake(message.threadId)
+      },
+      chatTitle: async (threadId) => titles[threadId] ?? '',
+    },
+  })
+  return { store, messages, mailbox, chats, channels, titles, started, control, published, tool, folders, files, directory }
+}
+
+test("a channel's chat adds tasks to its channel; Everything's chat and every other chat add them to Everything", async (t) => {
+  const { store, tool } = await setUp(t)
+  await tool.run(TRAVEL_CHAT, { action: 'add', text: 'Book the rental car' })
+  await tool.run(MAIN_CHAT, { action: 'add', text: 'Water the plants' })
+  await tool.run(CODEX_CHAT, { action: 'add', text: 'Fix the flaky test' })
+  const byText = new Map((await store.list()).map((todo) => [todo.text, todo]))
+  assert.equal(byText.get('Book the rental car').channelId, TRAVEL)
+  assert.equal('channelId' in byText.get('Water the plants'), false)
+  assert.equal('channelId' in byText.get('Fix the flaky test'), false)
+
+  const directory = await realpath(await mkdtemp(join(tmpdir(), 'codexui-task-chats-')))
+  t.after(() => rm(directory, { recursive: true, force: true }))
+  const plain = new TodoStore({ stateFilePath: join(directory, 'todos.json') })
+  const broken = createTodoTool({ store: plain, publish() {}, readThreadCwd: async () => null, readChannels: async () => { throw new Error('codexui-channels.json is not valid channel state') } })
+  assert.match(await broken.run(TRAVEL_CHAT, { action: 'add', text: 'Still added' }), /^Added/u)
+  assert.equal('channelId' in (await plain.list())[0], false, 'unreadable channels leave the task in Everything')
+})
+
+test("list names each task's channel; a task whose channel is gone is in Everything", async (t) => {
+  const { store, tool } = await setUp(t)
+  await store.create({ text: 'In Travel', note: null, cwd: null, dueAtIso: null, channelId: TRAVEL })
+  await store.create({ text: 'In Everything', note: null, cwd: null, dueAtIso: null })
+  await store.create({ text: 'Channel deleted', note: null, cwd: null, dueAtIso: null, channelId: 'ch_gone00000000' })
+  const listed = JSON.parse(await tool.run(MAIN_CHAT, { action: 'list' }))
+  assert.deepEqual(listed.todos.map(({ text, channel }) => ({ text, channel })), [
+    { text: 'Channel deleted', channel: 'Main' },
+    { text: 'In Everything', channel: 'Main' },
+    { text: 'In Travel', channel: 'Travel' },
+  ])
+})
+
+test('start runs a new task now as a Claude chat with its brief; the chat that started it follows it and hears back', async (t) => {
+  const { store, tool, started, published, folders, chats, mailbox, files } = await setUp(t)
+
+  const reply = await tool.run(TRAVEL_CHAT, {
+    action: 'start',
+    text: 'Book the Nagano rental car',
+    note: 'Your Madarao stay runs 23 to 30 Jan.',
+    steps: ['Compare winter cars', 'Book the best one'],
+  }, 'turn-1')
+  const [todo] = await store.list()
+  assert.equal(reply, `Started "Book the Nagano rental car" in a new Claude chat, claude-task-1, with its brief as the first message. You follow it: a [Task] note comes each time its chat finishes a reply. Send it follow-ups with message. `
+    + `Its task page is #/?todo=${todo.id}; link it in your reply as [Book the Nagano rental car](#/?todo=${todo.id})`)
+  assert.deepEqual(started, [{
+    cwd: folders.travel,
+    name: 'Book the Nagano rental car',
+    message: todoChatMessage(todo, (threadId) => (threadId === TRAVEL_CHAT ? 'Travel' : '')),
+  }])
+  assert.match(started[0].message, /^Book the Nagano rental car\n\nYour Madarao stay runs 23 to 30 Jan\.\n\nSuggested steps:\n1\. Compare winter cars\n2\. Book the best one\n\nResources:\n- \[Travel\]\(#\/thread\/claude-22222222-2222-4222-8222-222222222222\)\n\nAs you go, add decisions and updates to this task with todo_update\.$/u)
+  assert.deepEqual(
+    { threadId: todo.threadId, suggestedByThreadId: todo.suggestedByThreadId, follow: todo.follow, channelId: todo.channelId, cwd: todo.cwd },
+    { threadId: 'claude-task-1', suggestedByThreadId: TRAVEL_CHAT, follow: true, channelId: TRAVEL, cwd: folders.travel },
+  )
+  assert.equal(isFollowedTodo(todo), true)
+  assert.deepEqual(published.at(-1), await store.list())
+
+  // The task's chat finishes a reply: the channel's chat gets the [Task] note.
+  const follower = new TaskFollower({
+    todos: store,
+    notes: new TaskNoteStore({ stateFilePath: files.notes }),
+    mailbox,
+    isWorking: () => false,
+    chatsWaitingOnUser: async () => new Set(),
+    publishTodos() {},
+    settleMs: 0,
+  })
+  await follower.start()
+  t.after(() => follower.stop())
+  follower.handleNotification({
+    method: 'turn/completed',
+    params: { threadId: 'claude-task-1', turn: { id: 'turn-a', status: 'completed', items: [{ type: 'agentMessage', text: 'The JR Fit at the station is best.' }] } },
+  })
+  await eventually(() => assert.deepEqual(chats.sent, [{
+    threadId: TRAVEL_CHAT,
+    text: `[Task] “Book the Nagano rental car” finished a reply (task ${todo.id}, chat claude-task-1):\nThe JR Fit at the station is best.`,
+  }]))
+})
+
+test('start runs an existing task; the chat that starts it follows it, and a chat that suggested it stays linked', async (t) => {
+  const { store, tool, started, folders } = await setUp(t)
+  const suggested = (await store.create({ text: 'Compare ski passes', note: null, cwd: folders.project, dueAtIso: null, suggestedByThreadId: 'chat-old' })).todo
+  const own = (await store.create({ text: 'Renew the passport', note: null, cwd: null, dueAtIso: null })).todo
+  const work = (await store.create({ text: 'Send the invoice', note: null, cwd: null, dueAtIso: null, channelId: 'ch_work00000000' })).todo
+
+  await tool.run(CODEX_CHAT, { action: 'start', todoId: ` ${suggested.id} ` }, 'turn-1')
+  const ski = (await store.list()).find((todo) => todo.id === suggested.id)
+  assert.equal(started[0].cwd, folders.project, "the task's own folder comes first")
+  assert.equal(ski.suggestedByThreadId, CODEX_CHAT)
+  assert.deepEqual(ski.resources, [{ label: null, detail: null, link: { kind: 'chat', target: 'chat-old' } }])
+  assert.match(started[0].message, /\n\nResources:\n- \[Fix the build\]\(#\/thread\/019a2b3c-4d5e-6f70-8192-a3b4c5d6e7f8\)\n- \[Trip research\]\(#\/thread\/chat-old\)\n\n/u)
+  assert.equal('channelId' in ski, false, "an ordinary chat's task stays in Everything")
+
+  await tool.run(TRAVEL_CHAT, { action: 'start', todoId: own.id }, 'turn-1')
+  await tool.run(TRAVEL_CHAT, { action: 'start', todoId: work.id }, 'turn-1')
+  const after = new Map((await store.list()).map((todo) => [todo.id, todo]))
+  assert.deepEqual([after.get(own.id).suggestedByThreadId, after.get(own.id).follow, after.get(own.id).channelId], [TRAVEL_CHAT, true, TRAVEL])
+  assert.equal(started[1].cwd, folders.travel, "a task without a folder starts in the channel's")
+  assert.equal(after.get(work.id).channelId, 'ch_work00000000', 'a task in another channel stays there')
+})
+
+test('one reply starts at most three tasks; a start that fails gives its place back', async (t) => {
+  const { tool, started, control } = await setUp(t)
+  assert.equal(MAX_STARTS_PER_TURN, 3)
+  for (const text of ['One', 'Two', 'Three']) await tool.run(TRAVEL_CHAT, { action: 'start', text }, 'turn-1')
+  await assert.rejects(tool.run(TRAVEL_CHAT, { action: 'start', text: 'Four' }, 'turn-1'), {
+    message: 'This reply already started 3 tasks, the most one reply may start. Suggest any further work with add, or start it in a later reply if the user asks.',
+  })
+  await tool.run(TRAVEL_CHAT, { action: 'start', text: 'Four, next reply' }, 'turn-2')
+  await tool.run(MAIN_CHAT, { action: 'start', text: 'Another chat' }, 'turn-1')
+  assert.equal(started.length, 5)
+
+  const parallel = await Promise.allSettled(['A', 'B', 'C', 'D'].map((text) => tool.run(TRAVEL_CHAT, { action: 'start', text }, 'turn-3')))
+  assert.deepEqual(parallel.map((result) => result.status).sort(), ['fulfilled', 'fulfilled', 'fulfilled', 'rejected'], 'calls at once share the limit')
+
+  control.notReady = 'Claude is down.'
+  await assert.rejects(tool.run(TRAVEL_CHAT, { action: 'start', text: 'Fails' }, 'turn-4'), /Claude is down\./u)
+  control.notReady = ''
+  for (const text of ['X', 'Y', 'Z']) await tool.run(TRAVEL_CHAT, { action: 'start', text }, 'turn-4')
+
+  const codex = await tool.handleDynamicToolCall({ threadId: CODEX_CHAT, turnId: 'codex-turn', callId: 'c1', tool: 'todo_update', arguments: { action: 'start', text: 'From Codex' } })
+  assert.match(codex.contentItems[0].text, /^Started "From Codex" in a new Claude chat, claude-task-\d+,/u)
+})
+
+test("start refuses what it can't run, says why, and leaves nothing half made", async (t) => {
+  const { store, tool, started, control, directory } = await setUp(t)
+  const done = (await store.create({ text: 'Done already', note: null, cwd: null, dueAtIso: null })).todo
+  await store.update(done.id, { completed: true })
+  const running = (await store.create({ text: 'Running', note: null, cwd: null, dueAtIso: null })).todo
+  await store.update(running.id, { threadId: 'claude-running' })
+  const before = await store.list()
+
+  await assert.rejects(tool.run(TRAVEL_CHAT, { action: 'start', todoId: done.id }), { message: '"Done already" is done. Reopen it with reopen before starting it again.' })
+  await assert.rejects(tool.run(TRAVEL_CHAT, { action: 'start', todoId: running.id }), { message: '"Running" already has a chat, claude-running. Send it what to do with message instead.' })
+  await assert.rejects(tool.run(TRAVEL_CHAT, { action: 'start', todoId: 'missing' }), { message: 'No to-do has the id missing.' })
+  await assert.rejects(tool.run(TRAVEL_CHAT, { action: 'start' }), /text must be a string/u)
+  await assert.rejects(tool.run(TRAVEL_CHAT, { action: 'start', text: 'Somewhere', cwd: join(directory, 'missing') }), {
+    message: `The task's folder, ${join(directory, 'missing')}, can't be used: This folder is unavailable. Choose another folder or check the path. Give it another with cwd.`,
+  })
+  await assert.rejects(tool.run('chat-without-folder', { action: 'start', text: 'Where?' }), { message: 'Give the task a folder to run in with cwd.' })
+  control.notReady = "Claude isn't signed in on this CodexUI. Sign in to Claude under Accounts, then try again."
+  await assert.rejects(tool.run(TRAVEL_CHAT, { action: 'start', text: 'Book it' }), { message: control.notReady })
+  control.notReady = ''
+  await assert.rejects(tool.run('', { action: 'start', text: 'x' }), { message: 'start could not tell which chat called it.' })
+  assert.deepEqual(await store.list(), before, 'no to-do was added or changed')
+  assert.deepEqual(started, [])
+
+  control.startFailure = 'thread/start timed out'
+  await assert.rejects(tool.run(TRAVEL_CHAT, { action: 'start', text: 'Book the car' }), {
+    message: /^"Book the car" is saved as a suggested task \(to-do id [0-9a-f-]{36}\), but its chat could not start: thread\/start timed out$/u,
+  })
+  const [saved] = await store.list()
+  assert.deepEqual([saved.text, saved.threadId, saved.suggestedByThreadId, saved.channelId], ['Book the car', null, TRAVEL_CHAT, TRAVEL])
+
+  const bare = createTodoTool({ store, publish() {}, readThreadCwd: async () => null })
+  await assert.rejects(bare.run(TRAVEL_CHAT, { action: 'start', text: 'x' }), { message: 'Starting tasks is not available here.' })
+  await assert.rejects(bare.run(TRAVEL_CHAT, { action: 'message', todoId: saved.id, message: 'x' }), { message: 'Messaging tasks is not available here.' })
+})
+
+test("message sends a follow-up to the task's chat through the mailbox, headed with the channel or chat that sent it", async (t) => {
+  const { store, tool, chats, mailbox } = await setUp(t)
+  await tool.run(TRAVEL_CHAT, { action: 'start', text: 'Book the Nagano rental car' }, 'turn-1')
+  const [todo] = await store.list()
+
+  assert.equal(
+    await tool.run(TRAVEL_CHAT, { action: 'message', todoId: todo.id, message: '  Also check the excess cover.  ' }),
+    'Sent to the chat of "Book the Nagano rental car" (claude-task-1); it goes out once that chat is not replying. Its answer comes back here as a [Task] note.',
+  )
+  await eventually(() => assert.deepEqual(chats.sent, [{ threadId: 'claude-task-1', text: '[From channel “Travel”] Also check the excess cover.' }]))
+  assert.deepEqual(parseChatMail(chats.sent[0].text), [{ kind: 'message', message: { from: { kind: 'channel', name: 'Travel' }, text: 'Also check the excess cover.' } }])
+
+  chats.replying.add('claude-task-1')
+  assert.equal(
+    await tool.run(CODEX_CHAT, { action: 'message', todoId: todo.id, message: 'Prefer a 4WD.' }),
+    `Sent to the chat of "Book the Nagano rental car" (claude-task-1); it goes out once that chat is not replying. You don't follow this task, so its answer won't come back here.`,
+  )
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  assert.equal(chats.sent.length, 1, 'it waits while the task chat replies')
+  chats.replying.delete('claude-task-1')
+  mailbox.handleNotification({ method: 'turn/completed', params: { threadId: 'claude-task-1', turn: { id: 'turn-x' } } })
+  await eventually(() => assert.deepEqual(chats.sent.at(-1), { threadId: 'claude-task-1', text: '[From chat “Fix the build”] Prefer a 4WD.' }))
+
+  chats.failures.push('The Claude reply just finished. Send the message again.')
+  await tool.run('chat-untitled', { action: 'message', todoId: todo.id, message: 'And snow chains.' })
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  assert.equal(chats.sent.length, 2, 'a refused send waits to be tried again')
+  mailbox.wake('claude-task-1')
+  await eventually(() => assert.deepEqual(chats.sent.at(-1), { threadId: 'claude-task-1', text: '[From chat “Untitled chat”] And snow chains.' }))
+})
+
+test('a message waiting for a busy task chat survives a restart', async (t) => {
+  const { store, tool, chats, files } = await setUp(t)
+  await tool.run(TRAVEL_CHAT, { action: 'start', text: 'Book the car' }, 'turn-1')
+  const [todo] = await store.list()
+  chats.replying.add('claude-task-1')
+  await tool.run(TRAVEL_CHAT, { action: 'message', todoId: todo.id, message: 'Prefer a 4WD.' })
+  assert.equal((await stat(files.messages)).mode & 0o777, 0o600)
+
+  const sent = []
+  const restarted = new ChatMailbox({
+    rpc: async (method, params) => {
+      if (method === 'turn/start') sent.push({ threadId: params.threadId, text: params.input[0].text })
+      return { turn: { id: 'turn-1' } }
+    },
+    isReplying: () => false,
+    retryIntervalMs: 10,
+  })
+  restarted.addSource(taskMessageMail(new TaskMessageStore({ stateFilePath: files.messages })))
+  await restarted.start()
+  t.after(() => restarted.stop())
+  await eventually(() => assert.deepEqual(sent, [{ threadId: 'claude-task-1', text: '[From channel “Travel”] Prefer a 4WD.' }]))
+  assert.deepEqual(await new TaskMessageStore({ stateFilePath: files.messages }).waiting(), [])
+})
+
+test('a chat that messages a task nobody follows follows it from then on; message says what it cannot send', async (t) => {
+  const { store, tool } = await setUp(t)
+  const own = (await store.create({ text: 'Plan the route', note: null, cwd: null, dueAtIso: null })).todo
+  await store.update(own.id, { threadId: 'claude-route' })
+  assert.match(await tool.run(MAIN_CHAT, { action: 'message', todoId: own.id, message: 'Avoid tolls.' }), /Its answer comes back here as a \[Task\] note\.$/u)
+  const claimed = (await store.list()).find((todo) => todo.id === own.id)
+  assert.deepEqual([claimed.suggestedByThreadId, claimed.follow], [MAIN_CHAT, true])
+
+  const waiting = (await store.create({ text: 'Not started', note: null, cwd: null, dueAtIso: null })).todo
+  await assert.rejects(tool.run(MAIN_CHAT, { action: 'message', todoId: waiting.id, message: 'Go.' }), {
+    message: '"Not started" has not started, so it has no chat to message. Start it with start, or add what you meant to say to the task with update.',
+  })
+  await store.update(own.id, { completed: true })
+  await assert.rejects(tool.run(MAIN_CHAT, { action: 'message', todoId: own.id, message: 'More?' }), { message: '"Plan the route" is done. Reopen it with reopen, then send the message.' })
+  await store.update(own.id, { completed: false })
+  await assert.rejects(tool.run('claude-route', { action: 'message', todoId: own.id, message: 'Me?' }), { message: "This is the task's own chat: carry on here instead." })
+  await assert.rejects(tool.run(MAIN_CHAT, { action: 'message', todoId: own.id, message: '  ' }), { message: "message is required: what to tell the task's chat." })
+  await assert.rejects(tool.run(MAIN_CHAT, { action: 'message', todoId: own.id, message: 'x'.repeat(4001) }), { message: 'message is longer than 4000 characters.' })
+  await assert.rejects(tool.run(MAIN_CHAT, { action: 'message', message: 'Which?' }), { message: 'todoId is required to message a task.' })
+  await assert.rejects(tool.run(MAIN_CHAT, { action: 'message', todoId: 'missing', message: 'Hi' }), { message: 'No to-do has the id missing.' })
+})

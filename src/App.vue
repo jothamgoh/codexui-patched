@@ -628,7 +628,7 @@ import { useTodos } from './composables/useTodos'
 import type { TodoPatch } from './api/chatTasks'
 import { EVERYTHING_CHANNEL_ID, type Channel } from './types/channels'
 import { backAction, chatRoute, phoneTabFor, returnOverlayFrom, type PhoneTab } from './utils/appRoutes'
-import type { RelayedSender } from './utils/relayedMessages'
+import type { TaskMessageSender } from './utils/taskMessages'
 import { buildTasks, EVERYTHING_SCOPE } from './utils/tasksView'
 import { useThreadDone } from './composables/useThreadDone'
 import { useInboxCards } from './composables/useInboxCards'
@@ -1450,7 +1450,7 @@ function retryChannelChat(): void {
 }
 
 /** Who sent a relayed message: a channel opens its Chat tab, a chat opens full screen. */
-function openRelaySender(from: RelayedSender): void {
+function openRelaySender(from: TaskMessageSender): void {
   if (from.kind === 'channel') {
     const channel = channelList.value.find((entry) => entry.name === from.name)
     if (channel) openChannel(channel.id)

@@ -12,8 +12,11 @@ export type TaskMessage = { from: TaskMessageSender; text: string }
 const NAME_LENGTH = 80
 const HEAD = /^\[From (channel|chat) “([^“”\n]*)”\] /u
 
-/** A sender's name as the head carries it: one line, without curly quotes, at most 80 characters. */
-function headName(name: string): string {
+/**
+ * A sender's name as the head carries it: one line, without curly quotes, at most 80 characters.
+ * The page finds the sender again by comparing names in this form.
+ */
+export function headName(name: string): string {
   const line = name.replace(/[“”]/gu, '"').replace(/\s+/gu, ' ').trim()
   return line.length > NAME_LENGTH ? `${line.slice(0, NAME_LENGTH - 1).trimEnd()}…` : line
 }

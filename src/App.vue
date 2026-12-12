@@ -629,7 +629,7 @@ import { provideTaskStates } from './composables/useTaskStates'
 import { useTodos } from './composables/useTodos'
 import { EVERYTHING_CHANNEL_ID, type Channel } from './types/channels'
 import { backAction, chatRoute, phoneTabFor, returnOverlayFrom, type PhoneTab } from './utils/appRoutes'
-import type { TaskMessageSender } from './utils/taskMessages'
+import { headName, type TaskMessageSender } from './utils/taskMessages'
 import { buildTasks, EVERYTHING_SCOPE } from './utils/tasksView'
 import { useThreadDone } from './composables/useThreadDone'
 import { useInboxCards } from './composables/useInboxCards'
@@ -1468,16 +1468,23 @@ function retryChannelChat(): void {
   if (routeChannel.value) void openChannelChat(routeChannel.value.id)
 }
 
-/** Who sent a relayed message: a channel opens its Chat tab, a chat opens full screen. */
+/**
+ * Who sent a relayed message: a channel opens its Chat tab, a chat opens full screen. The message
+ * names its sender as its head does (see headName); a chat is most often the one that follows the
+ * task whose chat shows the message, so that one wins over others of the same name.
+ */
 function openRelaySender(from: TaskMessageSender): void {
   if (from.kind === 'channel') {
-    const channel = channelList.value.find((entry) => entry.name === from.name)
+    const channel = channelList.value.find((entry) => headName(entry.name) === from.name)
     if (channel) openChannel(channel.id)
     return
   }
-  const thread = notificationThreads.value.find((entry) => entry.title.trim() === from.name)
-    ?? channelList.value.flatMap((entry) => entry.name === from.name && entry.threadId ? [{ id: entry.threadId }] : [])[0]
-  if (thread) onSelectThread(thread.id)
+  const named = (threadId: string): boolean => headName(chatTitleFor(threadId)) === from.name
+  const follower = todosForTasks.value.find((todo) => todo.threadId && todo.threadId === routeTargetThreadId.value)?.suggestedByThreadId
+  const threadId = follower && named(follower)
+    ? follower
+    : notificationThreads.value.find((thread) => headName(thread.title) === from.name)?.id
+  if (threadId) onSelectThread(threadId)
 }
 
 /**

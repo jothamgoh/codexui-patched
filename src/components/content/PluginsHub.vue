@@ -4,7 +4,7 @@
       <div>
         <h2 class="plugins-hub-title">Plugins</h2>
         <p class="plugins-hub-subtitle">
-          Add or remove plugins shared with the ChatGPT and Codex desktop experience.
+          Add or remove plugins. They’re shared with the ChatGPT and Codex desktop apps.
         </p>
       </div>
       <button class="plugins-hub-button" type="button" :disabled="isBusy" @click="void refreshCatalog(true)">
@@ -33,7 +33,7 @@
       <input
         v-model="query"
         type="search"
-        placeholder="Search plugins..."
+        placeholder="Search plugins…"
         aria-label="Search plugins"
       />
       <span v-if="query.trim()" class="plugins-hub-search-count">
@@ -46,11 +46,11 @@
     </div>
 
     <div v-if="loadErrors.length > 0" class="plugins-hub-warning">
-      <strong>Some marketplaces could not be loaded.</strong>
+      <strong>Some marketplaces couldn’t be loaded.</strong>
       <span>{{ loadErrors[0]?.message }}</span>
     </div>
 
-    <div v-if="isLoading && plugins.length === 0" class="plugins-hub-empty">Loading plugins...</div>
+    <div v-if="isLoading && plugins.length === 0" class="plugins-hub-empty">Loading plugins…</div>
     <div v-else-if="error && plugins.length === 0" class="plugins-hub-empty is-error">
       {{ error }}
     </div>
@@ -374,7 +374,7 @@ async function refreshCatalog(forceRefetch = false): Promise<void> {
       detailPlugin.value = result.plugins.find((plugin) => plugin.id === detailPlugin.value?.id) ?? null
     }
   } catch (caught) {
-    error.value = caught instanceof Error ? caught.message : 'Failed to load plugins'
+    error.value = caught instanceof Error ? caught.message : 'Couldn’t load plugins'
   } finally {
     isLoading.value = false
   }
@@ -392,7 +392,7 @@ async function addPlugin(plugin: PluginCatalogItem): Promise<void> {
     showToast(`${plugin.displayName} added.${suffix}`)
     emit('plugins-changed')
   } catch (caught) {
-    showToast(caught instanceof Error ? caught.message : `Failed to add ${plugin.displayName}`, 'error')
+    showToast(caught instanceof Error ? caught.message : `Couldn’t add ${plugin.displayName}`, 'error')
   } finally {
     busyAction.value = null
   }
@@ -410,7 +410,7 @@ async function removePlugin(plugin: PluginCatalogItem): Promise<void> {
     showToast(`${plugin.displayName} removed.`)
     emit('plugins-changed')
   } catch (caught) {
-    showToast(caught instanceof Error ? caught.message : `Failed to remove ${plugin.displayName}`, 'error')
+    showToast(caught instanceof Error ? caught.message : `Couldn’t remove ${plugin.displayName}`, 'error')
   } finally {
     busyAction.value = null
   }

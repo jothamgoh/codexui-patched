@@ -2,8 +2,8 @@
   <div class="mcp-hub">
     <div class="mcp-hub-header">
       <div>
-        <h2 class="mcp-hub-title">MCP Servers</h2>
-        <p class="mcp-hub-subtitle">Toggle Codex integrations, reload them, and inspect auth/runtime status.</p>
+        <h2 class="mcp-hub-title">MCP servers</h2>
+        <p class="mcp-hub-subtitle">Turn Codex’s MCP servers on or off, reload them, and see whether each is signed in and running.</p>
       </div>
 
       <div class="mcp-hub-actions">
@@ -12,7 +12,7 @@
         </button>
         <button class="mcp-hub-button mcp-hub-button-primary" type="button" :disabled="isBusy" @click="void reloadServers()">
           <IconTablerRefresh class="mcp-hub-button-icon" />
-          Reload MCPs
+          Reload servers
         </button>
       </div>
     </div>
@@ -33,14 +33,14 @@
     </div>
 
     <p class="mcp-hub-note">
-      Toggles write to your Codex MCP config and then reload the app-server MCP registry.
+      Turning one on or off changes your Codex MCP settings, then reloads the servers.
     </p>
 
     <div v-if="toast" class="mcp-hub-toast" :class="{ 'is-error': toast.type === 'error' }">
       {{ toast.text }}
     </div>
 
-    <div v-if="isLoading" class="mcp-hub-empty">Loading MCP servers...</div>
+    <div v-if="isLoading" class="mcp-hub-empty">Loading MCP servers…</div>
     <div v-else-if="error" class="mcp-hub-empty mcp-hub-empty-error">{{ error }}</div>
     <div v-else-if="servers.length === 0" class="mcp-hub-empty">No MCP servers are configured.</div>
 
@@ -93,7 +93,7 @@
         <p v-else-if="server.command" class="mcp-card-path">
           {{ [server.command, ...server.args].join(' ') }}
         </p>
-        <p v-else class="mcp-card-path mcp-card-path-muted">No transport details exposed in config.</p>
+        <p v-else class="mcp-card-path mcp-card-path-muted">The settings give no connection details.</p>
 
         <p v-if="server.bearerTokenEnvVar" class="mcp-card-detail">
           Token env: <code>{{ server.bearerTokenEnvVar }}</code>
@@ -202,7 +202,7 @@ async function refreshServers(): Promise<void> {
   try {
     servers.value = await getMcpServers()
   } catch (caught) {
-    error.value = caught instanceof Error ? caught.message : 'Failed to load MCP servers'
+    error.value = caught instanceof Error ? caught.message : 'Couldn’t load MCP servers'
   } finally {
     isLoading.value = false
   }
@@ -216,7 +216,7 @@ async function reloadServers(): Promise<void> {
     servers.value = await getMcpServers()
     showToast('MCP servers reloaded.')
   } catch (caught) {
-    showToast(caught instanceof Error ? caught.message : 'Failed to reload MCP servers', 'error')
+    showToast(caught instanceof Error ? caught.message : 'Couldn’t reload MCP servers', 'error')
   } finally {
     busyTarget.value = ''
   }
@@ -231,7 +231,7 @@ async function toggleServer(name: string, event: Event): Promise<void> {
     servers.value = await setMcpServerEnabled(name, nextChecked)
     showToast(`${name} ${nextChecked ? 'enabled' : 'disabled'}.`)
   } catch (caught) {
-    showToast(caught instanceof Error ? caught.message : `Failed to update ${name}`, 'error')
+    showToast(caught instanceof Error ? caught.message : `Couldn’t update ${name}`, 'error')
     await refreshServers()
   } finally {
     busyTarget.value = ''
@@ -251,7 +251,7 @@ async function loginServer(name: string): Promise<void> {
     }
     servers.value = await getMcpServers()
   } catch (caught) {
-    showToast(caught instanceof Error ? caught.message : `Failed to start sign-in for ${name}`, 'error')
+    showToast(caught instanceof Error ? caught.message : `Couldn’t start sign-in for ${name}`, 'error')
   } finally {
     busyTarget.value = ''
   }

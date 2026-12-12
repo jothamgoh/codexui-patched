@@ -37,7 +37,7 @@
             <button type="button" class="sign-in-again" :disabled="disabled || pool.switching" @click="emit('add')">Sign in again</button>
           </template>
           <template v-else>
-            <span v-if="account.usageIsStale || account.usageError">Cached usage{{ usageCheckProblem(account) }}</span>
+            <span v-if="account.usageIsStale || account.usageError">Usage at the last check{{ usageCheckProblem(account) }}</span>
             <template v-if="account.limits.length">
               <div v-for="limit in account.limits" :key="limit.label" class="limit">
                 <span>{{ limit.label }} · {{ Math.round(100 - limit.usedPercent) }}% left</span>
@@ -49,7 +49,7 @@
         </div>
       </details>
     </template>
-    <p v-else>Install claude-swap on the host to save and switch Claude accounts.</p>
+    <p v-else>Install claude-swap on this computer to save and switch Claude accounts.</p>
   </section>
 </template>
 
@@ -72,8 +72,8 @@ function removeAccount(number: number): void {
   emit('remove', number)
 }
 function usageCheckProblem(account: ClaudeSavedAccount): string {
-  if (account.usageRateLimited) return ' · checks paused after 429 (rate limited)'
-  if (account.usageError === 'http-403') return ' · usage check refused (403): the plan may have lapsed'
+  if (account.usageRateLimited) return ' · usage checks paused for a while (rate limited, error 429)'
+  if (account.usageError === 'http-403') return ' · usage check refused (error 403): the plan may have lapsed'
   return account.usageError ? ` · usage check failed (${account.usageError})` : ''
 }
 const expiredCount = computed(() => props.pool?.accounts.filter((account) => account.needsSignIn).length ?? 0)

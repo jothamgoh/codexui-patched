@@ -124,7 +124,7 @@
                 @click="openMcpHub"
               >
                 <IconTablerPlug class="sidebar-primary-link-icon" />
-                <span>MCPs</span>
+                <span>MCP servers</span>
               </button>
 
               <button
@@ -1096,15 +1096,15 @@ const selectedThreadProjectLabel = computed(() => {
 const contentTitle = computed(() => {
   if (isScheduledRoute.value) return 'Scheduled tasks'
   if (isSkillsRoute.value) return 'Skills'
-  if (isMcpRoute.value) return 'MCPs'
+  if (isMcpRoute.value) return 'MCP servers'
   if (isPluginsRoute.value) return 'Plugins'
-  if (isNewChatRoute.value) return 'New thread'
+  if (isNewChatRoute.value) return 'New chat'
   if (isVoiceRoute.value) return 'Voice'
   if (isTasksRoute.value) return 'Tasks'
   if (isChatsRoute.value) return 'Chats'
   if (isChannelRoute.value) return routeChannel.value?.name ?? 'Channel'
   if (isTaskRoute.value) return routeTodo.value?.text || 'Task'
-  return selectedThread.value?.title || 'Choose a thread'
+  return selectedThread.value?.title || 'Choose a chat'
 })
 // Phones: a chat, a channel's chat, a task and the chats list scroll under a floating header,
 // unless a helper's note sits above the chat.
@@ -1632,7 +1632,7 @@ async function toggleRouteTaskDone(): Promise<void> {
     }
     if (completing) await goBack()
   } catch (cause) {
-    failTaskAction(todo.id, cause, completing ? 'Could not mark the task done' : 'Could not bring the task back')
+    failTaskAction(todo.id, cause, completing ? 'Couldn’t mark the task done' : 'Couldn’t bring the task back')
   }
 }
 
@@ -1641,7 +1641,7 @@ async function saveRouteTask(edit: TaskEdit): Promise<void> {
   try {
     await updateTodoItem(edit.todoId, edit.patch)
   } catch (cause) {
-    failTaskAction(edit.todoId, cause, 'Could not save the task')
+    failTaskAction(edit.todoId, cause, 'Couldn’t save the task')
   }
 }
 
@@ -1664,7 +1664,7 @@ async function deleteRouteTask(): Promise<void> {
   try {
     await removeTodoItem(todo.id)
   } catch (cause) {
-    failTaskAction(todo.id, cause, 'Could not delete the task')
+    failTaskAction(todo.id, cause, 'Couldn’t delete the task')
     openTask(todo.id)
   }
 }
@@ -1933,7 +1933,7 @@ async function onStartVoiceProject(projectId: string): Promise<void> {
     voiceBanner.value = null
     voiceDelivery.value = { draftKey: NEW_THREAD_DRAFT_KEY, result }
   } catch (error) {
-    voiceBanner.value = { ...banner, note: error instanceof Error ? error.message : 'Could not start the chat.' }
+    voiceBanner.value = { ...banner, note: error instanceof Error ? error.message : 'Couldn’t start the chat.' }
   } finally {
     voiceStartBusy.value = false
   }
@@ -2174,14 +2174,14 @@ async function onAddNewProject(rawInput: string, retry = false): Promise<void> {
     }
     const request = projectRegistrationRequest.value!
     const normalizedPath = await openProjectRoot(request.path, request)
-    if (!normalizedPath) throw new Error('The project folder was not confirmed. Try again.')
+    if (!normalizedPath) throw new Error('The project folder wasn’t confirmed. Try again.')
     newThreadCwd.value = normalizedPath
     saveNewThreadCwd(normalizedPath)
     pinProjectToTop(getPathLeafName(normalizedPath))
     projectRegistrationRequest.value = null
     void refreshDefaultProjectName()
   } catch (error) {
-    projectRegistrationError.value = error instanceof Error ? error.message : 'Could not open this project. Try again.'
+    projectRegistrationError.value = error instanceof Error ? error.message : 'Couldn’t open this project. Try again.'
   } finally {
     projectRegistrationBusy.value = false
   }

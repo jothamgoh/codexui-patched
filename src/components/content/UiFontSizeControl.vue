@@ -2,13 +2,13 @@
   <label class="ui-font-size-control">
     <span class="ui-font-size-mark" aria-hidden="true">Aa</span>
     <span class="ui-font-size-copy">
-      <span class="ui-font-size-label">UI font size</span>
+      <span class="ui-font-size-label">Text size</span>
       <span class="ui-font-size-description">This device only</span>
     </span>
     <select
       class="ui-font-size-select"
       :value="modelValue"
-      aria-label="UI font size for this device"
+      aria-label="Text size for this device"
       @change="onChange"
     >
       <option v-for="option in options" :key="option.value" :value="option.value">

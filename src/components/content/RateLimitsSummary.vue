@@ -9,8 +9,8 @@
         class="rate-limits-refresh"
         type="button"
         :disabled="isRefreshing || !refreshRateLimits"
-        aria-label="Refresh rate limits"
-        title="Refresh rate limits"
+        aria-label="Check usage again"
+        title="Check usage again"
         @click="void onRefreshRateLimits()"
       >
         <IconTablerRefresh class="rate-limits-refresh-icon" :class="{ 'is-spinning': isRefreshing }" />
@@ -58,7 +58,7 @@
         </div>
       </section>
     </template>
-    <p v-else class="rate-limits-empty">No rate-limit data yet. Reload this page once.</p>
+    <p v-else class="rate-limits-empty">No usage figures yet. Reload this page once.</p>
   </section>
 </template>
 

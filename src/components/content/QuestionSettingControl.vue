@@ -19,7 +19,7 @@ function changeSetting(event: Event): void {
       <MessageCircleQuestion aria-hidden="true" class="question-setting-icon" />
       <span class="question-setting-copy">
         <span class="question-setting-title">Questions in new chats</span>
-        <span class="question-setting-description">Optional questions outside Plan mode · this browser</span>
+        <span class="question-setting-description">Chats can stop to ask you, not only in Plan mode · this browser</span>
       </span>
       <input type="checkbox" role="switch" aria-label="Questions in new chats" :checked="enabled" @change="changeSetting" />
     </label>

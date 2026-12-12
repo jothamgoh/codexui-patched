@@ -40,7 +40,7 @@ const emit = defineEmits<{
 const description = computed(() => {
   if (props.isSaving) return 'Saving for all devices…'
   return props.modelValue
-    ? '1.5× speed, increased usage · all devices'
+    ? '1.5× faster, uses more of your limit · all devices'
     : 'Default speed · all devices'
 })
 

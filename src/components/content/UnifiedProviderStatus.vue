@@ -1,6 +1,6 @@
 <template>
   <div class="provider-status-stack">
-    <section class="provider-accounts" aria-label="AI provider accounts">
+    <section class="provider-accounts" aria-label="Accounts">
       <header class="provider-accounts-header">
         <p>Accounts</p>
         <button type="button" :disabled="isRefreshing" title="Refresh accounts" @click="void refresh(true)">
@@ -80,7 +80,7 @@
           <progress max="100" :value="remainingPercent(limit.usedPercent)" :aria-label="`${limit.label} usage remaining`" />
         </div>
       </div>
-      <p v-else class="provider-note">{{ claudeUsage?.notice || 'Claude usage is not available for this login method.' }}</p>
+      <p v-else class="provider-note">{{ claudeUsage?.notice || 'Claude usage isn’t available for this login method.' }}</p>
       <p v-if="claudeUsage?.limits.length && claudeUsage.notice" class="provider-note">{{ claudeUsage.notice }}</p>
     </section>
 
@@ -181,7 +181,7 @@ async function updateClaudeAccounts(action: () => Promise<ClaudeAccountPool>): P
     await refresh(true)
     emit('providers-changed')
   } catch (error) {
-    errorMessage.value = error instanceof Error ? error.message : 'Could not update Claude accounts.'
+    errorMessage.value = error instanceof Error ? error.message : 'Couldn’t update Claude accounts.'
   } finally { isAccountBusy.value = false }
 }
 
@@ -196,7 +196,7 @@ async function refresh(force = false): Promise<void> {
     if (statuses.value.claude.connected) await refreshClaudeUsage(force)
     else claudeUsage.value = null
   } catch (error) {
-    errorMessage.value = error instanceof Error ? error.message : 'Could not read provider accounts.'
+    errorMessage.value = error instanceof Error ? error.message : 'Couldn’t read provider accounts.'
   } finally {
     isRefreshing.value = false
   }
@@ -208,7 +208,7 @@ async function refreshClaudeUsage(force = false): Promise<void> {
   try {
     claudeUsage.value = await getClaudeUsage(force)
   } catch (error) {
-    errorMessage.value = error instanceof Error ? error.message : 'Could not read Claude usage.'
+    errorMessage.value = error instanceof Error ? error.message : 'Couldn’t read Claude usage.'
   } finally {
     isUsageRefreshing.value = false
   }
@@ -233,7 +233,7 @@ async function onLogin(provider: ProviderId): Promise<void> {
     }
   } catch (error) {
     authWindow?.close()
-    errorMessage.value = error instanceof Error ? error.message : `Could not start ${provider} login.`
+    errorMessage.value = error instanceof Error ? error.message : `Couldn’t start ${provider} login.`
   } finally {
     busyProvider.value = ''
   }
@@ -252,7 +252,7 @@ async function finishClaudeLogin(): Promise<void> {
     if (status.notice) errorMessage.value = status.notice
     emit('providers-changed')
   } catch (error) {
-    errorMessage.value = error instanceof Error ? error.message : 'Could not complete Claude login.'
+    errorMessage.value = error instanceof Error ? error.message : 'Couldn’t complete Claude login.'
   } finally {
     busyProvider.value = ''
   }
@@ -271,7 +271,7 @@ async function onLogout(provider: ProviderId): Promise<void> {
     await refresh(true)
     emit('providers-changed')
   } catch (error) {
-    errorMessage.value = error instanceof Error ? error.message : `Could not sign out of ${provider}.`
+    errorMessage.value = error instanceof Error ? error.message : `Couldn’t sign out of ${provider}.`
   } finally {
     busyProvider.value = ''
     logoutConfirm.value = ''
@@ -310,7 +310,7 @@ function clearClaudeLogin(): void {
 async function cancelClaudeLogin(): Promise<void> {
   busyProvider.value = 'claude'
   try { await cancelClaudeProviderLogin(); clearClaudeLogin(); await refresh(true) }
-  catch (error) { errorMessage.value = error instanceof Error ? error.message : 'Could not cancel Claude sign-in.' }
+  catch (error) { errorMessage.value = error instanceof Error ? error.message : 'Couldn’t cancel Claude sign-in.' }
   finally { busyProvider.value = '' }
 }
 

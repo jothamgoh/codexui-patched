@@ -3,7 +3,7 @@
     <header class="scheduled-header">
       <div>
         <h2>Scheduled tasks</h2>
-        <p>Run something once or repeat it automatically. The Agents server keeps schedules running when this browser is closed.</p>
+        <p>Run something once or on repeat. Schedules keep running on this computer while the app is closed.</p>
       </div>
       <Button type="button" @click="openCreate">
         <Plus aria-hidden="true" />
@@ -39,7 +39,7 @@
         <div v-if="filteredTasks.length === 0" class="scheduled-empty">
           <CalendarClock aria-hidden="true" />
           <strong>{{ query ? 'No matching tasks' : 'No scheduled tasks yet' }}</strong>
-          <span>Create one here, or ask Codex in a new chat to schedule something.</span>
+          <span>Create one here, or ask a chat to schedule something.</span>
         </div>
 
         <article
@@ -184,7 +184,7 @@
         <header>
           <div>
             <h2 id="scheduled-editor-title">{{ editingTask ? 'Edit scheduled task' : 'New scheduled task' }}</h2>
-            <p>The Agents server owns and runs this task even when the PWA is closed.</p>
+            <p>This computer runs the task, even while the app is closed.</p>
           </div>
           <Button type="button" variant="ghost" size="icon-sm" aria-label="Close" @click="closeEditor">
             <X aria-hidden="true" />
@@ -198,7 +198,7 @@
           </label>
           <label>
             <span>Instructions</span>
-            <DictationField v-model="draft.prompt" multiline label="Instructions" required rows="4" placeholder="What should Codex do?" @busy-change="promptDictating = $event" />
+            <DictationField v-model="draft.prompt" multiline label="Instructions" required rows="4" placeholder="What should the chat do?" @busy-change="promptDictating = $event" />
           </label>
 
           <fieldset>
@@ -233,7 +233,7 @@
             </select>
           </label>
           <label v-else>
-            <span>Project folder</span>
+            <span>Folder</span>
             <Input v-model="draft.cwd" required placeholder="/Users/you/project" />
           </label>
 
@@ -242,7 +242,7 @@
               <span>Environment</span>
               <select v-model="draft.executionEnvironment">
                 <option value="worktree">Background worktree</option>
-                <option value="local">Project folder directly</option>
+                <option value="local">The folder itself</option>
               </select>
             </label>
             <label>
@@ -325,7 +325,7 @@
               </label>
             </div>
             <label v-else-if="schedulePreset === 'custom'">
-              <span>RFC 5545 RRULE</span>
+              <span>Custom rule (RFC 5545 RRULE)</span>
               <Input v-model="draft.rrule" required placeholder="FREQ=WEEKLY;BYDAY=MO;BYHOUR=9;BYMINUTE=0" />
             </label>
             <label v-else-if="schedulePreset !== 'hourly'">
@@ -365,7 +365,7 @@
           <label class="scheduled-toggle-row">
             <span>
               <strong>Active</strong>
-              <small>Paused tasks keep their settings but do not run.</small>
+              <small>Paused tasks keep their settings but don’t run.</small>
             </span>
             <input v-model="isDraftActive" type="checkbox" />
           </label>
@@ -383,7 +383,7 @@
     <div v-if="confirmDeleteTask" class="scheduled-dialog-backdrop" @click.self="confirmDeleteTask = null">
       <section class="scheduled-confirm" role="alertdialog" aria-modal="true">
         <h2>Delete “{{ confirmDeleteTask.name }}”?</h2>
-        <p>Past run chats remain available, but this schedule cannot be recovered.</p>
+        <p>Past run chats remain available, but this schedule can’t be recovered.</p>
         <footer>
           <Button type="button" variant="ghost" @click="confirmDeleteTask = null">Cancel</Button>
           <Button type="button" variant="destructive" :disabled="isSaving" @click="void deleteTask()">Delete</Button>

@@ -1,9 +1,14 @@
 # Inbox cards
 
 Chats post cards to the inbox when they need the user: a decision, a review of
-finished work with proof, or an FYI. The user answers in the inbox, from any
+finished work with proof, or an FYI. The user answers them in Tasks, from any
 device, and the answer goes back to the chat that posted the card as a new
 message starting with `[Inbox]`, so the chat carries on.
+
+Tasks lists cards beside to-dos: decisions under Needs you (answered from the
+row, with a few seconds to undo), reviews and FYIs under Ready for review, and
+answered cards under Resolved. In a channel's Tasks, the channel's chat's cards
+and its tasks' chats' cards show. The bell lists chat activity only.
 
 ## Cards
 
@@ -44,8 +49,9 @@ A new decision or review that is not `low` priority alerts the user's devices
 the way a chat alert does: Web Push on each device by that device's setting,
 and Telegram when it is on. The title says what is needed and names the chat
 ("Decision needed · Dark mode", "Ready for review · …"), the body is the card's
-title, and the push opens the card at `/#/?activity=all&card=<id>`. Telegram
-gets the title and the link only. FYIs and `low` cards wait in the inbox
+title, and the push opens the card's sheet in Tasks at `/#/tasks?card=<id>`
+(pushes sent before Tasks said `/#/?activity=all&card=<id>`, which still
+opens the card there). Telegram gets the title and the link only. FYIs and `low` cards wait in the inbox
 without a push.
 
 Quiet hours do not hold card alerts back: a card asks for an answer, so like a

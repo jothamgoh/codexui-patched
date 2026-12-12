@@ -53,9 +53,10 @@ of your computer to this repository.
 - **Get notified.** Use the Activity Center, browser push notifications, or
   optional Telegram alerts when work finishes. Quiet hours hold alerts
   overnight for one summary while questions and approvals still come through.
-- **Answer chats from one inbox.** Chats post decisions, reviews with proof
-  and FYIs as inbox cards, and your answer goes back to the chat that asked.
-  See the [Inbox guide](documentation/INBOX.md).
+- **Answer chats from Tasks.** Chats post decisions, reviews with proof and
+  FYIs as cards, listed in Tasks with your to-dos and the tasks chats suggest,
+  started or running; your answer goes back to the chat that asked. The bell
+  keeps your chats' activity. See the [Inbox guide](documentation/INBOX.md).
 - **Let a chat follow the tasks it suggests.** Once you start one, the chat
   that suggested it hears when the task's chat finishes, checks the result and
   reports back, without a second alert. See
@@ -69,8 +70,9 @@ of your computer to this repository.
 - **Keep a draft in each chat.** Switch between chats without losing unsent
   text, mentions, attachments, plugins, skills, or response annotations. Drafts
   intentionally clear when the page is refreshed.
-- **Work comfortably on mobile.** The layout, sidebar, composer, and controls
-  adapt to smaller screens.
+- **Work comfortably on mobile.** Phones get Claude Duet's tabs: Chat (the
+  current channel's conversation), Tasks, and Chats (every chat, its folders
+  and tools). A chat or a started task opens full screen with a back button.
 - **Choose how Codex thinks.** Pick the model and reasoning effort for each
   chat.
 - **Use Claude Code too.** Start Claude chats from the same composer, with

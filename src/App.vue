@@ -2341,7 +2341,7 @@ watch(
     if (!hasInitialized.value) return
     if (isRouteSyncInProgress.value) return
     if (route.name !== 'thread' && route.name !== 'channel' && route.name !== 'task') return
-    if (threadId === routeTargetThreadId.value) return
+    if (threadId === routeTargetThreadId.value || startingTaskChat) return
 
     if (!threadId) {
       if (route.name === 'thread') await router.replace({ name: 'home' })
@@ -2388,11 +2388,19 @@ watch(isMobile, (mobile) => {
   }
 }, { immediate: true })
 
+/** Set while a task's chat starts: the task host opens it as the task, not as a chat. */
+let startingTaskChat = false
+
 /** A task started as a chat: a new chat in that folder, sent the way the new-chat screen sends one. The task host opens it. */
 async function startChatForTask(text: string, cwd: string): Promise<string> {
   requestBrowserTurnNotificationsPermission()
   if (cwd) onSelectNewThreadFolder(cwd)
-  return sendMessageToNewThread(text, cwd || newThreadCwd.value)
+  startingTaskChat = true
+  try {
+    return await sendMessageToNewThread(text, cwd || newThreadCwd.value)
+  } finally {
+    startingTaskChat = false
+  }
 }
 
 async function submitFirstMessageForNewThread(

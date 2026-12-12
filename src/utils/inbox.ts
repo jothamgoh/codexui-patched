@@ -52,7 +52,7 @@ const KIND_NOUN: Record<InboxKind, string> = { decision: 'question', review: 're
 
 /**
  * The message that brings the user's answer back to the chat that posted the card. The server
- * sends it; the chat shows it as an inbox answer instead of plain text (see parseInboxReply).
+ * sends it; the chat shows it as an inbox answer instead of plain text (see parseChatMail).
  */
 export function inboxReplyText(item: ResolvedInboxItem): string {
   const { verdict, choice, comment } = item.resolution
@@ -78,18 +78,12 @@ export type InboxReply = {
   comment: string
 }
 
-/**
- * Reads a message inboxReplyText wrote. Several answers for one chat arrive as one message, joined
- * by a blank line, so this returns every answer in it. Returns [] for any other message.
- */
-export function parseInboxReplies(text: string): InboxReply[] {
-  if (!text.startsWith('[Inbox] ')) return []
-  return text.split(/\n\n(?=\[Inbox\] )/u).map((part) => {
-    const [first = '', ...rest] = part.slice('[Inbox] '.length).split('\n')
-    return {
-      headline: first.trim(),
-      cardId: /\(card (ibx_[a-z0-9]+)\)/u.exec(first)?.[1] ?? '',
-      comment: rest.join('\n').trim(),
-    }
-  })
+/** Reads one answer inboxReplyText wrote, a part starting with `[Inbox] ` (see parseChatMail). */
+export function parseInboxReply(part: string): InboxReply {
+  const [first = '', ...rest] = part.replace(/^\[Inbox\] /u, '').split('\n')
+  return {
+    headline: first.trim(),
+    cardId: /\(card (ibx_[a-z0-9]+)\)/u.exec(first)?.[1] ?? '',
+    comment: rest.join('\n').trim(),
+  }
 }

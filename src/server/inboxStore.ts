@@ -61,7 +61,7 @@ function isMissingFileError(error: unknown): boolean {
   return asRecord(error)?.code === 'ENOENT'
 }
 
-/** `ibx_` and 12 hex digits, the shape parseInboxReplies looks for. */
+/** `ibx_` and 12 hex digits, the shape parseInboxReply looks for. */
 function newItemId(): string {
   return `ibx_${randomUUID().replace(/-/gu, '').slice(0, 12)}`
 }

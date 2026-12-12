@@ -1,4 +1,5 @@
 import type { MailDelivery, WaitingMailDelivery } from '../types/mailbox'
+import { CHAT_MAIL_SEPARATOR } from '../utils/chatMail'
 
 type Rpc = (method: string, params: unknown) => Promise<unknown>
 
@@ -147,7 +148,7 @@ export class ChatMailbox {
         this.waitingThreadIds.delete(threadId)
         return
       }
-      const error = await this.deliver(threadId, parts.map((part) => part.text).join('\n\n'))
+      const error = await this.deliver(threadId, parts.map((part) => part.text).join(CHAT_MAIL_SEPARATOR))
       await Promise.all(batches.filter((batch) => batch.parts.length > 0).map((batch) => batch.source.record(batch.parts, error)))
     } catch (caught) {
       console.warn(`[mailbox] Could not send mail to ${threadId}:`, errorMessage(caught))

@@ -47,7 +47,7 @@ const {
   inboxCardLink,
   inboxReplyText,
   inboxSnoozeChoices,
-  parseInboxReplies,
+  parseChatMail,
   snoozedInboxItems,
   waitingInboxItems,
   ChatMailbox,
@@ -61,6 +61,7 @@ const {
   '../src/server/inboxAlert.ts',
   '../src/api/inbox.ts',
   '../src/utils/inbox.ts',
+  '../src/utils/chatMail.ts',
 )
 const { AutomationService, AUTOMATION_DYNAMIC_TOOL_SPEC, TODO_DYNAMIC_TOOL_SPEC, TODO_TOOL_INSTRUCTIONS } = await loadModules(
   '../src/server/automationService.ts',
@@ -70,6 +71,9 @@ const { createTurnNotificationRouter } = await loadModules('../src/server/turnNo
 const { BackendRouter } = await loadModules('../src/server/backendRouter.ts')
 
 const T0 = Date.parse('2026-12-12T02:00:00.000Z')
+
+/** The inbox answers in a message the mailbox sent, as the chat shows them. */
+const parseInboxReplies = (text) => parseChatMail(text).map((part) => part.reply)
 
 /** A store in a temporary folder whose clock moves only when the test says so. */
 async function setUpStore(t) {

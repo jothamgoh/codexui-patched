@@ -903,7 +903,8 @@ import TodoToolRow from './chat/TodoToolRow.vue'
 import InboxPostRow from './chat/InboxPostRow.vue'
 import InboxReplyNote from './chat/InboxReplyNote.vue'
 import { useInboxCards } from '../../composables/useInboxCards'
-import { parseInboxReplies, type InboxReply } from '../../utils/inbox'
+import { parseChatMail } from '../../utils/chatMail'
+import type { InboxReply } from '../../utils/inbox'
 import { useChatTodos } from './chat/useChatTodos'
 import { withTaskLinkStates } from './chat/appLinks'
 import { useTaskPage } from '../../composables/useTaskPage'
@@ -1549,7 +1550,8 @@ const { openCard: openInboxCard } = useInboxCards()
 
 /** Jo's answers from the inbox, which reach the chat as "[Inbox] …" messages. */
 function inboxRepliesFor(message: UiMessage): InboxReply[] {
-  return message.role === 'user' ? parseInboxReplies(message.text) : []
+  const parts = message.role === 'user' ? parseChatMail(message.text) : []
+  return parts.flatMap((part) => part.kind === 'inbox' ? [part.reply] : [])
 }
 
 const messageMenu = useMessageMenu({

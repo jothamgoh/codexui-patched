@@ -1,4 +1,4 @@
-import type { TodoItem } from '../api/chatTasks'
+import { isFollowedTodo, type TodoItem } from '../api/chatTasks'
 import type { ThreadOutcome } from '../api/threadOutcomes'
 import { compactNotificationText, replySummary } from '../utils/notificationText'
 import { taskNoteExcerpt, taskNoteText, taskNoteTitle } from '../utils/taskNotes'
@@ -72,14 +72,6 @@ function warn(error: unknown): void {
 function turnReply(turn: Record<string, unknown> | null): string {
   const items = Array.isArray(turn?.items) ? turn.items.map(asRecord) : []
   return items.filter((item) => item?.type === 'agentMessage').map((item) => readString(item?.text).trim()).filter(Boolean).at(-1) ?? ''
-}
-
-/**
- * Whether the chat that suggested a to-do hears how it goes: it is followed, not done, and its
- * own chat is another chat, since a chat is never told about itself.
- */
-export function isFollowed(todo: TodoItem): boolean {
-  return todo.follow && Boolean(todo.suggestedByThreadId) && todo.suggestedByThreadId !== todo.threadId && !todo.completedAtIso
 }
 
 /**
@@ -217,7 +209,7 @@ export class TaskFollower {
   /** Done or deleted, by anyone: the last note. It waits for the reply its chat is working on. */
   private async todoChanged({ before, after, todos }: TodoStoreChange): Promise<void> {
     this.index(todos)
-    if (!before || !isFollowed(before) || !before.suggestedByThreadId) return
+    if (!before || !isFollowedTodo(before) || !before.suggestedByThreadId) return
     const event = !after ? 'deleted' : after.completedAtIso ? 'done' : null
     if (!event) return
     const chatId = before.threadId ?? ''
@@ -255,7 +247,7 @@ export class TaskFollower {
     if (finish) {
       const base = { event: finish.status === 'failed' ? 'failed' as const : 'finished' as const, chatId, excerpt: taskNoteExcerpt(finish.text), heldForChatId: '' }
       for (const todo of this.tasksByChat.get(chatId) ?? []) {
-        if (isFollowed(todo) && todo.suggestedByThreadId) drafts.push({ ...base, todoId: todo.id, title: taskNoteTitle(todo.text), threadId: todo.suggestedByThreadId })
+        if (isFollowedTodo(todo) && todo.suggestedByThreadId) drafts.push({ ...base, todoId: todo.id, title: taskNoteTitle(todo.text), threadId: todo.suggestedByThreadId })
       }
       for (const note of ending) {
         if (!drafts.some((draft) => draft.todoId === note.todoId)) drafts.push({ ...base, todoId: note.todoId, title: note.title, threadId: note.threadId })

@@ -7,6 +7,7 @@
     :chat="chat"
     :plan="plan"
     :resources="resources"
+    :followed-by="followedBy"
     :error="error"
     @close="closeTaskPage"
     @save="void save($event)"
@@ -32,7 +33,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import type { TodoItem, TodoPatch } from '../../../api/chatTasks'
+import { isFollowedTodo, type TodoItem, type TodoPatch } from '../../../api/chatTasks'
 import { readThreadSummaryOnce } from '../../../api/threadSummaryCache'
 import { useTaskPage } from '../../../composables/useTaskPage'
 import { useThreadDone } from '../../../composables/useThreadDone'
@@ -103,6 +104,13 @@ const chat = computed<TaskChatState | null>(() => {
   if (!item?.threadId) return null
   const state = props.chatStateFor(item.id) ?? { label: 'Started', tone: 'quiet' as const, update: '' }
   return { ...state, agent: item.threadId.startsWith('claude-') ? 'Claude' : 'Codex' }
+})
+
+/** A started task the chat that suggested it follows: that chat, by name. */
+const followedBy = computed(() => {
+  const item = todo.value
+  if (!item?.threadId || !item.suggestedByThreadId || !isFollowedTodo(item)) return null
+  return { threadId: item.suggestedByThreadId, title: chatTitle(item.suggestedByThreadId) || 'the chat that suggested it' }
 })
 
 /** Each resource with the name and second line it shows: a chat's title and "Claude Code, 11 Dec". */

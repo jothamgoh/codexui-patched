@@ -65,6 +65,10 @@
             />
             <div class="task-meta">
               <span v-if="noticed">{{ suggested ? 'Noticed' : 'Added' }} {{ noticed }}</span>
+              <span v-if="followedBy" class="task-followed">
+                Followed by
+                <button type="button" class="task-followed-chat" :title="`Open ${followedBy.title}`" @click="emit('openThread', followedBy.threadId)">{{ followedBy.title }}</button>
+              </span>
               <button
                 type="button"
                 class="task-due"
@@ -226,8 +230,10 @@ const props = withDefaults(defineProps<{
   /** The started chat's plan, when it published one. */
   plan?: ChatPlan | null
   resources?: TaskResourceView[]
+  /** The chat that follows this started task and hears how it goes. */
+  followedBy?: { threadId: string; title: string } | null
   error?: string
-}>(), { missing: false, chat: null, plan: null, resources: () => [], error: '' })
+}>(), { missing: false, chat: null, plan: null, resources: () => [], followedBy: null, error: '' })
 
 const emit = defineEmits<{
   (event: 'close'): void
@@ -621,6 +627,44 @@ onBeforeUnmount(() => {
   color: var(--text-tertiary);
   font-size: 14px;
   line-height: 20px;
+}
+
+.task-followed {
+  display: inline-flex;
+  min-width: 0;
+  max-width: 100%;
+  align-items: baseline;
+  gap: 4px;
+}
+
+/* The chat's name, in the link colour; a 44 px tall target around one line. */
+.task-followed-chat {
+  min-width: 0;
+  min-height: 44px;
+  margin: -12px 0;
+  padding: 12px 0;
+  overflow: hidden;
+  border: 0;
+  background: none;
+  color: var(--status-working);
+  font: inherit;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.task-followed-chat:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -8px;
+  border-radius: 6px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .task-followed-chat:hover {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
 }
 
 /* A quiet chip; a 44 px target on phones without looking it. */

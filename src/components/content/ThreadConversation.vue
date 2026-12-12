@@ -93,6 +93,12 @@
           </div>
           <div v-else class="message-stack" :data-role="message.role">
             <TaskNotificationNote v-if="isTaskNotification(message)" :text="message.text" />
+            <ChatMailNote
+              v-else-if="taskMailFor(message).length > 0"
+              :parts="taskMailFor(message)"
+              :chat-id-for="(todoId) => todoById.get(todoId)?.threadId ?? ''"
+              @open-card="openInboxCard"
+            />
             <article
               v-else
               class="message-body"
@@ -895,6 +901,7 @@ import MessageMenuSheet from './chat/MessageMenuSheet.vue'
 import { replyQuote, useMessageMenu } from './chat/useMessageMenu'
 import MessageActionsButton from './chat/MessageActionsButton.vue'
 import TaskNotificationNote from './chat/TaskNotificationNote.vue'
+import ChatMailNote from './chat/ChatMailNote.vue'
 import StreamMark from './chat/StreamMark.vue'
 import PlanPill from './chat/PlanPill.vue'
 import ChatDetailsSheet from './chat/ChatDetailsSheet.vue'
@@ -903,7 +910,7 @@ import TodoToolRow from './chat/TodoToolRow.vue'
 import InboxPostRow from './chat/InboxPostRow.vue'
 import InboxReplyNote from './chat/InboxReplyNote.vue'
 import { useInboxCards } from '../../composables/useInboxCards'
-import { parseChatMail } from '../../utils/chatMail'
+import { parseChatMail, type ChatMailPart } from '../../utils/chatMail'
 import type { InboxReply } from '../../utils/inbox'
 import { useChatTodos } from './chat/useChatTodos'
 import { withTaskLinkStates } from './chat/appLinks'
@@ -1554,6 +1561,12 @@ function inboxRepliesFor(message: UiMessage): InboxReply[] {
   return parts.flatMap((part) => part.kind === 'inbox' ? [part.reply] : [])
 }
 
+/** A message CodexUI sent with [Task] notes about the tasks this chat follows, part by part; [] for any other. */
+function taskMailFor(message: UiMessage): ChatMailPart[] {
+  const parts = message.role === 'user' ? parseChatMail(message.text) : []
+  return parts.some((part) => part.kind === 'task') ? parts : []
+}
+
 const messageMenu = useMessageMenu({
   canFork: canForkMessage,
   canRollback: canRollbackMessage,
@@ -1564,10 +1577,10 @@ const messageMenu = useMessageMenu({
 /** The start of the message the phone menu acts on. */
 const messageMenuPreview = computed(() => messageMenu.menuMessage.value?.text.replace(/\s+/gu, ' ').trim().slice(0, 200) ?? '')
 
-/** Jo's messages and the agent's replies get the "⋯" menu; background task notes do not. */
+/** Jo's messages and the agent's replies get the "⋯" menu; background task notes and task updates do not. */
 function hasMessageActions(message: UiMessage): boolean {
   if (message.role !== 'user' && message.role !== 'assistant') return false
-  if (isTaskNotification(message) || message.asyncQuestions?.length) return false
+  if (isTaskNotification(message) || taskMailFor(message).length > 0 || message.asyncQuestions?.length) return false
   return messageMenu.actionsFor(message).length > 0
 }
 

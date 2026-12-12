@@ -90,6 +90,14 @@ export type TodoPatch = {
   resources?: TodoResource[]
 }
 
+/**
+ * Whether the chat that suggested a to-do hears how it goes: it is followed, not done, and its own
+ * chat, if started, is another chat, since a chat is never told about itself.
+ */
+export function isFollowedTodo(todo: Pick<TodoItem, 'follow' | 'suggestedByThreadId' | 'threadId' | 'completedAtIso'>): boolean {
+  return todo.follow && Boolean(todo.suggestedByThreadId) && todo.suggestedByThreadId !== todo.threadId && !todo.completedAtIso
+}
+
 /** The page link that opens a to-do's task page from anywhere: a reply, a push, a Telegram message. */
 export function todoPageHref(todoId: string): string {
   return `#/?todo=${encodeURIComponent(todoId)}`

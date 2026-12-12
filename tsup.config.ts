@@ -1,5 +1,4 @@
 import { defineConfig } from 'tsup'
-import { cp } from 'node:fs/promises'
 
 export default defineConfig({
   // The cua relay is started as its own process by Claude Code, so it ships as a separate file.
@@ -10,7 +9,6 @@ export default defineConfig({
   target: 'node18',
   sourcemap: true,
   clean: true,
-  onSuccess: async () => { await cp('skills/codexui-board-planning', 'dist-cli/skills/codexui-board-planning', { recursive: true }) },
   banner: {
     js: '#!/usr/bin/env node',
   },

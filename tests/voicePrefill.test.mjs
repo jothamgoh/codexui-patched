@@ -56,12 +56,12 @@ test('the spoken agent picks a model of that provider, or keeps the current one'
 })
 
 test('voice query helpers keep or drop only the code', () => {
-  const query = { voice: 'c'.repeat(24), board: 'b1' }
+  const query = { voice: 'c'.repeat(24), activity: 'all' }
   assert.equal(voiceCodeFromQuery(query), 'c'.repeat(24))
   assert.equal(voiceCodeFromQuery({ voice: ['a', 'b'] }), '')
-  assert.deepEqual(queryWithoutVoice(query), { board: 'b1' })
+  assert.deepEqual(queryWithoutVoice(query), { activity: 'all' })
   assert.deepEqual(voiceQueryOnly(query), { voice: 'c'.repeat(24) })
-  assert.deepEqual(voiceQueryOnly({ board: 'b1' }), {})
+  assert.deepEqual(voiceQueryOnly({ activity: 'all' }), {})
 })
 
 const delivery = await loadModule('../src/utils/voiceDelivery.ts')

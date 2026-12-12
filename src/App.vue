@@ -16,24 +16,9 @@
             <IconTablerFilePencil class="sidebar-primary-link-icon" />
             <span>New chat</span>
           </button>
-          <button
-            class="sidebar-primary-link"
-            :class="{ 'is-active': isBoardsRoute }"
-            type="button"
-            :title="`Project boards (${boardShortcutLabel})`"
-            aria-keyshortcuts="Meta+B Control+B"
-            @click="openBoardsHub"
-          >
-            <SquareKanban class="sidebar-primary-link-icon" />
-            <span>Project boards</span>
-            <span v-if="!isMobile" class="sidebar-primary-shortcut" aria-hidden="true">{{ boardShortcutLabel }}</span>
-            <span v-if="projectBoardNeedsInputCount" class="sidebar-primary-count is-attention">
-              {{ projectBoardNeedsInputCount }}
-            </span>
-          </button>
         </nav>
 
-        <SidebarThreadTree :groups="sidebarProjectGroups" :board-threads="boardThreads" :project-display-name-by-id="projectDisplayNameById"
+        <SidebarThreadTree :groups="sidebarProjectGroups" :project-display-name-by-id="projectDisplayNameById"
           v-if="!isSidebarCollapsed"
           :pinned-thread-ids="pinnedThreadIds"
           :waiting-thread-ids="waitingThreadIds"
@@ -152,7 +137,6 @@
         class="content-root"
         :class="{
           'has-workspace-review': workspaceReviewOpen,
-          'has-board-detail': isBoardsRoute && Boolean(activeProjectBoardFeature),
           'has-floating-header': phoneHeaderOverlay,
         }"
       >
@@ -182,48 +166,28 @@
               @start-new-thread="onStartNewThreadFromToolbar"
             />
           </template>
-          <template v-if="Boolean(contentProjectLabel || chatStatus)" #meta>
-            <ChatHeaderSubtitle :folder="contentProjectLabel" :status="chatStatus" :title="contentProjectPath || undefined" />
+          <template v-if="Boolean(selectedThreadProjectLabel || chatStatus)" #meta>
+            <ChatHeaderSubtitle :folder="selectedThreadProjectLabel" :status="chatStatus" :title="selectedThread?.cwd || undefined" />
           </template>
           <template #actions>
             <div class="content-header-tools" :class="{ 'is-phone': isMobile }">
-            <template v-if="isChatRoute">
-              <!-- Phones fold the board and summary into one sheet, to leave the title room. -->
-              <template v-if="isMobile">
-                <HeaderRoundButton class="phone-header-more" title="More for this chat" aria-label="More for this chat" @click="chatBoardMenuOpen = true">
-                  <Ellipsis :stroke-width="1.75" aria-hidden="true" />
-                </HeaderRoundButton>
-                <BottomSheet v-model:open="chatBoardMenuOpen" title="This chat">
-                  <p class="phone-sheet-label">Project board</p>
-                  <div class="phone-sheet-rows">
-                    <button v-for="action in chatBoardActions" :key="action.key" type="button" class="phone-sheet-row" @click="action.run">
-                      <span>{{ action.label }}</span>
-                      <ChevronRight class="phone-sheet-row-chevron" aria-hidden="true" />
-                    </button>
-                  </div>
-                  <template v-if="showWorkspaceSummary">
-                    <p class="phone-sheet-label">Workspace</p>
-                    <div class="phone-sheet-rows">
-                      <button type="button" class="phone-sheet-row" @click="openPhoneWorkspaceSummary">
-                        <span class="phone-sheet-row-copy">
-                          <span>Summary</span>
-                          <span class="phone-sheet-row-note">Branch and uncommitted changes</span>
-                        </span>
-                        <ChevronRight class="phone-sheet-row-chevron" aria-hidden="true" />
-                      </button>
-                    </div>
-                  </template>
-                </BottomSheet>
-              </template>
-              <Popover v-else v-model:open="chatBoardMenuOpen">
-                <PopoverTrigger as-child>
-                  <button type="button" class="header-icon-button" title="Project board" aria-label="Project board actions"><SquareKanban aria-hidden="true" /></button>
-                </PopoverTrigger>
-                <PopoverContent class="chat-board-menu" align="end" :side-offset="8" aria-label="Project board actions" @close-auto-focus="trackFeatureOpen && $event.preventDefault()">
-                  <p>Project board</p>
-                  <button v-for="action in chatBoardActions" :key="action.key" type="button" class="chat-board-menu-item" @click="action.run">{{ action.label }}</button>
-                </PopoverContent>
-              </Popover>
+            <!-- Phones reach the summary from a "⋯" sheet, to leave the title room. -->
+            <template v-if="isMobile && isChatRoute && showWorkspaceSummary">
+              <HeaderRoundButton class="phone-header-more" title="More for this chat" aria-label="More for this chat" @click="chatMoreSheetOpen = true">
+                <Ellipsis :stroke-width="1.75" aria-hidden="true" />
+              </HeaderRoundButton>
+              <BottomSheet v-model:open="chatMoreSheetOpen" title="This chat">
+                <p class="phone-sheet-label">Workspace</p>
+                <div class="phone-sheet-rows">
+                  <button type="button" class="phone-sheet-row" @click="openPhoneWorkspaceSummary">
+                    <span class="phone-sheet-row-copy">
+                      <span>Summary</span>
+                      <span class="phone-sheet-row-note">Branch and uncommitted changes</span>
+                    </span>
+                    <ChevronRight class="phone-sheet-row-chevron" aria-hidden="true" />
+                  </button>
+                </div>
+              </BottomSheet>
             </template>
             <WorkspaceSummaryButton
               v-if="showWorkspaceSummary"
@@ -241,10 +205,6 @@
               ref="notificationSettingsRef"
               :threads="notificationThreads"
               :active-thread-id="selectedThreadId"
-              :board-attention="projectBoardAttention"
-              :board-thread-ids="boardManagedThreadIds"
-              :board-activity-titles="boardActivityTitles"
-              :board-activity="boardActivity"
               :thread-sources="threadSourceById"
               :helpers-loading="helperActivity.loading.value"
               :helpers-error="helperActivity.error.value"
@@ -260,7 +220,6 @@
               @refresh-helpers="refreshHelperActivity"
               @set-thread-pinned="updatePinnedThread"
               @select-thread="onSelectThread"
-              @select-board-question="openProjectBoardQuestion"
               @open-voice-result="onNavigateVoiceResult"
               @open-accounts="showAccounts"
             />
@@ -268,45 +227,7 @@
         </ContentHeader>
 
         <section class="content-body">
-          <template v-if="isBoardsRoute">
-            <BoardWorkOverview
-              v-if="isBoardOverview"
-              :snapshot="projectBoardSnapshot" :activity="boardActivity" :pending-requests="pendingServerRequests"
-              :projects="projectBoardProjectOptions" :is-loading="isLoadingProjectBoards" :error="projectBoardError"
-              @select-board="openProjectBoard" @select-feature="setProjectBoardFeature" @select-thread="onSelectThread"
-              @select-project="openProjectBoardProject" @plan-project="openBoardPlanner('', $event)"
-            />
-            <ProjectBoardsHub
-              v-else
-              :snapshot="projectBoardSnapshot"
-              :pending-requests="pendingServerRequests"
-              :is-loading="isLoadingProjectBoards"
-              :is-mutating="isMutatingProjectBoards"
-              :error="projectBoardError"
-              :projects="projectBoardProjectOptions"
-              :initial-board-id="routeBoardId"
-              :initial-feature-id="routeFeatureId"
-              :initial-question-id="routeQuestionId"
-              :initial-project-path="routeBoardProjectPath"
-              @select-project="openProjectBoardProject"
-              @select-board="openProjectBoard"
-              @select-feature="setProjectBoardFeature"
-              :actions="{
-                ensureBoard: onEnsureProjectBoard, createBoard: onCreateProjectBoard,
-                updateBoard: updateProjectBoard, deleteBoard: deleteProjectBoard, createAgent: createProjectBoardAgent, updateAgent: updateProjectBoardAgent,
-                createCard: onCreateProjectBoardCard, updateCard: updateProjectBoardCard,
-                deleteCard: deleteProjectBoardCard, addComment: onAddProjectBoardComment,
-                answerQuestion: onAnswerProjectBoardQuestion, startFeature: onStartProjectBoardFeature,
-                stopFeature: stopProjectBoardFeature,
-                startQueue: startProjectBoardQueue, stopQueue: stopProjectBoardQueue,
-                clearError: clearProjectBoardError,
-              }"
-              @plan-board="openBoardPlanner"
-              @show-overview="openBoardsHub"
-              @select-thread="onSelectThread"
-            />
-          </template>
-          <template v-else-if="isScheduledRoute">
+          <template v-if="isScheduledRoute">
             <ScheduledTasksHub
               :tasks="automationSnapshot.tasks"
               :runs="automationSnapshot.runs"
@@ -405,52 +326,12 @@
           </template>
           <template v-else>
             <div class="content-grid">
-              <section v-if="selectedHelperParentId" class="board-chat-context helper-chat-context" aria-label="Helper chat">
-                <div class="board-chat-links">
-                  <span>{{ selectedHelperBoard ? 'Managed by the Lead' : 'Managed by the parent chat' }}<template v-if="selectedHelperBoard"> · {{ selectedHelperBoard.title }}</template></span>
-                  <button type="button" @click="onSelectThread(selectedHelperParentId)">{{ selectedHelperBoard ? 'Open Lead' : 'Open parent chat' }}</button>
+              <section v-if="selectedHelperParentId" class="helper-chat-context" aria-label="Helper chat">
+                <div class="helper-chat-links">
+                  <span>Managed by the parent chat</span>
+                  <button type="button" @click="onSelectThread(selectedHelperParentId)">Open parent chat</button>
                 </div>
-                <p>Use {{ selectedHelperBoard ? 'the Lead' : 'the parent chat' }} to redirect or stop this work.</p>
-              </section>
-              <section v-if="selectedChatBoard" class="board-chat-context" aria-label="Tracked work">
-                <div class="board-chat-links">
-                  <SquareKanban aria-hidden="true" />
-                  <button type="button" class="board-chat-feature" @click="openLinkedFeature">{{ selectedChatFeature?.title || selectedChatBoard.name + ' · Planning' }}</button>
-                  <span class="board-chat-status">{{ selectedChatStatus }}</span>
-                  <button type="button" @click="openProjectBoard(selectedChatBoard.id)">View board</button>
-                </div>
-                <BoardRunSettings :run="selectedChatRun" />
-                <p v-if="projectBoardError" role="alert">{{ projectBoardError }} <button type="button" @click="clearProjectBoardError">Dismiss</button></p>
-                <p v-if="selectedChatQuestion"><button type="button" @click="openProjectBoardQuestion({ boardId: selectedChatBoard.id, featureId: selectedChatFeature!.id, questionId: selectedChatQuestion.id })">Answer needed: {{ selectedChatQuestion.prompt }}</button></p>
-                <p v-else-if="selectedChatNativeQuestion">The Lead is waiting for your decision below.</p>
-                <p v-else-if="selectedChatRun?.error">{{ selectedChatRun.error }}</p>
-                <p v-else-if="selectedChatStatus === 'Needs review'">Review the result below. Open the feature for its plan and checks.</p>
-                <p v-if="selectedChatFeature?.status === 'done'" class="board-chat-mode-help">Ask questions or request changes here. Questions keep the card done; the Lead reopens it when starting changes.</p>
-                <div v-if="selectedChatFeature && !selectedChatIsRunning && canPlanChatFeature" class="board-chat-mode">
-                  <label><span>Next message</span><select v-model="boardReplyMode" aria-label="Lead reply mode"><option value="plan">Plan only</option><option value="execute">Continue work</option></select></label>
-                  <span>{{ boardReplyMode === 'plan' ? 'Read-only. Switch back here at any time.' : 'Work starts when you send.' }}</span>
-                </div>
-                <p v-else-if="selectedChatFeature && selectedChatIsRunning && selectedChatRun?.kind === 'plan'" class="board-chat-mode-help">Planning is read-only. Finish or stop this run to switch to work.</p>
-                <p v-else-if="!selectedChatFeature" class="board-chat-mode-help">Ask about results or plan what comes next here. Discussion keeps finished cards Done; new work is saved as draft cards for review.</p>
-                <details v-if="selectedChatFeature && !selectedChatIsRunning" ref="boardChatOptionsRef" class="board-chat-options"><summary>{{ selectedChatFeature.status === 'review' ? 'Request changes' : 'Reply settings' }}<span v-if="boardChatSendDisabled && !selectedChatQuestion && !selectedChatNativeQuestion"> · choose access</span></summary><div class="board-chat-reply-controls">
-                  <span v-if="boardReplyMode === 'execute' && chatExecutionAccess === 'full-access'">Full access · no approval prompts</span>
-                  <label v-if="boardReplyMode === 'execute' && chatLeadNeedsWrite"><input v-model="boardReplyWrite" type="checkbox" />Allow workspace changes</label>
-                  <button type="button" @click="openLinkedFeature">Lead settings</button>
-                </div></details>
-                <div v-if="!selectedChatFeature || selectedChatFeature.sourceThreadId || selectedChatBoard.sourceThreadId" class="board-chat-source">
-                  <button v-if="!selectedChatFeature" type="button" @click="openProjectBoard(selectedChatBoard.id)">Review cards</button>
-                  <button v-if="selectedChatFeature?.sourceThreadId || selectedChatBoard.sourceThreadId" type="button" @click="onSelectThread(selectedChatFeature?.sourceThreadId || selectedChatBoard.sourceThreadId)">{{ selectedChatFeature ? 'Original chat' : 'Back to original chat' }}</button>
-                  <button v-else-if="!selectedChatFeature" type="button" @click="onStartNewThreadFromToolbar">New chat</button>
-                </div>
-              </section>
-              <section v-if="sourceChatBoard" class="board-chat-context source-board-context" aria-label="Linked board">
-                <div class="source-board-heading">
-                  <SquareKanban aria-hidden="true" />
-                  <label v-if="sourceChatBoards.length > 1"><span class="sr-only">Linked board</span><select v-model="sourceChatBoardId" aria-label="Linked board"><option v-for="board in sourceChatBoards" :key="board.id" :value="board.id">{{ board.name }}</option></select></label>
-                  <strong v-else>{{ sourceChatBoard.name }}</strong>
-                  <button type="button" @click="openProjectBoard(sourceChatBoard.id)">Review board</button>
-                </div>
-                <p>{{ sourceChatBoardProgress }} · Plan, results, and checks</p>
+                <p>Use the parent chat to redirect or stop this work.</p>
               </section>
               <div class="content-thread">
                 <ThreadConversation :messages="filteredMessages" :is-loading="isLoadingMessages"
@@ -478,7 +359,7 @@
                   @rollback="onRollback" />
               </div>
 
-              <div class="composer-with-queue" @focusin="collapseBoardReplyOptions">
+              <div class="composer-with-queue">
                 <LimitContinuation
                   v-if="!isHomeRoute && selectedThreadNeedsLimitContinuation"
                   @continue="continueSelectedThreadAfterLimit"
@@ -508,9 +389,6 @@
                 <UsageLimitBanner :provider="composerProvider" :codex-rate-limits="accountRateLimits" @see-usage="showUsage" />
                 <ThreadComposer ref="threadComposerRef" :active-thread-id="composerThreadContextId"
                   :phone="isMobile"
-                  :submit-message="selectedChatBoard ? onSubmitBoardChatMessage : undefined"
-                  :send-disabled="Boolean(selectedChatBoard) && boardChatSendDisabled"
-                  :hide-model-settings="Boolean(selectedChatBoard)"
                   :cwd="composerCwd"
                   :models="composerModelIds"
                   :model-options="availableModels"
@@ -522,7 +400,7 @@
                   :show-context-usage="true"
                   :goal="selectedThreadGoal"
                   :turn-activity-label="composerTurnActivityLabel"
-                  :is-turn-in-progress="isSelectedThreadInProgress" :is-interrupting-turn="isInterruptingTurn || Boolean(selectedChatFeature && isMutatingProjectBoards)"
+                  :is-turn-in-progress="isSelectedThreadInProgress" :is-interrupting-turn="isInterruptingTurn"
                   new-chat-available
                   @new-chat="onStartNewThreadFromToolbar"
                   @submit="onSubmitThreadMessage" @update:selected-model="onSelectModel"
@@ -543,19 +421,6 @@
     @close="closeChatSearch"
     @select="onSelectSearchThread"
   />
-  <TrackFeatureDialog v-model:open="trackFeatureOpen" :source-thread-id="trackSourceThreadId"
-    :initial-brief="trackInitialBrief" :boards="trackBoards" :agents="projectBoardSnapshot.agents"
-    :created-feature-id="trackCreatedFeatureId" :on-track="onTrackFeature" @plan-project="openTrackProjectPlan" />
-  <BoardPlanDialog
-    v-model:open="boardPlanDialogOpen"
-    :board-id="boardPlanTargetId" :source-thread-id="boardPlanSourceThreadId"
-    :board-name="boardPlanTarget?.name" :inherited-source-thread-id="boardPlanTarget?.sourceThreadId"
-    :initial-plan="boardPlanInitialText" :initial-project-path="boardPlanProjectPath"
-    :initial-coordinator-id="boardPlanTarget?.coordinatorAgentId"
-    :initial-team="boardPlanTarget"
-    :projects="projectBoardProjectOptions" :agents="projectBoardSnapshot.agents"
-    :on-plan="onPlanProjectBoard"
-  />
   <div class="build-badge" aria-label="Worktree name">
     WT {{ worktreeName }}
   </div>
@@ -563,7 +428,7 @@
 
 <script setup lang="ts">
 import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
-import { ArrowLeft, Blocks, CalendarClock, ChevronRight, Ellipsis, Menu, SquareKanban } from '@lucide/vue'
+import { ArrowLeft, Blocks, CalendarClock, ChevronRight, Ellipsis, Menu } from '@lucide/vue'
 import { useRoute, useRouter } from 'vue-router'
 import DesktopLayout from './components/layout/DesktopLayout.vue'
 import SidebarThreadTree from './components/sidebar/SidebarThreadTree.vue'
@@ -581,10 +446,8 @@ import BottomSheet from './components/ui/sheet/BottomSheet.vue'
 import { useChatDetailsSheet } from './composables/useChatDetailsSheet'
 import { chatHeaderStatus } from './utils/phoneChrome'
 import ThreadConversation from './components/content/ThreadConversation.vue'
-import ThreadComposer, { type SubmitPayload } from './components/content/ThreadComposer.vue'
-import TrackFeatureDialog from './components/content/TrackFeatureDialog.vue'
+import ThreadComposer from './components/content/ThreadComposer.vue'
 import { useComposerDraftStore } from './stores/composerDrafts'
-import { collectProjectBoardActivity, shouldSurfaceUnlistedBoardActivity } from './utils/projectBoardActivity'
 import { collectThreadHelpers } from './utils/threadHelpers'
 import { useThreadHelperActivity } from './composables/useThreadHelperActivity'
 import QueuedMessages from './components/content/QueuedMessages.vue'
@@ -599,11 +462,7 @@ import { isVoiceCode, type VoiceAgent, type VoiceProjectOption, type VoiceStored
 import { isDeliveryActive } from './utils/voiceDelivery'
 import { modelForVoiceAgent, NEW_THREAD_DRAFT_KEY, planVoicePrefill, queryWithoutVoice, voiceCodeFromQuery, voiceQueryOnly } from './utils/voicePrefill'
 import { activityLinkFromQuery, EXPIRED_VOICE_NOTE, queryWithoutActivityLink, voiceActivityNote, voiceActivityQuery, type ActivityLanding, type ActivityLink, type VoiceActivityNote } from './utils/voiceLanding'
-import { createBoardTeamDraft } from './utils/boardTeamDraft'
-import BoardPlanDialog, { type BoardPlanDraft } from './components/content/BoardPlanDialog.vue'
-import BoardRunSettings from './components/content/BoardRunSettings.vue'
 import Button from './components/ui/button/Button.vue'
-import { Popover, PopoverContent, PopoverTrigger } from './components/ui/popover'
 import ChatSearchDialog from './components/content/ChatSearchDialog.vue'
 import UnifiedProviderStatus from './components/content/UnifiedProviderStatus.vue'
 import { providerForModelId, providerForThreadId, type ChatProvider } from './utils/chatProvider'
@@ -623,7 +482,6 @@ import { useDesktopState } from './composables/useDesktopState'
 import { useMobile } from './composables/useMobile'
 import { usePinnedThreads } from './composables/usePinnedThreads'
 import { useAutomations } from './composables/useAutomations'
-import { useProjectBoards } from './composables/useProjectBoards'
 import { useTheme } from './composables/useTheme'
 import { useUiFontSize } from './composables/useUiFontSize'
 import {
@@ -636,7 +494,6 @@ import {
 } from './api/codexGateway'
 import type { ReasoningEffort, ResponseTextAnnotation, ThreadScrollState, UiMessage, UiThread, UiProjectGroup } from './types/codex'
 import type { AutomationDraft } from './types/automations'
-import type { ProjectBoardCardCreateInput, ProjectBoardCreateInput, ProjectBoardExecutionAccess, ProjectBoardStatus } from './types/projectBoards'
 
 import { h, type AsyncComponentLoader } from 'vue'
 import ScreenLoadState from './components/content/ScreenLoadState.vue'
@@ -649,8 +506,6 @@ const SkillsHub = lazyScreen(() => import('./components/content/SkillsHub.vue'))
 const McpHub = lazyScreen(() => import('./components/content/McpHub.vue'))
 const PluginsHub = lazyScreen(() => import('./components/content/PluginsHub.vue'))
 const ScheduledTasksHub = lazyScreen(() => import('./components/content/ScheduledTasksHub.vue'))
-const ProjectBoardsHub = lazyScreen(() => import('./components/content/ProjectBoardsHub.vue'))
-const BoardWorkOverview = lazyScreen(() => import('./components/content/BoardWorkOverview.vue'))
 
 const SIDEBAR_COLLAPSED_STORAGE_KEY = 'codex-web-local.sidebar-collapsed.v1'
 const SIDEBAR_TOOLS_OPEN_STORAGE_KEY = 'codex-web-local.sidebar-tools-open.v1'
@@ -668,15 +523,12 @@ const {
   selectedThreadScrollState,
   selectedThreadServerRequests,
   pendingServerRequests,
-  selectedThreadActiveTurnId,
-  prepareThreadMessageInput,
   selectedLiveOverlay,
   selectedThreadId,
   availableModelIds,
   availableModels,
   selectedModelId,
   selectedReasoningEffort,
-  setBoardManagedThreadIds,
   fastModeAvailable,
   fastModeEnabled,
   isUpdatingFastMode,
@@ -765,36 +617,7 @@ const {
   resolveProposal: resolveAutomationProposal,
   updateRun: updateAutomationRun,
 } = useAutomations()
-const {
-  snapshot: projectBoardSnapshot,
-  isLoading: isLoadingProjectBoards,
-  isMutating: isMutatingProjectBoards,
-  error: projectBoardError,
-  needsInputCount: projectBoardNeedsInputCount,
-  load: refreshProjectBoards,
-  start: startProjectBoards,
-  stop: stopProjectBoards,
-  ensureDefaultBoard: ensureProjectBoard,
-  createBoard: createProjectBoard,
-  updateBoard: updateProjectBoard,
-  deleteBoard: deleteProjectBoard,
-  createAgent: createProjectBoardAgent,
-  updateAgent: updateProjectBoardAgent,
-  createCard: createProjectBoardCard,
-  updateCard: updateProjectBoardCard,
-  deleteCard: deleteProjectBoardCard,
-  addComment: addProjectBoardComment,
-  answerQuestion: answerProjectBoardQuestion,
-  startFeature: startProjectBoardFeature,
-  stopFeature: stopProjectBoardFeature,
-  sendChatMessage: sendProjectBoardChatMessage,
-  planBoard: planProjectBoard,
-  startQueue: startProjectBoardQueue,
-  stopQueue: stopProjectBoardQueue,
-  clearError: clearProjectBoardError,
-} = useProjectBoards({ showBrowserNotifications: true })
 const composerDraftStore = useComposerDraftStore()
-const boardActivity = computed(() => collectProjectBoardActivity(projectBoardSnapshot.value))
 const pendingRequestThreadIds = computed(() => new Set(pendingServerRequests.value.map((request) => request.threadId).filter(Boolean)))
 const inboxCards = useInboxCards()
 const clockNow = useRelativeTimeClock()
@@ -808,138 +631,12 @@ const decisionCardThreadIds = computed(() => {
     .flatMap((card) => card.kind === 'decision' && !replying.has(card.threadId) ? [card.threadId] : [])
 })
 const waitingThreadIds = computed(() => [...new Set([...pendingRequestThreadIds.value, ...decisionCardThreadIds.value])])
-const boardThreads = computed(() => Object.fromEntries(boardActivity.value.filter((item) => item.threadId).map((item) => [item.threadId, {
-  boardId: item.boardId, featureId: item.featureId, title: item.title,
-  status: (pendingRequestThreadIds.value.has(item.threadId) ? 'needs_input' : item.runKind === 'follow_up' ? item.featureStatus : item.status === 'running' || item.status === 'paused' ? 'working' : item.status) as ProjectBoardStatus,
-}])))
-const sidebarProjectGroups = computed<UiProjectGroup[]>(() => {
-  // A chat blocked on the user's answer is not working, board chat or not.
-  const groups = projectGroups.value.map((group) => ({ ...group, threads: group.threads.map((thread) => pendingRequestThreadIds.value.has(thread.id) ? { ...thread, inProgress: false } : thread) }))
-  const known = new Set(groups.flatMap((group) => group.threads.map((thread) => thread.id)))
-  for (const activity of boardActivity.value) {
-    if (!activity.threadId || known.has(activity.threadId)) continue
-    if (!shouldSurfaceUnlistedBoardActivity(activity)) continue
-    const board = projectBoardSnapshot.value.boards.find((entry) => entry.id === activity.boardId)
-    if (!board) continue
-    let group = groups.find((entry) => entry.threads.some((thread) => thread.cwd === board.projectPath) || entry.projectName === board.projectName)
-    if (!group) { group = { projectName: board.projectName, threads: [] }; groups.push(group) }
-    group.threads.unshift({ id: activity.threadId, title: activity.title, projectName: group.projectName, cwd: board.projectPath,
-      createdAtIso: activity.updatedAtIso, updatedAtIso: activity.updatedAtIso, preview: activity.summary,
-      inProgress: activity.status === 'running' && !pendingRequestThreadIds.value.has(activity.threadId), unread: false, hasWorktree: false })
-    known.add(activity.threadId)
-  }
-  return groups
-})
-const selectedChatFeature = computed(() => projectBoardSnapshot.value.cards.find((card) => card.type === 'feature' && card.threadId && card.threadId === selectedThreadId.value))
-const selectedChatBoard = computed(() => projectBoardSnapshot.value.boards.find((board) => selectedChatFeature.value
-  ? board.id === selectedChatFeature.value.boardId : Boolean(board.planningThreadId) && board.planningThreadId === selectedThreadId.value))
-const sourceChatBoards = computed(() => selectedThreadId.value
-  ? projectBoardSnapshot.value.boards.filter((board) => board.sourceThreadId === selectedThreadId.value && board.id !== selectedChatBoard.value?.id) : [])
-const sourceChatBoardId = ref('')
-watch([() => selectedThreadId.value, sourceChatBoards], ([threadId, boards], previous) => {
-  if (threadId !== previous?.[0] || !boards.some((board) => board.id === sourceChatBoardId.value)) sourceChatBoardId.value = boards.find((board) => board.id === route.query.board)?.id || boards[0]?.id || ''
-}, { immediate: true })
-watch(() => route.query.board, (boardId) => {
-  if (sourceChatBoards.value.some((board) => board.id === boardId)) sourceChatBoardId.value = boardId as string
-})
-const sourceChatBoard = computed(() => sourceChatBoards.value.find((board) => board.id === sourceChatBoardId.value))
-const sourceChatBoardProgress = computed(() => {
-  const snapshot = projectBoardSnapshot.value
-  const features = snapshot.cards.filter((card) => card.boardId === sourceChatBoard.value?.id && card.type === 'feature')
-  const questionFeatures = new Set(snapshot.questions.filter((question) => question.status === 'open').map((question) => {
-    const card = snapshot.cards.find((entry) => entry.id === question.cardId)
-    return card?.parentCardId || card?.id
-  }))
-  const statuses = features.map((card) => pendingRequestThreadIds.value.has(card.threadId) || questionFeatures.has(card.id)
-    ? 'needs_input' : boardActivity.value.find((item) => item.featureId === card.id)?.status || card.status)
-  const needsYou = statuses.filter((status) => ['blocked', 'needs_input', 'review'].includes(status)).length
-  const done = features.filter((card, index) => boardActivity.value.find((item) => item.featureId === card.id)?.runKind === 'follow_up' ? card.status === 'done' : statuses[index] === 'done').length
-  return `${done}/${features.length} done${needsYou ? ` · ${needsYou} need you` : ''}`
-})
-const selectedChatRun = computed(() => {
-  const runs = projectBoardSnapshot.value.runs.filter((run) => run.threadId === selectedThreadId.value && selectedThreadId.value)
-    .sort((a, b) => b.startedAtIso.localeCompare(a.startedAtIso))
-  return runs.find((run) => ['running', 'queued'].includes(run.status)) || runs[0]
-})
-const selectedChatIsRunning = computed(() => Boolean(selectedChatRun.value && ['running', 'queued'].includes(selectedChatRun.value.status)))
-const selectedChatQuestion = computed(() => projectBoardSnapshot.value.questions.find((question) => question.status === 'open' && Boolean(selectedChatFeature.value) && (question.cardId === selectedChatFeature.value?.id || projectBoardSnapshot.value.cards.some((card) => card.id === question.cardId && card.parentCardId === selectedChatFeature.value?.id))))
-const selectedChatNativeQuestion = computed(() => selectedThreadServerRequests.value.length > 0)
-const selectedChatStatus = computed(() => {
-  if (selectedChatNativeQuestion.value) return selectedThreadServerRequests.value.some((request) => request.method.includes('requestApproval')) ? 'Approval needed' : 'Answer needed'
-  if (selectedChatQuestion.value) return 'Answer needed'
-  if (selectedChatIsRunning.value) return selectedChatRun.value?.kind === 'follow_up' || selectedChatRun.value?.planningFollowUp ? 'Conversation' : 'Working'
-  if (selectedChatFeature.value?.status === 'review') return 'Needs review'
-  if (selectedChatFeature.value?.status === 'done') return 'Done'
-  if (selectedChatFeature.value?.status === 'blocked') return 'Blocked'
-  if (selectedChatRun.value?.planningFollowUp && selectedChatRun.value.status === 'succeeded' && !selectedChatRun.value.createdCardIds.length) return 'Answered'
-  if ((selectedChatFeature.value?.status === 'backlog' && selectedChatFeature.value.planStatus === 'ready' && canPlanChatFeature.value)
-    || (selectedChatRun.value?.kind === 'board_plan' && selectedChatRun.value.status === 'succeeded')) return 'Plan ready'
-  return 'Paused'
-})
-const canPlanChatFeature = computed(() => !projectBoardSnapshot.value.cards.some((card) => card.parentCardId === selectedChatFeature.value?.id && card.status !== 'backlog'))
-const chatExecutionAccess = computed(() => selectedChatBoard.value?.executionAccess ?? 'full-access')
-const chatLeadNeedsWrite = computed(() => {
-  const board = selectedChatBoard.value
-  return Boolean(board && chatExecutionAccess.value === 'project' && projectBoardSnapshot.value.agents.some((agent) => board.agentIds.includes(agent.id) && agent.sandbox === 'workspace-write'))
-})
-const boardChatOptionsRef = ref<HTMLDetailsElement | null>(null)
-function collapseBoardReplyOptions(event: FocusEvent): void {
-  if (isMobile.value && event.target instanceof HTMLTextAreaElement && boardChatOptionsRef.value) boardChatOptionsRef.value.open = false
-}
-const boardReplyMode = ref<'plan' | 'execute'>('execute')
-const boardReplyWrite = ref(false)
-watch([() => selectedThreadId.value, () => selectedChatRun.value?.id, () => selectedChatIsRunning.value], () => {
-  boardReplyWrite.value = false
-  boardReplyMode.value = canPlanChatFeature.value && selectedChatRun.value?.kind === 'plan' && selectedChatFeature.value?.planStatus !== 'ready' ? 'plan' : 'execute'
-})
-const boardChatSendDisabled = computed(() => Boolean(selectedChatQuestion.value || selectedChatNativeQuestion.value)
-  || (selectedChatIsRunning.value ? !selectedThreadActiveTurnId.value : Boolean(selectedChatFeature.value && (
-    selectedChatFeature.value.status !== 'done' && boardReplyMode.value === 'execute' && chatLeadNeedsWrite.value && !boardReplyWrite.value))))
-const trackFeatureOpen = ref(false)
-const chatBoardMenuOpen = ref(false)
-/** The chat header's project board menu: a popover on desktop, a sheet on phones. */
-const chatBoardActions = computed(() => {
-  const closeThen = (run: () => void) => () => { chatBoardMenuOpen.value = false; run() }
-  const actions: Array<{ key: string; label: string; run: () => void }> = sourceChatBoards.value.map((board) => ({
-    key: `review:${board.id}`, label: `Review ${board.name}`, run: closeThen(() => openProjectBoard(board.id)),
-  }))
-  if (selectedChatBoard.value || !sourceChatBoards.value.length) actions.push({ key: 'open', label: 'Open project board', run: openChatProjectBoard })
-  if (selectedChatFeature.value) actions.push({ key: 'feature', label: 'Open feature', run: closeThen(openLinkedFeature) })
-  else if (!selectedChatBoard.value) actions.push({ key: 'track', label: 'Track on board', run: openTrackFeature })
-  const originalThreadId = selectedChatBoard.value ? selectedChatFeature.value?.sourceThreadId || selectedChatBoard.value.sourceThreadId : ''
-  if (originalThreadId) actions.push({ key: 'original', label: 'Original chat', run: closeThen(() => onSelectThread(originalThreadId)) })
-  return actions
-})
-const trackSourceThreadId = ref('')
-const trackProjectPath = ref('')
-const trackInitialBrief = ref('')
-const trackCreatedFeatureId = ref('')
-const trackBoards = computed(() => projectBoardSnapshot.value.boards.filter((board) => board.projectPath === trackProjectPath.value))
-const pendingLeadNavigation = ref<{ featureId: string; route: string } | null>(null)
-watch(() => projectBoardSnapshot.value, (snapshot) => {
-  const pending = pendingLeadNavigation.value
-  if (!pending) return
-  if (route.fullPath !== pending.route) { pendingLeadNavigation.value = null; return }
-  const feature = snapshot.cards.find((card) => card.id === pending.featureId)
-  if (feature?.threadId) { pendingLeadNavigation.value = null; onSelectThread(feature.threadId) }
-  else if (feature && !snapshot.runs.some((run) => run.cardId === feature.id && ['running', 'queued'].includes(run.status))) pendingLeadNavigation.value = null
-})
-const boardPlanDialogOpen = ref(false)
-const boardPlanTargetId = ref('')
-const boardPlanSourceThreadId = ref('')
-const boardPlanInitialText = ref('')
-const boardPlanProjectPath = ref('')
-const boardPlanTarget = computed(() => projectBoardSnapshot.value.boards.find((board) => board.id === boardPlanTargetId.value))
-const boardManagedThreadIds = computed(() => Array.from(new Set([
-  ...projectBoardSnapshot.value.cards.map((card) => card.threadId),
-  ...projectBoardSnapshot.value.boards.map((board) => board.planningThreadId),
-  ...projectBoardSnapshot.value.runs.map((run) => run.threadId),
-].filter(Boolean))))
-const boardActivityTitles = computed(() => Object.fromEntries([
-  ...projectBoardSnapshot.value.boards.map((board) => [board.id, board.name]),
-  ...projectBoardSnapshot.value.cards.map((card) => [card.id, card.title]),
-]))
-watch(boardManagedThreadIds, (ids) => setBoardManagedThreadIds(ids), { immediate: true })
+// A chat blocked on the user's answer is not working.
+const sidebarProjectGroups = computed<UiProjectGroup[]>(() => projectGroups.value.map((group) => ({
+  ...group,
+  threads: group.threads.map((thread) => pendingRequestThreadIds.value.has(thread.id) ? { ...thread, inProgress: false } : thread),
+})))
+const chatMoreSheetOpen = ref(false)
 const isRouteSyncInProgress = ref(false)
 const hasInitialized = ref(false)
 const newThreadCwd = ref(loadNewThreadCwd())
@@ -967,19 +664,11 @@ const notificationSettingsRef = ref<{
 } | null>(null)
 let lastAppResumeRefreshAt = 0
 const chatSearchShortcutLabel = /Mac|iPhone|iPad|iPod/u.test(navigator.platform) ? '⌘K' : 'Ctrl K'
-const boardShortcutLabel = /Mac|iPhone|iPad|iPod/u.test(navigator.platform) ? '⌘B' : 'Ctrl B'
 
 const routeThreadId = computed(() => {
   const rawThreadId = route.params.threadId
   return typeof rawThreadId === 'string' ? rawThreadId : ''
 })
-const routeBoardId = computed(() => {
-  const rawBoardId = route.params.boardId
-  return typeof rawBoardId === 'string' ? rawBoardId : ''
-})
-const routeFeatureId = computed(() => typeof route.query.feature === 'string' ? route.query.feature : '')
-const routeQuestionId = computed(() => typeof route.query.question === 'string' ? route.query.question : '')
-const routeBoardProjectPath = computed(() => typeof route.query.project === 'string' ? route.query.project : '')
 
 const knownThreadIdSet = computed(() => {
   const ids = new Set<string>(pinnedThreadIds.value)
@@ -1009,25 +698,22 @@ const catalogThreads = computed<UiThread[]>(() => {
   })
 })
 
-const helperActivity = useThreadHelperActivity(catalogThreads, threadSourceById, boardManagedThreadIds, selectedThreadId)
+const helperActivity = useThreadHelperActivity(catalogThreads, threadSourceById, selectedThreadId)
 const notificationThreads = helperActivity.threads
-const threadHelpers = computed(() => collectThreadHelpers(notificationThreads.value, threadSourceById.value, boardManagedThreadIds.value))
+const threadHelpers = computed(() => collectThreadHelpers(notificationThreads.value, threadSourceById.value))
 function refreshHelperActivity() {
   const roots = [
     threadHelpers.value.ownerByChildId[selectedThreadId.value] || (threadHelpers.value.childIds.has(selectedThreadId.value) ? '' : selectedThreadId.value),
-    ...boardActivity.value.filter((item) => ['running', 'paused', 'blocked', 'review', 'needs_input'].includes(item.status)).map((item) => item.threadId),
     ...notificationThreads.value.filter((thread) => thread.inProgress || pendingServerRequests.value.some((request) => request.threadId === thread.id))
       .map((thread) => threadHelpers.value.ownerByChildId[thread.id] || (threadHelpers.value.childIds.has(thread.id) ? '' : thread.id)),
   ]
   void helperActivity.refresh(roots, pendingServerRequests.value.map((request) => request.threadId))
 }
 const selectedHelperParentId = computed(() => {
-  if (boardManagedThreadIds.value.includes(selectedThreadId.value)) return ''
   const parentId = threadHelpers.value.ownerByChildId[selectedThreadId.value]
     || threadSourceById.value[selectedThreadId.value]?.parentThreadId || selectedThread.value?.parentThreadId || ''
   return parentId === selectedThreadId.value ? '' : parentId
 })
-const selectedHelperBoard = computed(() => boardActivity.value.find((item) => item.threadId === selectedHelperParentId.value))
 
 const shortcutThreadIds = computed(() => {
   if (hasVisibleThreadShortcutOrder.value) {
@@ -1056,8 +742,6 @@ const shortcutThreadIds = computed(() => {
 
 const isHomeRoute = computed(() => route.name === 'home')
 const isScheduledRoute = computed(() => route.name === 'scheduled')
-const isBoardsRoute = computed(() => route.name === 'boards' || route.name === 'board')
-const isBoardOverview = computed(() => route.name === 'boards' && !routeBoardProjectPath.value)
 const isSkillsRoute = computed(() => route.name === 'skills')
 const isMcpRoute = computed(() => route.name === 'mcps')
 const isPluginsRoute = computed(() => route.name === 'plugins')
@@ -1075,28 +759,22 @@ watch(
 )
 
 const selectedThreadProjectLabel = computed(() => {
-  if (isHomeRoute.value || isScheduledRoute.value || isBoardsRoute.value || isSkillsRoute.value || isMcpRoute.value || isPluginsRoute.value) return ''
+  if (isHomeRoute.value || isScheduledRoute.value || isSkillsRoute.value || isMcpRoute.value || isPluginsRoute.value) return ''
   const thread = selectedThread.value
   if (!thread) return ''
   return projectDisplayNameById.value[thread.projectName] ?? thread.projectName
 })
-const activeProjectBoard = computed(() => projectBoardSnapshot.value.boards.find((board) => board.id === routeBoardId.value) ?? null)
-const activeProjectBoardFeature = computed(() => projectBoardSnapshot.value.cards.find((card) => card.id === routeFeatureId.value && card.boardId === activeProjectBoard.value?.id && !card.parentCardId))
-const contentProjectLabel = computed(() => activeProjectBoard.value?.projectName || selectedThreadProjectLabel.value)
-const contentProjectPath = computed(() => activeProjectBoard.value?.projectPath || selectedThread.value?.cwd || '')
 const contentTitle = computed(() => {
   if (isScheduledRoute.value) return 'Scheduled tasks'
-  if (isBoardsRoute.value) return isBoardOverview.value ? 'Work overview' : activeProjectBoard.value?.name ?? 'Project boards'
   if (isSkillsRoute.value) return 'Skills'
   if (isMcpRoute.value) return 'MCPs'
   if (isPluginsRoute.value) return 'Plugins'
   if (isHomeRoute.value) return 'New thread'
   if (isVoiceRoute.value) return 'Voice'
-  return selectedChatFeature.value?.title || (selectedChatBoard.value ? `${selectedChatBoard.value.name} · Planning` : selectedThread.value?.title) || 'Choose a thread'
+  return selectedThread.value?.title || 'Choose a thread'
 })
-// Phones: the chat scrolls under a floating header, unless board or helper notes sit above it.
-const phoneHeaderOverlay = computed(() => isMobile.value && route.name === 'thread'
-  && !selectedHelperParentId.value && !selectedChatBoard.value && !sourceChatBoard.value)
+// Phones: the chat scrolls under a floating header, unless the helper note sits above it.
+const phoneHeaderOverlay = computed(() => isMobile.value && route.name === 'thread' && !selectedHelperParentId.value)
 const phoneHeaderBackThreadId = computed(() => route.name === 'thread' ? selectedHelperParentId.value : '')
 const isChatRoute = computed(() => route.name === 'thread' && Boolean(selectedThreadId.value))
 const { openChatDetails } = useChatDetailsSheet()
@@ -1109,7 +787,7 @@ const chatStatus = computed(() => {
   const thread = selectedThread.value
   if (route.name !== 'thread' || !thread) return null
   return chatHeaderStatus({
-    needsInput: selectedThreadServerRequests.value.length > 0 || Boolean(selectedChatQuestion.value) || decisionCardThreadIds.value.includes(thread.id),
+    needsInput: selectedThreadServerRequests.value.length > 0 || decisionCardThreadIds.value.includes(thread.id),
     inProgress: thread.inProgress,
     hasBackgroundTasks: thread.hasBackgroundTasks,
     // Unknown until the server answers; the header then keeps saying "Done" for a finished chat.
@@ -1144,7 +822,7 @@ function showAccounts(): void {
 
 // Phones reach the workspace summary from the chat's "⋯" sheet.
 function openPhoneWorkspaceSummary(): void {
-  chatBoardMenuOpen.value = false
+  chatMoreSheetOpen.value = false
   void nextTick(() => workspaceSummaryRef.value?.openSummary())
 }
 const filteredMessages = computed(() => {
@@ -1169,7 +847,6 @@ const workspaceReviewOpen = ref(false)
 const showWorkspaceSummary = computed(() => Boolean(
   !isHomeRoute.value
   && !isScheduledRoute.value
-  && !isBoardsRoute.value
   && !isSkillsRoute.value
   && !isMcpRoute.value
   && !isPluginsRoute.value
@@ -1226,22 +903,6 @@ const selectedAutomationProposals = computed(() =>
 const automationUnreadRunCount = computed(() =>
   automationSnapshot.value.runs.filter((run) => run.unread && !run.archived).length,
 )
-const projectBoardAttention = computed(() => projectBoardSnapshot.value.questions
-  .filter((question) => question.status === 'open')
-  .map((question) => {
-    const card = projectBoardSnapshot.value.cards.find((entry) => entry.id === question.cardId)
-    const feature = card?.type === 'feature' || card?.type === 'qa_batch'
-      ? card
-      : projectBoardSnapshot.value.cards.find((entry) => entry.id === card?.parentCardId)
-    return {
-      questionId: question.id,
-      boardId: question.boardId,
-      featureId: feature?.id ?? question.cardId,
-      title: feature?.title ?? card?.title ?? 'Feature needs your input',
-      prompt: question.prompt,
-      createdAtIso: question.createdAtIso,
-    }
-  }))
 const isSelectedThreadInProgress = computed(() => !isHomeRoute.value && selectedThread.value?.inProgress === true)
 const newThreadFolderOptions = computed(() => {
   const options: Array<{ value: string; label: string }> = []
@@ -1267,10 +928,6 @@ const newThreadFolderOptions = computed(() => {
 
   return options
 })
-const projectBoardProjectOptions = computed(() => newThreadFolderOptions.value.map((option) => ({
-  path: option.value,
-  name: option.label,
-})))
 onMounted(() => {
   window.addEventListener('keydown', onWindowKeyDown)
   window.addEventListener('keyup', onWindowKeyUp)
@@ -1279,7 +936,6 @@ onMounted(() => {
   document.addEventListener('visibilitychange', onAppResume)
   void initialize()
   startAutomations()
-  startProjectBoards()
   void loadHomeDirectory()
   void refreshDefaultProjectName()
 })
@@ -1292,7 +948,6 @@ onUnmounted(() => {
   document.removeEventListener('visibilitychange', onAppResume)
   disposePinnedThreads()
   stopAutomations()
-  stopProjectBoards()
   stopPolling()
 })
 
@@ -1305,7 +960,6 @@ function onAppResume(): void {
   void refreshFastModePreference()
   void refreshPinnedThreads()
   void refreshAutomations()
-  void refreshProjectBoards()
 }
 
 function onSkillsChanged(): void {
@@ -1354,204 +1008,10 @@ function openScheduledHub(): void {
   if (isMobile.value) setSidebarCollapsed(true)
 }
 
-function openBoardsHub(): void {
-  void router.push({ name: 'boards' })
-  if (isMobile.value) setSidebarCollapsed(true)
-}
-
-function openProjectBoardProject(projectPath: string): void {
-  const boards = projectBoardSnapshot.value.boards.filter((board) => board.projectPath === projectPath)
-  const board = boards.find((entry) => entry.isDefault) ?? boards[0]
-  void router.push(board ? { name: 'board', params: { boardId: board.id } } : { name: 'boards', query: { project: projectPath } })
-}
-
-function openProjectBoard(boardId: string): void {
-  if (!boardId) return
-  void router.push({ name: 'board', params: { boardId } })
-  if (isMobile.value) setSidebarCollapsed(true)
-}
-
-function setProjectBoardFeature(featureId: string, boardId = routeBoardId.value, questionId = ''): void {
-  if (!boardId) return
-  void router.replace({
-    name: 'board',
-    params: { boardId },
-    query: featureId ? { feature: featureId, ...(questionId ? { question: questionId } : {}) } : {},
-  })
-}
-
-function openProjectBoardQuestion(payload: { boardId: string; featureId: string; questionId: string }): void {
-  void router.push({
-    name: 'board',
-    params: { boardId: payload.boardId },
-    query: { feature: payload.featureId, question: payload.questionId },
-  })
-  if (isMobile.value) setSidebarCollapsed(true)
-}
-
-async function onEnsureProjectBoard(input: ProjectBoardCreateInput): Promise<void> {
-  const next = await ensureProjectBoard(input)
-  const board = next.boards.find((entry) => entry.projectPath === input.projectPath && entry.isDefault)
-    ?? next.boards.find((entry) => entry.projectPath === input.projectPath)
-  if (board) openProjectBoard(board.id)
-}
-
-async function onCreateProjectBoard(input: ProjectBoardCreateInput): Promise<void> {
-  const previousIds = new Set(projectBoardSnapshot.value.boards.map((board) => board.id))
-  const next = await createProjectBoard(input)
-  const created = next.boards.find((board) => !previousIds.has(board.id))
-  if (created) openProjectBoard(created.id)
-}
-
-async function onCreateProjectBoardCard(input: ProjectBoardCardCreateInput): Promise<void> {
-  const previousIds = new Set(projectBoardSnapshot.value.cards.map((card) => card.id))
-  const next = await createProjectBoardCard(input)
-  const created = next.cards.find((card) => !previousIds.has(card.id))
-  if (created) setProjectBoardFeature(created.id, created.boardId)
-}
-
-async function onAddProjectBoardComment(cardId: string, text: string): Promise<void> {
-  await addProjectBoardComment(cardId, { text })
-}
-
-async function onAnswerProjectBoardQuestion(questionId: string, answer: string): Promise<void> {
-  await answerProjectBoardQuestion(questionId, { answer })
-}
-
-async function onStartProjectBoardFeature(featureId: string, allowWorkspaceWrite: boolean, mode: 'plan' | 'execute' = 'execute', executionAccess?: ProjectBoardExecutionAccess): Promise<void> {
-  requestBrowserTurnNotificationsPermission()
-  const origin = route.fullPath
-  const snapshot = await startProjectBoardFeature(featureId, allowWorkspaceWrite, mode, executionAccess)
-  if (route.fullPath !== origin) return
-  const feature = snapshot.cards.find((card) => card.id === featureId)
-  if (feature?.threadId) onSelectThread(feature.threadId)
-  else pendingLeadNavigation.value = { featureId, route: origin }
-}
-
-function openLinkedFeature(): void {
-  if (!selectedChatBoard.value) return
-  if (selectedChatFeature.value) setProjectBoardFeature(selectedChatFeature.value.id, selectedChatBoard.value.id)
-  else openProjectBoard(selectedChatBoard.value.id)
-}
-
 async function onSubmitQuestionAnswer(threadId: string, text: string): Promise<void> {
   if (threadId !== selectedThreadId.value) throw new Error('Open the question’s chat before answering.')
   requestBrowserTurnNotificationsPermission()
-  if (selectedChatBoard.value) {
-    await onSubmitBoardChatMessage({ text, imageUrls: [], fileAttachments: [], responseTextAnnotations: [], skills: [], plugins: [], threads: [], mode: 'steer' })
-  } else await sendQuestionAnswer(threadId, text)
-}
-
-async function onSubmitBoardChatMessage(payload: SubmitPayload): Promise<void> {
-  const threadId = selectedThreadId.value
-  if (!selectedChatBoard.value || boardChatSendDisabled.value) throw new Error('Resolve the request or choose how to continue before sending.')
-  const options = { expectedTurnId: selectedChatIsRunning.value ? selectedThreadActiveTurnId.value : undefined,
-    mode: boardReplyMode.value, allowWorkspaceWrite: boardReplyWrite.value, executionAccess: chatExecutionAccess.value }
-  const prepared = await prepareThreadMessageInput(threadId, payload)
-  requestBrowserTurnNotificationsPermission()
-  try { await sendProjectBoardChatMessage(threadId, { ...prepared, ...options, clientUserMessageId: crypto.randomUUID() }) }
-  catch (error) { clearProjectBoardError(); throw error }
-}
-
-function openTrackFeature(): void {
-  chatBoardMenuOpen.value = false
-  clearProjectBoardError()
-  if (trackSourceThreadId.value !== selectedThreadId.value || !projectBoardSnapshot.value.cards.some((card) => card.id === trackCreatedFeatureId.value)) trackCreatedFeatureId.value = ''
-  trackSourceThreadId.value = selectedThreadId.value
-  trackProjectPath.value = selectedThread.value?.cwd || newThreadCwd.value
-  const draft = composerDraftStore.draftFor(selectedThreadId.value)
-  trackInitialBrief.value = [draft.text.trim(), ...draft.responseTextAnnotations.map((selection) =>
-    [selection.text.trim(), selection.annotation?.trim()].filter(Boolean).join('\n'))]
-    .filter(Boolean).join('\n\n').slice(0, 12000)
-  trackFeatureOpen.value = true
-}
-
-function openChatProjectBoard(): void {
-  chatBoardMenuOpen.value = false
-  if (selectedChatBoard.value) openProjectBoard(selectedChatBoard.value.id)
-  else if (sourceChatBoard.value) openProjectBoard(sourceChatBoard.value.id)
-  else openProjectBoardProject(selectedThread.value?.cwd || newThreadCwd.value)
-}
-
-function openTrackProjectPlan(brief: string, boardId = ''): void {
-  trackFeatureOpen.value = false
-  if (boardId) {
-    openBoardPlanner(boardId)
-  } else openChatBoardPlan()
-  boardPlanSourceThreadId.value = trackSourceThreadId.value
-  if (!boardId) boardPlanProjectPath.value = trackProjectPath.value
-  boardPlanInitialText.value = brief.trim()
-}
-
-async function onTrackFeature(draft: ProjectBoardCardCreateInput): Promise<void> {
-  let boardId = draft.boardId
-  if (!boardId) {
-    const projectName = projectBoardProjectOptions.value.find((project) => project.path === trackProjectPath.value)?.name
-      || trackProjectPath.value.split('/').filter(Boolean).at(-1) || 'Project'
-    const snapshot = await ensureProjectBoard({ projectPath: trackProjectPath.value, projectName })
-    boardId = snapshot.boards.find((board) => board.projectPath === trackProjectPath.value && board.isDefault)?.id || ''
-    if (!boardId) throw new Error('Could not find the project board.')
-  }
-  if (!trackCreatedFeatureId.value) {
-    const previousIds = new Set(projectBoardSnapshot.value.cards.map((card) => card.id))
-    const snapshot = await createProjectBoardCard({ ...draft, boardId })
-    trackCreatedFeatureId.value = snapshot.cards.find((card) => !previousIds.has(card.id))?.id || ''
-    if (!trackCreatedFeatureId.value) throw new Error('Could not find the new feature.')
-  } else {
-    await updateProjectBoardCard(trackCreatedFeatureId.value, { title: draft.title || undefined, description: draft.description,
-      assignedAgentId: draft.assignedAgentId, model: draft.model, reasoningEffort: draft.reasoningEffort })
-  }
-  await onStartProjectBoardFeature(trackCreatedFeatureId.value, false, 'plan')
-  trackCreatedFeatureId.value = ''
-}
-
-function openChatBoardPlan(): void {
-  clearProjectBoardError()
-  boardPlanTargetId.value = ''
-  boardPlanSourceThreadId.value = selectedThreadId.value
-  boardPlanProjectPath.value = selectedThread.value?.cwd || newThreadCwd.value
-  boardPlanInitialText.value = ''
-  boardPlanDialogOpen.value = true
-}
-
-function openBoardPlanner(boardId: string, projectPath = ''): void {
-  clearProjectBoardError()
-  const board = projectBoardSnapshot.value.boards.find((entry) => entry.id === boardId)
-  boardPlanTargetId.value = boardId
-  boardPlanSourceThreadId.value = board?.sourceThreadId || ''
-  boardPlanProjectPath.value = board?.projectPath || projectPath
-  boardPlanInitialText.value = projectBoardSnapshot.value.cards.some((card) => card.boardId === boardId && card.type === 'feature') ? '' : board?.plan || ''
-  boardPlanDialogOpen.value = true
-}
-
-async function onPlanProjectBoard(draft: BoardPlanDraft): Promise<void> {
-  let coordinatorAgentId = draft.team.coordinatorAgentId
-  let boardId = draft.boardId
-  if (!boardId) {
-    const projectPath = await openProjectRoot(draft.projectPath, { createIfMissing: draft.createFolder })
-    const previousIds = new Set(projectBoardSnapshot.value.boards.map((board) => board.id))
-    const projectName = projectBoardProjectOptions.value.find((project) => project.path === projectPath)?.name || projectPath.split('/').filter(Boolean).at(-1) || 'Project'
-    const snapshot = await createProjectBoard({ projectPath, projectName, name: draft.name, isDefault: !projectBoardSnapshot.value.boards.some((board) => board.projectPath === projectPath), ...draft.team })
-    boardId = snapshot.boards.find((board) => !previousIds.has(board.id))?.id || ''
-    if (!boardId) throw new Error('Could not find the new board.')
-    // A retry after planning fails must reuse the board already created.
-    boardPlanTargetId.value = boardId
-  } else {
-    const board = projectBoardSnapshot.value.boards.find((entry) => entry.id === boardId)
-    if (!board) throw new Error('This board is no longer available.')
-    const currentTeam = createBoardTeamDraft(projectBoardSnapshot.value.agents, board)
-    const savedTeam = JSON.stringify(currentTeam)
-    const plannedTeam = JSON.stringify(draft.team)
-    if (plannedTeam !== draft.teamBaseFingerprint && plannedTeam !== savedTeam) {
-      if (savedTeam !== draft.teamBaseFingerprint) throw new Error('Team settings changed while this plan was open. Close and reopen planning to load them; your goal text is kept.')
-      await updateProjectBoard(boardId, draft.team)
-    } else if (plannedTeam === draft.teamBaseFingerprint) {
-      coordinatorAgentId = currentTeam.coordinatorAgentId
-    }
-  }
-  requestBrowserTurnNotificationsPermission()
-  await planProjectBoard(boardId, { plan: draft.plan, sourceThreadId: draft.sourceThreadId, coordinatorAgentId, model: draft.model, reasoningEffort: draft.reasoningEffort })
-  openProjectBoard(boardId)
+  await sendQuestionAnswer(threadId, text)
 }
 
 function openMcpHub(): void {
@@ -1566,11 +1026,11 @@ function openPluginsHub(): void {
   if (isMobile.value) setSidebarCollapsed(true)
 }
 
-function onSelectThread(threadId: string, boardId?: string): void {
+function onSelectThread(threadId: string): void {
   if (!threadId) return
   if (isMobile.value) setSidebarCollapsed(true)
-  if (route.name === 'thread' && routeThreadId.value === threadId && (!boardId || route.query.board === boardId)) return
-  void router.push({ name: 'thread', params: { threadId }, ...(boardId ? { query: { board: boardId } } : {}) })
+  if (route.name === 'thread' && routeThreadId.value === threadId) return
+  void router.push({ name: 'thread', params: { threadId } })
 }
 
 async function onSelectSearchThread(thread: UiThread): Promise<void> {
@@ -1588,9 +1048,7 @@ function onArchiveThread(threadId: string): void {
 }
 
 function onRenameThread(payload: { threadId: string; name: string }): void {
-  const feature = projectBoardSnapshot.value.cards.find((card) => card.type === 'feature' && card.threadId === payload.threadId)
-  if (feature) void updateProjectBoardCard(feature.id, { title: payload.name }).catch(() => {})
-  else void renameThread(payload.threadId, payload.name)
+  void renameThread(payload.threadId, payload.name)
 }
 
 function onShortcutThreadsChange(threadIds: string[]): void {
@@ -1951,12 +1409,6 @@ function onWindowKeyDown(event: KeyboardEvent): void {
     onSelectThread(threadId)
     return
   }
-
-  if (event.key.toLowerCase() === 'b') {
-    if (event.isComposing || document.querySelector('[role="dialog"][aria-modal="true"], [role="alertdialog"]')) return
-    event.preventDefault()
-    if (!event.repeat) openBoardsHub()
-  }
 }
 
 function onWindowKeyUp(event: KeyboardEvent): void {
@@ -2164,9 +1616,7 @@ function onSelectReasoningEffort(effort: ReasoningEffort | ''): void {
 }
 
 function onInterruptTurn(): void {
-  if (selectedChatFeature.value && selectedChatIsRunning.value) {
-    void stopProjectBoardFeature(selectedChatFeature.value.id, selectedChatRun.value?.id).catch(() => {})
-  } else void interruptSelectedThreadTurn()
+  void interruptSelectedThreadTurn()
 }
 
 function onRollback(payload: { turnIndex: number }): void {
@@ -2299,8 +1749,6 @@ async function syncThreadSelectionWithRoute(loadInitialMessages = false): Promis
     if (
       route.name === 'home'
       || route.name === 'scheduled'
-      || route.name === 'boards'
-      || route.name === 'board'
       || route.name === 'skills'
       || route.name === 'mcps'
       || route.name === 'plugins'
@@ -2365,7 +1813,7 @@ watch(
   async (threadId) => {
     if (!hasInitialized.value) return
     if (isRouteSyncInProgress.value) return
-    if (isHomeRoute.value || isScheduledRoute.value || isBoardsRoute.value || isSkillsRoute.value || isMcpRoute.value || isPluginsRoute.value || isVoiceRoute.value) return
+    if (isHomeRoute.value || isScheduledRoute.value || isSkillsRoute.value || isMcpRoute.value || isPluginsRoute.value || isVoiceRoute.value) return
 
     if (!threadId) {
       if (route.name !== 'home') {
@@ -2476,10 +1924,6 @@ async function submitFirstMessageForNewThread(
   .content-root.has-workspace-review {
     padding-right: min(64rem, max(34rem, 46vw));
   }
-
-  .content-root.has-board-detail {
-    padding-right: min(42rem, 44vw);
-  }
 }
 
 .sidebar-thread-controls-host {
@@ -2516,16 +1960,11 @@ async function submitFirstMessageForNewThread(
   color: var(--text-tertiary);
 }
 
-/* Unread scheduled runs read in Claude's orange; boards that need you in amber. */
+/* Unread scheduled runs read in Claude's orange. */
 .sidebar-primary-count {
   @apply ml-auto min-w-5 rounded-full px-1.5 py-0.5 text-center text-[10.5px] font-semibold leading-none tabular-nums;
   background: var(--accent-soft);
   color: var(--accent-strong);
-}
-
-.sidebar-primary-count.is-attention {
-  background: color-mix(in srgb, var(--status-attention) 16%, transparent);
-  color: var(--status-attention);
 }
 
 .sidebar-bottom-stack {
@@ -2592,36 +2031,12 @@ async function submitFirstMessageForNewThread(
 
 .content-grid.voice-route { overflow-y: auto; }
 
-.board-chat-context { flex: 0 0 auto; margin: 0 12px; padding: 8px 10px; border: 1px solid var(--border-soft); border-radius: 10px; color: var(--text-secondary); font-size: 12px; }
-.helper-chat-context .board-chat-links > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.helper-chat-context .board-chat-links > button { flex-shrink: 0; min-height: 44px; }
-.helper-chat-context p { white-space: normal; }
-.source-board-heading { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.source-board-heading > svg { width: 15px; height: 15px; flex-shrink: 0; }
-.source-board-heading > strong, .source-board-heading > label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.source-board-heading > button { flex-shrink: 0; color: var(--text-primary); }
-.source-board-heading select { width: 100%; min-width: 0; padding: 5px; color: var(--text-primary); background: var(--surface-elevated); border: 1px solid var(--border-soft); border-radius: 5px; }
-.board-chat-context.source-board-context > p { white-space: normal; font-size: 11px; }
-.board-chat-links, .board-chat-reply-controls { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-.board-chat-links svg { width: 14px; height: 14px; flex-shrink: 0; }
-.board-chat-links .board-chat-feature { flex: 1; min-width: 80px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; font-weight: 600; color: var(--text-primary); }
-.board-chat-context button { cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
-.board-chat-status { color: var(--text-tertiary); }
-.board-chat-context p[role="alert"] { white-space: normal; overflow-wrap: anywhere; }
-.board-chat-context p { margin: 5px 0 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.board-chat-context p.run-settings { white-space: normal; overflow: visible; }
-.board-chat-mode, .board-chat-source { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; }
-.board-chat-mode { margin-top: 6px; }
-.board-chat-mode label { display: flex; align-items: center; gap: 8px; }
-.board-chat-mode select { min-height: 36px; padding: 4px 8px; color: var(--text-primary); background: var(--surface-elevated); border: 1px solid var(--border-soft); border-radius: 5px; }
-.board-chat-mode > span { color: var(--text-tertiary); }
-.board-chat-context p.board-chat-mode-help { white-space: normal; line-height: 1.5; }
-.board-chat-reply-controls { margin-top: 6px; }
-.board-chat-options summary { cursor: pointer; padding: 5px 0; }
-.board-chat-reply-controls label { display: flex; align-items: center; gap: 6px; }
-.board-chat-reply-controls select { padding: 4px; background: var(--surface-elevated); border: 1px solid var(--border-soft); border-radius: 5px; }
-@media (max-width: 640px) { .source-board-heading select { min-height: 44px; font-size: 16px; } .board-chat-context.source-board-context { padding-bottom: 6px; } .board-chat-context { margin: 0 8px; padding: 0 8px; } .board-chat-context button, .board-chat-reply-controls label, .board-chat-options summary { min-height: 44px; }
-  .board-chat-options summary { display: flex; align-items: center; gap: 4px; } .board-chat-reply-controls select, .board-chat-mode select { min-height: 44px; font-size: 16px; } .board-chat-context p { margin: 0; } }
+.helper-chat-context { flex: 0 0 auto; margin: 0 12px; padding: 8px 10px; border: 1px solid var(--border-soft); border-radius: 10px; color: var(--text-secondary); font-size: 12px; }
+.helper-chat-links { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.helper-chat-links > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.helper-chat-links > button { flex-shrink: 0; min-height: 44px; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+.helper-chat-context p { margin: 5px 0 0; }
+@media (max-width: 640px) { .helper-chat-context { margin: 0 8px; padding: 0 8px; } .helper-chat-context p { margin: 0; } }
 
 .content-thread {
   @apply flex-1 min-h-0;
@@ -2704,7 +2119,7 @@ async function submitFirstMessageForNewThread(
 
 /*
  * The chat's own header tools: round icon buttons on wide screens; on phones, one floating pill
- * with "⋯" (board and summary) and the ✓.
+ * with "⋯" (summary) and the ✓.
  */
 .content-header-tools {
   display: flex;
@@ -2716,7 +2131,6 @@ async function submitFirstMessageForNewThread(
   display: none;
 }
 
-.header-icon-button,
 .content-header-tools :deep(.workspace-summary-trigger) {
   display: inline-flex;
   width: 36px;
@@ -2731,15 +2145,12 @@ async function submitFirstMessageForNewThread(
   transition: background-color 160ms ease, color 160ms ease;
 }
 
-.header-icon-button:hover,
-.header-icon-button[aria-expanded='true'],
 .content-header-tools :deep(.workspace-summary-trigger:hover),
 .content-header-tools :deep(.workspace-summary-trigger[aria-expanded='true']) {
   background: var(--surface-hover);
   color: var(--text-primary);
 }
 
-.header-icon-button :deep(svg),
 .content-header-tools :deep(.workspace-summary-trigger svg) {
   width: 19px;
   height: 19px;
@@ -2780,39 +2191,6 @@ async function submitFirstMessageForNewThread(
   width: 21px;
   height: 21px;
   stroke-width: 1.75;
-}
-
-:global(.chat-board-menu) {
-  gap: 2px !important;
-  padding: 6px !important;
-  border-radius: var(--radius-popover) !important;
-  background: var(--surface-card) !important;
-  color: var(--text-primary) !important;
-  box-shadow: var(--shadow-popover) !important;
-  --tw-ring-shadow: 0 0 #0000 !important;
-}
-
-:global(.chat-board-menu > p) {
-  margin: 0;
-  padding: 6px 10px 4px;
-  font-size: 12px;
-  color: var(--text-tertiary);
-}
-
-.chat-board-menu-item {
-  display: flex;
-  width: 100%;
-  min-height: 36px;
-  align-items: center;
-  padding: 0 10px;
-  border-radius: 10px;
-  color: var(--text-primary);
-  font-size: 14px;
-  text-align: left;
-}
-
-.chat-board-menu-item:hover {
-  background: var(--surface-hover);
 }
 
 .phone-sheet-label {

@@ -25,7 +25,7 @@ import type { UiThread } from '../../types/codex'
 import { isVoiceCode, parseVoiceSettings, type VoiceChatRow } from '../../types/voice'
 import { isClaudeThreadId } from '../../utils/chatProvider'
 import { activityThreadTitle } from '../../utils/notificationActivity'
-import { boardInputs, normalizeSummary, type VoiceSourceSnapshot } from '../voice/voiceContext'
+import { normalizeSummary, type VoiceSourceSnapshot } from '../voice/voiceContext'
 import { routeVoiceCommand } from '../voice/voiceRouter'
 import {
   collectVoiceSnapshot,
@@ -112,9 +112,8 @@ const MAX_NOTICE_BODY = 1_000
 export type WatchBridgeSources = VoiceBridgeSources & {
   /** thread/read with turns. Throws for a chat that does not exist. */
   readThread: (threadId: string) => Promise<Record<string, unknown> | null>
-  isBoardManagedChat: (threadId: string) => Promise<boolean>
   /** The composer's send: resume the chat, then turn/start, which steers a reply that is running. */
-  sendComposerMessage: (threadId: string, text: string, localPort?: number) => Promise<void>
+  sendComposerMessage: (threadId: string, text: string) => Promise<void>
   interruptTurn: (threadId: string, turnId: string) => Promise<void>
   respondToServerRequest: (payload: unknown) => Promise<void>
   /** Saves the chat as read up to `readAtIso` and tells every open client. */
@@ -360,10 +359,9 @@ export function createWatchHandler(deps: WatchRouteDeps) {
     const chatId = readChatId(body)
     const text = readText(body)
     await readChatSummary(chatId)
-    if (await bridge.isBoardManagedChat(chatId)) throw new HttpError(409, 'A project board runs this chat. Continue it in CodexUI.')
     const mode = bridge.replyThreadIds().includes(chatId) ? 'steered' : 'sent'
     try {
-      await bridge.sendComposerMessage(chatId, text, req.socket.localPort)
+      await bridge.sendComposerMessage(chatId, text)
     } catch (error) {
       throw backendError(error)
     }
@@ -479,7 +477,7 @@ export function createWatchHandler(deps: WatchRouteDeps) {
     const [snapshot, settings] = await Promise.all([listSnapshot(), within(bridge.readVoiceSettings(), null)])
     const activity = readWatchActivity(snapshot)
     const workingLines = new Map([...rememberedLines].map(([id, remembered]) => [id, remembered.line]))
-    const inputs: PlanInputs = { activity, workingLines, boardChatIds: new Set(boardInputs(snapshot.boardSnapshot).boardThreadIds) }
+    const inputs: PlanInputs = { activity, workingLines }
     const openChat = screen.chatId ? await screenChat(screen.chatId, activity, snapshot.titles) : null
     // A tap on a choice comes back as the same words with that chat open: no second routing.
     const choice = openChat ? plans.takeChoice(text, openChat.threadId) : null
@@ -512,11 +510,10 @@ export function createWatchHandler(deps: WatchRouteDeps) {
   }
 
   /** Sends go through the composer path (steering a running reply), stops interrupt each running turn, new chats are Claude. */
-  async function runPlan(plan: WatchPlan, localPort: number | undefined): Promise<RunOutcome[]> {
+  async function runPlan(plan: WatchPlan): Promise<RunOutcome[]> {
     if (plan.kind === 'send') {
       return Promise.all(plan.chatIds.map((chatId) => attempt(async () => {
-        if (await bridge.isBoardManagedChat(chatId)) throw new HttpError(409, 'A project board runs this chat. Continue it in CodexUI.')
-        await bridge.sendComposerMessage(chatId, plan.text, localPort)
+        await bridge.sendComposerMessage(chatId, plan.text)
         return chatId
       })))
     }
@@ -539,7 +536,7 @@ export function createWatchHandler(deps: WatchRouteDeps) {
   async function handleCommandRun(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const plan = plans.take(readCode(await readJson(req)))
     if (!plan) throw new HttpError(404, 'That plan has expired, was cancelled or has already run.')
-    const outcomes = await runPlan(plan, req.socket.localPort)
+    const outcomes = await runPlan(plan)
     const chatIds = outcomes.flatMap((outcome) => (outcome.chatId ? [outcome.chatId] : []))
     const failed = outcomes.filter((outcome) => outcome.error)
     log(`[watch] command ran kind=${plan.kind} targets=${String(outcomes.length)} done=${String(chatIds.length)} failed=${String(failed.length)}`)

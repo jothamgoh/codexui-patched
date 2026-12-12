@@ -16,7 +16,7 @@
 
       <template v-else-if="status !== 'unsupported'">
         <label class="notification-mode-field">
-          <span class="notification-mode-label">Chat and board alerts</span>
+          <span class="notification-mode-label">Chat alerts</span>
           <select
             class="notification-mode-select"
             :value="mode"
@@ -253,7 +253,7 @@ const statusLabel = computed(() => {
 
 const statusDescription = computed(() => {
   if (status.value === 'enabled') {
-    return 'Get chat completions and board questions, stopped runs, and finished features, even while this app is closed.'
+    return 'Get chat completions and questions, even while this app is closed.'
   }
   if (status.value === 'needs-install') {
     return 'iPhone only allows Web Push from a Home Screen web app.'
@@ -267,7 +267,7 @@ const statusDescription = computed(() => {
   if (status.value === 'error') {
     return 'Agents could not finish notification setup.'
   }
-  return 'Enable chat and project board alerts on this device.'
+  return 'Enable chat alerts on this device.'
 })
 
 const telegramStatusLabel = computed(() => {
@@ -275,7 +275,7 @@ const telegramStatusLabel = computed(() => {
   if (!telegramConfig.value) return 'Checking Telegram setup…'
   if (!telegramConfig.value.available) return 'No Telegram bot is configured on this server.'
   return telegramConfig.value.enabled
-    ? 'On — chat and board alerts are also sent to Telegram.'
+    ? 'On — chat alerts are also sent to Telegram.'
     : 'Off — the bot setup is kept and can be re-enabled here.'
 })
 

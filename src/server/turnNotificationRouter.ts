@@ -5,15 +5,6 @@ import {
   resolveCodexThreadAudience,
   type CodexThreadAudience,
 } from '../utils/codexThreadSource.js'
-import type { ProjectBoardSnapshot } from '../types/projectBoards'
-import {
-  isProjectBoardNotification,
-  projectBoardNativeRequestNotification,
-  projectBoardNotificationCopy,
-  projectBoardNotificationDeepLink,
-  type ProjectBoardNotification,
-} from '../utils/projectBoardNotifications'
-import { collectProjectBoardNotifications, projectBoardThreadIds } from './projectBoardNotificationEvents.js'
 import { readInputRequestNotification, type InputRequestNotification } from '../utils/inputRequestNotifications'
 import { readTurnContinuation, type TurnContinuation } from '../utils/turnContinuation'
 import { CLAUDE_SIGN_IN_EXPIRED_METHOD, claudeSignInExpiredPush, type ClaudeSignInExpired } from './claudeSignInAlert.js'
@@ -32,15 +23,11 @@ type NotificationBridge = {
   listThreads: (params: Record<string, unknown>) => Promise<unknown>
   readThread: (threadId: string) => Promise<unknown>
   subscribeNotifications: (listener: (notification: BridgeNotification) => void) => () => void
-  readProjectBoards?: () => Promise<ProjectBoardSnapshot>
-  takeProjectBoardRecoveryBaseline?: () => Promise<ProjectBoardSnapshot> | null
-  publishLocalNotification?: (method: string, params: unknown) => void
   listPendingServerRequests?: () => Array<{ id: number; method: string; params: unknown; receivedAtIso?: string }>
 }
 
 type TurnNotificationSink = {
   handleNotification: (notification: BridgeNotification) => void
-  handleProjectBoardNotification?: (event: ProjectBoardNotification) => void | Promise<unknown>
   handleInputRequest?: (event: InputRequestNotification, threadTitle: string) => void | Promise<unknown>
 }
 
@@ -49,13 +36,10 @@ type TelegramNotificationSink = TurnNotificationSink & {
   sendScheduledMessage?: (text: string, path: string) => Promise<unknown>
 }
 
-type WebPushNotificationSink = Omit<TurnNotificationSink, 'handleNotification' | 'handleProjectBoardNotification'> & {
+type WebPushNotificationSink = Omit<TurnNotificationSink, 'handleNotification'> & {
   /** With `silent`, records without alerting; returns what it recorded, if anything. */
   handleNotification: (notification: BridgeNotification, options?: RecordOptions) => RecordedTurn | null | void
-  handleProjectBoardNotification?: (event: ProjectBoardNotification, options?: RecordOptions) => void | Promise<unknown>
   removeThreadHistory: (threadIds: Iterable<string>) => Promise<void>
-  resolveProjectBoardQuestions?: (questionIds: string[], atIso: string) => Promise<void>
-  syncProjectBoardNativeRequests?: (pendingEventIds: string[], atIso: string) => Promise<void>
   sendCustomNotification?: (notification: CustomNotification) => Promise<unknown>
   /** Alerts every device the way it takes chat alerts, without an inbox entry. */
   sendScheduledNotification?: (notification: CustomNotification) => Promise<unknown>
@@ -76,8 +60,8 @@ type TurnNotificationRouterOptions = {
   telegramTurnNotifier: TelegramNotificationSink
   webPushTurnNotifier: WebPushNotificationSink
   /**
-   * While quiet, finished chats, board updates and alerts go to the inbox without a push and wait
-   * for one summary; questions, approvals and inbox cards still alert.
+   * While quiet, finished chats and alerts go to the inbox without a push and wait for one
+   * summary; questions, approvals and inbox cards still alert.
    */
   quietHours?: QuietHours
   threadLookupTimeoutMs?: number
@@ -99,8 +83,6 @@ const DEFAULT_CONTINUATION_SETTLE_MS = 30_000
 const MAX_REMEMBERED_INPUT_REQUESTS = 200
 const MAX_REMEMBERED_REPLIES = 200
 const MAX_REMEMBERED_REPLY_LENGTH = 2_000
-/** Board events that ask something; like approvals and questions, they alert during quiet hours. */
-const BOARD_KINDS_THAT_ASK: ReadonlySet<ProjectBoardNotification['kind']> = new Set(['question', 'native_request'])
 
 function asRecord(value: unknown): Record<string, unknown> | null {
   return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null
@@ -145,10 +127,6 @@ export function createTurnNotificationRouter(
   /** Each chat's latest streamed reply, for completions that arrive without reply text. */
   const lastReplyByThreadId = new Map<string, string>()
   let disposed = false
-  let boardSnapshot: ProjectBoardSnapshot | null = null
-  let boardThreadIds = new Set<string>()
-  let boardDeliveryQueue = Promise.resolve()
-  const nativeRequestEvents = new Map<number, ProjectBoardNotification>()
   const notifiedInputRequestIds = new Set<string>()
 
   const removeInternalHistory = (threadIds: Iterable<string>): void => {
@@ -182,39 +160,6 @@ export function createTurnNotificationRouter(
 
   const quietNow = (): boolean => options.quietHours?.isQuiet() === true
 
-  const deliverBoardEvent = (event: ProjectBoardNotification): void => {
-    boardDeliveryQueue = boardDeliveryQueue.then(async () => {
-      if (disposed) return
-      const held = !event.quiet && !BOARD_KINDS_THAT_ASK.has(event.kind) && quietNow()
-      // The existing push history is also the durable inbox and dedupe source.
-      const recorded = await options.webPushTurnNotifier.handleProjectBoardNotification?.(event, { silent: held })
-      if (recorded === false) return
-      options.bridge.publishLocalNotification?.('codexui/projectBoards/notification', event)
-      if (held) {
-        options.quietHours?.hold({
-          id: event.id,
-          kind: 'board',
-          title: projectBoardNotificationCopy(event).title,
-          url: `/${projectBoardNotificationDeepLink(event)}`,
-          atIso: event.occurredAt,
-        })
-        return
-      }
-      if (!event.quiet) await options.telegramTurnNotifier.handleProjectBoardNotification?.(event)
-    }).catch((error: unknown) => {
-      const message = error instanceof Error ? error.message : String(error)
-      console.warn(`[project-boards] Could not deliver board notification: ${message}`)
-    })
-  }
-
-  const observeNativeRequest = (request: unknown, atIso: string): void => {
-    if (disposed || !boardSnapshot) return
-    const event = projectBoardNativeRequestNotification(boardSnapshot, request, atIso)
-    if (!event) return
-    nativeRequestEvents.set(event.requestId!, event)
-    deliverBoardEvent(event)
-  }
-
   const readThreadTitle = async (threadId: string): Promise<string> => {
     try {
       const payload = asRecord(await withTimeout(options.bridge.readThread(threadId), threadLookupTimeoutMs, `thread title lookup for ${threadId}`))
@@ -230,11 +175,10 @@ export function createTurnNotificationRouter(
     return !pending || pending.some((request) => request.id === event.requestId && asRecord(request.params)?.threadId === event.threadId)
   }
 
-  // Board chats alert through their board above; every other chat that waits
-  // on the user alerts here, because its turn cannot complete until answered.
+  // A chat that waits on the user alerts here, because its turn cannot complete until answered.
   const observeInputRequest = (request: unknown, atIso: string): void => {
     const event = readInputRequestNotification(request, atIso)
-    if (disposed || !event || boardThreadIds.has(event.threadId) || notifiedInputRequestIds.has(event.id)) return
+    if (disposed || !event || notifiedInputRequestIds.has(event.id)) return
     notifiedInputRequestIds.add(event.id)
     if (notifiedInputRequestIds.size > MAX_REMEMBERED_INPUT_REQUESTS) {
       notifiedInputRequestIds.delete(notifiedInputRequestIds.values().next().value as string)
@@ -249,65 +193,6 @@ export function createTurnNotificationRouter(
       console.warn(`[notifications] Could not deliver an input request notification: ${message}`)
     })
   }
-
-  const syncNativeRequestHistory = (atIso: string): void => {
-    const pendingIds = [...nativeRequestEvents.values()].map((event) => event.id)
-    boardDeliveryQueue = boardDeliveryQueue.then(async () => {
-      if (disposed) return
-      await options.webPushTurnNotifier.syncProjectBoardNativeRequests?.(pendingIds, atIso)
-      options.bridge.publishLocalNotification?.('codexui/projectBoards/historyUpdated', {})
-    }).catch((error: unknown) => {
-      const message = error instanceof Error ? error.message : String(error)
-      console.warn(`[project-boards] Could not resolve Lead request notifications: ${message}`)
-    })
-  }
-
-  const observeBoardSnapshot = (snapshot: ProjectBoardSnapshot): void => {
-    if (disposed || (boardSnapshot && snapshot.version < boardSnapshot.version)) return
-    if (boardSnapshot && snapshot.version === boardSnapshot.version) {
-      // Pausing a runtime queue does not mutate the persisted board version.
-      // Retain its current consent without replaying card/question outcomes.
-      boardSnapshot = { ...boardSnapshot, queues: snapshot.queues }
-      return
-    }
-    const events = boardSnapshot ? collectProjectBoardNotifications(boardSnapshot, snapshot) : []
-    const openQuestionIds = new Set(snapshot.questions.filter((question) => question.status === 'open').map((question) => question.id))
-    const resolvedQuestionIds = (boardSnapshot?.questions ?? [])
-      .filter((question) => question.status === 'open' && !openQuestionIds.has(question.id))
-      .map((question) => question.id)
-    boardSnapshot = snapshot
-    const nextBoardThreadIds = projectBoardThreadIds(snapshot)
-    const addedThreadIds = [...nextBoardThreadIds].filter((id) => !boardThreadIds.has(id))
-    boardThreadIds = nextBoardThreadIds
-    if (addedThreadIds.length) removeInternalHistory(addedThreadIds)
-    if (resolvedQuestionIds.length) {
-      boardDeliveryQueue = boardDeliveryQueue.then(async () => {
-        if (disposed) return
-        await options.webPushTurnNotifier.resolveProjectBoardQuestions?.(resolvedQuestionIds, snapshot.updatedAtIso)
-        options.bridge.publishLocalNotification?.('codexui/projectBoards/historyUpdated', {})
-      }).catch((error: unknown) => {
-        const message = error instanceof Error ? error.message : String(error)
-        console.warn(`[project-boards] Could not resolve question notification: ${message}`)
-      })
-    }
-    for (const event of events) deliverBoardEvent(event)
-  }
-
-  // The bridge captures this once, before recovery marks interrupted runs.
-  // Later router instances use current state and cannot replay startup history.
-  const recoveryBaseline = options.bridge.takeProjectBoardRecoveryBaseline?.()
-  let boardSnapshotQueue = options.bridge.readProjectBoards
-    ? (async () => {
-      if (recoveryBaseline) {
-        observeBoardSnapshot(await withTimeout(recoveryBaseline, backfillRequestTimeoutMs, 'project board recovery baseline'))
-      }
-      observeBoardSnapshot(await withTimeout(options.bridge.readProjectBoards!(), backfillRequestTimeoutMs, 'project board notification baseline'))
-    })()
-      .catch((error: unknown) => {
-        const message = error instanceof Error ? error.message : String(error)
-        console.warn(`[project-boards] Could not load notification baseline: ${message}`)
-      })
-    : Promise.resolve()
 
   const rememberReply = (notification: BridgeNotification): void => {
     const item = asRecord(asRecord(notification.params)?.item)
@@ -388,15 +273,12 @@ export function createTurnNotificationRouter(
   const deliverCompletion = async (notification: BridgeNotification, turnStartsBefore: number): Promise<void> => {
     const threadId = readCodexNotificationThreadId(notification)
     if (!threadId) return
-    await boardSnapshotQueue
-    if (disposed || boardThreadIds.has(threadId)) return
 
     const resolvedAudience = await resolveAudience(threadId)
     const audience = resolvedAudience === 'unknown'
       ? tracker.getAudience(threadId)
       : resolvedAudience
     if (disposed) return
-    if (boardThreadIds.has(threadId)) return
     if (audience === 'internalSubagent') {
       removeInternalHistory([threadId])
       return
@@ -417,22 +299,7 @@ export function createTurnNotificationRouter(
 
   const unsubscribe = options.bridge.subscribeNotifications((notification) => {
     if (notification.method === 'server/request') {
-      const atIso = notification.atIso || new Date().toISOString()
-      boardSnapshotQueue = boardSnapshotQueue.then(() => {
-        observeNativeRequest(notification.params, atIso)
-        observeInputRequest(notification.params, atIso)
-      })
-      return
-    }
-    if (notification.method === 'server/request/resolved') {
-      const request = notification.params as { id?: unknown; threadId?: unknown }
-      boardSnapshotQueue = boardSnapshotQueue.then(() => {
-        if (!Number.isInteger(request?.id)) return
-        const event = nativeRequestEvents.get(Number(request.id))
-        if (!event || (request.threadId && event.threadId !== request.threadId)) return
-        nativeRequestEvents.delete(Number(request.id))
-        syncNativeRequestHistory(notification.atIso || new Date().toISOString())
-      })
+      observeInputRequest(notification.params, notification.atIso || new Date().toISOString())
       return
     }
     if (notification.method === CLAUDE_SIGN_IN_EXPIRED_METHOD) {
@@ -456,22 +323,6 @@ export function createTurnNotificationRouter(
       void options.webPushTurnNotifier.sendScheduledNotification?.(push).catch(warn('web-push'))
       // Like questions, the message names the chat and leaves the card itself in the app.
       void options.telegramTurnNotifier.sendScheduledMessage?.(push.title, push.url).catch(warn('telegram'))
-      return
-    }
-    if (notification.method === 'codexui/projectBoards/batchCompleted') {
-      const event = notification.params
-      if (isProjectBoardNotification(event) && event.kind === 'batch_completed') {
-        boardSnapshotQueue = boardSnapshotQueue.then(() => {
-          if (boardSnapshot?.boards.some((board) => board.id === event.boardId)) deliverBoardEvent(event)
-        })
-      }
-      return
-    }
-    if (notification.method === 'codexui/projectBoards/updated') {
-      const snapshot = notification.params as ProjectBoardSnapshot
-      if (Array.isArray(snapshot?.cards) && Array.isArray(snapshot?.runs) && Array.isArray(snapshot?.questions)) {
-        boardSnapshotQueue = boardSnapshotQueue.then(() => observeBoardSnapshot(snapshot))
-      }
       return
     }
     if (notification.method === 'item/completed') rememberReply(notification)
@@ -505,14 +356,6 @@ export function createTurnNotificationRouter(
       console.warn(`[notifications] Could not route turn completion: ${message}`)
     })
   })
-
-  if (options.bridge.listPendingServerRequests) {
-    boardSnapshotQueue = boardSnapshotQueue.then(() => {
-      const atIso = new Date().toISOString()
-      for (const request of options.bridge.listPendingServerRequests!()) observeNativeRequest(request, request.receivedAtIso || atIso)
-      syncNativeRequestHistory(atIso)
-    })
-  }
 
   void loadInternalSubagentThreadIds((params) => withTimeout(
     options.bridge.listThreads(params),

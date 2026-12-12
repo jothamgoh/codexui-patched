@@ -311,12 +311,10 @@ function commandWorld() {
   const world = {
     threads: new Map(),
     pending: [],
-    running: ['chat-export', 'chat-board'],
+    running: ['chat-export'],
     pinned: [],
     history: [historyItem('chat-notes', 10), historyItem('chat-retries', 12), historyItem('chat-webhook', 30, iso(29)), historyItem('chat-checkout', 40, iso(39))],
     readState: { readAtByThreadId: { 'chat-notes': iso(30), 'chat-retries': iso(30) }, unreadThreadIds: [] },
-    boards: { boards: [{ id: 'b1', name: 'Board', planningThreadId: '' }], cards: [{ id: 'c1', boardId: 'b1', type: 'feature', title: 'Feature', threadId: 'chat-board', status: 'running' }], agents: [], questions: [], comments: [], artifacts: [], runs: [] },
-    boardChats: new Set(['chat-board']),
     sent: [], interrupted: [], started: [],
     add(thread) { world.threads.set(thread.id, thread); return world },
   }
@@ -329,7 +327,6 @@ function commandWorld() {
     .add(chat('chat-retries', 'Upload retries', '/work/hr-ai', 12, [turn('t-retries', 'completed', [userMessage('u', 'Add retries'), answerItem('a', REPLIES['chat-retries'])], 13)]))
     .add(chat('chat-webhook', 'Stripe webhook bug', '/work/hr-ai', 30, [turn('t-webhook', 'completed', [userMessage('u', 'Fix it'), answerItem('a', REPLIES['chat-webhook'])], 31)]))
     .add(chat('chat-checkout', 'Stripe checkout copy', '/work/booking', 40, [turn('t-checkout', 'completed', [userMessage('u', 'Copy'), answerItem('a', REPLIES['chat-checkout'])], 41)]))
-    .add(chat('chat-board', 'Board lead', '/work/hr-ai', 1, [turn('t-board', 'inProgress', [userMessage('u', 'Plan')], 2)]))
     .add(chat('chat-fresh', 'Fresh chat', '/work/scratch', 50, []))
     .add(chat('chat-old', 'Old plan', '/work/scratch', 90 * 24 * 60, []))
   /** Chats thread/list leaves out, such as ones older than its page. */
@@ -349,7 +346,6 @@ function commandWorld() {
     replyThreadIds: () => world.running,
     backgroundThreadIds: () => [],
     listPendingServerRequests: () => world.pending,
-    readProjectBoards: async () => world.boards,
     readWorkspaceRoots: async () => ({ order: [], labels: {} }),
     readPinnedThreadIds: async () => world.pinned,
     transcribe: async () => { throw new Error('no audio here') },
@@ -357,7 +353,6 @@ function commandWorld() {
     startChat: async (input) => { world.started.push(input); return { threadId: `new-chat-${String(world.started.length)}` } },
     readVoiceSettings: async () => null,
     writeVoiceSettings: async () => {},
-    isBoardManagedChat: async (id) => world.boardChats.has(id),
     sendComposerMessage: async (threadId, text) => { world.sent.push({ threadId, text }) },
     interruptTurn: async (threadId, turnId) => { world.interrupted.push({ threadId, turnId }) },
     respondToServerRequest: async () => {},
@@ -467,7 +462,7 @@ test('POST command answers every kind, and only send, new and stop get a code', 
   const list = (await command('show unread')).json
   assert.deepEqual([list.kind, list.code, list.section, list.say, list.chats], ['list', null, 'unread', 'Unread: 2 chats', []])
   const single = (await command("what's running")).json
-  assert.deepEqual([single.kind, chatIdsOf(single)], ['open', ['chat-export']], 'a list of one opens it, as on the iPhone; the board chat is not counted')
+  assert.deepEqual([single.kind, chatIdsOf(single)], ['open', ['chat-export']], 'a list of one opens it, as on the iPhone')
 
   const send = (await command('tell the release notes chat to add a summary')).json
   assert.deepEqual([send.kind, send.text, send.say, chatIdsOf(send)], ['send', 'add a summary', 'Send to Release notes', ['chat-notes']])
@@ -481,7 +476,7 @@ test('POST command answers every kind, and only send, new and stop get a code', 
   assert.ok(created.code)
 
   const stop = (await command('stop all running')).json
-  assert.deepEqual([stop.kind, stop.say, chatIdsOf(stop)], ['stop', 'Stop 1 running chat', ['chat-export']], 'never a board chat')
+  assert.deepEqual([stop.kind, stop.say, chatIdsOf(stop)], ['stop', 'Stop 1 running chat', ['chat-export']])
   assert.ok(stop.code)
 
   const summarize = (await command('catch me up')).json
@@ -549,8 +544,6 @@ test('context: the open chat takes a plain message; a chat named in so many word
   assert.deepEqual([idle.kind, idle.code, idle.say], ['none', null, "Release notes isn't running."])
   const visible = (await command('open the stripe one', { visibleChatIds: ['chat-checkout', 'chat-notes'] })).json
   assert.deepEqual([visible.kind, chatIdsOf(visible)], ['open', ['chat-checkout']])
-  const board = (await command('deploy it', { chatId: 'chat-board' })).json
-  assert.deepEqual([board.kind, board.code], ['none', null], 'never a send to a board chat')
   const noContext = (await command('deploy it')).json
   assert.equal(noContext.kind, 'none', 'with nothing open, a fragment names no chat')
   assert.equal((await command('deploy it', { chatId: 'missing' })).json.kind, 'none', 'an unknown open chat is ignored')

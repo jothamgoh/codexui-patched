@@ -20,7 +20,6 @@
       <button
         class="inbox-row-main"
         type="button"
-        :aria-label="label || undefined"
         :aria-expanded="expandable ? expanded : undefined"
         @click="onClick"
         @contextmenu="gestures.onContextMenu"
@@ -43,17 +42,7 @@
           </span>
         </span>
       </button>
-      <div v-if="hasActions || doneAction || boardAction" class="inbox-row-tools">
-        <button
-          v-if="boardAction"
-          class="inbox-row-tool is-hover-only"
-          type="button"
-          :aria-label="`View board for ${title}`"
-          title="View board"
-          @click.stop="emit('viewBoard')"
-        >
-          <SquareKanban />
-        </button>
+      <div v-if="hasActions || doneAction" class="inbox-row-tools">
         <button
           v-if="doneAction"
           class="inbox-row-tool is-hover-only"
@@ -84,7 +73,7 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
-import { Check, MoreHorizontal, RotateCcw, SquareKanban, X } from '@lucide/vue'
+import { Check, MoreHorizontal, RotateCcw, X } from '@lucide/vue'
 import { INBOX_STATE_TONES, type InboxState } from '../../../utils/notificationActivity'
 import InboxGlyph from './InboxGlyph.vue'
 import { useRowGestures } from './useRowGestures'
@@ -100,32 +89,27 @@ const props = withDefaults(defineProps<{
   stateLabel: string
   title: string
   update?: string
-  /** The project board the row belongs to, named before the update. */
+  /** What the row belongs to, named before the update. */
   context?: string
   time: string
   unread?: boolean
-  /** The main button's accessible name, when its text alone would not say what tapping does. */
-  label?: string
   hasActions?: boolean
   /** A swipe to the left dismisses the row. */
   canDismiss?: boolean
   /** A swipe to the right (or the hover button) marks the chat done, or not done. */
   doneAction?: 'mark_done' | 'mark_not_done'
-  /** A hover button opens the row's project board. */
-  boardAction?: boolean
   /** The row's ⌘ number, shown with a mouse. */
   shortcut?: number
   /** Tapping opens an answer under the row instead of the chat. */
   expandable?: boolean
   expanded?: boolean
-}>(), { update: '', context: '', unread: false, label: '', hasActions: false, canDismiss: false, boardAction: false, shortcut: 0, expandable: false, expanded: false })
+}>(), { update: '', context: '', unread: false, hasActions: false, canDismiss: false, shortcut: 0, expandable: false, expanded: false })
 
 const emit = defineEmits<{
   (event: 'open'): void
   (event: 'actions'): void
   (event: 'dismiss'): void
   (event: 'toggleDone'): void
-  (event: 'viewBoard'): void
 }>()
 
 const tone = computed(() => INBOX_STATE_TONES[props.state])

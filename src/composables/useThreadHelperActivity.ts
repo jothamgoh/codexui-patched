@@ -7,8 +7,7 @@ import type { UiThread, UiThreadSource } from '../types/codex'
 
 /** Activity needs descendant summaries: the normal sidebar catalog excludes them. */
 export function useThreadHelperActivity(
-  catalog: Ref<UiThread[]>, sources: Ref<Record<string, UiThreadSource>>,
-  leadIds: Ref<string[]>, selectedId: Ref<string>,
+  catalog: Ref<UiThread[]>, sources: Ref<Record<string, UiThreadSource>>, selectedId: Ref<string>,
 ) {
   const extra = ref<Record<string, UiThread>>({})
   const loading = ref(false)
@@ -44,12 +43,8 @@ export function useThreadHelperActivity(
       const seen = new Set<string>()
       while (id && !seen.has(id) && seen.size < 32 && !disposed) {
         seen.add(id)
-        let thread = threads.value.find((value) => value.id === id)
-        if (!thread && !leadIds.value.includes(id)) {
-          thread = await readParent(id)
-        }
-        if (leadIds.value.includes(id)) return
-        id = sources.value[id]?.parentThreadId || thread?.parentThreadId || ''
+        const thread = threads.value.find((value) => value.id === id) ?? await readParent(id)
+        id = sources.value[id]?.parentThreadId || thread.parentThreadId || ''
       }
     }))
     if (results.some((result) => result.status === 'rejected')) throw new Error('Could not load a helper’s parent chat.')

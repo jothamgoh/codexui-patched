@@ -38,14 +38,12 @@
               @keydown.enter.prevent="commitThreadRename(thread)"
               @keydown.escape.prevent="cancelThreadRename"
             />
-            <button v-else class="thread-main-button" :class="{ 'thread-main-button--board': boardThreads?.[thread.id] }" type="button" :title="getThreadTitleTooltip(thread)" @click="onSelect(thread.id)" @keydown="onThreadKeyDown($event, thread.id, 'pinned', '')">
+            <button v-else class="thread-main-button" type="button" :title="getThreadTitleTooltip(thread)" @click="onSelect(thread.id)" @keydown="onThreadKeyDown($event, thread.id, 'pinned', '')">
               <span class="thread-row-title-wrap">
                 <span class="thread-row-title">{{ getThreadDisplayTitle(thread) }}</span>
                 <span v-if="isClaudeThreadId(thread.id)" class="thread-row-provider" title="Claude Code chat">Claude</span>
-                <FolderKanban v-if="boardThreads?.[thread.id]" class="thread-row-board-icon" aria-hidden="true" />
                 <IconTablerGitFork v-if="thread.hasWorktree" class="thread-row-worktree-icon" title="Worktree thread" />
               </span>
-              <span v-if="isMobile && boardThreads?.[thread.id]" class="thread-board-mobile-status">Board · {{ getThreadStatusLabel(thread) }}</span>
             </button>
             <template #right>
               <kbd v-if="showShortcutHints && getShortcutLabel(thread.id)" class="thread-shortcut-hint">
@@ -180,14 +178,12 @@
             @keydown.enter.prevent="commitThreadRename(thread)"
             @keydown.escape.prevent="cancelThreadRename"
           />
-          <button v-else class="thread-main-button" :class="{ 'thread-main-button--board': boardThreads?.[thread.id] }" type="button" :title="getThreadTitleTooltip(thread)" @click="onSelect(thread.id)" @keydown="onThreadKeyDown($event, thread.id, 'global', '')">
+          <button v-else class="thread-main-button" type="button" :title="getThreadTitleTooltip(thread)" @click="onSelect(thread.id)" @keydown="onThreadKeyDown($event, thread.id, 'global', '')">
             <span class="thread-row-title-wrap">
               <span class="thread-row-title">{{ getThreadDisplayTitle(thread) }}</span>
                 <span v-if="isClaudeThreadId(thread.id)" class="thread-row-provider" title="Claude Code chat">Claude</span>
-              <FolderKanban v-if="boardThreads?.[thread.id]" class="thread-row-board-icon" aria-hidden="true" />
               <IconTablerGitFork v-if="thread.hasWorktree" class="thread-row-worktree-icon" title="Worktree thread" />
             </span>
-            <span v-if="isMobile && boardThreads?.[thread.id]" class="thread-board-mobile-status">Board · {{ getThreadStatusLabel(thread) }}</span>
           </button>
           <template #right>
             <kbd v-if="showShortcutHints && getShortcutLabel(thread.id)" class="thread-shortcut-hint">
@@ -349,14 +345,12 @@
                   @keydown.enter.prevent="commitThreadRename(thread)"
                   @keydown.escape.prevent="cancelThreadRename"
                 />
-                <button v-else class="thread-main-button" :class="{ 'thread-main-button--board': boardThreads?.[thread.id] }" type="button" :title="getThreadTitleTooltip(thread)" @click="onSelect(thread.id)" @keydown="onThreadKeyDown($event, thread.id, 'project', group.projectName)">
+                <button v-else class="thread-main-button" type="button" :title="getThreadTitleTooltip(thread)" @click="onSelect(thread.id)" @keydown="onThreadKeyDown($event, thread.id, 'project', group.projectName)">
                   <span class="thread-row-title-wrap">
                     <span class="thread-row-title">{{ getThreadDisplayTitle(thread) }}</span>
                 <span v-if="isClaudeThreadId(thread.id)" class="thread-row-provider" title="Claude Code chat">Claude</span>
-                    <FolderKanban v-if="boardThreads?.[thread.id]" class="thread-row-board-icon" aria-hidden="true" />
                     <IconTablerGitFork v-if="thread.hasWorktree" class="thread-row-worktree-icon" title="Worktree thread" />
                   </span>
-                  <span v-if="isMobile && boardThreads?.[thread.id]" class="thread-board-mobile-status">Board · {{ getThreadStatusLabel(thread) }}</span>
                 </button>
                 <template #right>
                   <kbd v-if="showShortcutHints && getShortcutLabel(thread.id)" class="thread-shortcut-hint">
@@ -442,13 +436,11 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { ComponentPublicInstance } from 'vue'
-import { FolderKanban } from '@lucide/vue'
 import { useMobile } from '../../composables/useMobile'
 import { useRelativeTimeClock } from '../../composables/useRelativeTimeClock'
 import { readThreadSummaryOnce } from '../../api/threadSummaryCache'
 import type { SetThreadPinnedIntent } from '../../utils/pinnedThreads'
 import type { UiProjectGroup, UiThread } from '../../types/codex'
-import type { ProjectBoardStatus } from '../../types/projectBoards'
 import { formatCompactRelativeTime } from '../../utils/relativeTime'
 import IconTablerArchive from '../icons/IconTablerArchive.vue'
 import IconTablerChevronDown from '../icons/IconTablerChevronDown.vue'
@@ -475,7 +467,6 @@ const props = defineProps<{
   isLoading: boolean
   searchQuery: string
   showShortcutHints: boolean
-  boardThreads?: Record<string, { boardId: string; featureId: string; title: string; status: ProjectBoardStatus }>
 }>()
 
 const { isMobile } = useMobile()
@@ -851,13 +842,11 @@ function normalizeThreadLabel(value: string): string {
 }
 
 function getThreadDisplayTitle(thread: UiThread): string {
-  return normalizeThreadLabel(props.boardThreads?.[thread.id]?.title || thread.title) || normalizeThreadLabel(thread.preview) || `Chat ${thread.id.slice(0, 8)}`
+  return normalizeThreadLabel(thread.title) || normalizeThreadLabel(thread.preview) || `Chat ${thread.id.slice(0, 8)}`
 }
 
 function getThreadTitleTooltip(thread: UiThread): string {
   const title = getThreadDisplayTitle(thread)
-  const boardThread = props.boardThreads?.[thread.id]
-  if (boardThread) return `${title}\n${boardThread.featureId ? 'Board feature' : 'Board planning'} · ${getThreadStatusLabel(thread)}`
   const preview = normalizeThreadLabel(thread.preview)
   const summary = preview && preview !== title ? `${title}\n${preview}` : title
   return isThreadInBackground(thread) ? `${summary}\nReply finished · background task still running` : summary
@@ -866,11 +855,9 @@ function getThreadTitleTooltip(thread: UiThread): string {
 const waitingThreadIdSet = computed(() => new Set(props.waitingThreadIds ?? []))
 
 function getThreadStatusLabel(thread: UiThread): string {
-  const status = props.boardThreads?.[thread.id]?.status
-  if (status === 'needs_input' || waitingThreadIdSet.value.has(thread.id)) return 'Needs you'
+  if (waitingThreadIdSet.value.has(thread.id)) return 'Needs you'
   if (isThreadInBackground(thread)) return 'Background'
   if (isThreadRunning(thread)) return 'Running'
-  if (status) return { backlog: 'Backlog', working: 'Paused', review: 'Review', blocked: 'Blocked', done: 'Done' }[status]
   if (thread.unread) return 'Unread'
   return ''
 }
@@ -889,10 +876,9 @@ function getThreadStatusWord(thread: UiThread): string {
 }
 
 function getThreadStatusState(thread: UiThread): string {
-  const status = props.boardThreads?.[thread.id]?.status
-  if (status === 'needs_input' || waitingThreadIdSet.value.has(thread.id)) return 'needs_input'
+  if (waitingThreadIdSet.value.has(thread.id)) return 'needs_input'
   if (isThreadInBackground(thread)) return 'background'
-  return isThreadRunning(thread) ? 'working' : status === 'working' ? 'paused' : status || getThreadState(thread)
+  return isThreadRunning(thread) ? 'working' : getThreadState(thread)
 }
 
 function cacheVisiblePinnedThreads(): void {
@@ -2091,14 +2077,6 @@ onBeforeUnmount(() => {
   font-weight: 600;
 }
 
-.thread-status-label[data-state='review'] {
-  color: var(--status-ready);
-}
-
-.thread-status-label[data-state='blocked'] {
-  color: var(--status-danger);
-}
-
 .thread-row-meta {
   @apply inline-flex items-center gap-1.5;
 }
@@ -2106,16 +2084,6 @@ onBeforeUnmount(() => {
 .thread-unread-dot {
   @apply inline-block size-2 shrink-0 rounded-full;
   background: var(--status-unread);
-}
-
-.thread-row-board-icon {
-  @apply size-3 shrink-0;
-  color: var(--text-tertiary);
-}
-
-.thread-board-mobile-status {
-  @apply text-[10px] leading-4;
-  color: var(--text-secondary);
 }
 
 .thread-row-worktree-icon {
@@ -2171,10 +2139,6 @@ onBeforeUnmount(() => {
 
   .thread-main-button {
     @apply min-h-8;
-  }
-
-  .thread-main-button--board {
-    @apply flex-col items-start;
   }
 
   .thread-row-title-wrap {

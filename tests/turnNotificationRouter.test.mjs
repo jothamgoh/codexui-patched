@@ -28,14 +28,6 @@ const compiledThreadSource = ts.transpileModule(threadSource, {
   },
 }).outputText
 const threadSourceModuleUrl = `data:text/javascript;base64,${Buffer.from(compiledThreadSource).toString('base64')}`
-const boardEventSource = await readFile(new URL('../src/server/projectBoardNotificationEvents.ts', import.meta.url), 'utf8')
-const boardEventModuleUrl = `data:text/javascript;base64,${Buffer.from(ts.transpileModule(boardEventSource, {
-  compilerOptions: { module: ts.ModuleKind.ES2022, target: ts.ScriptTarget.ES2022 },
-}).outputText).toString('base64')}`
-const boardUtilitySource = await readFile(new URL('../src/utils/projectBoardNotifications.ts', import.meta.url), 'utf8')
-const boardUtilityModuleUrl = `data:text/javascript;base64,${Buffer.from(ts.transpileModule(boardUtilitySource, {
-  compilerOptions: { module: ts.ModuleKind.ES2022, target: ts.ScriptTarget.ES2022 },
-}).outputText).toString('base64')}`
 const inputRequestSource = await readFile(new URL('../src/utils/inputRequestNotifications.ts', import.meta.url), 'utf8')
 const inputRequestModuleUrl = `data:text/javascript;base64,${Buffer.from(ts.transpileModule(inputRequestSource, {
   compilerOptions: { module: ts.ModuleKind.ES2022, target: ts.ScriptTarget.ES2022 },
@@ -60,7 +52,7 @@ const inboxAlertModuleUrl = `data:text/javascript;base64,${Buffer.from(ts.transp
 }).outputText).toString('base64')}`
 const { createTurnNotificationRouter } = await importTypeScriptModule(
   '../src/server/turnNotificationRouter.ts',
-  [['../utils/codexThreadSource.js', threadSourceModuleUrl], ['./projectBoardNotificationEvents.js', boardEventModuleUrl], ['../utils/projectBoardNotifications', boardUtilityModuleUrl], ['../utils/inputRequestNotifications', inputRequestModuleUrl], ['../utils/turnContinuation', turnContinuationModuleUrl], ['./claudeSignInAlert.js', signInAlertModuleUrl], ['./inboxAlert.js', inboxAlertModuleUrl]],
+  [['../utils/codexThreadSource.js', threadSourceModuleUrl], ['../utils/inputRequestNotifications', inputRequestModuleUrl], ['../utils/turnContinuation', turnContinuationModuleUrl], ['./claudeSignInAlert.js', signInAlertModuleUrl], ['./inboxAlert.js', inboxAlertModuleUrl]],
 )
 
 const delay = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds))
@@ -70,8 +62,6 @@ function createHarness({
   listThreads = async () => ({ data: [], nextCursor: null }),
   threadLookupTimeoutMs = 40,
   backfillRequestTimeoutMs = 40,
-  readProjectBoards,
-  takeProjectBoardRecoveryBaseline,
   listPendingServerRequests,
   continuationSettleMs,
   quiet,
@@ -81,10 +71,6 @@ function createHarness({
   const webPush = []
   const customPush = []
   const removedHistory = []
-  const boardPush = []
-  const boardTelegram = []
-  const boardPublished = []
-  const nativeHistorySyncs = []
   const inputPush = []
   const inputTelegram = []
   const silentPush = []
@@ -92,10 +78,7 @@ function createHarness({
   const bridge = {
     listThreads,
     readThread,
-    readProjectBoards,
-    takeProjectBoardRecoveryBaseline,
     listPendingServerRequests,
-    publishLocalNotification(method, params) { boardPublished.push({ method, params }) },
     subscribeNotifications(nextListener) {
       listener = nextListener
       return () => { listener = null }
@@ -105,7 +88,6 @@ function createHarness({
     bridge,
     telegramTurnNotifier: {
       handleNotification(notification) { telegram.push(notification) },
-      handleProjectBoardNotification(event) { boardTelegram.push(event) },
       handleInputRequest(event, threadTitle) { inputTelegram.push({ event, threadTitle }) },
     },
     webPushTurnNotifier: {
@@ -118,12 +100,6 @@ function createHarness({
         const { threadId, turn } = notification.params
         return { id: `${threadId}:${turn.id}`, threadId, status: turn.status, title: 'Agents', url: `/#/thread/${threadId}`, completedAt: notification.atIso }
       },
-      async handleProjectBoardNotification(event, options) {
-        if (boardPush.some((item) => item.id === event.id)) return false
-        boardPush.push(options?.silent ? { ...event, recordedSilently: true } : event)
-        return true
-      },
-      async syncProjectBoardNativeRequests(ids, atIso) { nativeHistorySyncs.push({ ids, atIso }) },
       async handleInputRequest(event, threadTitle) { inputPush.push({ event, threadTitle }) },
       async removeThreadHistory(threadIds) {
         removedHistory.push([...threadIds])
@@ -143,10 +119,6 @@ function createHarness({
     telegram,
     webPush,
     customPush,
-    boardPush,
-    boardTelegram,
-    boardPublished,
-    nativeHistorySyncs,
     inputPush,
     inputTelegram,
     silentPush,
@@ -172,38 +144,6 @@ test('delivers an off-page interactive completion after authoritative lookup', a
 
   assert.equal(harness.telegram.length, 1)
   assert.equal(harness.webPush.length, 1)
-  harness.router.dispose()
-})
-
-test('alerts native Lead approvals without a browser, deduplicates replay and resolves cancelled requests', async () => {
-  const baseline = { version: 1, boards: [{ id: 'board', planningThreadId: 'planner' }], cards: [{ id: 'feature', type: 'feature', boardId: 'board', status: 'working', threadId: 'lead' }, { id: 'task', type: 'task', boardId: 'board', threadId: 'child' }], runs: [], questions: [], updatedAtIso: '2026-09-07T01:00:00Z' }
-  const approval = { id: 71, method: 'item/commandExecution/requestApproval', params: { threadId: 'lead', turnId: 'turn', command: 'PRIVATE command' }, receivedAtIso: baseline.updatedAtIso }
-  let pending = [approval]
-  const harness = createHarness({ readThread: async () => ({}), readProjectBoards: async () => baseline, listPendingServerRequests: () => pending })
-  await delay(15)
-  assert.equal(harness.boardPush.length, 1, 'An already pending Lead request is backfilled')
-  assert.equal(harness.boardTelegram.length, 1)
-  assert.equal(harness.boardPush[0].kind, 'native_request')
-  assert.equal(harness.boardPush[0].requestKind, 'approval')
-  assert.equal(JSON.stringify(harness.boardPush[0]).includes('PRIVATE'), false)
-  harness.emit({ method: 'server/request', params: approval, atIso: baseline.updatedAtIso })
-  for (const threadId of ['child', 'ordinary-chat']) harness.emit({ method: 'server/request', params: { ...approval, id: 99, params: { ...approval.params, threadId } }, atIso: baseline.updatedAtIso })
-  const question = { ...approval, id: 72, method: 'item/tool/requestUserInput' }
-  pending.push(question)
-  harness.emit({ method: 'server/request', params: question, atIso: baseline.updatedAtIso })
-  await delay(15)
-  assert.equal(harness.boardPush.length, 2)
-  assert.equal(harness.boardTelegram.length, 2)
-  pending = [question]
-  harness.emit({ method: 'server/request/resolved', params: { id: approval.id, threadId: 'lead', mode: 'manual' }, atIso: baseline.updatedAtIso })
-  await delay(15)
-  assert.deepEqual(harness.nativeHistorySyncs.at(-1).ids, [harness.boardPush[1].id])
-  pending = []
-  harness.emit({ method: 'server/request/resolved', params: { id: question.id, threadId: 'lead', mode: 'cancelled' }, atIso: baseline.updatedAtIso })
-  await delay(15)
-  assert.deepEqual(harness.nativeHistorySyncs.at(-1).ids, [])
-  assert.equal(harness.boardPush.length, 2, 'Resolving a request does not send another device alert')
-  assert.equal(harness.inputPush.some((item) => ['lead', 'child'].includes(item.event.threadId)), false, 'Board chats alert only through their board')
   harness.router.dispose()
 })
 
@@ -332,111 +272,6 @@ test('production and Vite dev servers share the notification router', async () =
   assert.match(httpServerSource, /createTurnNotificationRouter\(\{/u)
   assert.match(viteConfigSource, /createTurnNotificationRouter\(\{/u)
   assert.doesNotMatch(viteConfigSource, /webPushTurnNotifier\.handleNotification\(notification\)/u)
-})
-
-test('routes committed board outcomes once and suppresses Lead and planner turn spam', async () => {
-  const baseline = {
-    version: 1,
-    boards: [{ id: 'board', planningThreadId: 'planner' }],
-    cards: [{ id: 'feature', type: 'feature', boardId: 'board', status: 'working', threadId: 'lead' }],
-    runs: [], questions: [], updatedAtIso: '2026-09-06T01:00:00Z',
-  }
-  const harness = createHarness({
-    readThread: async (id) => ({ thread: { id, source: 'appServer' } }),
-    readProjectBoards: async () => baseline,
-  })
-  harness.emit(completedNotification('lead'))
-  harness.emit(completedNotification('planner'))
-  const next = { ...baseline, version: 2, questions: [{ id: 'q', cardId: 'feature', boardId: 'board', status: 'open', createdAtIso: baseline.updatedAtIso }] }
-  harness.emit({ method: 'codexui/projectBoards/updated', params: next })
-  harness.emit({ method: 'codexui/projectBoards/updated', params: next })
-  await delay(15)
-  assert.equal(harness.telegram.length, 0)
-  assert.equal(harness.webPush.length, 0)
-  assert.equal(harness.boardPush.length, 1)
-  assert.equal(harness.boardTelegram.length, 1)
-  assert.equal(harness.boardPublished[0].method, 'codexui/projectBoards/notification')
-  assert.equal(harness.boardPublished[0].params.questionId, 'q')
-  harness.router.dispose()
-})
-
-test('delivers only new recovery interruptions and does not replay them when the router is recreated', async () => {
-  const beforeRecovery = {
-    version: 5,
-    boards: [{ id: 'board', planningThreadId: '' }],
-    cards: [{ id: 'feature', type: 'feature', boardId: 'board', status: 'working', threadId: 'lead' }],
-    runs: [
-      { id: 'active', boardId: 'board', cardId: 'feature', kind: 'execute', status: 'running', threadId: 'lead' },
-      { id: 'historical-failure', boardId: 'board', cardId: 'feature', kind: 'execute', status: 'failed', threadId: 'lead' },
-    ],
-    questions: [{ id: 'old-question', cardId: 'feature', boardId: 'board', status: 'open', createdAtIso: '2026-09-05T01:00:00Z' }],
-    updatedAtIso: '2026-09-05T01:00:00Z',
-  }
-  const recovered = {
-    ...beforeRecovery,
-    version: 6,
-    cards: [{ ...beforeRecovery.cards[0], status: 'blocked' }],
-    runs: [{ ...beforeRecovery.runs[0], status: 'interrupted', finishedAtIso: '2026-09-06T01:00:00Z' }, beforeRecovery.runs[1]],
-    updatedAtIso: '2026-09-06T01:00:00Z',
-  }
-  let recoveryBaseline = Promise.resolve(beforeRecovery)
-  const options = {
-    readThread: async (id) => ({ thread: { id, source: 'appServer' } }),
-    readProjectBoards: async () => recovered,
-    takeProjectBoardRecoveryBaseline() {
-      const result = recoveryBaseline
-      recoveryBaseline = null
-      return result
-    },
-  }
-  const harness = createHarness(options)
-  harness.emit({ method: 'codexui/projectBoards/updated', params: recovered })
-  await delay(15)
-  assert.deepEqual(harness.boardPush.map((event) => event.id), ['project-board-run:active:interrupted'])
-  assert.equal(harness.boardTelegram.length, 1)
-  assert.equal(harness.boardPublished.length, 1)
-  harness.router.dispose()
-
-  const recreated = createHarness(options)
-  recreated.emit({ method: 'codexui/projectBoards/updated', params: recovered })
-  await delay(15)
-  assert.equal(recreated.boardPush.length, 0)
-  assert.equal(recreated.boardTelegram.length, 0)
-  assert.equal(recreated.boardPublished.length, 0)
-  recreated.router.dispose()
-})
-
-test('records selected feature results quietly and sends one final batch summary', async () => {
-  const baseline = {
-    version: 1,
-    boards: [{ id: 'board', planningThreadId: '' }],
-    cards: [{ id: 'feature', type: 'feature', boardId: 'board', status: 'working', threadId: 'lead' }],
-    runs: [], questions: [], updatedAtIso: '2026-09-07T01:00:00Z',
-    queues: [{ boardId: 'board', status: 'running', featureIds: ['feature'] }],
-  }
-  const harness = createHarness({ readThread: async () => ({}), readProjectBoards: async () => baseline })
-  const next = { ...baseline, version: 2, queues: [], cards: [{ ...baseline.cards[0], status: 'done', completedAtIso: baseline.updatedAtIso }] }
-  harness.emit({ method: 'codexui/projectBoards/updated', params: next })
-  const batch = { id: 'project-board-batch:queue:completed', kind: 'batch_completed', boardId: 'board', featureId: '', cardId: '', queueId: 'queue', occurredAt: baseline.updatedAtIso }
-  harness.emit({ method: 'codexui/projectBoards/batchCompleted', params: batch })
-  harness.emit({ method: 'codexui/projectBoards/batchCompleted', params: batch })
-  harness.emit({ method: 'codexui/projectBoards/batchCompleted', params: { ...batch, id: 'missing-board', boardId: 'missing' } })
-  await delay(15)
-  assert.deepEqual(harness.boardPush.map(({ kind, quiet }) => ({ kind, quiet })), [
-    { kind: 'completed', quiet: true },
-    { kind: 'batch_completed', quiet: undefined },
-  ])
-  assert.deepEqual(harness.boardTelegram.map((event) => event.kind), ['batch_completed'])
-  assert.deepEqual(harness.boardPublished.map(({ params }) => params.kind), ['completed', 'batch_completed'])
-  harness.router.dispose()
-
-  const paused = createHarness({ readThread: async () => ({}), readProjectBoards: async () => baseline })
-  paused.emit({ method: 'codexui/projectBoards/updated', params: { ...baseline, queues: [{ ...baseline.queues[0], status: 'paused' }] } })
-  paused.emit({ method: 'codexui/projectBoards/updated', params: next })
-  await delay(15)
-  assert.equal(paused.boardPush[0].quiet, undefined, 'Pausing the queue must restore an alert when its active feature finishes')
-  assert.deepEqual(paused.boardTelegram.map((event) => event.kind), ['completed'])
-  paused.router.dispose()
 })
 
 const claudeChat = 'claude-11111111-2222-3333-4444-555555555555'
@@ -604,29 +439,6 @@ test('in quiet hours questions and approvals still alert at once', async () => {
   assert.equal(harness.inputPush.length, 1)
   assert.equal(harness.inputTelegram.length, 1)
   assert.deepEqual(harness.held, [])
-  harness.router.dispose()
-})
-
-test('in quiet hours a board question alerts, while board outcomes are recorded and held', async () => {
-  const baseline = {
-    version: 1,
-    boards: [{ id: 'board', planningThreadId: 'planner' }],
-    cards: [{ id: 'feature', type: 'feature', boardId: 'board', status: 'working', threadId: 'lead' }],
-    runs: [], questions: [], updatedAtIso: '2026-12-12T17:00:00Z',
-  }
-  const harness = createHarness({ readThread: async () => ({}), readProjectBoards: async () => baseline, quiet: { on: true } })
-  const asked = { ...baseline, version: 2, questions: [{ id: 'q', cardId: 'feature', boardId: 'board', status: 'open', createdAtIso: baseline.updatedAtIso }] }
-  harness.emit({ method: 'codexui/projectBoards/updated', params: asked })
-  const batch = { id: 'project-board-batch:queue:completed', kind: 'batch_completed', boardId: 'board', featureId: '', cardId: '', queueId: 'queue', occurredAt: '2026-12-12T18:00:00Z' }
-  harness.emit({ method: 'codexui/projectBoards/batchCompleted', params: batch })
-  await delay(15)
-  assert.deepEqual(harness.boardPush.map(({ kind, recordedSilently }) => ({ kind, recordedSilently })), [
-    { kind: 'question', recordedSilently: undefined },
-    { kind: 'batch_completed', recordedSilently: true },
-  ])
-  assert.deepEqual(harness.boardTelegram.map((event) => event.kind), ['question'])
-  assert.deepEqual(harness.boardPublished.map(({ params }) => params.kind), ['question', 'batch_completed'], 'open pages still hear of both')
-  assert.deepEqual(harness.held, [{ id: batch.id, kind: 'board', title: 'Selected features complete', url: '/#/board/board', atIso: batch.occurredAt }])
   harness.router.dispose()
 })
 

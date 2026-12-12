@@ -18,21 +18,17 @@
           <Mail v-else />
           {{ row.unread ? 'Mark read' : 'Mark unread' }}
         </button>
-        <button v-if="row.item && !board" type="button" class="inbox-action" @click="emit('togglePin')">
+        <button v-if="row.item" type="button" class="inbox-action" @click="emit('togglePin')">
           <PinOff v-if="row.pinned" />
           <Pin v-else />
           {{ row.pinned ? 'Unpin' : 'Pin' }}
-        </button>
-        <button v-if="board" type="button" class="inbox-action" @click="emit('viewBoard')">
-          <SquareKanban />
-          View board
         </button>
         <button v-if="dismissable" type="button" class="inbox-action is-danger" @click="emit('dismiss')">
           <X />
           Dismiss
         </button>
         <button
-          v-if="row.item && !board"
+          v-if="row.item"
           type="button"
           class="inbox-action is-danger"
           :class="{ 'is-confirming': deleteLabel !== 'Delete chat' }"
@@ -48,17 +44,16 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
-import { CircleCheck, Mail, MailOpen, Pin, PinOff, RotateCcw, SquareKanban, Trash2, X } from '@lucide/vue'
+import { CircleCheck, Mail, MailOpen, Pin, PinOff, RotateCcw, Trash2, X } from '@lucide/vue'
 import BottomSheet from '@/components/ui/sheet/BottomSheet.vue'
 import { INBOX_STATE_TONES, type InboxRow } from '../../../utils/notificationActivity'
 
 /**
  * An inbox row's actions in a bottom sheet, as Duet's More sheet: the row on a card,
- * then Mark done, Mark unread, Pin, View board, Dismiss and Delete chat. Deleting takes
+ * then Mark done, Mark unread, Pin, Dismiss and Delete chat. Deleting takes
  * a second tap.
  */
-const props = defineProps<{
+defineProps<{
   row: InboxRow | null
   dismissable: boolean
   /** "Delete chat", then "Confirm delete" after the first tap, then "Deleting…". */
@@ -70,12 +65,9 @@ const emit = defineEmits<{
   (event: 'toggleDone'): void
   (event: 'toggleUnread'): void
   (event: 'togglePin'): void
-  (event: 'viewBoard'): void
   (event: 'dismiss'): void
   (event: 'delete'): void
 }>()
-
-const board = computed(() => Boolean(props.row?.item?.projectBoard) || props.row?.target.kind === 'board_work')
 </script>
 
 <style scoped>

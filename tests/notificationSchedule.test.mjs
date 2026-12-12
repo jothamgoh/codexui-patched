@@ -60,12 +60,10 @@ test('held pushes fold into one summary; a chat counts once, by its newest outco
     held('b:1', 'finished', 'Agents', '2026-12-13T03:00:00Z', { threadId: 'b' }),
     held('c:1', 'finished', 'Update deps', '2026-12-13T00:30:00Z', { threadId: 'c' }),
     held('d:1', 'failed', 'Nightly export', '2026-12-13T04:00:00Z', { threadId: 'd' }),
-    held('board-1', 'board', 'Feature complete', '2026-12-13T01:30:00Z'),
-    held('board-2', 'board', 'Project plan ready', '2026-12-13T01:40:00Z'),
     held('codexui-claude-sign-in', 'alert', 'Claude sign-in expired', '2026-12-13T05:00:00Z'),
   ]
   const summary = composeAwaySummary(pushes, { b: 'Fix the login bug' })
-  assert.equal(spoken(summary), 'While you were away · 3 chats finished: Fix the login bug, Deploy site, Update deps · 1 chat failed: Nightly export · 2 board updates · Claude sign-in expired')
+  assert.equal(spoken(summary), 'While you were away · 3 chats finished: Fix the login bug, Deploy site, Update deps · 1 chat failed: Nightly export · Claude sign-in expired')
   assert.equal(summary.url, '/#/?activity=all')
   assert.equal(summary.tag, 'codexui-away-summary')
 })

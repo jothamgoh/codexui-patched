@@ -140,7 +140,6 @@ test('quiet hours hold pushes and end with one summary of them', async (t) => {
   harness.scheduler.hold(chatPush('a'))
   harness.scheduler.hold(chatPush('a'))
   harness.scheduler.hold(chatPush('b', 'finished', '2026-12-12T18:00:00Z'))
-  harness.scheduler.hold({ id: 'board-1', kind: 'board', title: 'Feature complete', url: '/#/board/x', atIso: '2026-12-12T19:00:00Z' })
   await harness.checkAt(sgt('03:00'))
   await harness.checkAt(sgt('07:59'))
   assert.equal(harness.sent.length, 0)
@@ -148,7 +147,7 @@ test('quiet hours hold pushes and end with one summary of them', async (t) => {
   await harness.checkAt(sgt('08:01'))
   assert.deepEqual(harness.sent, [{
     title: 'While you were away',
-    body: '2 chats finished: Fix the login bug, Chat a · 1 board update',
+    body: '2 chats finished: Fix the login bug, Chat a',
     url: '/#/?activity=all',
     tag: 'codexui-away-summary',
   }])
@@ -271,6 +270,18 @@ test('a morningBrief or lastBriefDate from an older version, saved or sent, is i
   const saved = await harness.saved()
   assert.deepEqual(saved.schedule, expected)
   assert.equal('lastBriefDate' in saved, false, 'the next save leaves both out of the file')
+})
+
+test('a held board update saved before project boards were removed is dropped without error', async (t) => {
+  const boardUpdate = { id: 'board-1', kind: 'board', title: 'Feature complete', url: '/#/board/x', atIso: '2026-12-12T19:00:00Z' }
+  const withChat = await setUp(t, { state: { ...quietState, held: [chatPush('a'), boardUpdate] } })
+  await withChat.checkAt(sgt('08:00'))
+  assert.deepEqual(withChat.sent.map((push) => [push.body, push.url]), [['1 chat finished: Chat a', '/#/thread/a']], 'the summary opens the one chat it names')
+  assert.deepEqual((await withChat.saved()).held, [])
+
+  const alone = await setUp(t, { state: { ...quietState, held: [boardUpdate] } })
+  await alone.checkAt(sgt('08:00'))
+  assert.deepEqual(alone.sent, [], 'no empty summary')
 })
 
 // --- Channels -----------------------------------------------------------------------------------------

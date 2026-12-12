@@ -44,7 +44,6 @@
     @row-actions="showRowActions"
     @dismiss-row="dismissInboxRow"
     @toggle-done="void toggleRowDone($event)"
-    @view-board="viewBoardFor"
     @toggle-answer="expandedAnswerKey = expandedAnswerKey === $event.key ? '' : $event.key"
     @respond="respond"
     @toggle-todo="void toggleTodo($event)"
@@ -78,7 +77,6 @@
       @toggle-done="toggleActionRowDone"
       @toggle-unread="void toggleRowUnread()"
       @toggle-pin="toggleRowPin"
-      @view-board="viewRowBoard"
       @dismiss="dismissActionRow"
       @delete="void deleteActionRow()"
     />
@@ -126,11 +124,8 @@ import type { UiServerRequest, UiServerRequestReply, UiThread } from '../../type
 import { isClaudeThreadId } from '../../utils/chatProvider'
 import { inboxAnswerFor } from '../../utils/inboxAnswers'
 import type { SetThreadPinnedIntent } from '../../utils/pinnedThreads'
-import { openProjectBoardDeepLink, projectBoardNotificationDeepLink, type ProjectBoardNotification } from '../../utils/projectBoardNotifications'
-import type { ProjectBoardActivity } from '../../utils/projectBoardActivity'
 import type { ThreadSourceMap } from '../../utils/threadHelpers'
 import {
-  boardQuestionShortcutKey,
   buildInbox,
   INBOX_STATE_TONES,
   isCoveredByCard,
@@ -187,9 +182,6 @@ const relativeTimeNow = useRelativeTimeClock()
 const props = defineProps<{
   threads: UiThread[]
   activeThreadId: string
-  boardThreadIds?: string[]
-  boardActivityTitles?: Record<string, string>
-  boardActivity?: ProjectBoardActivity[]
   threadSources?: ThreadSourceMap
   helpersLoading?: boolean
   helpersError?: string
@@ -199,14 +191,6 @@ const props = defineProps<{
   readAtByThreadId?: Record<string, string>
   /** Erase a chat for good; rejects with the reason it could not. */
   deleteThread: (threadId: string) => Promise<void>
-  boardAttention: Array<{
-    questionId: string
-    boardId: string
-    featureId: string
-    title: string
-    prompt: string
-    createdAtIso: string
-  }>
   /** The new-chat screen's folders, for starting a to-do as a chat. */
   newChatFolders?: FolderOption[]
   /** The folder a new chat starts in: the last one used. */
@@ -223,7 +207,6 @@ const emit = defineEmits<{
   (event: 'selectThread', threadId: string): void
   (event: 'refreshHelpers'): void
   (event: 'setThreadPinned', intent: SetThreadPinnedIntent): void
-  (event: 'selectBoardQuestion', payload: { boardId: string; featureId: string; questionId: string }): void
   /** The in-app link of a voice command said into the panel's mic. */
   (event: 'openVoiceResult', url: string): void
   /** An approval or answer given from the inbox, sent as the chat's own card sends it. */
@@ -300,10 +283,6 @@ const { initializeWebPushNotifications } = useWebPushNotifications()
 const activity = computed(() => selectNotificationActivity({
   threads: props.threads,
   threadSources: props.threadSources,
-  boardThreadIds: props.boardThreadIds,
-  boardActivity: props.boardActivity,
-  boardActivityTitles: props.boardActivityTitles,
-  boardAttention: props.boardAttention,
   pendingRequests: props.pendingRequests,
   history: history.value,
   dismissedActivityByThreadId: dismissedActivityByThreadId.value,
@@ -321,8 +300,7 @@ const decisionCards = computed(() => shownCards.value.filter((card) => card.kind
 const undeliveredCards = computed(() => undeliveredInboxCards(inboxCards.items.value, inboxCards.answeringIds.value))
 /** Reviews and FYIs not opened yet, which count as unread news. */
 const unreadCards = computed(() => shownCards.value.filter((card) => card.kind !== 'decision' && !inboxCards.openedIds.value.has(card.id)))
-const needsYouCount = computed(() => props.boardAttention.length + requestAttention.value.length + decisionCards.value.length + undeliveredCards.value.length)
-const boardWorkActivity = computed(() => activity.value.boardWorkActivity)
+const needsYouCount = computed(() => requestAttention.value.length + decisionCards.value.length + undeliveredCards.value.length)
 const runningActivity = computed(() => activity.value.runningActivity)
 const allRecentHistory = computed(() => activity.value.allRecentHistory)
 const unreadActivity = computed(() => activity.value.unreadActivity)
@@ -337,8 +315,6 @@ const inboxSections = computed(() => buildInbox({
   // The search field stands in for the tabs and looks through everything.
   filter: searchQuery.value === null ? activityFilter.value : 'all',
   threads: props.threads,
-  boardActivity: props.boardActivity,
-  boardAttention: props.boardAttention,
   pinned: pinnedActivity.value,
   liveSteps: liveSteps.value,
   earlierLimit: earlierExpanded.value || searching.value ? MAX_RECENT_ACTIVITY_ITEMS : EARLIER_LIMIT,
@@ -361,11 +337,9 @@ watch(() => isOpen.value && historyLoaded.value
   ? visibleRows.value.flatMap((row) => row.lookupThreadId ? [{ threadId: row.lookupThreadId, activityAt: row.at }] : [])
   : [], wantOutcomes, { immediate: true })
 
-/** What a row's ⌘ number opens: its chat, board question or board feature. A to-do not started has none. */
+/** What a row's ⌘ number opens: its chat. A to-do not started has none. */
 function shortcutKey(row: InboxRow): string {
   const { target } = row
-  if (target.kind === 'board_question') return boardQuestionShortcutKey(target.question.questionId)
-  if (target.kind === 'board_work') return `board:${target.work.boardId}:${target.work.featureId}`
   if (target.kind === 'todo') return target.todo.threadId ?? ''
   if (target.kind === 'recent') return target.item.threadId
   if (target.kind === 'card') return `card:${target.card.id}`
@@ -375,7 +349,6 @@ function shortcutKey(row: InboxRow): string {
 const shortcutIds = computed(() => {
   const needsYou = shownSections.value.find((section) => section.id === 'needs_you')?.rows ?? []
   return shortcutTargets({
-    boardQuestionIds: needsYou.flatMap((row) => row.target.kind === 'board_question' ? [row.target.question.questionId] : []),
     waitingThreadIds: needsYou.flatMap((row) => row.target.kind === 'thread' || row.target.kind === 'card' ? [shortcutKey(row)] : []),
     sections: [visibleRows.value.map(shortcutKey).filter(Boolean)],
   })
@@ -435,8 +408,6 @@ const activitySummary = computed(() => {
   if (runningActivity.value.length > 0) {
     parts.push(`${runningActivity.value.length.toString()} running`)
   }
-  const waitingBoardWork = boardWorkActivity.value.filter((item) => item.status !== 'running').length
-  if (waitingBoardWork > 0) parts.push(`${waitingBoardWork.toString()} board ${waitingBoardWork === 1 ? 'item' : 'items'} waiting`)
   if (needsYouCount.value > 0) parts.push(`${needsYouCount.value.toString()} need you`)
   if (unreadAttentionCount.value > 0) parts.push(`${unreadAttentionCount.value.toString()} unread`)
   return parts.length > 0 ? parts.join(' · ') : 'No work needs attention'
@@ -542,12 +513,11 @@ function stopLandingScroll(): void {
 
 onBeforeUnmount(() => {
   clearLanding()
-  unsubscribeBoardNotifications()
+  unsubscribeLiveSteps()
   if (refreshTimer) clearTimeout(refreshTimer)
 })
 
-const unsubscribeBoardNotifications = subscribeInPageRpcNotifications((notification) => {
-  if (notification.method === 'codexui/projectBoards/notification' || notification.method === 'codexui/projectBoards/historyUpdated') void refreshHistory()
+const unsubscribeLiveSteps = subscribeInPageRpcNotifications((notification) => {
   const live = readLiveStep(notification)
   if (!live || (liveSteps.value[live.threadId] ?? '') === live.step) return
   const next = { ...liveSteps.value }
@@ -667,34 +637,6 @@ async function fetchMissingPinnedThreads(): Promise<void> {
   fetchedPinnedThreadById.value = next
 }
 
-function openBoardQuestion(item: { boardId: string; featureId: string; questionId: string }): void {
-  void markWebPushHistoryRead({ ids: [`project-board-question:${item.questionId}`] }).then(applyHistoryResult).catch(() => {})
-  isOpen.value = false
-  emit('selectBoardQuestion', item)
-}
-
-function openActivityBoard(item: { boardId: string; featureId: string }): void {
-  isOpen.value = false
-  openProjectBoardDeepLink(projectBoardNotificationDeepLink({ boardId: item.boardId, featureId: item.featureId }))
-}
-
-function openRecentItem(item: RecentActivityItem): void {
-  if (item.projectBoard) {
-    void markThreadHistoryRead(item.threadId)
-    isOpen.value = false
-    const activity = boardItemForEvent(item.projectBoard)
-    const threadId = item.projectBoard.threadId || activity?.threadId
-    if ((item.projectBoard.kind === 'completed' || item.projectBoard.kind === 'native_request') && threadId) openThread(threadId)
-    else openProjectBoardDeepLink(projectBoardNotificationDeepLink(item.projectBoard))
-    return
-  }
-  openThread(item.threadId)
-}
-
-function boardItemForEvent(event: ProjectBoardNotification): ProjectBoardActivity | undefined {
-  return props.boardActivity?.find((item) => item.boardId === event.boardId && item.featureId === event.featureId)
-}
-
 /** Opens the inbox on a section, for links such as a voice command's notification. */
 function openActivityCenter(next: ActivityLanding): void {
   landing.value = next
@@ -761,11 +703,7 @@ function selectActivityShortcut(index: number): boolean {
 function openInboxRow(row: InboxRow): void {
   const { target } = row
   if (target.kind === 'card') inboxCards.openCard(target.card.id)
-  else if (target.kind === 'board_question') openBoardQuestion(target.question)
-  else if (target.kind === 'board_work') {
-    if (target.work.threadId) openThread(target.work.threadId)
-    else openActivityBoard(target.work)
-  } else if (target.kind === 'recent') openRecentItem(target.item)
+  else if (target.kind === 'recent') openThread(target.item.threadId)
   else if (target.kind === 'todo') openTodoDetails(row)
   else openThread(target.threadId)
 }
@@ -901,17 +839,6 @@ function toggleRowPin(): void {
   const row = actionRow.value
   closeRowActions()
   if (row?.item) setPinned(row.item.threadId, !row.pinned)
-}
-
-function viewBoardFor(row: InboxRow): void {
-  if (row.target.kind === 'board_work') openActivityBoard(row.target.work)
-  else if (row.item?.projectBoard) openActivityBoard(row.item.projectBoard)
-}
-
-function viewRowBoard(): void {
-  const row = actionRow.value
-  closeRowActions()
-  if (row) viewBoardFor(row)
 }
 
 function dismissActionRow(): void {
@@ -1051,12 +978,12 @@ async function setRecentActivityUnread(
       unread
         ? markWebPushHistoryUnread(item.threadId, item.completedAt)
         : markWebPushHistoryRead({ threadId: item.threadId }),
-      !item.projectBoard ? updateSharedThreadReadState(
+      updateSharedThreadReadState(
         item.threadId,
         unread
           ? { unread: true }
           : { unread: false, readAtIso: activityAt },
-      ) : Promise.resolve(),
+      ),
     ])
     applyHistoryResult(historyResult)
   } catch (error) {

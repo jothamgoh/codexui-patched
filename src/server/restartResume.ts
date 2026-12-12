@@ -113,9 +113,8 @@ export function takeInterruptedTurns(path: string, now = Date.now()): string[] {
 
 /**
  * Sends the continue message to each interrupted chat the user drives directly.
- * `skip` excludes chats someone else owns: project-board chats recover through
- * their own service, and Claude sessions CodexUI does not list are another app's.
- * Codex helper sub-chats are continued by their parent.
+ * `skip` excludes chats someone else owns: Claude sessions CodexUI does not list
+ * are another app's. Codex helper sub-chats are continued by their parent.
  */
 export async function continueInterruptedTurns(
   threadIds: string[],

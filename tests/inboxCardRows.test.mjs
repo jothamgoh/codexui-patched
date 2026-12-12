@@ -64,12 +64,11 @@ function answered(id, overrides = {}, resolution = {}, delivery = { state: 'wait
 }
 
 function inboxFor(input, options = {}) {
-  const activity = selectNotificationActivity({ boardAttention: [], history: [], dismissedActivityByThreadId: {}, ...input })
+  const activity = selectNotificationActivity({ history: [], dismissedActivityByThreadId: {}, ...input })
   return buildInbox({
     activity,
     filter: options.filter ?? 'all',
     threads: input.threads,
-    boardAttention: [],
     pinned: selectPinnedActivity(activity, []),
     earlierLimit: 10,
     now: NOW,

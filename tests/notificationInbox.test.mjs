@@ -50,14 +50,12 @@ function historyItem(id, threadId, overrides = {}) {
 }
 
 function inboxFor(input, options = {}) {
-  const activity = selectNotificationActivity({ boardAttention: [], history: [], dismissedActivityByThreadId: {}, ...input })
+  const activity = selectNotificationActivity({ history: [], dismissedActivityByThreadId: {}, ...input })
   const pinnedThreads = (input.pinnedThreadIds ?? []).map((id) => input.threads.find((row) => row.id === id)).filter(Boolean)
   return buildInbox({
     activity,
     filter: options.filter ?? 'all',
     threads: input.threads,
-    boardActivity: input.boardActivity,
-    boardAttention: input.boardAttention ?? [],
     pinned: selectPinnedActivity(activity, pinnedThreads),
     liveSteps: options.liveSteps,
     earlierLimit: options.earlierLimit ?? 10,
@@ -127,7 +125,6 @@ test('each pinned chat gets one kind, checked in order', () => {
   ]
   const activity = selectNotificationActivity({
     threads,
-    boardAttention: [],
     pendingRequests: [{ id: 1, method: 'item/commandExecution/requestApproval', threadId: 'waiting', receivedAtIso: minutesAgo(2) }],
     history: [historyItem('h-failed', 'failed', { status: 'failed', completedAt: minutesAgo(40) })],
     dismissedActivityByThreadId: {},
@@ -226,29 +223,6 @@ test('working rows say what the reply is doing, or what it waits on', () => {
   assert.equal(rowFor(sections, 'Background job').update, 'Background task running', 'a finished reply ignores a stale step')
   assert.equal(rowFor(sections, 'Lead chat').update, 'Waiting on 1 helper')
   assert.equal(rowFor(sections, 'Helper'), undefined, 'helpers are listed under their lead, not as rows')
-})
-
-test('board work stays in Working with its own state, and board questions need you', () => {
-  const threads = [thread('lead-1', { title: 'Lead one', inProgress: true }), thread('lead-2', { title: 'Lead two' })]
-  const boardActivity = [
-    { boardId: 'b', featureId: 'f1', threadId: 'lead-1', title: 'Build search', boardName: 'Product build', status: 'running', updatedAtIso: minutesAgo(2), summary: 'Indexing pages.' },
-    { boardId: 'b', featureId: 'f2', threadId: 'lead-2', title: 'Build export', boardName: 'Product build', status: 'blocked', updatedAtIso: minutesAgo(9), summary: 'Tests fail on CI.' },
-    { boardId: 'b', featureId: 'f3', threadId: '', title: 'Plan billing', boardName: 'Product build', status: 'needs_input', updatedAtIso: minutesAgo(9), summary: '' },
-  ]
-  const boardAttention = [{ questionId: 'q1', boardId: 'b', featureId: 'f3', title: 'Pick a plan', prompt: 'Monthly or yearly?', createdAtIso: minutesAgo(4) }]
-  const sections = inboxFor({ threads, boardActivity, boardAttention }, { liveSteps: { 'lead-1': 'Running npm test' } })
-  const question = rowFor(sections, 'Pick a plan')
-  assert.deepEqual([question.state, question.context, question.update, question.target.kind], ['needs_answer', 'Product build', 'Monthly or yearly?', 'board_question'])
-  const running = rowFor(sections, 'Build search')
-  assert.deepEqual([running.state, running.context, running.update, running.target.kind], ['working', 'Product build', 'Running npm test', 'board_work'])
-  const blocked = rowFor(sections, 'Build export')
-  assert.deepEqual([blocked.state, blocked.stateLabel, blocked.update], ['failed', 'Blocked', 'Tests fail on CI.'])
-  assert.equal(rowFor(sections, 'Approve migration'), undefined)
-  assert.deepEqual(titles(sections, 'working'), ['Build search', 'Build export'])
-  assert.equal(rowFor(sections, 'Lead one'), undefined, 'a board Lead is listed once, as its feature')
-
-  const followUp = inboxFor({ threads, boardActivity: [{ ...boardActivity[0], runKind: 'follow_up' }] })
-  assert.deepEqual([rowFor(followUp, 'Build search').state, rowFor(followUp, 'Build search').stateLabel], ['working', 'Conversation'], 'a Lead answering a follow-up says so, as the desktop panel did')
 })
 
 test('a chat shows once, except a pinned chat that needs you', () => {
@@ -381,17 +355,6 @@ test('a done chat leaves the Unread tab and a done pinned chat says so', () => {
   assert.deepEqual([pinned.state, pinned.doneAction], ['done', 'mark_not_done'])
   const openPinned = section(inboxFor({ threads, pinnedThreadIds: ['pin'] }), 'pinned').rows[0]
   assert.deepEqual([openPinned.state, openPinned.doneAction], ['ready', 'mark_done'])
-})
-
-test('board notifications are never marked done and leave Ready once read', () => {
-  const board = { id: 'pb1', kind: 'completed', boardId: 'b', featureId: 'f', threadId: '', occurredAt: minutesAgo(15) }
-  const sections = inboxFor({
-    threads: [],
-    history: [historyItem('h-board', 'board:b:f', { projectBoard: board, completedAt: minutesAgo(15), readAt: minutesAgo(5) })],
-  })
-  const boardRow = section(sections, 'earlier').rows[0]
-  assert.ok(boardRow, 'a read board notification is Earlier')
-  assert.equal(boardRow.doneAction, undefined)
 })
 
 // --- To-dos ----------------------------------------------------------------------
@@ -534,15 +497,14 @@ test('only finished chats with no outcome of their own ask for a lookup', () => 
   const sections = inboxFor({
     threads,
     latestByThreadId: { latest: { body: 'The latest reply.', completedAt: minutesAgo(5) } },
-    history: [historyItem('h-board', 'board-scope', { body: 'Feature done.', projectBoard: { id: 'pb', kind: 'completed', boardId: 'b', featureId: 'f', cardId: 'c', occurredAt: minutesAgo(3) }, completedAt: minutesAgo(3), readAt: null })],
     pendingRequests: [{ id: 4, method: 'item/tool/requestUserInput', threadId: 'waiting', receivedAtIso: minutesAgo(2), params: { threadId: 'waiting', questions: [{ id: 'q', question: 'Which one?' }] } }],
     pinnedThreadIds: ['pin', 'pin-live'],
     lookedUpOutcomes: { elsewhere: { body: 'Already looked up.', completedAt: minutesAgo(8) } },
   })
-  assert.ok(rowFor(sections, 'History h-board') && rowFor(sections, 'Waiting chat') && rowFor(sections, 'Pinned live'))
+  assert.ok(rowFor(sections, 'Waiting chat') && rowFor(sections, 'Pinned live'))
   const asking = sections.flatMap((entry) => entry.rows).filter((row) => row.lookupThreadId).map((row) => [row.title, row.lookupThreadId])
   assert.deepEqual(asking, [['Run elsewhere', 'elsewhere'], ['Pinned chat', 'pin'], ['Old chat', 'old']],
-    'not live, waiting, board or answered rows; a row keeps asking once answered, so its list stays steady')
+    'not live, waiting or answered rows; a row keeps asking once answered, so its list stays steady')
 })
 
 test('a finished chat with no known reply shows no line but is still found by its first prompt', () => {

@@ -5,15 +5,13 @@
  *
  * The browser derives a few flags itself (unread, running, helper chats); this
  * module mirrors those rules: useDesktopState's applyThreadFlags for unread,
- * App.vue's board derivations, and normalizeThreadV2 for helper ancestry.
+ * and normalizeThreadV2 for helper ancestry.
  */
 import { normalizeThreadV2 } from '../../api/normalizers/v2'
 import type { Thread } from '../../api/appServerDtos'
 import type { UiThread } from '../../types/codex'
-import type { ProjectBoardSnapshot } from '../../types/projectBoards'
 import { VOICE_LIST_TYPES, type VoiceChatRow, type VoiceListType, type VoiceProjectOption } from '../../types/voice'
-import { activityThreadTitle, selectNotificationActivity, type ActivityHistoryItem, type BoardAttentionItem } from '../../utils/notificationActivity'
-import { collectProjectBoardActivity } from '../../utils/projectBoardActivity'
+import { activityThreadTitle, selectNotificationActivity, type ActivityHistoryItem } from '../../utils/notificationActivity'
 import type { VoiceContext } from './voiceRouter'
 
 export type VoiceSourceSnapshot = {
@@ -28,7 +26,6 @@ export type VoiceSourceSnapshot = {
   pendingRequests: Array<{ id: number; method: string; params: unknown; receivedAtIso?: string }>
   history: ActivityHistoryItem[]
   dismissals: Array<{ threadId: string; activityAt: string }>
-  boardSnapshot: ProjectBoardSnapshot | null
   workspaceRoots: { order: string[]; labels: Record<string, string> }
   /** The panel lists pinned chats in their own section instead of Recent. */
   pinnedThreadIds?: string[]
@@ -94,40 +91,8 @@ export function flagThreads(snapshot: VoiceSourceSnapshot): UiThread[] {
   return threads
 }
 
-/** App.vue's board derivations: managed chat ids, activity, titles and open questions. */
-export function boardInputs(snapshot: ProjectBoardSnapshot | null) {
-  if (!snapshot) return { boardThreadIds: [], boardActivity: [], boardActivityTitles: {}, boardAttention: [] as BoardAttentionItem[] }
-  const boardThreadIds = Array.from(new Set([
-    ...snapshot.cards.map((card) => card.threadId),
-    ...snapshot.boards.map((board) => board.planningThreadId),
-    ...snapshot.runs.map((run) => run.threadId),
-  ].filter((id): id is string => Boolean(id))))
-  const boardActivityTitles = Object.fromEntries([
-    ...snapshot.boards.map((board) => [board.id, board.name]),
-    ...snapshot.cards.map((card) => [card.id, card.title]),
-  ])
-  const boardAttention: BoardAttentionItem[] = snapshot.questions
-    .filter((question) => question.status === 'open')
-    .map((question) => {
-      const card = snapshot.cards.find((entry) => entry.id === question.cardId)
-      const feature = card?.type === 'feature' || card?.type === 'qa_batch'
-        ? card
-        : snapshot.cards.find((entry) => entry.id === card?.parentCardId)
-      return {
-        questionId: question.id,
-        boardId: question.boardId,
-        featureId: feature?.id ?? question.cardId,
-        title: feature?.title ?? card?.title ?? 'Feature needs your input',
-        prompt: question.prompt,
-        createdAtIso: question.createdAtIso,
-      }
-    })
-  return { boardThreadIds, boardActivity: collectProjectBoardActivity(snapshot), boardActivityTitles, boardAttention }
-}
-
 export function buildVoiceContext(snapshot: VoiceSourceSnapshot): VoiceContext {
   const threads = flagThreads(snapshot)
-  const board = boardInputs(snapshot.boardSnapshot)
   const pendingRequests = snapshot.pendingRequests.map((request) => {
     const threadId = asRecord(request.params)?.threadId
     return {
@@ -139,10 +104,6 @@ export function buildVoiceContext(snapshot: VoiceSourceSnapshot): VoiceContext {
   })
   const selection = selectNotificationActivity({
     threads,
-    boardThreadIds: board.boardThreadIds,
-    boardActivity: board.boardActivity,
-    boardActivityTitles: board.boardActivityTitles,
-    boardAttention: board.boardAttention,
     pendingRequests,
     history: snapshot.history,
     dismissedActivityByThreadId: Object.fromEntries(snapshot.dismissals.map((item) => [item.threadId, item.activityAt])),
@@ -169,15 +130,15 @@ export function buildVoiceContext(snapshot: VoiceSourceSnapshot): VoiceContext {
   }
   const rows = (items: Array<VoiceChatRow | null>) => items.filter((row): row is VoiceChatRow => row !== null)
 
-  // Panel order. Board items and helper sub-chats are not voice targets.
+  // Panel order. Helper sub-chats are not voice targets.
   const sections: Record<VoiceListType, VoiceChatRow[]> = {
-    needs_you: rows(selection.requestAttention.filter((item) => !item.board).map((item) => toRow(item.threadId, 'needs_you'))),
-    running: rows(selection.runningActivity.filter((item) => !item.board).map((item) => toRow(item.threadId, 'running'))),
-    unread: rows(selection.unreadActivity.filter((item) => !item.projectBoard).map((item) => toRow(item.threadId, 'unread', item.body))),
+    needs_you: rows(selection.requestAttention.map((item) => toRow(item.threadId, 'needs_you'))),
+    running: rows(selection.runningActivity.map((item) => toRow(item.threadId, 'running'))),
+    unread: rows(selection.unreadActivity.map((item) => toRow(item.threadId, 'unread', item.body))),
     // Pinned chats lead Recent, as the panel's Pinned section leads its list.
     recent: rows([
       ...(snapshot.pinnedThreadIds ?? []).map((threadId) => toRow(threadId, 'recent')),
-      ...selection.allRecentHistory.filter((item) => !item.projectBoard).map((item) => toRow(item.threadId, 'recent', item.body)),
+      ...selection.allRecentHistory.map((item) => toRow(item.threadId, 'recent', item.body)),
     ]),
   }
   const otherChats = rows(selection.activityThreads
@@ -198,7 +159,7 @@ export function buildVoiceContext(snapshot: VoiceSourceSnapshot): VoiceContext {
   }
   const byRecency = [...threads].sort((left, right) => Date.parse(right.updatedAtIso || '0') - Date.parse(left.updatedAtIso || '0'))
   for (const thread of byRecency) {
-    if (thread.isInternalSubagent || thread.parentThreadId || board.boardThreadIds.includes(thread.id)) continue
+    if (thread.isInternalSubagent || thread.parentThreadId) continue
     addProject(thread.cwd, projectLabel(thread))
   }
   for (const root of snapshot.workspaceRoots.order) addProject(root, snapshot.workspaceRoots.labels[root] || leafName(root))

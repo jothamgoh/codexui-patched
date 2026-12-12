@@ -1346,7 +1346,6 @@ export function useDesktopState() {
   const liveItemIndexByItemKey = new Map<string, number>()
   const liveItemCounterByTurnKey = new Map<string, number>()
   const inProgressReconcileTimerByThreadId = new Map<string, number>()
-  let boardManagedThreadIds = new Set<string>()
   const browserNotifiedTurnKeys = new Set<string>()
   const browserNotifiedTurnOrder: string[] = []
   const audienceByThreadId = new Map<string, Exclude<CodexThreadAudience, 'unknown'>>()
@@ -1369,7 +1368,6 @@ export function useDesktopState() {
   const pendingServerRequests = computed<UiServerRequest[]>(() => Object.entries(pendingServerRequestsByThreadId.value)
     .filter(([scope]) => scope !== GLOBAL_SERVER_REQUEST_SCOPE)
     .flatMap(([, requests]) => requests))
-  const selectedThreadActiveTurnId = computed(() => activeTurnIdByThreadId.value[selectedThreadId.value] || '')
   const selectedThreadServerRequests = computed<UiServerRequest[]>(() => {
     const rows: UiServerRequest[] = []
     const selected = selectedThreadId.value
@@ -2509,7 +2507,6 @@ export function useDesktopState() {
   }
 
   function shouldContinueThreadGoal(threadId: string): boolean {
-    if (boardManagedThreadIds.has(threadId)) return false
     if (!threadId) return false
     const goal = threadGoalByThreadId.value[threadId]
     const queue = queuedMessagesByThreadId.value[threadId] ?? []
@@ -3233,12 +3230,7 @@ export function useDesktopState() {
     notifyBrowserAboutCompletedTurn(completedTurn, notification)
   }
 
-  function setBoardManagedThreadIds(ids: string[]): void {
-    boardManagedThreadIds = new Set(ids.filter(Boolean))
-  }
-
   function notifyBrowserAboutCompletedTurn(completedTurn: TurnCompletedInfo, notification: RpcNotification): void {
-    if (boardManagedThreadIds.has(completedTurn.threadId)) return
     if (!shouldShowBrowserTurnNotification()) return
 
     const status = readTurnCompletionStatus(notification)
@@ -4886,16 +4878,6 @@ export function useDesktopState() {
     }))
   }
 
-  async function prepareThreadMessageInput(threadId: string, payload: {
-    text: string; imageUrls: string[]; skills: Array<{ name: string; path: string }>;
-    fileAttachments: FileAttachment[]; responseTextAnnotations: ResponseTextAnnotation[];
-    plugins: PluginMentionParam[]; threads: ThreadMentionParam[];
-  }) {
-    const references = await resolveThreadMentions(threadId, payload.threads)
-    return buildThreadTurnInput(payload.text, payload.imageUrls, payload.skills, payload.fileAttachments,
-      payload.responseTextAnnotations, payload.plugins, references)
-  }
-
   async function processQueuedMessages(threadId: string): Promise<void> {
     const queue = queuedMessagesByThreadId.value[threadId]
     if (!queue || queue.length === 0) return
@@ -5513,7 +5495,6 @@ export function useDesktopState() {
   if (getCurrentInstance()) provide(OPEN_CHAT_CONTEXT_KEY, openChatContext)
 
   return {
-    setBoardManagedThreadIds,
     projectGroups,
     threadSourceById,
     /** When each chat was last read, shared with every client and the watch. */
@@ -5525,8 +5506,6 @@ export function useDesktopState() {
     selectedThreadScrollState,
     selectedThreadServerRequests,
     pendingServerRequests,
-    selectedThreadActiveTurnId,
-    prepareThreadMessageInput,
     selectedLiveOverlay,
     selectedThreadId,
     availableModelIds,

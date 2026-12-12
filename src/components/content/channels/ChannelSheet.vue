@@ -39,6 +39,7 @@
           </button>
         </div>
       </div>
+      <ChannelMadeEntry v-if="editing && channel" :channel="channel" @leave="emit('close')" />
 
       <label class="channel-form-field">
         <span class="channel-form-label">Name</span>
@@ -113,6 +114,7 @@ import { CHANNEL_COLORS, CHANNEL_ICONS, EVERYTHING_CHANNEL_ID, type Channel, typ
 import DictationField from '../DictationField.vue'
 import FolderField from '../chrome/FolderField.vue'
 import ChannelIcon from './ChannelIcon.vue'
+import ChannelMadeEntry from './ChannelMadeEntry.vue'
 
 type FolderOption = { value: string; label: string }
 

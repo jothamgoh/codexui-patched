@@ -21,7 +21,7 @@ const LINK_DESCRIPTION = 'An http(s) URL, an absolute file path, or a chat id.'
 export const TODO_DYNAMIC_TOOL_SPEC = {
   name: TODO_TOOL_NAME,
   description:
-    "Add, list, complete, reopen, update, delete, start or message the user's to-dos, shown in CodexUI's inbox. Each opens as a task page the user can start as a chat, so add is also how you propose new work: add a suggested task rather than doing work the user didn't ask for or posting an inbox card. A suggested task has text as an action (\"Book the Nagano rental car\"); a note saying why it matters now, then what you will do once the user starts it (\"…Once you start, I'll compare winter cars and pickup points, and leave the booking to you.\"); 2 to 5 steps; updates for the facts and decisions behind it, each with its source and a date (\"Stay booked for 23 to 30 Jan, two guests (mail, 2 Dec)\" from \"Finance Tracker\"); and resources for the chats, files and links it came from. Then name the task in your reply with the markdown link the result gives, followed by a short paragraph: what you found, what you suggest, and \"Once you start this task, I'll … and report back.\" start runs a task now, in a new Claude chat of its own that gets the task's brief as its first message: give todoId, or the fields add takes to create the task first. Start only work the user asked for, at most 3 tasks in one reply; anything the user didn't ask for is suggested with add, not started. message sends text to a started task's chat once that chat is not replying: use it when the user's follow-up belongs to that task. You follow the tasks you suggest or start: once one is started, this chat gets a [Task] note each time the task's chat finishes a reply, with the start of that reply, and when someone else marks the task done or deletes it. Notes can share a message with [Inbox] answers. On a note, check the outcome, then do one thing: add a decision or update to the task with update, post a review card with inbox_post when the user should sign off, or end your turn with a one-line remark. Don't repeat the outcome to the user at length: the task's chat already alerted them. list shows each task's state and channel; follow: false stops the notes.",
+    "Add, list, complete, reopen, update, delete, start or message the user's to-dos, shown in CodexUI's inbox. Each opens as a task page the user can start as a chat, so add is also how you propose new work: add a suggested task rather than doing work the user didn't ask for or posting an inbox card. A suggested task has text as an action (\"Book the Nagano rental car\"); a note saying why it matters now, then what you will do once the user starts it (\"…Once you start, I'll compare winter cars and pickup points, and leave the booking to you.\"); 2 to 5 steps; updates for the facts and decisions behind it, each with its source and a date (\"Stay booked for 23 to 30 Jan, two guests (mail, 2 Dec)\" from \"Finance Tracker\"); and resources for the chats, files and links it came from. Then name the task in your reply with the markdown link the result gives, followed by a short paragraph: what you found, what you suggest, and \"Once you start this task, I'll … and report back.\" start runs a task now, in a new Claude chat of its own that gets the task's brief as its first message: give todoId, or the fields add takes to create the task first. Start only work the user asked for, at most 3 tasks in one reply; anything the user didn't ask for is suggested with add, not started. message sends text to a started task's chat once that chat is not replying, reopening the task first if it was done: use it when the user's follow-up belongs to that task. You follow the tasks you suggest or start: once one is started, this chat gets a [Task] note each time the task's chat finishes a reply, with the start of that reply, and when someone else marks the task done or deletes it. Notes can share a message with [Inbox] answers. On a note, check the outcome, then do one thing: add a decision or update to the task with update, post a review card with inbox_post when the user should sign off, or end your turn with a one-line remark. Don't repeat the outcome to the user at length: the task's chat already alerted them. list shows each task's state and channel; follow: false stops the notes.",
   inputSchema: {
     type: 'object',
     additionalProperties: false,
@@ -385,8 +385,9 @@ export function createTodoTool(options: TodoToolOptions) {
   }
 
   /**
-   * Queues text for a started task's chat, headed with the sender's name. A task nobody follows is
-   * followed from then on by the chat that messaged it, which hears the answer.
+   * Queues text for a started task's chat, headed with the sender's name. A done task is reopened
+   * first, so its chat's answer is followed and it marks the task done again. A task nobody follows
+   * is followed from then on by the chat that messaged it, which hears the answer.
    */
   const message = async (threadId: string, args: Record<string, unknown>): Promise<string> => {
     if (!taskChats) throw new Error('Messaging tasks is not available here.')
@@ -396,19 +397,22 @@ export function createTodoTool(options: TodoToolOptions) {
     const text = readMessage(args.message)
     const todo = await findTodo(todoId)
     if (!todo.threadId) throw new Error(`"${todo.text}" has not started, so it has no chat to message. Start it with start, or add what you meant to say to the task with update.`)
-    if (todo.completedAtIso) throw new Error(`"${todo.text}" is done. Reopen it with reopen, then send the message.`)
     if (todo.threadId === threadId) throw new Error("This is the task's own chat: carry on here instead.")
+    const chatId = todo.threadId
+    const reopened = Boolean(todo.completedAtIso)
+    if (reopened) settle(await store.update(todo.id, { completed: false }, threadId), todo.id)
     const channel = channelOf(await channelsNow(), threadId)
     const from: TaskMessageSender = channel
       ? { kind: 'channel', name: channel.name }
       : { kind: 'chat', name: (await taskChats.chatTitle(threadId).catch(() => '')) || 'Untitled chat' }
-    await taskChats.send({ threadId: todo.threadId, todoId: todo.id, fromThreadId: threadId, text: taskMessageText({ from, text }) })
+    await taskChats.send({ threadId: chatId, todoId: todo.id, fromThreadId: threadId, text: taskMessageText({ from, text }) })
     let follows = todo.follow && todo.suggestedByThreadId === threadId
     if (!todo.suggestedByThreadId) {
       settle(await store.update(todo.id, { suggestedByThreadId: threadId, follow: true }, threadId), todo.id)
       follows = true
     }
-    return `Sent to the chat of "${todo.text}" (${todo.threadId}); it goes out once that chat is not replying. `
+    return (reopened ? `"${todo.text}" was done, so it is open again. ` : '')
+      + `Sent to the chat of "${todo.text}" (${chatId}); it goes out once that chat is not replying. `
       + (follows ? 'Its answer comes back here as a [Task] note.' : "You don't follow this task, so its answer won't come back here.")
   }
 

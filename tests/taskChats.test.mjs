@@ -435,14 +435,30 @@ test('a chat that messages a task nobody follows follows it from then on; messag
   await assert.rejects(tool.run(MAIN_CHAT, { action: 'message', todoId: waiting.id, message: 'Go.' }), {
     message: '"Not started" has not started, so it has no chat to message. Start it with start, or add what you meant to say to the task with update.',
   })
-  await store.update(own.id, { completed: true })
-  await assert.rejects(tool.run(MAIN_CHAT, { action: 'message', todoId: own.id, message: 'More?' }), { message: '"Plan the route" is done. Reopen it with reopen, then send the message.' })
-  await store.update(own.id, { completed: false })
   await assert.rejects(tool.run('claude-route', { action: 'message', todoId: own.id, message: 'Me?' }), { message: "This is the task's own chat: carry on here instead." })
   await assert.rejects(tool.run(MAIN_CHAT, { action: 'message', todoId: own.id, message: '  ' }), { message: "message is required: what to tell the task's chat." })
   await assert.rejects(tool.run(MAIN_CHAT, { action: 'message', todoId: own.id, message: 'x'.repeat(4001) }), { message: 'message is longer than 4000 characters.' })
   await assert.rejects(tool.run(MAIN_CHAT, { action: 'message', message: 'Which?' }), { message: 'todoId is required to message a task.' })
   await assert.rejects(tool.run(MAIN_CHAT, { action: 'message', todoId: 'missing', message: 'Hi' }), { message: 'No to-do has the id missing.' })
+})
+
+test('message to a done task opens it again first and says so, so its answer is followed and it can be done again', async (t) => {
+  const { store, tool, chats, published, messages } = await setUp(t)
+  await tool.run(TRAVEL_CHAT, { action: 'start', text: 'Book the car' }, 'turn-1')
+  const [todo] = await store.list()
+  await store.update(todo.id, { completed: true }, 'claude-task-1')
+
+  const reply = await tool.run(TRAVEL_CHAT, { action: 'message', todoId: todo.id, message: 'Also add a ski rack.' })
+  assert.equal(reply, '"Book the car" was done, so it is open again. Sent to the chat of "Book the car" (claude-task-1); it goes out once that chat is not replying. Its answer comes back here as a [Task] note.')
+  const reopened = (await store.list())[0]
+  assert.deepEqual([reopened.completedAtIso, reopened.completedBy, reopened.follow, reopened.threadId], [null, undefined, true, 'claude-task-1'], 'open, still followed, the same chat')
+  assert.deepEqual(published.at(-1), await store.list(), 'open pages hear it is open again')
+  await eventually(() => assert.deepEqual(chats.sent, [{ threadId: 'claude-task-1', text: '[From channel “Travel”] Also add a ski rack.' }]))
+
+  assert.match(await tool.run(TRAVEL_CHAT, { action: 'message', todoId: todo.id, message: 'And snow chains.' }), /^Sent to the chat of "Book the car"/u, 'an open task is not reopened again')
+  await eventually(() => assert.equal(chats.sent.length, 2))
+  // Each send is recorded after it goes out: wait for those writes before the folder goes.
+  await eventually(async () => assert.deepEqual(await messages.waiting(), []))
 })
 
 test('start with the text of an open task in its channel starts that one, or says it runs already, instead of adding another', async (t) => {

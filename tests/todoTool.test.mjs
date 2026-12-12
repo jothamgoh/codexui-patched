@@ -336,4 +336,5 @@ test("the tool tells chats to list before adding, and how a task's own chat fini
     assert.match(text, /If the user writes to you after the task is done, it opens again: mark it done again once that is handled/u)
   }
   assert.match(TODO_DYNAMIC_TOOL_SPEC.inputSchema.properties.todoId.description, /complete, reopen and update can leave it out to act on the task this chat was started as/u)
+  assert.match(TODO_DYNAMIC_TOOL_SPEC.description, /reopening the task first if it was done/u)
 })

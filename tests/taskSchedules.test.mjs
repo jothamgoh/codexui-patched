@@ -40,6 +40,9 @@ const {
   parseChatMail,
   TASK_BRIEF_LIFECYCLE,
   TODOS_UPDATED_METHOD,
+  buildTasks,
+  EVERYTHING_SCOPE,
+  repeatTimings,
 } = await loadModules(
   '../src/server/scheduler.ts',
   '../src/server/schedules.ts',
@@ -54,6 +57,8 @@ const {
   '../src/utils/chatMail.ts',
   '../src/utils/inboxTasks.ts',
   '../src/api/chatTasks.ts',
+  '../src/utils/tasksView.ts',
+  '../src/utils/schedulesView.ts',
 )
 
 const SINGAPORE = 'Asia/Singapore'
@@ -108,10 +113,11 @@ async function setUp(t) {
   }
   const todos = new TodoStore({ stateFilePath: files.todos, now: () => new Date(clock.now) })
 
-  // Chats: what each was sent, and which reply now.
-  const chats = { sent: [], replying: new Set(), turns: 0 }
+  // Chats: what each was sent, which reply now, and which refuse every message.
+  const chats = { sent: [], replying: new Set(), refusing: new Set(), turns: 0 }
   const rpc = async (method, params) => {
     if (method !== 'turn/start') return {}
+    if (chats.refusing.has(params.threadId)) throw new Error('This chat is gone.')
     chats.turns += 1
     chats.sent.push({ threadId: params.threadId, text: params.input[0].text, params })
     return { turn: { id: `turn-${String(chats.turns)}` } }
@@ -122,10 +128,10 @@ async function setUp(t) {
     { id: 'everything', name: 'Everything', icon: 'layers', color: 'orange', purpose: '', cwd: directory, threadId: EVERYTHING_CHAT, createdAtIso: '2026-12-01T00:00:00.000Z', updatedAtIso: '2026-12-01T00:00:00.000Z' },
     { id: TRAVEL, name: 'Travel', icon: 'plane', color: 'blue', purpose: '', cwd: directory, threadId: TRAVEL_CHAT, createdAtIso: '2026-12-01T00:00:00.000Z', updatedAtIso: '2026-12-01T00:00:00.000Z' },
   ]
-  const channelChats = []
   const published = []
-  // New task chats: each start answers the next claude-run-N and its first reply.
+  // New task chats: each start answers the next claude-run-N and its first reply, unless told it can't start.
   const chatStarts = []
+  const control = { startFailure: '' }
   const tool = createTodoTool({
     store: todos,
     publish: (list) => published.push({ method: TODOS_UPDATED_METHOD, params: { todos: list } }),
@@ -135,6 +141,7 @@ async function setUp(t) {
       ready: async () => {},
       checkFolder: async (cwd) => cwd,
       start: async (input) => {
+        if (control.startFailure) throw new Error(control.startFailure)
         chatStarts.push(input)
         return { threadId: `claude-run-${String(chatStarts.length)}`, turnId: `turn-run-${String(chatStarts.length)}` }
       },
@@ -171,10 +178,6 @@ async function setUp(t) {
   const taskSchedules = createTaskSchedules({
     scheduler,
     todos,
-    channelChat: async (channelId) => {
-      channelChats.push(channelId)
-      return channels.find((channel) => channel.id === channelId).threadId
-    },
     publishTodos: (list) => published.push({ method: TODOS_UPDATED_METHOD, params: { todos: list } }),
     timeZone: () => clock.zone,
     now: () => clock.now,
@@ -214,7 +217,7 @@ async function setUp(t) {
   }
   const todo = async (id) => (await todos.list()).find((entry) => entry.id === id)
   const runs = async () => JSON.parse(await readFile(files.schedules, 'utf8')).runs
-  return { directory, clock, todos, tool, chats, sentTo, chatStarts, channelChats, published, notes, scheduler, taskSchedules, emit, tickAt, task, todo, runs }
+  return { directory, clock, todos, tool, chats, sentTo, chatStarts, control, published, notes, scheduler, taskSchedules, emit, tickAt, task, todo, runs }
 }
 
 /** The one [Repeat] part of a message, read as the chat page reads it. */
@@ -295,7 +298,8 @@ test("a done task reopens for each run in its own chat, and the run's chat marks
     const published = env.published.length
     await env.tickAt(`${day}T09:00:00.050`)
     await eventually(async () => assert.equal((await env.runs()).at(-1).status, 'started'))
-    assert.equal((await env.todo(plants.id)).completedAtIso, null, 'the run opened the task again')
+    await env.scheduler.settled()
+    assert.equal((await env.todo(plants.id)).completedAtIso, null, 'the run opened the task again once its chat took the message')
     assert.ok(env.published.slice(published).some((entry) => entry.method === TODOS_UPDATED_METHOD && entry.params.todos.some((todo) => todo.id === plants.id && !todo.completedAtIso)), 'open pages hear it')
     assert.equal(repeatOf(env.sentTo('claude-plants').at(-1).text).run, run)
 
@@ -315,29 +319,103 @@ test("a done task reopens for each run in its own chat, and the run's chat marks
   }
 })
 
-test("a run keeps the follower's notes as the user left them; a task nobody follows is started for its channel's chat", async (t) => {
+test("a run keeps the follower's notes as the user left them; a task nobody follows runs with no follower, no channel chat and no notes", async (t) => {
   const env = await setUp(t)
   const quiet = await env.task('Check the job boards', { suggestedByThreadId: EVERYTHING_CHAT })
   await env.todos.update(quiet.id, { follow: false })
   const followed = await env.task('Check the exchange rate', { suggestedByThreadId: EVERYTHING_CHAT })
+  // The user's own to-dos: nobody follows them, in a channel or in Everything.
   const own = await env.task('Water the plants', { channelId: TRAVEL })
+  const radar = await env.task('Job radar daily summary', { follow: false })
   await env.scheduler.create({ owner: owned(quiet), rule: DAILY_0900, chat: 'fresh' })
   await env.scheduler.create({ owner: owned(followed), rule: DAILY_0900, chat: 'fresh' })
   // In its own chat: the first run starts the task.
   await env.scheduler.create({ owner: owned(own), rule: DAILY_0900 })
+  await env.scheduler.create({ owner: owned(radar), rule: DAILY_0900, chat: 'fresh', effort: 'low', prompt: 'Summarise the new roles.' })
 
   await env.tickAt('2026-12-14T09:00:00.050')
-  assert.deepEqual((await env.runs()).map((run) => run.status), ['started', 'started', 'started'])
-  const after = await Promise.all([quiet, followed, own].map((task) => env.todo(task.id)))
-  assert.deepEqual(after.map((task) => [task.suggestedByThreadId, task.follow]), [[EVERYTHING_CHAT, false], [EVERYTHING_CHAT, true], [TRAVEL_CHAT, true]])
-  assert.deepEqual(env.channelChats, [TRAVEL], "only the task nobody follows asks for its channel's chat")
+  assert.deepEqual((await env.runs()).map((run) => run.status), ['started', 'started', 'started', 'started'])
+  const after = await Promise.all([quiet, followed, own, radar].map((task) => env.todo(task.id)))
+  assert.deepEqual(after.map((task) => [task.suggestedByThreadId, task.follow]), [[EVERYTHING_CHAT, false], [EVERYTHING_CHAT, true], [null, false], [null, false]])
+  assert.deepEqual(env.chatStarts.map((start) => start.name), ['Check the job boards', 'Check the exchange rate', 'Water the plants', 'Job radar daily summary'], 'each run starts its own chat, and no other chat starts')
+  const radarStart = env.chatStarts[3]
+  assert.equal(repeatOf(radarStart.message).text.startsWith(`Summarise the new roles.\n\n${TASK_BRIEF_LIFECYCLE}`), true, "a task nobody suggested hears in its [Repeat] part how its chat finishes it")
 
   for (const task of after) env.emit(completed(task.threadId, `turn-run-${task.threadId.slice('claude-run-'.length)}`, `Done: ${task.text}.`))
-  await eventually(() => assert.equal(env.sentTo(EVERYTHING_CHAT).length + env.sentTo(TRAVEL_CHAT).length, 2))
+  await eventually(() => assert.equal(env.sentTo(EVERYTHING_CHAT).length, 1))
   await delay(30)
   const heard = (threadId) => env.sentTo(threadId).flatMap((entry) => parseChatMail(entry.text).map((part) => part.note.title))
-  assert.deepEqual(heard(EVERYTHING_CHAT), ['Check the exchange rate'], 'no note for the task whose notes the user turned off')
-  assert.deepEqual(heard(TRAVEL_CHAT), ['Water the plants'])
+  assert.deepEqual(heard(EVERYTHING_CHAT), ['Check the exchange rate'], 'no note for the task whose notes the user turned off, nor for the user\'s own')
+  assert.deepEqual(env.sentTo(TRAVEL_CHAT), [], "a task in a channel nobody follows sends its channel's chat nothing")
+})
+
+test("a run that can't start leaves its task as it was, and the task's Repeating row says why", async (t) => {
+  const env = await setUp(t)
+  // Done by its last run's chat, which is still its chat.
+  const radar = await env.task('Job radar daily summary', { follow: false })
+  await env.todos.update(radar.id, { threadId: 'claude-run-old' })
+  const done = (await env.todos.update(radar.id, { completed: true }, 'claude-run-old')).todo
+  await env.scheduler.create({ owner: owned(radar), rule: { kind: 'repeat', rrule: 'FREQ=DAILY;BYHOUR=8;BYMINUTE=45' }, chat: 'fresh', effort: 'low' })
+  env.control.startFailure = "Claude isn't signed in on this computer. Sign in under Accounts, then try again."
+
+  await env.tickAt('2026-12-14T08:45:00.050')
+  const [run] = await env.runs()
+  assert.deepEqual([run.status, run.reason], ['failed', `its chat could not start: ${env.control.startFailure}`])
+  assert.deepEqual(await env.todo(radar.id), done, 'not reopened: still done, still with its last chat')
+  assert.equal(env.published.some((entry) => entry.method === TODOS_UPDATED_METHOD), false, 'open pages hear of no change to it')
+
+  const snapshot = await env.scheduler.read()
+  const view = buildTasks({ todos: await env.todos.list(), cards: [], chatStatus: () => ({ state: 'finished', update: '', unread: false, at: '' }), chatTitle: () => '', repeats: repeatTimings(snapshot), timeZone: SINGAPORE, scope: EVERYTHING_SCOPE, filter: 'all', now: env.clock.now })
+  const [row] = view.sections[0].rows
+  assert.deepEqual([row.title, row.stateLabel, row.update, row.todo.repeat.failed], [
+    'Job radar daily summary',
+    'Repeats daily at 8:45 AM',
+    `last run failed: its chat could not start: ${env.control.startFailure}`,
+    `its chat could not start: ${env.control.startFailure}`,
+  ])
+  assert.deepEqual(view.resolved, [], 'it waits in Repeating, not in Resolved')
+
+  // Signed in again: the next run starts, and only then does the task open again.
+  env.control.startFailure = ''
+  await env.tickAt('2026-12-15T08:45:00.050')
+  const latest = await env.todo(radar.id)
+  assert.deepEqual([(await env.runs()).at(-1).status, latest.threadId, latest.completedAtIso], ['started', 'claude-run-1', null])
+  const next = buildTasks({ todos: [latest], cards: [], chatStatus: () => ({ state: 'working', update: 'Working', unread: false, at: '' }), chatTitle: () => '', repeats: repeatTimings(await env.scheduler.read()), timeZone: SINGAPORE, scope: EVERYTHING_SCOPE, filter: 'all', now: env.clock.now })
+  assert.equal(next.sections[0].rows[0].todo.repeat.failed, null, 'the failure goes once a run starts')
+})
+
+test("a run in the task's own chat reopens the task only once the chat takes its message: a busy chat until too late, or one that refuses it, leaves it done", async (t) => {
+  const env = await setUp(t)
+  const plants = await env.task('Water the plants', { suggestedByThreadId: EVERYTHING_CHAT })
+  await env.todos.update(plants.id, { threadId: 'claude-plants' })
+  await env.todos.update(plants.id, { completed: true }, 'claude-plants')
+  await env.scheduler.create({ owner: owned(plants), rule: DAILY_0900 })
+  env.chats.replying.add('claude-plants')
+
+  await env.tickAt('2026-12-14T09:00:00.050')
+  assert.equal((await env.runs())[0].status, 'waiting')
+  assert.notEqual((await env.todo(plants.id)).completedAtIso, null, 'waiting for its chat, the task stays done')
+  // Still busy past the run's grace: skipped, and the task as it was.
+  await env.tickAt('2026-12-14T13:00:00')
+  assert.deepEqual((await env.runs()).map((run) => run.status), ['skipped'])
+  assert.notEqual((await env.todo(plants.id)).completedAtIso, null)
+  assert.deepEqual(env.sentTo('claude-plants'), [])
+
+  // The next day the chat refuses the message every time it is tried: the run fails, and the task stays done.
+  env.chats.replying.delete('claude-plants')
+  env.chats.refusing.add('claude-plants')
+  await env.tickAt('2026-12-15T09:00:00.050')
+  await eventually(async () => assert.deepEqual((await env.runs()).map((run) => run.status), ['skipped', 'failed']))
+  await env.scheduler.settled()
+  assert.match((await env.runs())[1].reason, /^Its chat didn't take the message: This chat is gone\./u)
+  assert.notEqual((await env.todo(plants.id)).completedAtIso, null)
+
+  // Taken the day after: the task opens again as its reply starts.
+  env.chats.refusing.delete('claude-plants')
+  await env.tickAt('2026-12-16T09:00:00.050')
+  await eventually(async () => assert.equal((await env.runs()).at(-1).status, 'started'))
+  await env.scheduler.settled()
+  assert.equal((await env.todo(plants.id)).completedAtIso, null)
 })
 
 // ── todo_update repeat ──────────────────────────────────────────────────────

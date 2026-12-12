@@ -12,6 +12,7 @@ import { createServer as createApp } from '../server/httpServer.js'
 import { generatePassword } from '../server/password.js'
 import { getCodexUiChildEnv, loadCodexUiEnv } from '../server/envFile.js'
 import { startClaudeProcessHost } from '../server/claudeProcessHost.js'
+import { dryRunAutomationMigration } from '../server/automationMigration.js'
 
 const program = new Command().name('codexui').description('Web interface for Codex app-server')
 const __dirname = dirname(fileURLToPath(import.meta.url))
@@ -383,6 +384,15 @@ program
     }
     process.on('SIGINT', stop)
     process.on('SIGTERM', stop)
+  })
+
+program
+  .command('migrate-automations')
+  .description('Show how the old Scheduled tasks move onto tasks; CodexUI moves them itself when it starts')
+  .option('--dry-run', 'print what moving them would do, and write nothing')
+  .action(async (opts: { dryRun?: boolean }) => {
+    if (!opts.dryRun) throw new Error('CodexUI moves the old scheduled tasks itself when it starts. Add --dry-run to see what it will do.')
+    console.log(await dryRunAutomationMigration(process.env.CODEX_HOME?.trim() || join(homedir(), '.codex')))
   })
 
 program.command('help').description('Show codexui command help').action(() => {

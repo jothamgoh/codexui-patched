@@ -137,8 +137,8 @@ const live = computed(() => todo.value.started && !completed.value)
 
 type LinePart = { text: string; tone?: InboxTone | 'overdue' }
 const lineParts = computed<LinePart[]>(() => {
-  // "Repeats daily at 8:45 AM · next tomorrow".
-  if (resting.value) return [{ text: props.row.stateLabel }, { text: props.row.update }]
+  // "Repeats daily at 8:45 AM · next tomorrow", or "… · last run failed: …" in red.
+  if (resting.value) return [{ text: props.row.stateLabel }, { text: props.row.update, tone: todo.value.repeat?.failed ? 'danger' : undefined }]
   // Who ticked it off: "Done by the task's chat".
   if (completed.value) return props.row.update ? [{ text: props.row.update }] : []
   const due = todo.value.due

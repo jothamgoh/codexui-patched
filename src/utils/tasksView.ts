@@ -61,10 +61,11 @@ export type TaskTodo = {
   /**
    * The task's repeat, switched on with a run to come. `resting` between runs: the row waits in
    * Repeating and says when ("Repeats daily at 8:45 AM · next tomorrow", "Repeats every hour at
-   * :30 · next 11:30 PM"). Otherwise a run is live, and the row is its chat's, in that chat's group,
-   * with a small repeat mark.
+   * :30 · next 11:30 PM"), or why its last run failed (`failed`): "Repeats daily at 8:45 AM · last
+   * run failed: …". Otherwise a run is live, and the row is its chat's, in that chat's group, with a
+   * small repeat mark.
    */
-  repeat?: { when: string; next: string; resting: boolean }
+  repeat?: { when: string; next: string; resting: boolean; failed: string | null }
 }
 
 /** A card on a row: a decision's options (recommended first) and the picture a review shows. */
@@ -318,17 +319,21 @@ export function buildTasks(input: TasksInput): TasksView {
   const resolved: TaskRow[] = []
   const zone = input.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone
   const repeatOf = (timing: RepeatTiming, resting: boolean): NonNullable<TaskTodo['repeat']> => (
-    { when: timing.when, next: nextRunWords(timing.nextAtIso, now, zone, timing.when), resting }
+    { when: timing.when, next: nextRunWords(timing.nextAtIso, now, zone, timing.when), resting, failed: timing.failure }
   )
-  /** A repeating task between runs: in Repeating, saying when it runs next, whatever its chat did last. */
+  /**
+   * A repeating task between runs: in Repeating, saying when it runs next, whatever its chat did
+   * last, or why its last run failed: a run that couldn't start leaves its task as it was.
+   */
   const resting = (item: TodoItem, row: TaskRow & { todo: TaskTodo }, timing: RepeatTiming): Ranked => {
     const { lookupThreadId: _lookup, resolvedAt: _resolved, ...kept } = row
     const repeat = repeatOf(timing, true)
     const ranToday = timing.lastRunAtIso !== null && daysFromToday(timing.lastRunAtIso, now, zone) === 0
+    const update = repeat.failed ? `last run failed: ${repeat.failed}` : `next ${repeat.next}`
     return {
       rank: 'repeating',
       channelId: todoChannelId(item),
-      row: { ...kept, stateLabel: `Repeats ${repeat.when}`, update: `next ${repeat.next}`, at: timing.lastRunAtIso ?? '', todo: { ...row.todo, due: null, startable: false, repeat } },
+      row: { ...kept, stateLabel: `Repeats ${repeat.when}`, update, at: timing.lastRunAtIso ?? '', todo: { ...row.todo, due: null, startable: false, repeat } },
       updatedAt: timeOrZero(item.updatedAtIso),
       nextAt: timeOrZero(timing.nextAtIso),
       today: ranToday || daysFromToday(timing.nextAtIso, now, zone) <= 0,

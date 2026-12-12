@@ -311,21 +311,36 @@ test("a fresh start gives a task with a chat a new one, which becomes the task's
   assert.equal(chats.sent.length, 1, "the old chat's replies send no notes")
 })
 
-test("a start for the task's follower can keep its notes as they were, and a lead opens the new chat's first message", async (t) => {
-  const { store, tool, started, titles, folders } = await setUp(t)
+test("a start no chat makes, as a scheduled run's, keeps who follows the task as it was, reopens a done task only once its chat starts, and a lead opens the new chat's first message", async (t) => {
+  const { store, tool, started, titles, folders, control } = await setUp(t)
+  const find = async (id) => (await store.list()).find((entry) => entry.id === id)
   const quiet = (await store.create({ text: 'Check the job boards', note: null, cwd: folders.project, dueAtIso: null, suggestedByThreadId: TRAVEL_CHAT })).todo
   await store.update(quiet.id, { follow: false })
+  const own = (await store.create({ text: 'Water the plants', note: null, cwd: folders.project, dueAtIso: null, channelId: TRAVEL })).todo
   const lead = '[Repeat] “Check the job boards” repeats daily at 8:45 AM; this is run 1 (task x):'
 
-  await tool.startTask({ threadId: TRAVEL_CHAT, todoId: quiet.id, follow: false, lead })
-  const todo = (await store.list()).find((entry) => entry.id === quiet.id)
-  assert.deepEqual([todo.threadId, todo.suggestedByThreadId, todo.follow], ['claude-task-1', TRAVEL_CHAT, false], 'the notes the user turned off stay off')
+  await tool.startTask({ threadId: null, todoId: quiet.id, lead })
+  const todo = await find(quiet.id)
+  assert.deepEqual([todo.threadId, todo.suggestedByThreadId, todo.follow, todo.resources], ['claude-task-1', TRAVEL_CHAT, false, []], 'the notes the user turned off stay off, and no chat takes over')
   assert.equal(started[0].message, `${lead}\n\n${todoChatMessage(todo, (threadId) => titles[threadId] ?? '')}`)
+  await tool.startTask({ threadId: null, todoId: own.id })
+  const mine = await find(own.id)
+  assert.deepEqual([mine.threadId, mine.suggestedByThreadId, mine.follow, mine.channelId], ['claude-task-2', null, false, TRAVEL], "the user's own to-do stays theirs: nobody follows it, not even its channel's chat")
+
+  // Done: refused unless the start may reopen it, and then only once its chat starts.
+  const done = (await store.update(quiet.id, { completed: true })).todo
+  await assert.rejects(tool.startTask({ threadId: null, todoId: quiet.id, fresh: true }), { message: '"Check the job boards" is done. Reopen it with reopen before starting it again.' })
+  control.startFailure = 'Claude is not connected.'
+  await assert.rejects(tool.startTask({ threadId: null, todoId: quiet.id, fresh: true, reopen: true }), { message: 'its chat could not start: Claude is not connected.' })
+  assert.deepEqual(await find(quiet.id), done, 'a chat that could not start leaves the task as it was')
+  control.startFailure = ''
+  const reopened = await tool.startTask({ threadId: null, todoId: quiet.id, fresh: true, reopen: true })
+  assert.deepEqual([reopened.todo.completedAtIso, reopened.todo.threadId, reopened.todo.follow], [null, 'claude-task-3', false], 'open again, in the same save that gives it its new chat')
 
   await tool.startTask({ threadId: TRAVEL_CHAT, todoId: quiet.id, fresh: true })
-  const again = (await store.list()).find((entry) => entry.id === quiet.id)
-  assert.equal(again.follow, true, 'without follow, the chat that starts a task follows it, as todo_update start does')
-  assert.equal(started[1].message, todoChatMessage(again, (threadId) => titles[threadId] ?? ''), 'without a lead, the brief alone')
+  const again = await find(quiet.id)
+  assert.equal(again.follow, true, 'a chat that starts a task follows it, as todo_update start does')
+  assert.equal(started.at(-1).message, todoChatMessage(again, (threadId) => titles[threadId] ?? ''), 'without a lead, the brief alone')
 })
 
 test('todo_update start refuses while a check-in runs in the calling chat; other chats and scheduled starts go ahead', async (t) => {

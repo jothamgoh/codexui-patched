@@ -173,8 +173,11 @@ type TodoToolOptions = {
 
 /** A task to start now in a new chat of its own, for a chat's todo_update start or for the scheduler. */
 export type StartTaskInput = ({ todoId: string } | { create: NewTodo }) & {
-  /** The chat that starts it, which follows it from then on. */
-  threadId: string
+  /**
+   * The chat that starts it, which follows it from then on. Null for a scheduled run, which no chat
+   * starts: the task keeps the chat that suggested it, if any, and whether that chat follows it.
+   */
+  threadId: string | null
   /**
    * For a todo_update call: the reply making it, which may start at most maxStartsPerTurn tasks.
    * Scheduled runs aren't tool calls and leave it out.
@@ -185,14 +188,13 @@ export type StartTaskInput = ({ todoId: string } | { create: NewTodo }) & {
    * old one, which is kept. Without it, a task with a chat is not started again.
    */
   fresh?: boolean
+  /**
+   * Starts a done task too, and opens it again in the same save that gives it its new chat, so a
+   * chat that can't start leaves the task as it was. Without it, a done task is refused.
+   */
+  reopen?: boolean
   /** The new chat's reasoning effort, in place of the default. */
   effort?: ReasoningEffort
-  /**
-   * Whether the starting chat hears [Task] notes about the task: true unless set. A scheduled run
-   * starts a task for the chat that follows it, with that chat's own setting, so a repeat never
-   * turns back on notes the user turned off.
-   */
-  follow?: boolean
   /** What the new chat's first message opens with, before the brief: a scheduled run's [Repeat] part. */
   lead?: string
 }
@@ -385,13 +387,13 @@ export function createTodoTool(options: TodoToolOptions) {
     if (!taskChats) throw new Error('Starting tasks is not available here.')
     const { threadId } = input
     const existing = 'todoId' in input ? await findTodo(input.todoId) : null
-    if (existing?.completedAtIso) throw new Error(`"${existing.text}" is done. Reopen it with reopen before starting it again.`)
+    if (existing?.completedAtIso && !input.reopen) throw new Error(`"${existing.text}" is done. Reopen it with reopen before starting it again.`)
     if (existing?.threadId && !input.fresh) throw new Error(`"${existing.text}" already has a chat, ${existing.threadId}. Send it what to do with message instead.`)
     const fields = 'create' in input ? input.create : null
-    const giveBack = input.toolCall ? reserveStart(threadId, input.toolCall.turnId) : () => undefined
+    const giveBack = input.toolCall && threadId ? reserveStart(threadId, input.toolCall.turnId) : () => undefined
     try {
-      const channel = channelOf(await channelsNow(), threadId)
-      const folder = existing?.cwd ?? fields?.cwd ?? channel?.cwd ?? await readThreadCwd(threadId).catch(() => null)
+      const channel = threadId ? channelOf(await channelsNow(), threadId) : null
+      const folder = existing?.cwd ?? fields?.cwd ?? channel?.cwd ?? (threadId ? await readThreadCwd(threadId).catch(() => null) : null)
       if (!folder) throw new Error('Give the task a folder to run in with cwd.')
       const cwd = await taskChats.checkFolder(folder).catch((error: unknown) => {
         throw new Error(`The task's folder, ${folder}, can't be used: ${errorMessage(error)} Give it another with cwd.`)
@@ -410,10 +412,11 @@ export function createTodoTool(options: TodoToolOptions) {
       }
       if (!todo) throw new Error('Give todoId, or text to create the task.')
       const before = todo.suggestedByThreadId
-      const resources: TodoResource[] = before && before !== threadId && !todo.resources.some((resource) => resource.link.kind === 'chat' && resource.link.target === before)
+      // A chat that starts the task follows it in place of the one that suggested it, which stays linked.
+      const resources: TodoResource[] = before && threadId && before !== threadId && !todo.resources.some((resource) => resource.link.kind === 'chat' && resource.link.target === before)
         ? [...todo.resources, { label: null, detail: null, link: { kind: 'chat', target: before } }]
         : todo.resources
-      const brief: TodoItem = { ...todo, suggestedByThreadId: threadId, resources }
+      const brief: TodoItem = { ...todo, suggestedByThreadId: threadId ?? before, resources }
       const titles = new Map(await Promise.all(linkedChatIds(brief).map(async (id) => [id, await taskChats.chatTitle(id).catch(() => '')] as const)))
       let chat: StartedChat
       try {
@@ -432,8 +435,8 @@ export function createTodoTool(options: TodoToolOptions) {
       const change = await store.update(todo.id, (current) => ({
         threadId: chat.threadId,
         cwd,
-        suggestedByThreadId: threadId,
-        follow: input.follow ?? true,
+        ...(threadId ? { suggestedByThreadId: threadId, follow: true } : {}),
+        ...(input.reopen ? { completed: false } : {}),
         resources,
         ...(current.channelId || !channelId ? {} : { channelId }),
       }), threadId)

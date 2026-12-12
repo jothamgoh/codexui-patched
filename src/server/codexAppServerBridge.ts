@@ -85,6 +85,7 @@ import { createProcessLease } from './processLease'
 import { Scheduler } from './scheduler'
 import { SCHEDULES_STATE_FILENAME, ScheduleStore } from './schedules'
 import { checkInRunsIn, createCheckIns, type CheckIns } from './checkIns'
+import { migrateAutomations } from './automationMigration'
 import { createCheckInRoutes } from './checkInRoutes'
 import { createScheduleRoutes } from './scheduleRoutes'
 
@@ -1867,7 +1868,6 @@ function getSharedBridgeState(): SharedBridgeState {
   const taskSchedules = createTaskSchedules({
     scheduler,
     todos: todoStore,
-    channelChat: async (channelId) => (await channels.ensureChat(channelId)).threadId,
     publishTodos: (todos) => appServer.publishLocalNotification(TODOS_UPDATED_METHOD, { todos }),
     timeZone: () => readHomeTimeZone(getCodexHomeDir()),
   })
@@ -1886,9 +1886,17 @@ function getSharedBridgeState(): SharedBridgeState {
   // First of all listeners: a scheduled run's reply gets its tag (codexuiRun) before anyone reads it.
   claude.onNotification((notification) => scheduler.handleNotification(notification))
   appServer.onNotification((notification) => scheduler.handleNotification(notification))
-  void scheduler.start().catch((error) => {
-    console.warn('[scheduler] Failed to start:', getErrorMessage(error, 'Unknown scheduler error'))
+  // The old Scheduled tasks screen's jobs move onto tasks first, once, so the scheduler starts with them.
+  void migrateAutomations({
+    codexHome: getCodexHomeDir(),
+    todos: todoStore,
+    scheduler,
+    publishTodos: (todos) => appServer.publishLocalNotification(TODOS_UPDATED_METHOD, { todos }),
+    timeZone: readHomeTimeZone(getCodexHomeDir()),
   })
+    .catch((error) => console.warn('[schedules] Could not move the old scheduled tasks; the next start tries again:', getErrorMessage(error, 'Unknown error')))
+    .then(() => scheduler.start())
+    .catch((error) => console.warn('[scheduler] Failed to start:', getErrorMessage(error, 'Unknown scheduler error')))
   const automationStore = new AutomationStore({
     stateFilePath: join(getCodexHomeDir(), 'codexui-automations.json'),
     sessionsDirectoryPath: join(getCodexHomeDir(), 'sessions'),

@@ -1,5 +1,6 @@
 import type { Schedule, ScheduleChatMode, ScheduleRule, ScheduleRun, SchedulesSnapshot } from '../types/schedules'
 import type { InboxTone } from './notificationActivity'
+import { plainErrorText } from './plainErrors'
 import { dayClockWords, ruleWords } from './scheduleParts'
 
 /**
@@ -213,6 +214,8 @@ export type RepeatTiming = {
   nextAtIso: string
   /** When its newest run ran, or was due; null before its first. */
   lastRunAtIso: string | null
+  /** Why its newest run failed, in plain words, such as a chat that couldn't start; null unless it failed. */
+  failure: string | null
 }
 
 /** A task's schedule, if it has one. */
@@ -236,6 +239,7 @@ export function repeatTimings(snapshot: SchedulesSnapshot | null): Map<string, R
       when: ruleWords(schedule.rule, snapshot.timeZone),
       nextAtIso,
       lastRunAtIso: latest ? latest.startedAtIso ?? latest.occurrenceIso : null,
+      failure: latest?.status === 'failed' ? plainErrorText(latest.reason) || 'it stopped with an error.' : null,
     })
   }
   return timings

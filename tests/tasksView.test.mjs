@@ -478,7 +478,7 @@ test("a task a chat works on here stays Working whatever that chat's replies do,
 
 /** An instant from a wall-clock time in Singapore, such as '2026-12-14T09:00:00'; NOW is noon on Sat 12 Dec there. */
 const sgtIso = (wall) => new Date(`${wall}+08:00`).toISOString()
-const timing = (when, nextWall, lastWall = null) => ({ when, nextAtIso: sgtIso(nextWall), lastRunAtIso: lastWall ? sgtIso(lastWall) : null })
+const timing = (when, nextWall, lastWall = null, failure = null) => ({ when, nextAtIso: sgtIso(nextWall), lastRunAtIso: lastWall ? sgtIso(lastWall) : null, failure })
 
 test('a repeating task waits in Repeating between runs, after Ready for review and before To do; a live run keeps it in its chat\'s group, never in both', () => {
   const threads = [
@@ -518,15 +518,38 @@ test('a repeating task waits in Repeating between runs, after Ready for review a
   assert.equal(new Set(all).size, all.length, 'no task has two rows')
 
   const line = (title) => { const row = rowFor(view, title); return [row.stateLabel, row.update, row.todo.repeat] }
-  assert.deepEqual(line('Tidy the inbox'), ['Repeats daily at 8:45 AM', 'next tomorrow', { when: 'daily at 8:45 AM', next: 'tomorrow', resting: true }], 'the time its rule says is not said twice')
-  assert.deepEqual(line('Weekly report'), ['Repeats every Monday at 9:00 AM', 'next Mon', { when: 'every Monday at 9:00 AM', next: 'Mon', resting: true }], 'a suggestion that repeats is started by its first run')
-  assert.deepEqual(line('Job radar'), ['Working', 'Reading the job boards', { when: 'daily at 8:45 AM', next: 'tomorrow', resting: false }], 'a live run is its chat\'s row, marked as a repeat')
+  assert.deepEqual(line('Tidy the inbox'), ['Repeats daily at 8:45 AM', 'next tomorrow', { when: 'daily at 8:45 AM', next: 'tomorrow', resting: true, failed: null }], 'the time its rule says is not said twice')
+  assert.deepEqual(line('Weekly report'), ['Repeats every Monday at 9:00 AM', 'next Mon', { when: 'every Monday at 9:00 AM', next: 'Mon', resting: true, failed: null }], 'a suggestion that repeats is started by its first run')
+  assert.deepEqual(line('Job radar'), ['Working', 'Reading the job boards', { when: 'daily at 8:45 AM', next: 'tomorrow', resting: false, failed: null }], 'a live run is its chat\'s row, marked as a repeat')
   assert.deepEqual(line('Water the plants').slice(0, 2), ['Ready for review', 'Watered all six; the fern needs a bigger pot.'])
   const inbox = rowFor(view, 'Tidy the inbox')
   assert.deepEqual([inbox.at, inbox.resolvedAt, inbox.todo.startable, inbox.todo.due], [sgtIso('2026-12-12T08:45:00'), undefined, false, null], 'its time is its last run')
   assert.equal(rowFor(view, 'Weekly report').todo.startable, false, 'its runs start it')
   assert.equal(rowFor(view, 'Renew the domain').todo.repeat, undefined)
   assert.equal(searchTasks(view, 'repeats every monday').sections[0].rows[0].title, 'Weekly report', 'search finds a repeat by when it runs')
+})
+
+test('a repeating task whose last run failed waits in Repeating saying why, in place of its next run', () => {
+  const view = tasksFor({
+    threads: [],
+    todos: [
+      todo('radar', { text: 'Job radar daily summary', completedAtIso: minutesAgo(60 * 24), completedBy: { kind: 'chat', threadId: 'radar-run' }, threadId: 'radar-run' }),
+      todo('plants', { text: 'Water the plants' }),
+    ],
+    repeats: new Map([
+      ['radar', timing('daily at 8:45 AM', '2026-12-13T08:45:00', '2026-12-12T08:45:00', "Claude isn't signed in on this computer. Sign in under Accounts, then try again.")],
+      ['plants', timing('daily at 6:00 PM', '2026-12-12T18:00:00')],
+    ]),
+  })
+  const radar = rowFor(view, 'Job radar daily summary')
+  assert.deepEqual([radar.stateLabel, radar.update, radar.todo.repeat.failed], [
+    'Repeats daily at 8:45 AM',
+    "last run failed: Claude isn't signed in on this computer. Sign in under Accounts, then try again.",
+    "Claude isn't signed in on this computer. Sign in under Accounts, then try again.",
+  ])
+  assert.deepEqual(openTitles(view), ['Water the plants', 'Job radar daily summary'], 'still in Repeating, by its next run')
+  assert.deepEqual(resolvedTitles(view), [], 'not resolved: done by its last good run, it waits for its next')
+  assert.equal(rowFor(view, 'Water the plants').update, 'next today', 'a repeat whose runs went fine says when it runs next')
 })
 
 test("a repeating task whose chat was marked done waits in Repeating; Today shows repeats that run or ran today", () => {

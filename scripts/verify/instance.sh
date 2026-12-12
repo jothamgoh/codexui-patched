@@ -3,7 +3,8 @@
 #   instance.sh start [--live-auth]   launch Vite + bridge on $VERIFY_PORT (default 5181)
 #   instance.sh doctor                read-only health report
 #   instance.sh stop                  stop the process group this script started
-# Scratch state lives in $VERIFY_DIR (default ${TMPDIR:-/tmp}/codexui-verify).
+# Scratch state lives in $VERIFY_DIR (default ${TMPDIR:-/tmp}/codexui-verify). Files in $VERIFY_SEED_DIR,
+# such as an old state file to migrate, are copied into the scratch CODEX_HOME before the server starts.
 set -euo pipefail
 
 REPO="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -46,6 +47,7 @@ start() {
   mkdir -p "$DIR/codex-home" "$DIR/claude-config"
   : > "$DIR/empty.env"
   cp "$HOME/.codex/config.toml" "$DIR/codex-home/config.toml"
+  if [[ -n "${VERIFY_SEED_DIR:-}" ]]; then cp -R "${VERIFY_SEED_DIR%/}/." "$DIR/codex-home/"; fi
   if (( live )); then
     local hours days; read -r hours days <<<"$(token_age)"
     if (( hours < 48 || days > 5 )); then

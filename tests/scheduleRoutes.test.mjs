@@ -123,7 +123,6 @@ async function setUp(t) {
   const taskSchedules = createTaskSchedules({
     scheduler,
     todos,
-    channelChat: async () => EVERYTHING_CHAT,
     publishTodos: (list) => published.push({ method: TODOS_UPDATED_METHOD, params: { todos: list } }),
     timeZone: () => SINGAPORE,
     now: () => clock.now,

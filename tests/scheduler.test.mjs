@@ -127,7 +127,7 @@ function taskOwner({ todos, control }) {
       if (!todo) throw new Error(`No to-do has the id ${schedule.owner.todoId}.`)
       return schedule.chat === 'same' && todo.threadId
         ? { kind: 'chat', threadId: todo.threadId }
-        : { kind: 'newChat', start: { todoId: todo.id, threadId: STARTER, fresh: schedule.chat === 'fresh', ...(schedule.effort ? { effort: schedule.effort } : {}) } }
+        : { kind: 'newChat', start: { todoId: todo.id, threadId: STARTER, fresh: schedule.chat === 'fresh', reopen: true, ...(schedule.effort ? { effort: schedule.effort } : {}) } }
     },
     message: async (schedule) => schedule.prompt ?? 'Run the task again.',
   }
@@ -275,7 +275,7 @@ test('no effort ever goes to a chat that exists; a new chat starts at the schedu
   // The send is recorded after it goes out: wait for that write rather than racing it.
   await eventually(async () => assert.deepEqual((await env.runs()).map((run) => run.status), ['started', 'started']))
   assert.deepEqual(env.chats.starts(), [{ threadId: 'chat-inbox', input: [{ type: 'text', text: '[Repeat] Run the task again.' }] }])
-  assert.deepEqual(env.started, [{ todoId: jobs.id, threadId: STARTER, fresh: true, effort: 'low' }])
+  assert.deepEqual(env.started, [{ todoId: jobs.id, threadId: STARTER, fresh: true, reopen: true, effort: 'low' }])
 })
 
 test('a claim survives a restart: a waiting message goes out once, and a run cut off while starting its chat never runs again', async (t) => {
@@ -480,9 +480,10 @@ test("a run whose chat can't start fails and alerts; the router sends it as it s
   assert.deepEqual(held, [{ id: alert.tag, kind: 'alert', title: alert.title, url: alert.url, atIso: '2026-12-14T15:00:00.000Z' }])
 })
 
-test('a run in a new chat reopens its done task first, then starts it fresh through startTask', async (t) => {
+test('a run in a new chat starts its done task fresh through startTask, which reopens it once the chat starts, and not if it can\'t', async (t) => {
   const env = await setUp(t)
   const chatStarts = []
+  const failure = { message: '' }
   const tool = createTodoTool({
     store: env.todos,
     publish() {},
@@ -491,6 +492,7 @@ test('a run in a new chat reopens its done task first, then starts it fresh thro
       ready: async () => {},
       checkFolder: async (cwd) => cwd,
       start: async (input) => {
+        if (failure.message) throw new Error(failure.message)
         chatStarts.push(input)
         return { threadId: `claude-task-${String(chatStarts.length)}`, turnId: `turn-task-${String(chatStarts.length)}` }
       },
@@ -499,16 +501,23 @@ test('a run in a new chat reopens its done task first, then starts it fresh thro
     },
   })
   const done = await env.task('Check the job boards', 'claude-old-chat')
-  await env.todos.update(done.id, { completed: true })
+  const before = (await env.todos.update(done.id, { completed: true })).todo
   const { scheduler, emit } = await env.boot({ startTask: (input) => tool.startTask(input) })
   await scheduler.create({ owner: owned(done), rule: DAILY_0900, chat: 'fresh', effort: 'low' })
+
+  failure.message = 'Claude is not connected.'
   await env.tickAt(scheduler, '2026-12-14T09:00:00.050')
-  const [run] = await env.runs()
+  assert.deepEqual((await env.runs()).map((run) => [run.status, run.reason]), [['failed', 'its chat could not start: Claude is not connected.']])
+  assert.deepEqual(await env.todos.list(), [before], 'the task is as it was: done, with its old chat')
+  assert.equal(env.published.some((entry) => entry.method === TODOS_UPDATED_METHOD), false)
+
+  failure.message = ''
+  await env.tickAt(scheduler, '2026-12-15T09:00:00.050')
+  const run = (await env.runs()).at(-1)
   assert.deepEqual([run.status, run.threadId, run.turnId], ['started', 'claude-task-1', 'turn-task-1'])
   const [todo] = await env.todos.list()
   assert.deepEqual([todo.completedAtIso, todo.threadId, todo.suggestedByThreadId], [null, 'claude-task-1', STARTER])
   assert.deepEqual([chatStarts.length, chatStarts[0].effort], [1, 'low'])
-  assert.ok(env.published.some((entry) => entry.method === TODOS_UPDATED_METHOD && entry.params.todos[0].completedAtIso === null), 'open pages hear the task reopened')
   assert.deepEqual(emit(completed('claude-task-1', 'turn-task-1')).codexuiRun, { notify: 'always', title: 'Repeat · Check the job boards' })
 })
 

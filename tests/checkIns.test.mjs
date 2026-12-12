@@ -804,7 +804,7 @@ test('the bridge runs check-ins: their owner is added, start and card alerts ask
   assert.ok(call('createCheckIns({').includes('lastUserWrite: (threadId) => mailbox.lastUserWrite(threadId),'))
   assert.ok(call('createCheckIns({').includes('progress: (todos) => taskFollower.progress(todos),'))
   assert.ok(shared.indexOf('scheduler.addOwner(checkIns.owner)') > shared.indexOf('const checkIns = createCheckIns('))
-  assert.ok(shared.indexOf('scheduler.addOwner(checkIns.owner)') < shared.indexOf('void scheduler.start()'), 'the owner is added before the scheduler starts')
+  assert.ok(shared.indexOf('scheduler.addOwner(checkIns.owner)') < shared.indexOf('scheduler.start()'), 'the owner is added before the scheduler starts')
   assert.match(source, /const handleCheckInRoute = createCheckInRoutes\(shared\.checkIns\)/u)
   assert.match(source, /if \(await handleCheckInRoute\(req, res, url\)\) return/u)
 })

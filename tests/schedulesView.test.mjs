@@ -106,9 +106,17 @@ test('the Tasks screen reads each switched-on repeat with a run to come, and whe
     nextRuns: { 'sch-radar': sgtIso('2026-12-13T08:45:00'), 'sch-check-in': sgtIso('2026-12-13T08:45:00') },
   }
   assert.deepEqual([...repeatTimings(snapshot)], [
-    ['td-radar', { when: 'daily at 8:45 AM', nextAtIso: sgtIso('2026-12-13T08:45:00'), lastRunAtIso: sgtIso('2026-12-12T08:46:00') }],
+    ['td-radar', { when: 'daily at 8:45 AM', nextAtIso: sgtIso('2026-12-13T08:45:00'), lastRunAtIso: sgtIso('2026-12-12T08:46:00'), failure: null }],
   ], 'one off, one that never runs again and a check-in are not repeating tasks')
   assert.deepEqual([...repeatTimings(null)], [])
+
+  // Its newest run failed to start: the reason, in plain words; an older failure is forgotten once a run goes.
+  const failed = (number, reason) => ({ id: `run-${String(number)}`, scheduleId: 'sch-radar', occurrenceIso: sgtIso(`2026-12-1${String(number)}T08:45:00`), trigger: 'schedule', number, status: 'failed', reason, startedAtIso: null })
+  const withRuns = (runs) => repeatTimings({ ...snapshot, runs }).get('td-radar')
+  assert.deepEqual(withRuns([snapshot.runs[0], failed(4, 'API Error: 529 {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}')]), {
+    when: 'daily at 8:45 AM', nextAtIso: sgtIso('2026-12-13T08:45:00'), lastRunAtIso: sgtIso('2026-12-14T08:45:00'), failure: 'Claude was too busy to answer (error 529). Try again in a minute.',
+  })
+  assert.equal(withRuns([failed(2, 'its chat could not start: Claude is not connected.'), { ...snapshot.runs[0], number: 3 }]).failure, null)
 })
 
 test('times read from where now is, on the home clock', () => {

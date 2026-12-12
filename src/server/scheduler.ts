@@ -1,4 +1,3 @@
-import { TODOS_UPDATED_METHOD } from '../api/chatTasks'
 import { RUN_PART_HEADS, SCHEDULES_UPDATED_METHOD, type Schedule, type ScheduleOwner, type ScheduleRun, type SchedulesData, type SchedulesSnapshot } from '../types/schedules'
 import { failedReplyTitle } from '../utils/notificationText'
 import { plainErrorText } from '../utils/plainErrors'
@@ -68,7 +67,7 @@ const REASONS = {
 export type RunTarget =
   /** A chat that exists: the run's message waits in the chat mailbox until the chat is idle. */
   | { kind: 'chat'; threadId: string }
-  /** A new chat for the task, through todoTool.startTask; the task is reopened first if it is done. */
+  /** A new chat for the task, through todoTool.startTask. */
   | { kind: 'newChat'; start: StartTaskInput }
 
 /** The title a run alerts under, such as "Check-in · Work", and the page its alerts open (a /#/ route). */
@@ -91,6 +90,11 @@ export type ScheduleOwnerAdapter = {
    */
   message: (schedule: Schedule, run: ScheduleRun) => Promise<string | null>
   /**
+   * Called once a run's message has started a reply in its chat, and only then: a task's run opens
+   * its task again here, so a run that never starts leaves the task as it was.
+   */
+  started?: (schedule: Schedule, run: ScheduleRun) => Promise<void>
+  /**
    * The tag a run's own reply alerts under, from the reply's last message; the run's own tag when
    * left out. A check-in alerts with its reply's first line, and not at all for "nothing".
    */
@@ -108,8 +112,8 @@ export type SchedulerOptions = {
   lease: ProcessLease
   /** Sends runs' messages to chats that exist; the scheduler is one of its sources. */
   mailbox: Pick<ChatMailbox, 'addSource' | 'wake'>
-  /** A deleted task's schedules are deleted; a done task is reopened before a run starts it in a new chat. */
-  todos: Pick<TodoStore, 'list' | 'update' | 'subscribe'>
+  /** A task's schedule needs the task; a deleted task's schedules are deleted. */
+  todos: Pick<TodoStore, 'list' | 'subscribe'>
   startTask: (input: StartTaskInput) => Promise<StartedTask>
   /** Tells open pages, and the notification router, what changed. */
   publish: (method: string, params: unknown) => void
@@ -219,6 +223,14 @@ export class Scheduler {
   /** Lets schedules of the adapter's kind run. */
   addOwner(adapter: ScheduleOwnerAdapter): void {
     this.owners.set(adapter.kind, adapter)
+  }
+
+  /**
+   * Whether this process runs the schedules, taking the lease when it is free: what a one-time
+   * change made before start() asks first, such as moving the old scheduled tasks.
+   */
+  ownsSchedules(): Promise<boolean> {
+    return this.holdLease()
   }
 
   /** Takes the lease if it is free, follows task deletions, and checks the clock every minute from then on. */
@@ -498,22 +510,12 @@ export class Scheduler {
         this.mailbox.wake(target.threadId)
         return
       }
-      await this.reopen(target.start)
       const started = await this.startTask(target.start)
       this.follow(schedule, run.id, started.threadId, started.turnId, false)
       await this.recordStart(run.id, started.threadId, started.turnId)
     } catch (error) {
       await this.failRun(schedule, run.id, errorMessage(error))
     }
-  }
-
-  /** A done task is reopened first: a fresh start refuses one. */
-  private async reopen(start: StartTaskInput): Promise<void> {
-    if (!('todoId' in start)) return
-    const todo = (await this.todos.list()).find((entry) => entry.id === start.todoId)
-    if (!todo?.completedAtIso) return
-    const change = await this.todos.update(todo.id, { completed: false })
-    if (change) this.publish(TODOS_UPDATED_METHOD, { todos: change.todos })
   }
 
   /**
@@ -528,9 +530,10 @@ export class Scheduler {
 
   /**
    * Records that the run's message started a reply: started, or settled already when that reply has
-   * ended, or when there is no turn id to follow. A run skipped while its message went out started all the same.
+   * ended, or when there is no turn id to follow. A run skipped while its message went out started all
+   * the same. Answers the run as recorded; null when it was settled before.
    */
-  private async recordStart(runId: string, threadId: string, turnId: string): Promise<void> {
+  private async recordStart(runId: string, threadId: string, turnId: string): Promise<ScheduleRun | null> {
     const nowIso = this.nowIso()
     const saved = await this.save((state) => changeRun(state, runId, (run) => {
       if (run.status !== 'waiting' && run.status !== 'skipped') return {}
@@ -546,6 +549,7 @@ export class Scheduler {
       return ended ? { ...started, ...endingPatch(ended, nowIso) } : { ...started, status: 'started', reason: '', finishedAtIso: null }
     }))
     if (saved && !isOpenRun(saved.result)) this.settledInMemory(runId)
+    return saved?.result ?? null
   }
 
   private async finish(runId: string, ending: Ending): Promise<void> {
@@ -645,7 +649,8 @@ export class Scheduler {
       const schedule = cached.get(part.id) ?? await this.scheduleOfRun(part.id)
       if (!error) {
         if (!cached.get(part.id) && schedule) this.follow(schedule, part.id, part.threadId, turn.id, turn.shared)
-        await this.recordStart(part.id, part.threadId, turn.id)
+        const run = await this.recordStart(part.id, part.threadId, turn.id)
+        if (run && schedule) await this.ownerHeardStart(schedule, run)
         continue
       }
       const nowIso = this.nowIso()
@@ -659,6 +664,15 @@ export class Scheduler {
       if (saved?.result.status !== 'failed') continue
       if (schedule) await this.alertFailure(schedule, saved.result)
       this.settledInMemory(part.id)
+    }
+  }
+
+  /** Tells a run's owner its reply started (ScheduleOwnerAdapter.started); what goes wrong there is logged, and the run goes on. */
+  private async ownerHeardStart(schedule: Schedule, run: ScheduleRun): Promise<void> {
+    try {
+      await this.owners.get(schedule.owner.kind)?.started?.(schedule, run)
+    } catch (error) {
+      this.log(`[scheduler] Run ${run.id} started, but its ${schedule.owner.kind} could not hear it: ${errorMessage(error)}`)
     }
   }
 

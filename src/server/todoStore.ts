@@ -48,6 +48,8 @@ export type NewTodo = Pick<TodoItem, 'text' | 'note' | 'cwd' | 'dueAtIso'> & {
   /** What it made, from a chat's todo_update only: pages never send paths. */
   made?: TodoMadeDraft[]
 }
+/** A to-do moved from elsewhere (TodoStore.importTodo), such as a scheduled task of the old Scheduled tasks screen. */
+export type ImportedTodo = NewTodo & Pick<TodoItem, 'id' | 'createdAtIso' | 'completedAtIso' | 'threadId'>
 export type TodoChange = { todo: TodoItem; todos: TodoItem[] }
 /** One saved change, as subscribers hear it, whoever made it: a chat, the user, the server. */
 export type TodoStoreChange = {
@@ -515,16 +517,30 @@ export class TodoStore {
     })
   }
 
-  private async insert(current: TodoItem[], input: NewTodo, actorThreadId: string | null): Promise<TodoChange> {
+  /**
+   * Adds a to-do moved from elsewhere, with the id, start, time added and time done it had there,
+   * unless a to-do has that id already: then nothing changes and `added` is false, so a move cut
+   * short can run again. A to-do added done names nobody as having done it.
+   */
+  importTodo(input: ImportedTodo): Promise<TodoChange & { added: boolean }> {
+    return this.enqueue(async () => {
+      const current = await this.load()
+      const existing = current.find((todo) => todo.id === input.id)
+      if (existing) return { todo: existing, todos: current, added: false }
+      return { ...(await this.insert(current, input, null)), added: true }
+    })
+  }
+
+  private async insert(current: TodoItem[], input: NewTodo & Partial<Omit<ImportedTodo, keyof NewTodo>>, actorThreadId: string | null): Promise<TodoChange> {
     const nowIso = this.now().toISOString()
     const todo = withMade({
-      id: randomUUID(),
+      id: input.id ?? randomUUID(),
       text: input.text,
       note: input.note,
-      createdAtIso: nowIso,
+      createdAtIso: input.createdAtIso ?? nowIso,
       updatedAtIso: nowIso,
-      completedAtIso: null,
-      threadId: null,
+      completedAtIso: input.completedAtIso ?? null,
+      threadId: input.threadId ?? null,
       cwd: input.cwd,
       dueAtIso: input.dueAtIso,
       suggestedByThreadId: input.suggestedByThreadId ?? null,

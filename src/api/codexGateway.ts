@@ -26,6 +26,7 @@ import type {
 import { callBridgeEndpoint } from './bridgeEndpoint'
 import { normalizeCodexApiError } from './codexErrors'
 import { getInProgressTurnStateV2, normalizeThreadGroupsV2, normalizeThreadMessagesV2, normalizeThreadSourceV2, normalizeThreadV2 } from './normalizers/v2'
+import { chatPreviewText } from '../utils/chatMail'
 import { compactNotificationText } from '../utils/notificationText'
 import {
   buildThreadReferenceSection,
@@ -609,7 +610,8 @@ export async function searchThreads(query: string, limit = 50): Promise<ThreadSe
       if (!result.thread) return []
       return [{
         thread: normalizeThreadV2(result.thread),
-        snippet: compactNotificationText(result.snippet ?? '', '', 280),
+        // A run's chat matched on its first message says its run, as its preview does.
+        snippet: compactNotificationText(chatPreviewText(result.snippet ?? ''), '', 280),
       }]
     })
   } catch (error) {

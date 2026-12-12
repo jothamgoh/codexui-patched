@@ -44,6 +44,7 @@
         <CalendarDays aria-hidden="true" />
         <span>{{ due ? `Due ${due.label}` : 'Due date' }}</span>
       </button>
+      <TaskRepeatControl :todo="todo" :now="now" />
     </div>
     <DueChips
       v-if="dueOpen"
@@ -131,6 +132,7 @@ import { isSuggestedTodo, taskTimeLabel, todoDue } from '../../../utils/inboxTas
 import type { InboxTone } from '../../../utils/notificationActivity'
 import { planProgress, type ChatPlan } from '../chat/plan'
 import DictationField from '../DictationField.vue'
+import TaskRepeatControl from './TaskRepeatControl.vue'
 import DueChips from './DueChips.vue'
 
 export type TaskChatState = { label: string; tone: InboxTone; update: string; agent: 'Claude' | 'Codex' }

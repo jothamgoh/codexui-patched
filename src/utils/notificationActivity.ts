@@ -564,6 +564,11 @@ function quietRunningStep(activity: Pick<NotificationActivity, 'threadHelpers' |
     || (isThreadInBackground(thread) ? 'Background task running' : '')
 }
 
+/** What a running chat is doing now: its reply's live step, else its helpers or background work; '' when nothing says. */
+export function runningStepFor(activity: Pick<NotificationActivity, 'threadHelpers' | 'waitingThreadIds'>, liveSteps: Record<string, string>, thread: UiThread): string {
+  return (thread.inProgress && liveSteps[thread.id]) || quietRunningStep(activity, thread)
+}
+
 /** A finished notification's state: failed, else ready for review or not. */
 function recentState(item: Pick<RecentActivityItem, 'status'>, ready: boolean): InboxState {
   if (item.status === 'failed') return 'failed'
@@ -605,7 +610,7 @@ function chatFacts(input: ChatActivityInput) {
   }
   const isDone = (threadId: string, at: string) => isMarkedDone(doneAtByThreadId[threadId], activityAt(threadId, at))
   const workingHelpers = (threadId: string) => workingHelperCount(activity, threadId)
-  const runningStep = (thread: UiThread): string => (thread.inProgress && steps[thread.id]) || quietRunningStep(activity, thread)
+  const runningStep = (thread: UiThread): string => runningStepFor(activity, steps, thread)
   const requestByThread = new Map(activity.requestAttention.map((item) => [item.threadId, item]))
   const requestState = (item: RequestAttentionItem): InboxState => item.label === 'Approval needed' ? 'needs_ok' : 'needs_answer'
 

@@ -1,0 +1,240 @@
+import assert from 'node:assert/strict'
+import { fileURLToPath } from 'node:url'
+import test from 'node:test'
+import { build } from 'esbuild'
+
+async function loadModule(path) {
+  const { outputFiles } = await build({
+    entryPoints: [fileURLToPath(new URL(path, import.meta.url))],
+    bundle: true,
+    write: false,
+    format: 'esm',
+    platform: 'node',
+    logLevel: 'silent',
+  })
+  return import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].contents).toString('base64')}`)
+}
+
+const { buildChatsView, chatRowLine, filterChatRows, folderCountsLine, mergeSubsetOrder, RECENT_CHAT_LIMIT } = await loadModule('../src/utils/chatsView.ts')
+const { selectNotificationActivity } = await loadModule('../src/utils/notificationActivity.ts')
+const { formatTimeAgo } = await loadModule('../src/utils/relativeTime.ts')
+
+const NOW = Date.UTC(2026, 11, 12, 9, 0, 0)
+const minutesAgo = (minutes) => new Date(NOW - minutes * 60_000).toISOString()
+
+function thread(id, folder, minutes, overrides = {}) {
+  return {
+    id,
+    title: `Chat ${id}`,
+    projectName: folder,
+    cwd: `/work/${folder}`,
+    hasWorktree: false,
+    createdAtIso: minutesAgo(minutes + 60),
+    updatedAtIso: minutesAgo(minutes),
+    preview: `First prompt of ${id}`,
+    unread: false,
+    inProgress: false,
+    ...overrides,
+  }
+}
+
+/**
+ * The scenario the screenshots use: two chats replying (one a channel's chat), one waiting on an
+ * approval, one with an open decision, a pinned chat, unread chats, task chats, a done chat, and two
+ * helpers of a running chat, across five folders.
+ */
+function scenario(changes = {}) {
+  const threads = {
+    vue: thread('vue', 'web-app', 2, { inProgress: true }),
+    release: thread('release', 'web-app', 12, { unread: true }),
+    login: thread('login', 'web-app', 60 * 5),
+    blog: thread('blog', 'web-app', 60 * 9),
+    css: thread('css', 'web-app', 60 * 75),
+    newsletters: thread('newsletters', 'home', 45),
+    disk: thread('disk', 'home', 60 * 26),
+    macos: thread('macos', 'home', 60 * 48),
+    radar: thread('radar', 'home', 60 * 72, { unread: true }),
+    payments: thread('payments', 'payments-api', 4),
+    apiDocs: thread('apiDocs', 'payments-api', 60 * 50),
+    retry: thread('retry', 'payments-api', 60 * 120),
+    weekly: thread('weekly', 'reports', 30),
+    invoice: thread('invoice', 'reports', 60 * 96),
+    rental: thread('rental', 'trip', 75, { unread: true }),
+    packing: thread('packing', 'trip', 60 * 144),
+    everything: thread('everything', 'home', 3, { title: 'Everything', inProgress: true }),
+    tripChannel: thread('tripChannel', 'trip', 90, { title: 'Japan trip' }),
+    helper1: thread('helper1', 'web-app', 1, { title: 'Count lines in src/components', inProgress: true, parentThreadId: 'vue', isInternalSubagent: true }),
+    helper2: thread('helper2', 'web-app', 2, { title: 'Scan src/server', parentThreadId: 'vue', isInternalSubagent: true }),
+    ...changes.threads,
+  }
+  const folderOrder = ['web-app', 'home', 'payments-api', 'reports', 'trip']
+  const channelIds = new Set(['everything', 'tripChannel'])
+  const helperIds = new Set(['helper1', 'helper2'])
+  const listed = Object.values(threads).filter((entry) => !channelIds.has(entry.id) && !helperIds.has(entry.id))
+  const groups = folderOrder.map((projectName) => ({ projectName, threads: listed.filter((entry) => entry.projectName === projectName) }))
+  const all = Object.values(threads)
+  const pendingRequests = changes.pendingRequests ?? [
+    { id: 1, method: 'item/commandExecution/requestApproval', threadId: 'payments', receivedAtIso: minutesAgo(3), params: { command: 'npm test', reason: 'Run the tests after adding the cache.' } },
+  ]
+  const activity = selectNotificationActivity({
+    threads: all,
+    threadSources: Object.fromEntries([...helperIds].map((id) => [id, { isInternalSubagent: true, parentThreadId: 'vue' }])),
+    pendingRequests,
+    history: [],
+    dismissedActivityByThreadId: {},
+  })
+  return {
+    threads,
+    input: {
+      chats: {
+        activity,
+        threads: all,
+        liveSteps: { vue: 'Running wc -l', everything: 'Searching the web', ...changes.liveSteps },
+        doneAtByThreadId: { disk: minutesAgo(60 * 20) },
+      },
+      groups,
+      pinnedThreadIds: ['vue', 'macos'],
+      decisions: { weekly: { title: 'Which day should the weekly report go out?', at: minutesAgo(29) }, ...changes.decisions },
+      channelNames: { everything: 'Everything', tripChannel: 'Japan trip' },
+      taskThreadIds: ['payments', 'newsletters', 'rental'],
+      ...changes.input,
+    },
+  }
+}
+
+const ids = (rows) => rows.map((row) => row.threadId)
+
+test('sections come in Duet order: needs you, running, pinned, recent, then folders', () => {
+  const view = buildChatsView(scenario().input)
+  assert.deepEqual(ids(view.needsYou), ['payments', 'weekly'])
+  assert.deepEqual(ids(view.running), ['vue', 'everything'])
+  assert.deepEqual(ids(view.pinned), ['macos'])
+  assert.equal(RECENT_CHAT_LIMIT, 6)
+  assert.deepEqual(ids(view.recent), ['release', 'newsletters', 'rental', 'login', 'blog', 'disk'])
+  assert.deepEqual(view.folders.map((folder) => [folder.projectName, ids(folder.rows)]), [
+    ['web-app', ['css']],
+    ['home', ['radar']],
+    ['payments-api', ['apiDocs', 'retry']],
+    ['reports', ['invoice']],
+    ['trip', ['packing']],
+  ])
+})
+
+test('each chat is listed in one place; helpers sit under their parent and an idle channel chat stays in its channel', () => {
+  const { threads, input } = scenario()
+  const view = buildChatsView(input)
+  const listed = [...view.needsYou, ...view.running, ...view.pinned, ...view.recent, ...view.folders.flatMap((folder) => folder.rows)].map((row) => row.threadId)
+  assert.equal(new Set(listed).size, listed.length, `listed twice: ${listed.filter((id, index) => listed.indexOf(id) !== index).join(', ')}`)
+  const expected = Object.keys(threads).filter((id) => !['tripChannel', 'helper1', 'helper2'].includes(id))
+  assert.deepEqual([...listed].sort(), expected.sort())
+  assert.deepEqual(view.running[0].helpers.map((helper) => helper.id), ['helper1', 'helper2'])
+})
+
+test('folder counts cover every chat in the folder, wherever it is listed', () => {
+  const view = buildChatsView(scenario().input)
+  const counts = Object.fromEntries(view.folders.map((folder) => [folder.projectName, { ...folder.counts, total: folder.total }]))
+  assert.deepEqual(counts, {
+    'web-app': { needsYou: 0, running: 1, unread: 1, total: 5 },
+    home: { needsYou: 0, running: 0, unread: 1, total: 4 },
+    'payments-api': { needsYou: 1, running: 0, unread: 0, total: 3 },
+    reports: { needsYou: 1, running: 0, unread: 0, total: 2 },
+    trip: { needsYou: 0, running: 0, unread: 1, total: 2 },
+  })
+  assert.equal(folderCountsLine({ needsYou: 1, running: 3, unread: 0 }), '1 needs you · 3 running')
+  assert.equal(folderCountsLine({ needsYou: 2, running: 0, unread: 4 }), '2 need you · 4 unread')
+  assert.equal(folderCountsLine({ needsYou: 0, running: 0, unread: 0 }), '')
+})
+
+test('rows say what they wait on or do, label task, channel and helper chats, and keep the unread mark', () => {
+  const view = buildChatsView(scenario().input)
+  const byId = new Map([...view.needsYou, ...view.running, ...view.pinned, ...view.recent, ...view.folders.flatMap((folder) => folder.rows)].map((row) => [row.threadId, row]))
+  const pick = (id) => { const row = byId.get(id); return { state: row.state, detail: row.detail, kind: row.kind, title: row.title, unread: row.unread, pinned: row.pinned } }
+  assert.deepEqual(pick('payments'), { state: 'needs_ok', detail: 'Run the tests after adding the cache.', kind: 'task', title: 'Chat payments', unread: false, pinned: false })
+  assert.deepEqual(pick('weekly'), { state: 'decision', detail: 'Which day should the weekly report go out?', kind: 'chat', title: 'Chat weekly', unread: false, pinned: false })
+  assert.deepEqual(pick('vue'), { state: 'working', detail: 'Running wc -l', kind: 'chat', title: 'Chat vue', unread: false, pinned: true })
+  assert.deepEqual(pick('everything'), { state: 'working', detail: 'Searching the web', kind: 'channel', title: 'Everything', unread: false, pinned: false })
+  assert.equal(byId.get('everything').projectName, '')
+  assert.deepEqual(pick('release'), { state: 'finished', detail: '', kind: 'chat', title: 'Chat release', unread: true, pinned: false })
+  assert.deepEqual(pick('rental'), { state: 'finished', detail: '', kind: 'task', title: 'Chat rental', unread: true, pinned: false })
+  assert.deepEqual(pick('disk'), { state: 'done', detail: '', kind: 'chat', title: 'Chat disk', unread: false, pinned: false })
+})
+
+test('a pinned chat that needs Jo or replies leaves Pinned for that section, and comes back once it rests', () => {
+  const waiting = buildChatsView(scenario({ pendingRequests: [
+    { id: 2, method: 'item/tool/requestUserInput', threadId: 'macos', receivedAtIso: minutesAgo(1), params: { questions: [{ question: 'Which laptop?' }] } },
+  ] }).input)
+  assert.deepEqual(ids(waiting.needsYou), ['macos', 'weekly'])
+  assert.equal(waiting.needsYou[0].state, 'needs_answer')
+  assert.equal(waiting.needsYou[0].pinned, true)
+  assert.deepEqual(ids(waiting.pinned), [])
+
+  const resting = buildChatsView(scenario({ threads: {
+    vue: thread('vue', 'web-app', 2),
+    helper1: thread('helper1', 'web-app', 1, { parentThreadId: 'vue', isInternalSubagent: true }),
+  } }).input)
+  assert.deepEqual(ids(resting.pinned), ['vue', 'macos'])
+  assert.ok(!ids(resting.running).includes('vue'))
+})
+
+test('needs you lists the newest first, whether a request or a decision', () => {
+  const view = buildChatsView(scenario({ decisions: { weekly: { title: 'Which day?', at: minutesAgo(1) } } }).input)
+  assert.deepEqual(ids(view.needsYou), ['weekly', 'payments'])
+})
+
+test('a chat still replying is Running even with a decision open; a finished one with work in the background is Running too', () => {
+  const view = buildChatsView(scenario({ threads: {
+    weekly: thread('weekly', 'reports', 1, { inProgress: true }),
+    login: thread('login', 'web-app', 60 * 5, { hasBackgroundTasks: true }),
+  } }).input)
+  assert.deepEqual(ids(view.needsYou), ['payments'])
+  const running = Object.fromEntries(view.running.map((row) => [row.threadId, [row.state, row.detail]]))
+  assert.deepEqual(running.weekly, ['working', ''])
+  assert.deepEqual(running.login, ['background', 'Background task running'])
+  assert.deepEqual(chatRowLine(view.running.find((row) => row.threadId === 'weekly'), NOW), { state: 'Working', tone: 'working', detail: '' })
+})
+
+test('a parent resting while its helper works is Running, and a helper waiting on Jo is listed as a helper of its parent', () => {
+  const idleParent = buildChatsView(scenario({ threads: { vue: thread('vue', 'web-app', 2) }, liveSteps: { vue: '' } }).input)
+  const vue = idleParent.running.find((row) => row.threadId === 'vue')
+  assert.equal(vue.detail, 'Waiting on 1 helper')
+
+  const askingHelper = buildChatsView(scenario({ pendingRequests: [
+    { id: 3, method: 'item/fileChange/requestApproval', threadId: 'helper2', receivedAtIso: minutesAgo(1), params: {} },
+  ] }).input)
+  const helper = askingHelper.needsYou.find((row) => row.threadId === 'helper2')
+  assert.deepEqual({ kind: helper.kind, parentTitle: helper.parentTitle, title: helper.title, state: helper.state }, { kind: 'helper', parentTitle: 'Chat vue', title: 'Scan src/server', state: 'needs_ok' })
+})
+
+test('newest first lists every resting chat under Recent and no folders', () => {
+  const view = buildChatsView({ ...scenario().input, organize: 'newest' })
+  assert.deepEqual(view.folders, [])
+  assert.deepEqual(ids(view.recent), ['release', 'newsletters', 'rental', 'login', 'blog', 'disk', 'apiDocs', 'radar', 'css', 'invoice', 'retry', 'packing'])
+})
+
+test('filters keep the chats replying now, or the unread ones newest first with those read meanwhile', () => {
+  const view = buildChatsView(scenario().input)
+  assert.deepEqual(ids(filterChatRows(view, 'running')), ['vue', 'everything'])
+  assert.deepEqual(ids(filterChatRows(view, 'unread')), ['release', 'rental', 'radar'])
+  assert.deepEqual(ids(filterChatRows(view, 'unread', new Set(['login']))), ['release', 'rental', 'login', 'radar'])
+})
+
+test('the line under a title uses Duet words with the time', () => {
+  const at = minutesAgo(125)
+  assert.deepEqual(chatRowLine({ state: 'needs_ok', detail: 'npm test', at }, NOW), { state: 'Needs your OK', tone: 'attention', detail: 'npm test' })
+  assert.deepEqual(chatRowLine({ state: 'needs_answer', detail: 'Which day?', at }, NOW), { state: 'Answer needed', tone: 'attention', detail: 'Which day?' })
+  assert.deepEqual(chatRowLine({ state: 'working', detail: 'Running wc -l', at }, NOW), { state: 'Running wc -l', tone: 'working', detail: '' })
+  assert.deepEqual(chatRowLine({ state: 'finished', detail: '', at }, NOW), { state: 'Finished 2 h ago', tone: 'quiet', detail: '' })
+  assert.deepEqual(chatRowLine({ state: 'failed', detail: '', at }, NOW), { state: 'Failed 2 h ago', tone: 'danger', detail: '' })
+  assert.deepEqual(chatRowLine({ state: 'done', detail: '', at: minutesAgo(60 * 30) }, NOW), { state: 'Done yesterday', tone: 'quiet', detail: '' })
+  assert.deepEqual(
+    [0.5, 12, 59, 60, 23 * 60 + 59, 24 * 60, 47 * 60, 48 * 60, 6 * 24 * 60].map((minutes) => formatTimeAgo(minutesAgo(minutes), NOW)),
+    ['just now', '12 min ago', '59 min ago', '1 h ago', '23 h ago', 'yesterday', 'yesterday', '2 days ago', '6 days ago'],
+  )
+  assert.equal(formatTimeAgo(minutesAgo(10 * 24 * 60), NOW), 'on 2 Dec')
+  assert.equal(formatTimeAgo('not a date', NOW), '')
+})
+
+test('reordering the pinned chats on show keeps the hidden ones where they were', () => {
+  assert.deepEqual(mergeSubsetOrder(['a', 'b', 'c', 'd', 'e'], ['d', 'b', 'e']), ['a', 'd', 'c', 'b', 'e'])
+  assert.deepEqual(mergeSubsetOrder(['a', 'b'], []), ['a', 'b'])
+})

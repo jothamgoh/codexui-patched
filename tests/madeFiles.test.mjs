@@ -24,7 +24,7 @@ async function loadModules(...paths) {
   return import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].contents).toString('base64')}`)
 }
 
-const { createLocalImageRoute, createMadeReader, createMadeRoutes, madeSourcesOfTodo, openMadePreview, MadePreviewError } = await loadModules(
+const { createLocalImageRoute, createMadeReader, createMadeRoutes, madePlanOfChannel, madePlanOfTodo, MAX_CHANNEL_CHATS, openMadePreview, MadePreviewError, repeatRunChats } = await loadModules(
   '../src/server/madeFiles.ts',
   '../src/server/madeRoutes.ts',
 )
@@ -154,7 +154,7 @@ test('a chat\'s list: files it made, then files it changed; moves followed, dele
   const { base, project, thread } = await projectFixture(t)
   const chats = fakeChats({ 'claude-task-chat': thread })
   const reader = createMadeReader({ readThread: chats.readThread, worktreesRoot: join(base, 'codex-home', 'worktrees') })
-  const entries = await reader.entries(madeSourcesOfTodo({ threadId: 'claude-task-chat', cwd: project }))
+  const entries = await reader.entries(madePlanOfTodo({ id: 'todo-1', threadId: 'claude-task-chat', cwd: project }))
   const items = entries.map((entry) => entry.item)
   const byLabel = Object.fromEntries(items.map((item) => [item.label, item]))
 
@@ -170,6 +170,7 @@ test('a chat\'s list: files it made, then files it changed; moves followed, dele
     label: 'app.ts',
     path: join(project, 'app.ts'),
     threadId: 'claude-task-chat',
+    todoId: 'todo-1',
     atIso: '2026-12-12T09:01:00.000Z',
     preview: 'code',
   })
@@ -181,7 +182,7 @@ test('a chat\'s list: files it made, then files it changed; moves followed, dele
     'a file outside the task\'s folders is listed without a preview',
   )
   assert.match(byLabel['report.md'].id, /^[0-9a-f]{24}$/u)
-  const again = (await reader.entries(madeSourcesOfTodo({ threadId: 'claude-task-chat', cwd: project }))).map((entry) => entry.item.id)
+  const again = (await reader.entries(madePlanOfTodo({ id: 'todo-1', threadId: 'claude-task-chat', cwd: project }))).map((entry) => entry.item.id)
   assert.deepEqual(again, items.map((item) => item.id), 'ids are stable')
 })
 
@@ -189,7 +190,7 @@ test('a chat is read again only when it changes, and every time while it is repl
   const { base, project, thread } = await projectFixture(t)
   const chats = fakeChats({ 'claude-task-chat': thread })
   const reader = createMadeReader({ readThread: chats.readThread, worktreesRoot: join(base, 'worktrees') })
-  const sources = [{ threadId: 'claude-task-chat', folders: [project] }]
+  const sources = { chats: [{ threadId: 'claude-task-chat', folders: [project] }], declared: [] }
   await reader.entries(sources)
   await reader.entries(sources)
   assert.equal(chats.fullReads.length, 1)
@@ -207,8 +208,8 @@ test('previews by id: text as text/plain, images by type, SVG and text sandboxed
   const { base, project, thread } = await projectFixture(t)
   const chats = fakeChats({ 'claude-task-chat': thread })
   const reader = createMadeReader({ readThread: chats.readThread, worktreesRoot: join(base, 'worktrees') })
-  const todos = { 'todo-1': { threadId: 'claude-task-chat', cwd: project }, 'todo-plain': { threadId: null, cwd: null } }
-  const origin = await serveMade(t, { reader, todoSources: async (id) => (todos[id] ? madeSourcesOfTodo(todos[id]) : null) })
+  const todos = { 'todo-1': { id: 'todo-1', threadId: 'claude-task-chat', cwd: project }, 'todo-plain': { id: 'todo-plain', threadId: null, cwd: null } }
+  const origin = await serveMade(t, { reader, todoPlan: async (id) => (todos[id] ? madePlanOfTodo(todos[id]) : null), channelPlan: async () => null })
   const items = (await (await fetch(`${origin}/codex-api/made?todo=todo-1`)).json()).data.items
   const preview = (label) => fetch(`${origin}/codex-api/made/preview?todo=todo-1&item=${items.find((item) => item.label === label).id}`)
 
@@ -257,8 +258,8 @@ test('the preview takes ids only: no path, no other task\'s file, and nothing ou
   const other = { id: 'other-chat', cwd: outside, updatedAt: 1, status: { type: 'idle' }, turns: [turn(1, [fileChange('completed', [add(join(outside, 'secret.md'))])])] }
   const chats = fakeChats({ 'claude-task-chat': thread, 'other-chat': other })
   const reader = createMadeReader({ readThread: chats.readThread, worktreesRoot: join(base, 'worktrees') })
-  const todos = { 'todo-1': { threadId: 'claude-task-chat', cwd: project }, 'todo-2': { threadId: 'other-chat', cwd: outside }, 'todo-plain': { threadId: null, cwd: null } }
-  const origin = await serveMade(t, { reader, todoSources: async (id) => (todos[id] ? madeSourcesOfTodo(todos[id]) : null) })
+  const todos = { 'todo-1': { id: 'todo-1', threadId: 'claude-task-chat', cwd: project }, 'todo-2': { id: 'todo-2', threadId: 'other-chat', cwd: outside }, 'todo-plain': { id: 'todo-plain', threadId: null, cwd: null } }
+  const origin = await serveMade(t, { reader, todoPlan: async (id) => (todos[id] ? madePlanOfTodo(todos[id]) : null), channelPlan: async (id) => (id === 'everything' ? { chats: [], declared: [] } : null) })
   const get = async (query, init) => {
     const response = await fetch(`${origin}/codex-api/made${query}`, init)
     const json = response.headers.get('content-type')?.startsWith('application/json')
@@ -275,7 +276,8 @@ test('the preview takes ids only: no path, no other task\'s file, and nothing ou
   assert.deepEqual(await get(`/preview?todo=todo-1&path=${encodeURIComponent(join(project, 'report.md'))}`), [404, { error: 'That file is not in the list.' }], 'a path parameter means nothing')
   assert.deepEqual(await get('?todo=missing'), [404, { error: 'There is no such task.' }])
   assert.deepEqual(await get('?todo=todo-plain'), [200, { data: { items: [] } }], 'a task without a chat made nothing yet')
-  assert.deepEqual(await get('?channel=everything'), [200, { data: { items: [] } }], 'channels list nothing until they are wired in')
+  assert.deepEqual(await get('?channel=everything'), [200, { data: { items: [] } }], 'a channel whose chats made nothing lists nothing')
+  assert.deepEqual(await get('?channel=gone'), [404, { error: 'There is no such channel.' }])
   assert.equal((await get(''))[0], 400)
   assert.equal((await get('?todo=todo-1&channel=everything'))[0], 400)
   assert.equal((await get('?todo=todo-1', { method: 'POST' }))[0], 405)
@@ -290,7 +292,7 @@ test("a chat's own list: its files only, previewed by id from its folders, for t
   const other = { id: 'other-chat', cwd: outside, updatedAt: 1, status: { type: 'idle' }, turns: [turn(1, [fileChange('completed', [add(join(outside, 'secret.md'))])])] }
   const chats = fakeChats({ 'claude-task-chat': thread, 'other-chat': other })
   const reader = createMadeReader({ readThread: chats.readThread, worktreesRoot: join(base, 'worktrees') })
-  const origin = await serveMade(t, { reader, todoSources: async () => null })
+  const origin = await serveMade(t, { reader, todoPlan: async () => null, channelPlan: async () => null })
   const list = async (query) => {
     const response = await fetch(`${origin}/codex-api/made${query}`)
     return [response.status, await response.json()]
@@ -316,20 +318,129 @@ test("a chat's own list: its files only, previewed by id from its folders, for t
   assert.equal((await list(`?thread=${'x'.repeat(201)}`))[0], 400)
 })
 
-test("channels list their chats' files once the channel store is wired in; a file two chats wrote is listed once", async (t) => {
+test("a channel lists its own chat's files and its tasks' lists; a file two chats wrote is listed once", async (t) => {
   const { base, project, thread } = await projectFixture(t)
   const channelChat = { id: 'channel-chat', cwd: project, updatedAt: 5, status: { type: 'idle' }, turns: [turn(5, [fileChange('completed', [update(join(project, 'final.md')), add(join(project, 'plan.md'))])])] }
-  const chats = fakeChats({ 'claude-task-chat': thread, 'channel-chat': channelChat })
+  const otherChat = { id: 'other-task-chat', cwd: project, updatedAt: 5, status: { type: 'idle' }, turns: [turn(6, [fileChange('completed', [add(join(project, 'elsewhere.md'))])])] }
+  const chats = fakeChats({ 'claude-task-chat': thread, 'channel-chat': channelChat, 'other-task-chat': otherChat })
   const reader = createMadeReader({ readThread: chats.readThread, worktreesRoot: join(base, 'worktrees') })
+  const work = { id: 'ch_work', threadId: 'channel-chat', cwd: project }
+  const todos = [
+    { id: 'todo-work', channelId: 'ch_work', threadId: 'claude-task-chat', cwd: project, updatedAtIso: '2026-12-12T09:00:00.000Z' },
+    { id: 'todo-other', channelId: 'ch_other', threadId: 'other-task-chat', cwd: project, updatedAtIso: '2026-12-12T09:05:00.000Z' },
+    { id: 'todo-everything', threadId: null, cwd: null, updatedAtIso: '2026-12-12T09:06:00.000Z', made: [{ label: 'Live site', detail: null, link: { kind: 'url', target: 'https://example.com/' }, atIso: '2026-12-12T09:06:00.000Z', byThreadId: 'everything-chat' }] },
+  ]
   const origin = await serveMade(t, {
     reader,
-    todoSources: async () => null,
-    channelSources: async (id) => (id === 'ch_work' ? [{ threadId: 'channel-chat', folders: [project] }, ...madeSourcesOfTodo({ threadId: 'claude-task-chat', cwd: project })] : null),
+    todoPlan: async () => null,
+    channelPlan: async (id) => (id === 'ch_work' ? madePlanOfChannel(work, todos) : id === 'everything' ? madePlanOfChannel({ id: 'everything', threadId: null, cwd: project }, todos) : null),
   })
-  const items = (await (await fetch(`${origin}/codex-api/made?channel=ch_work`)).json()).data.items
-  assert.deepEqual([items[0].label, items[0].kind, items[0].threadId], ['plan.md', 'made', 'channel-chat'])
-  assert.deepEqual(items.filter((item) => item.label === 'final.md').map((item) => [item.kind, item.threadId]), [['made', 'claude-task-chat']], 'listed once, as made by the task chat, though the channel chat edited it later')
-  assert.equal((await fetch(`${origin}/codex-api/made?channel=ch_other`)).status, 404)
+  const list = async (id) => (await (await fetch(`${origin}/codex-api/made?channel=${id}`)).json()).data.items
+
+  const items = await list('ch_work')
+  assert.deepEqual([items[0].label, items[0].kind, items[0].threadId, items[0].todoId], ['plan.md', 'made', 'channel-chat', null], "the channel's own chat's files belong to no task")
+  assert.deepEqual(items.filter((item) => item.label === 'final.md').map((item) => [item.kind, item.threadId, item.todoId]), [['made', 'claude-task-chat', 'todo-work']], 'listed once, as made by the task chat, though the channel chat edited it later')
+  assert.equal(items.some((item) => item.label === 'elsewhere.md' || item.url), false, "another channel's tasks are not in it")
+  const everything = await list('everything')
+  assert.deepEqual(['elsewhere.md', 'final.md', 'https://example.com/'].map((key) => everything.some((item) => item.label === key || item.url === key)), [true, true, true], "Everything's list has every task's")
+  assert.equal((await fetch(`${origin}/codex-api/made?channel=ch_gone`)).status, 404)
+
+  // A channel with many tasks reads its own chat and the chats of the tasks changed most recently.
+  const many = Array.from({ length: MAX_CHANNEL_CHATS + 5 }, (_, index) => ({ id: `todo-${String(index)}`, channelId: 'ch_work', threadId: `chat-${String(index)}`, cwd: null, updatedAtIso: new Date(Date.UTC(2026, 11, 1, 0, index)).toISOString() }))
+  const plan = madePlanOfChannel(work, [...many, { ...many[0], id: 'todo-same-chat', threadId: 'channel-chat' }])
+  assert.equal(plan.chats.length, MAX_CHANNEL_CHATS)
+  assert.deepEqual(plan.chats.slice(0, 3).map((source) => [source.threadId, source.todoId]), [['channel-chat', undefined], [`chat-${String(MAX_CHANNEL_CHATS + 4)}`, `todo-${String(MAX_CHANNEL_CHATS + 4)}`], [`chat-${String(MAX_CHANNEL_CHATS + 3)}`, `todo-${String(MAX_CHANNEL_CHATS + 3)}`]], 'its own chat once, then the newest tasks')
+})
+
+test('what chats listed joins a task\'s list: named as listed, previewed only under the task\'s folders, asked of the chat that made it', async (t) => {
+  const { base, project, outside, thread } = await projectFixture(t)
+  await write(join(project, 'renders', 'cars.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47]))
+  await write(join(project, 'renders', 'cars.pdf'), '%PDF-1.4\n%fake\n')
+  await write(join(base, 'chat-folder', 'shot.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47]))
+  const chatThread = { ...thread, cwd: join(base, 'chat-folder') }
+  const chats = fakeChats({ 'claude-task-chat': chatThread })
+  const reader = createMadeReader({ readThread: chats.readThread, worktreesRoot: join(base, 'worktrees') })
+  const listed = (target, fields = {}) => ({ label: null, detail: null, link: { kind: target.startsWith('http') ? 'url' : 'file', target }, atIso: '2026-12-12T10:00:00.000Z', byThreadId: 'claude-task-chat', ...fields })
+  const todo = {
+    id: 'todo-1',
+    threadId: 'claude-task-chat',
+    cwd: project,
+    made: [
+      listed(join(project, 'renders', 'cars.png'), { label: 'Car comparison chart', detail: 'Rendered from the prices' }),
+      listed(join(project, 'report.md'), { label: 'The report, as listed', atIso: '2026-12-12T08:00:00.000Z' }),
+      listed('https://cars.example.com/plan', { detail: 'Live on Vercel', byThreadId: 'follower-chat' }),
+      listed(join(base, 'chat-folder', 'shot.png')),
+      listed(join(outside, 'secret.md')),
+      listed(join(project, '.env.local')),
+      listed(join(project, 'keys', 'prod.pem')),
+      listed(join(project, 'renders', 'cars.pdf'), { byThreadId: null }),
+    ],
+  }
+  const origin = await serveMade(t, { reader, todoPlan: async (id) => (id === 'todo-1' ? madePlanOfTodo(todo) : null), channelPlan: async () => null })
+  const items = (await (await fetch(`${origin}/codex-api/made?todo=todo-1`)).json()).data.items
+  const byLabel = Object.fromEntries(items.map((item) => [item.label, item]))
+
+  assert.deepEqual(byLabel['Car comparison chart'], {
+    id: byLabel['Car comparison chart'].id,
+    kind: 'made',
+    label: 'Car comparison chart',
+    path: join(project, 'renders', 'cars.png'),
+    detail: 'Rendered from the prices',
+    threadId: 'claude-task-chat',
+    todoId: 'todo-1',
+    atIso: '2026-12-12T10:00:00.000Z',
+    preview: 'image',
+  })
+  assert.deepEqual(byLabel['cars.example.com'], {
+    id: byLabel['cars.example.com'].id,
+    kind: 'made',
+    label: 'cars.example.com',
+    path: '',
+    url: 'https://cars.example.com/plan',
+    detail: 'Live on Vercel',
+    threadId: 'claude-task-chat',
+    todoId: 'todo-1',
+    atIso: '2026-12-12T10:00:00.000Z',
+    preview: null,
+  }, "a page another chat listed is asked of the task's chat")
+  assert.equal(byLabel['cars.pdf'].threadId, 'claude-task-chat', 'listed by nobody known: asked of the task\'s chat')
+  assert.deepEqual(items.filter((item) => item.path === join(project, 'report.md')).map((item) => item.label), ['The report, as listed'], 'a file a chat wrote and listed is listed once, as listed')
+  assert.equal(byLabel['The report, as listed'].preview, 'markdown')
+  assert.equal(byLabel['shot.png'].preview, 'image', "the task's chat's own folder counts")
+  assert.equal(byLabel['secret.md'].preview, null, "outside the task's folders: listed, never previewed")
+  assert.equal(items.some((item) => ['.env.local', 'prod.pem'].includes(item.label)), false, 'hidden and secret-looking files are never listed')
+  assert.deepEqual(items.slice(0, 2).map((item) => item.atIso), ['2026-12-12T10:00:00.000Z', '2026-12-12T10:00:00.000Z'], 'newest first')
+
+  const preview = (label) => fetch(`${origin}/codex-api/made/preview?todo=todo-1&item=${byLabel[label].id}`)
+  assert.deepEqual([(await preview('Car comparison chart')).status, (await preview('shot.png')).headers.get('content-type')], [200, 'image/png'])
+  const page = await preview('cars.example.com')
+  assert.deepEqual([page.status, await page.json()], [415, { error: 'This is a page online: open it instead.' }])
+  assert.equal((await preview('secret.md')).status, 403)
+  const again = (await (await fetch(`${origin}/codex-api/made?todo=todo-1`)).json()).data.items.map((item) => item.id)
+  assert.deepEqual(again, items.map((item) => item.id), 'ids are stable')
+})
+
+test("a task's list has the files of the chats its repeats ran in, newest first", async (t) => {
+  const { base, project } = await projectFixture(t)
+  const run = (id, name, minute) => ({ id, cwd: project, updatedAt: minute, status: { type: 'idle' }, turns: [turn(minute, [fileChange('completed', [add(join(project, name))])])] })
+  const chats = fakeChats({ 'run-1': run('run-1', 'monday.md', 1), 'run-2': run('run-2', 'tuesday.md', 2), 'run-3': run('run-3', 'wednesday.md', 3) })
+  const schedule = (id, owner) => ({ id, owner })
+  const runOf = (scheduleId, threadId) => ({ scheduleId, threadId })
+  const snapshot = {
+    schedules: [schedule('s-task', { kind: 'task', todoId: 'todo-daily' }), schedule('s-check', { kind: 'checkIn', channelId: 'everything' })],
+    runs: [runOf('s-task', 'run-1'), runOf('s-check', 'channel-chat'), runOf('s-task', null), runOf('s-task', 'run-2'), runOf('s-task', 'run-2'), runOf('s-task', 'run-3')],
+  }
+  const runChats = repeatRunChats(snapshot)
+  assert.deepEqual([...runChats], [['todo-daily', ['run-3', 'run-2', 'run-1']]], 'task repeats only, each chat once, newest first')
+  assert.deepEqual(repeatRunChats(null), new Map())
+
+  const reader = createMadeReader({ readThread: chats.readThread, worktreesRoot: join(base, 'worktrees') })
+  const daily = { id: 'todo-daily', threadId: 'run-3', cwd: project }
+  const entries = await reader.entries(madePlanOfTodo(daily, runChats.get('todo-daily')))
+  assert.deepEqual(entries.map((entry) => [entry.item.label, entry.item.threadId, entry.item.todoId]), [
+    ['wednesday.md', 'run-3', 'todo-daily'], ['tuesday.md', 'run-2', 'todo-daily'], ['monday.md', 'run-1', 'todo-daily'],
+  ])
+  assert.deepEqual(madePlanOfTodo(daily, Array.from({ length: 20 }, (_, index) => `old-${String(index)}`)).chats.length, 9, 'its chat and the newest 8 runs')
 })
 
 test('worktrees under CODEX_HOME preview, though a chat folder inside ~/.codex or ~/.claude is no root', async (t) => {
@@ -348,7 +459,7 @@ test('worktrees under CODEX_HOME preview, though a chat folder inside ~/.codex o
     'claude-folder-chat': { id: 'claude-folder-chat', cwd: join(home, '.claude', 'project'), updatedAt: 1, status: { type: 'idle' }, turns: [turn(1, [fileChange('completed', [add('notes.md')])])] },
   })
   const reader = createMadeReader({ readThread: chats.readThread, worktreesRoot: worktrees })
-  const entries = await reader.entries([{ threadId: 'worktree-chat', folders: [] }, { threadId: 'claude-folder-chat', folders: [join(home, '.claude', 'project')] }])
+  const entries = await reader.entries({ chats: [{ threadId: 'worktree-chat', folders: [] }, { threadId: 'claude-folder-chat', folders: [join(home, '.claude', 'project')] }], declared: [] })
   assert.deepEqual(entries.map((entry) => [entry.item.label, entry.item.preview]).sort(), [['feature.ts', 'code'], ['notes.md', 'markdown']])
   const feature = await openMadePreview(entries.find((entry) => entry.item.label === 'feature.ts'))
   await feature.handle.close()

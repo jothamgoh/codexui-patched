@@ -1,5 +1,6 @@
 import type { UiMessage } from '../../../types/codex'
 import type { MadeItem, MadePreviewKind } from '../../../types/made'
+import { formatTimeAgo } from '../../../utils/relativeTime'
 
 /**
  * The files a chat made, as Duet shows them in its chat: a card under the reply of the turn that
@@ -21,11 +22,34 @@ const KIND_NAMES: Record<MadePreviewKind, string> = {
   pdf: 'PDF',
 }
 
-/** "Page · HTML", "Code · SH", "PDF": what a file is, as Duet's file card says it. */
-export function madeFileType(item: Pick<MadeItem, 'label' | 'preview'>): string {
-  const extension = item.label.includes('.') ? item.label.split('.').at(-1)!.toUpperCase() : ''
+/** A page's site, as people say it: "cars.example.com". */
+export function madeSite(url: string): string {
+  try {
+    return new URL(url).hostname.replace(/^www\./u, '') || url
+  } catch {
+    return url
+  }
+}
+
+/**
+ * "Page · HTML", "Code · SH", "PDF": what a file is, as Duet's file card says it, from its own
+ * name, since a chat may name what it listed in words; a page online, its site.
+ */
+export function madeFileType(item: Pick<MadeItem, 'label' | 'preview'> & Partial<Pick<MadeItem, 'path' | 'url'>>): string {
+  if (item.url) return madeSite(item.url)
+  const fileName = item.path?.split('/').at(-1) || item.label
+  const extension = fileName.includes('.') ? fileName.split('.').at(-1)!.toUpperCase() : ''
   const name = item.preview ? KIND_NAMES[item.preview] : 'File'
   return extension && extension !== name ? `${name} · ${extension}` : name
+}
+
+/**
+ * A row's second line in a Made list, as Duet's Make list says it: "Document · MD · 2 h ago", or
+ * the chat's own words for what it listed ("PDF, 3 pages · yesterday").
+ */
+export function madeItemLine(item: MadeItem, nowMs: number): string {
+  const when = item.atIso ? formatTimeAgo(item.atIso, nowMs) : ''
+  return [item.detail || madeFileType(item), when].filter(Boolean).join(' · ')
 }
 
 /** A link's path names the file: the whole path, the part after `~`, or a relative path's end. */

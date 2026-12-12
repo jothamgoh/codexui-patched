@@ -2,25 +2,46 @@ import { createHash } from 'node:crypto'
 import { constants } from 'node:fs'
 import { open, realpath, stat, type FileHandle } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
-import { basename, extname, isAbsolute, resolve, sep } from 'node:path'
-import type { TodoItem } from '../api/chatTasks'
+import { basename, extname, isAbsolute, join, resolve, sep } from 'node:path'
+import type { TodoItem, TodoMade } from '../api/chatTasks'
+import type { Channel } from '../types/channels'
 import type { MadeItem, MadePreviewKind } from '../types/made'
+import type { SchedulesSnapshot } from '../types/schedules'
+import { linkFallbackLabel } from '../utils/taskLinks'
+import { todoInScope } from '../utils/tasksView'
 import { LruCache } from './threadOutcomes'
 
 /**
- * The "Made" list of a task (see src/types/made.ts): the files its chats made or changed, read
- * from their file-change items, and the checks a file passes before CodexUI serves its preview.
+ * The "Made" list of a task or a channel (see src/types/made.ts): the files their chats made or
+ * changed, read from their file-change items, what chats listed with todo_update made, and the
+ * checks a file passes before CodexUI serves its preview.
  */
 
-/** A chat whose file changes count, and the folders besides its own its files may be previewed from. */
-export type MadeSource = { threadId: string; folders: string[] }
+/**
+ * A chat whose file changes count, the task it worked for (none for a channel's own chat or a
+ * chat's own list), and the folders besides its own its files may be previewed from.
+ */
+export type MadeSource = { threadId: string; folders: string[]; todoId?: string }
 
-/** A listed file and the folders, resolved, its preview must come from. */
+/**
+ * Something a chat listed for a task with todo_update made; the chat a change to it is asked of;
+ * and the task's folders, under which (or its chats' folders) its file must sit to be previewed.
+ */
+export type DeclaredSource = { todoId: string; made: TodoMade; threadId: string; folders: string[] }
+
+/** What one list draws on: chats' file changes, and what chats listed as made. */
+export type MadePlan = { chats: MadeSource[]; declared: DeclaredSource[] }
+
+/** A listed file or page and the folders, resolved, its preview must come from (none for a page). */
 export type MadeEntry = { item: MadeItem; roots: string[] }
 
 const MAX_TEXT_BYTES = 1024 * 1024
 const MAX_BINARY_BYTES = 15 * 1024 * 1024
 const MAX_ITEMS = 300
+/** The newest chats a task's repeats ran in whose files its list reads. */
+const MAX_RUN_CHATS = 8
+/** The most chats a channel's list reads: its own, then its tasks' as they changed most recently. */
+export const MAX_CHANNEL_CHATS = 24
 
 const TEXT_PREVIEWS = new Set<MadePreviewKind>(['markdown', 'code', 'html', 'text'])
 
@@ -194,8 +215,8 @@ function chatFiles(thread: unknown): ChatFiles {
 }
 
 /** The listed files of one chat, newest write first, with the roots their previews must come from. */
-function madeEntries(threadId: string, chat: ChatFiles, folders: readonly string[], worktreesRoot: string): MadeEntry[] {
-  const roots = previewRoots([chat.cwd, ...folders], worktreesRoot)
+function madeEntries(source: MadeSource, chat: ChatFiles, worktreesRoot: string): MadeEntry[] {
+  const roots = previewRoots([chat.cwd, ...source.folders], worktreesRoot)
   const entries: MadeEntry[] = []
   // Newest first, so files one turn wrote, which share its time, keep that order through the sort.
   for (const file of [...chat.files].reverse()) {
@@ -203,11 +224,12 @@ function madeEntries(threadId: string, chat: ChatFiles, folders: readonly string
     if (!isListed(file.path, place)) continue
     entries.push({
       item: {
-        id: madeItemId(threadId, file.path),
+        id: madeItemId(source.threadId, file.path),
         kind: file.kind,
         label: basename(file.path),
         path: file.path,
-        threadId,
+        threadId: source.threadId,
+        todoId: source.todoId ?? null,
         atIso: file.atIso,
         preview: place.root ? previewOf(file.path)?.kind ?? null : null,
       },
@@ -217,32 +239,127 @@ function madeEntries(threadId: string, chat: ChatFiles, folders: readonly string
   return entries
 }
 
-const isNewer = (left: MadeItem, right: MadeItem): boolean => (left.atIso ?? '') > (right.atIso ?? '')
+/** A path a chat wrote from its home folder (`~/…`) as an absolute one. */
+function expandHome(path: string): string {
+  return path.startsWith('~/') ? join(homedir(), path.slice(2)) : path
+}
 
 /**
- * Several chats' entries as one list: a file several chats wrote is listed once, as made by the
- * chat that made it, else as changed by the last to change it. Made files come first, then
- * changed ones, each newest first.
+ * What a chat listed as made, as an entry: a page online, which has no preview, or a file, listed
+ * unless it is hidden or looks like a secret, and previewed only under the task's folders and its
+ * chats'. Null for a link that names neither.
  */
-function mergeMadeEntries(lists: readonly MadeEntry[][]): MadeEntry[] {
-  const byPath = new Map<string, MadeEntry>()
+function declaredEntry(source: DeclaredSource, folders: readonly string[], worktreesRoot: string): MadeEntry | null {
+  const { made } = source
+  const listed = {
+    id: madeItemId(`todo:${source.todoId}`, `${made.link.kind}:${made.link.target}`),
+    kind: 'made' as const,
+    ...(made.detail ? { detail: made.detail } : {}),
+    threadId: source.threadId,
+    todoId: source.todoId,
+    atIso: made.atIso,
+  }
+  if (made.link.kind === 'url') {
+    return { item: { ...listed, label: made.label ?? linkFallbackLabel(made.link), path: '', url: made.link.target, preview: null }, roots: [] }
+  }
+  const path = made.link.kind === 'file' ? absolutePath(expandHome(made.link.target), '') : ''
+  if (!path) return null
+  const roots = previewRoots(folders, worktreesRoot)
+  const place = placeIn(path, roots)
+  if (place.segments.some((segment) => segment.startsWith('.')) || SECRET_NAME.test(basename(path))) return null
+  return { item: { ...listed, label: made.label ?? basename(path), path, preview: place.root ? previewOf(path)?.kind ?? null : null }, roots }
+}
+
+const isNewer = (left: MadeItem, right: MadeItem): boolean => (left.atIso ?? '') > (right.atIso ?? '')
+
+/** What makes two items the same: a file's path, or a page's address. */
+const keyOf = (item: MadeItem): string => (item.url ? `url:${item.url}` : item.path)
+
+/**
+ * Several chats' entries and what chats listed as one list: a file several chats wrote is listed
+ * once, as made by the chat that made it, else as changed by the last to change it; a file or page
+ * a chat listed is listed as it was listed, last listed first. Made files come first, then changed
+ * ones, each newest first.
+ */
+function mergeMadeEntries(lists: readonly MadeEntry[][], declared: readonly MadeEntry[]): MadeEntry[] {
+  const byKey = new Map<string, MadeEntry>()
   for (const entry of lists.flat()) {
-    const current = byPath.get(entry.item.path)
+    const current = byKey.get(keyOf(entry.item))
     const wins = !current
       || (entry.item.kind === 'made' && current.item.kind === 'changed')
       || (entry.item.kind === current.item.kind && isNewer(entry.item, current.item))
-    if (wins) byPath.set(entry.item.path, entry)
+    if (wins) byKey.set(keyOf(entry.item), entry)
   }
-  return [...byPath.values()]
+  // A chat's own name for a file beats the file's: what it listed replaces what its changes show.
+  const listed = new Map<string, MadeEntry>()
+  for (const entry of declared) {
+    const current = listed.get(keyOf(entry.item))
+    if (!current || isNewer(entry.item, current.item)) listed.set(keyOf(entry.item), entry)
+  }
+  for (const [key, entry] of listed) byKey.set(key, entry)
+  return [...byKey.values()]
     .sort((left, right) => (left.item.kind === right.item.kind
       ? (right.item.atIso ?? '').localeCompare(left.item.atIso ?? '')
       : left.item.kind === 'made' ? -1 : 1))
     .slice(0, MAX_ITEMS)
 }
 
-/** A task's list draws on its chat; chats a repeat starts and declared items join it later. */
-export function madeSourcesOfTodo(todo: Pick<TodoItem, 'threadId' | 'cwd'>): MadeSource[] {
-  return todo.threadId ? [{ threadId: todo.threadId, folders: todo.cwd ? [todo.cwd] : [] }] : []
+/**
+ * A task's list: its chat's files, the files of the chats its repeats ran in (`runChats`, newest
+ * first), and what chats listed as made for it. A change to a listed item is asked of the task's
+ * chat that listed it; one another chat listed (a follower recording a result) goes to the task's
+ * chat now.
+ */
+export function madePlanOfTodo(todo: Pick<TodoItem, 'id' | 'threadId' | 'cwd' | 'made'>, runChats: readonly string[] = []): MadePlan {
+  const folders = todo.cwd ? [todo.cwd] : []
+  const threadIds = [...new Set([todo.threadId ?? '', ...runChats.slice(0, MAX_RUN_CHATS)].filter(Boolean))]
+  const ownChats = new Set(threadIds)
+  const askOf = (byThreadId: string | null): string => (byThreadId && ownChats.has(byThreadId) ? byThreadId : todo.threadId || byThreadId || '')
+  return {
+    chats: threadIds.map((threadId) => ({ threadId, folders, todoId: todo.id })),
+    declared: (todo.made ?? []).map((made) => ({ todoId: todo.id, made, threadId: askOf(made.byThreadId), folders })),
+  }
+}
+
+/**
+ * A channel's list: its own chat's files, then its tasks' lists (Everything's: every task's), the
+ * tasks changed most recently first. At most MAX_CHANNEL_CHATS chats are read; what chats listed
+ * costs no reading and is always in.
+ */
+export function madePlanOfChannel(
+  channel: Pick<Channel, 'id' | 'threadId' | 'cwd'>,
+  todos: readonly TodoItem[],
+  runChats: ReadonlyMap<string, readonly string[]> = new Map(),
+): MadePlan {
+  const scope = { channelId: channel.id, channelThreadId: channel.threadId }
+  const plans = todos
+    .filter((todo) => todoInScope(todo, scope))
+    .sort((left, right) => right.updatedAtIso.localeCompare(left.updatedAtIso))
+    .map((todo) => madePlanOfTodo(todo, runChats.get(todo.id)))
+  const own: MadeSource[] = channel.threadId ? [{ threadId: channel.threadId, folders: channel.cwd ? [channel.cwd] : [] }] : []
+  const seen = new Set<string>()
+  const chats = [...own, ...plans.flatMap((plan) => plan.chats)].filter((source) => {
+    if (seen.has(source.threadId)) return false
+    seen.add(source.threadId)
+    return true
+  })
+  return { chats: chats.slice(0, MAX_CHANNEL_CHATS), declared: plans.flatMap((plan) => plan.declared) }
+}
+
+/** The chats each task's repeats ran in, newest first, by task: a fresh repeat makes a new chat each run. */
+export function repeatRunChats(snapshot: Pick<SchedulesSnapshot, 'schedules' | 'runs'> | null): Map<string, string[]> {
+  const chats = new Map<string, string[]>()
+  if (!snapshot) return chats
+  const taskOf = new Map(snapshot.schedules.flatMap((schedule) => (schedule.owner.kind === 'task' ? [[schedule.id, schedule.owner.todoId] as const] : [])))
+  // The run log is oldest first.
+  for (const run of [...snapshot.runs].reverse()) {
+    const todoId = taskOf.get(run.scheduleId)
+    if (!todoId || !run.threadId) continue
+    const list = chats.get(todoId) ?? []
+    if (!list.includes(run.threadId) && list.length < MAX_RUN_CHATS) list.push(run.threadId)
+    chats.set(todoId, list)
+  }
+  return chats
 }
 
 export type MadeReaderOptions = {
@@ -257,8 +374,8 @@ export type MadeReaderOptions = {
 }
 
 export type MadeReader = {
-  /** The merged list for these chats; a chat that cannot be read adds nothing. */
-  entries: (sources: readonly MadeSource[]) => Promise<MadeEntry[]>
+  /** The merged list a plan draws on; a chat that cannot be read adds nothing. */
+  entries: (plan: MadePlan) => Promise<MadeEntry[]>
 }
 
 const CONCURRENCY = 4
@@ -293,23 +410,28 @@ export function createMadeReader(options: MadeReaderOptions): MadeReader {
   }
 
   return {
-    async entries(sources) {
+    async entries({ chats: sources, declared }) {
       // In the sources' order, whichever chat is read first, so ties come out the same each time.
       const lists: MadeEntry[][] = sources.map(() => [])
+      /** Each task's chats' folders, where what chats listed for it may also be previewed from. */
+      const taskFolders = new Map<string, string[]>()
       let next = 0
       const worker = async () => {
         while (next < sources.length) {
           const index = next++
           const source = sources[index]
           try {
-            lists[index] = madeEntries(source.threadId, await withTimeout(readChat(source.threadId), timeoutMs), source.folders, options.worktreesRoot)
+            const chat = await withTimeout(readChat(source.threadId), timeoutMs)
+            lists[index] = madeEntries(source, chat, options.worktreesRoot)
+            if (source.todoId && chat.cwd) taskFolders.set(source.todoId, [...(taskFolders.get(source.todoId) ?? []), chat.cwd])
           } catch (error) {
             console.warn(`[made] Could not read the files of chat ${source.threadId}:`, error instanceof Error ? error.message : error)
           }
         }
       }
       await Promise.all(Array.from({ length: Math.min(CONCURRENCY, sources.length) }, worker))
-      return mergeMadeEntries(lists)
+      const listed = declared.flatMap((source) => declaredEntry(source, [...source.folders, ...(taskFolders.get(source.todoId) ?? [])], options.worktreesRoot) ?? [])
+      return mergeMadeEntries(lists, listed)
     },
   }
 }
@@ -358,6 +480,7 @@ export function isTextPreview(kind: MadePreviewKind): boolean {
  * CodexUI previews are opened: text up to 1 MB, images and PDFs up to 15 MB.
  */
 export async function openMadePreview(entry: MadeEntry): Promise<OpenedPreview> {
+  if (!entry.item.path) throw new MadePreviewError('This is a page online: open it instead.', 415)
   const realPath = await realpath(entry.item.path).catch(() => null)
   if (!realPath) throw new MadePreviewError('The file is not there any more.', 404)
   const realRoots = (await Promise.all(entry.roots.map((root) => realpath(root).catch(() => null))))

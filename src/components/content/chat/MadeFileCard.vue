@@ -30,7 +30,7 @@ const icon = computed(() => (props.item.preview ? ICONS[props.item.preview] : Fi
     @click="emit('open', item)"
   >
     <span class="made-card-tile" aria-hidden="true">
-      <img v-if="picture && !failed" class="made-card-picture" :src="madePreviewUrl(threadId, item.id)" alt="" loading="lazy" decoding="async" @error="failed = true">
+      <img v-if="picture && !failed" class="made-card-picture" :src="madePreviewUrl({ threadId }, item.id)" alt="" loading="lazy" decoding="async" @error="failed = true">
       <component :is="icon" v-else class="made-card-icon" />
     </span>
     <span class="made-card-text">

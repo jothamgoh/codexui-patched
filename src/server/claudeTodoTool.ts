@@ -8,6 +8,7 @@ import { TODO_ACTIONS, TODO_DYNAMIC_TOOL_SPEC, TODO_TOOL_INSTRUCTIONS, type Todo
 const { properties } = TODO_DYNAMIC_TOOL_SPEC.inputSchema
 const updateFields = properties.updates.items.properties
 const resourceFields = properties.resources.items.properties
+const madeFields = properties.made.items.properties
 
 /**
  * The to-do tool Codex chats get as a dynamic tool, offered to Claude chats as an in-process MCP
@@ -37,6 +38,11 @@ export function createClaudeTodoTool(tool: TodoTool): ClaudeHostTool {
         label: z.string().optional().describe(resourceFields.label.description),
         detail: z.string().optional().describe(resourceFields.detail.description),
       })).optional().describe(properties.resources.description),
+      made: z.array(z.object({
+        link: z.string().describe(madeFields.link.description),
+        label: z.string().optional().describe(madeFields.label.description),
+        detail: z.string().optional().describe(madeFields.detail.description),
+      })).optional().describe(properties.made.description),
       queue: z.boolean().optional().describe(properties.queue.description),
       queueReason: z.string().optional().describe(properties.queueReason.description),
       reason: z.string().optional().describe(properties.reason.description),

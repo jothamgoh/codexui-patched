@@ -78,7 +78,7 @@ import type { GitWorkspaceReviewSource } from '../types/codex'
 import type { VoiceBridgeSources } from './voice/voiceRoutes'
 import { voiceChatModel } from './voice/voiceDelivery'
 import type { WatchBridgeSources } from './watch/watchRoutes'
-import { createMadeReader, madeSourcesOfTodo } from './madeFiles'
+import { createMadeReader, madePlanOfChannel, madePlanOfTodo, repeatRunChats } from './madeFiles'
 import { createMadeRoutes } from './madeRoutes'
 import { readHomeTimeZone } from './notificationSchedule'
 import { createProcessLease } from './processLease'
@@ -1719,6 +1719,8 @@ type SharedBridgeState = {
   mailbox: ChatMailbox
   /** Sends a chat the user's message as the composer does, steering a reply that is running. */
   sendUserMessage: SendUserMessage
+  /** A chat's name as pages show it: CodexUI's saved title, else the chat's own. */
+  readChatTitle: (threadId: string) => Promise<string>
   activeTurns: ActiveTurnTracker
   /** The inbox's lookup of last replies; its caches outlive a re-created middleware. */
   threadOutcomes: ThreadOutcomeReader
@@ -1954,6 +1956,7 @@ function getSharedBridgeState(): SharedBridgeState {
     inbox,
     mailbox,
     sendUserMessage,
+    readChatTitle,
     activeTurns,
     threadOutcomes,
     channels,
@@ -1992,14 +1995,33 @@ export function createCodexBridgeMiddleware(): CodexBridgeMiddleware {
   const handleScheduleRoute = createScheduleRoutes({ scheduler: shared.scheduler, repeats: shared.taskRepeats })
   const handleInboxRoute = createInboxRoutes(shared.inbox)
   const handleThreadOutcomeRoute = createThreadOutcomeRoute(shared.threadOutcomes)
+  /** The chats each task's repeats ran in, whose files its Made list shows; none when the run log can't be read. */
+  const readRunChats = async () => repeatRunChats(await shared.scheduler.read().catch((error: unknown) => {
+    console.warn('[made] Could not read the repeat runs:', getErrorMessage(error, 'Unknown schedules error'))
+    return null
+  }))
   const handleMadeRoute = createMadeRoutes({
     reader: createMadeReader({
       readThread: (threadId, includeTurns) => appServer.rpc('thread/read', { threadId, includeTurns }),
       worktreesRoot: join(getCodexHomeDir(), 'worktrees'),
     }),
-    todoSources: async (todoId) => {
+    todoPlan: async (todoId) => {
       const todo = (await todoStore.list()).find((entry) => entry.id === todoId)
-      return todo ? madeSourcesOfTodo(todo) : null
+      return todo ? madePlanOfTodo(todo, (await readRunChats()).get(todo.id)) : null
+    },
+    channelPlan: async (channelId) => {
+      const [{ channels }, todos, runChats] = await Promise.all([channelStore.read(), todoStore.list(), readRunChats()])
+      const channel = channels.find((entry) => entry.id === channelId)
+      return channel ? madePlanOfChannel(channel, todos, runChats) : null
+    },
+    ask: {
+      send: shared.sendUserMessage,
+      isDone: async (todoId) => Boolean((await todoStore.list()).find((todo) => todo.id === todoId)?.completedAtIso),
+      reopen: async (todoId) => {
+        const change = await todoStore.update(todoId, { completed: false })
+        if (change) appServer.publishLocalNotification(TODOS_UPDATED_METHOD, { todos: change.todos })
+      },
+      chatTitle: shared.readChatTitle,
     },
   })
 

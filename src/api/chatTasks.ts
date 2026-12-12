@@ -38,6 +38,27 @@ export type TodoResource = {
 }
 
 /**
+ * Something a task's work made that its chats' file edits don't show, as a chat lists it with
+ * todo_update made: a render, a screenshot, a PDF a command wrote, a page put online. The task's
+ * "Made" list (GET /codex-api/made) shows it beside the files its chats wrote.
+ */
+export type TodoMade = {
+  /** Its name; without one the list shows the file's name or the site. */
+  label: string | null
+  /** A short second line, such as "PDF, 3 pages". */
+  detail: string | null
+  /** A file on the host or a page online, never a chat. */
+  link: TodoLink
+  /** When it was listed. */
+  atIso: string
+  /** The chat that listed it, which a change to it is asked of. */
+  byThreadId: string | null
+}
+
+/** A made item as a chat sends it: the server stamps the time when `atIso` is missing. */
+export type TodoMadeDraft = Omit<TodoMade, 'atIso'> & { atIso: string | null }
+
+/**
  * Who ticked a to-do off: the user (on a page, or by approving a review its chat posted), or a
  * chat with todo_update, such as the task's own chat once its work is done.
  */
@@ -100,6 +121,11 @@ export type TodoItem = {
   /** "Decisions and updates", oldest first. */
   updates: TodoUpdate[]
   resources: TodoResource[]
+  /**
+   * What chats listed as made for it, oldest first; left out when none. Only chats set it, with
+   * todo_update: pages read it through the Made list, which checks every file it names.
+   */
+  made?: TodoMade[]
 }
 
 export type TodoPatch = {

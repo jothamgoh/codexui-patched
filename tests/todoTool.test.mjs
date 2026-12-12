@@ -131,6 +131,25 @@ test('update adds updates and resources, replaces steps, and finds the to-do its
   assert.deepEqual(listed.todos.map(({ state, chatId, steps, updates }) => ({ state, chatId, steps, updates })), [{ state: 'started', chatId: 'chat-work', steps: 2, updates: 2 }])
 })
 
+test("made lists what a task's work made: add and update take it, an item listed again moves to the end, and list counts it", async (t) => {
+  const { store, call } = await setUp(t)
+  await call({ action: 'add', text: 'Compare the Nagano cars', made: [{ link: '/work/trip/cars.pdf', label: 'Car comparison', detail: 'PDF, 3 pages' }] })
+  const [{ id }] = await store.list()
+  await store.update(id, { threadId: 'chat-work' })
+
+  assert.equal(await call({ action: 'update', made: [{ link: 'https://cars.example.com', label: 'Comparison page', detail: 'Live on Vercel' }, { link: '/work/trip/cars.pdf', label: 'Car comparison, v2' }] }, 'chat-work'), 'Updated: "Compare the Nagano cars".')
+  const [todo] = await store.list()
+  assert.deepEqual(todo.made.map((entry) => [entry.label, entry.link, entry.byThreadId, entry.atIso]), [
+    ['Comparison page', { kind: 'url', target: 'https://cars.example.com/' }, 'chat-work', '2026-12-12T09:00:00.000Z'],
+    ['Car comparison, v2', { kind: 'file', target: '/work/trip/cars.pdf' }, 'chat-work', '2026-12-12T09:00:00.000Z'],
+  ], 'listed again, the file replaces the one before and moves to the end')
+
+  const listed = JSON.parse(await call({ action: 'list' }))
+  assert.equal(listed.todos[0].made, 2)
+  await call({ action: 'add', text: 'Nothing made yet' })
+  assert.equal('made' in JSON.parse(await call({ action: 'list' })).todos.find((entry) => entry.text === 'Nothing made yet'), false)
+})
+
 test('list shows open to-dos first, with dates in Singapore time', async (t) => {
   const { call, store } = await setUp(t)
   assert.equal(await call({ action: 'list' }), 'The user has no tasks.')
@@ -226,7 +245,8 @@ test('a bad call fails with a message the model can act on and changes nothing',
   await assert.rejects(run({ action: 'delete', todoId: 'missing' }), /No to-do has the id missing/u)
   await tool.run('chat-1', { action: 'add', text: 'Keep me' })
   const [kept] = await store.list()
-  await assert.rejects(run({ action: 'update', todoId: kept.id }), /Give text, note, dueAtIso, cwd, steps, updates, resources, follow or queue to update/u)
+  await assert.rejects(run({ action: 'update', todoId: kept.id }), /Give text, note, dueAtIso, cwd, steps, updates, resources, made, follow or queue to update/u)
+  await assert.rejects(run({ action: 'update', todoId: kept.id, made: [{ link: 'renders/out.png' }] }), /made\[0\]\.link must be an absolute file path or an http\(s\) URL/u)
   await assert.rejects(run({ action: 'update', todoId: kept.id, follow: 'no' }), /follow must be true or false/u)
   await assert.rejects(run({ action: 'update', text: 'Which one?' }), /todoId is required to update a to-do that this chat was not started from/u)
   await assert.rejects(run({ action: 'update', todoId: kept.id, text: '' }), /text is empty/u)
@@ -249,7 +269,10 @@ test('Claude chats get the same tool, with the instructions in its description',
   assert.match(claudeTool.description, /Don't repeat the outcome at length/u)
   assert.match(claudeTool.description, /in plain words with the real numbers, dates and deadlines/u, 'it asks for the plain voice')
   assert.match(claudeTool.description, /follow: false stops the notes/u)
-  assert.deepEqual(Object.keys(claudeTool.shape), ['action', 'todoId', 'text', 'note', 'dueAtIso', 'cwd', 'steps', 'updates', 'resources', 'queue', 'queueReason', 'reason', 'here', 'follow', 'message', 'repeat'])
+  assert.deepEqual(Object.keys(claudeTool.shape), ['action', 'todoId', 'text', 'note', 'dueAtIso', 'cwd', 'steps', 'updates', 'resources', 'made', 'queue', 'queueReason', 'reason', 'here', 'follow', 'message', 'repeat'])
+  assert.match(claudeTool.description, /List what a task's work made with made when your file edits don't show it, such as renders, screenshots and pages you put online: its task page shows them with previews\./u)
+  assert.equal(claudeTool.shape.made.safeParse([{ link: '/work/trip/cars.pdf', label: 'Car comparison', detail: 'PDF, 3 pages' }, { link: 'https://trip.example.com' }]).success, true)
+  assert.equal(claudeTool.shape.made.safeParse([{ label: 'No link' }]).success, false)
   for (const repeat of [{ every: 'day', at: '08:45', chat: 'fresh' }, 'FREQ=MONTHLY;BYMONTHDAY=1;BYHOUR=9;BYMINUTE=0', null, undefined]) {
     assert.equal(claudeTool.shape.repeat.safeParse(repeat).success, true, JSON.stringify(repeat))
   }

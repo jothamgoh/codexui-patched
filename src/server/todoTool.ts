@@ -2,6 +2,7 @@ import { TODO_TOOL_NAME, todoPageHref, type TodoItem, type TodoQueue, type TodoR
 import { DEFAULT_AUTOMATION_TIME_ZONE } from '../types/automations'
 import { EVERYTHING_CHANNEL_ID, type Channel } from '../types/channels'
 import type { ReasoningEffort } from '../types/codex'
+import { CHAT_MAIL_SEPARATOR } from '../utils/chatMail'
 import { shortenedNote, type Shortening } from '../utils/clipText'
 import { isSuggestedTodo, todoChatMessage } from '../utils/inboxTasks'
 import { todoMarkdownLink } from '../utils/taskLinks'
@@ -159,6 +160,14 @@ export type StartTaskInput = ({ todoId: string } | { create: NewTodo }) & {
   fresh?: boolean
   /** The new chat's reasoning effort, in place of the default. */
   effort?: ReasoningEffort
+  /**
+   * Whether the starting chat hears [Task] notes about the task: true unless set. A scheduled run
+   * starts a task for the chat that follows it, with that chat's own setting, so a repeat never
+   * turns back on notes the user turned off.
+   */
+  follow?: boolean
+  /** What the new chat's first message opens with, before the brief: a scheduled run's [Repeat] part. */
+  lead?: string
 }
 
 /**
@@ -377,10 +386,11 @@ export function createTodoTool(options: TodoToolOptions) {
       const titles = new Map(await Promise.all(linkedChatIds(brief).map(async (id) => [id, await taskChats.chatTitle(id).catch(() => '')] as const)))
       let chat: StartedChat
       try {
+        const message = todoChatMessage(brief, (id) => titles.get(id) ?? '')
         chat = await taskChats.start({
           cwd,
           name: taskNoteTitle(todo.text),
-          message: todoChatMessage(brief, (id) => titles.get(id) ?? ''),
+          message: input.lead ? `${input.lead}${CHAT_MAIL_SEPARATOR}${message}` : message,
           ...(input.effort ? { effort: input.effort } : {}),
         })
       } catch (error) {
@@ -392,7 +402,7 @@ export function createTodoTool(options: TodoToolOptions) {
         threadId: chat.threadId,
         cwd,
         suggestedByThreadId: threadId,
-        follow: true,
+        follow: input.follow ?? true,
         resources,
         ...(current.channelId || !channelId ? {} : { channelId }),
       }), threadId)

@@ -311,6 +311,23 @@ test("a fresh start gives a task with a chat a new one, which becomes the task's
   assert.equal(chats.sent.length, 1, "the old chat's replies send no notes")
 })
 
+test("a start for the task's follower can keep its notes as they were, and a lead opens the new chat's first message", async (t) => {
+  const { store, tool, started, titles, folders } = await setUp(t)
+  const quiet = (await store.create({ text: 'Check the job boards', note: null, cwd: folders.project, dueAtIso: null, suggestedByThreadId: TRAVEL_CHAT })).todo
+  await store.update(quiet.id, { follow: false })
+  const lead = '[Repeat] “Check the job boards” repeats daily at 8:45 AM; this is run 1 (task x):'
+
+  await tool.startTask({ threadId: TRAVEL_CHAT, todoId: quiet.id, follow: false, lead })
+  const todo = (await store.list()).find((entry) => entry.id === quiet.id)
+  assert.deepEqual([todo.threadId, todo.suggestedByThreadId, todo.follow], ['claude-task-1', TRAVEL_CHAT, false], 'the notes the user turned off stay off')
+  assert.equal(started[0].message, `${lead}\n\n${todoChatMessage(todo, (threadId) => titles[threadId] ?? '')}`)
+
+  await tool.startTask({ threadId: TRAVEL_CHAT, todoId: quiet.id, fresh: true })
+  const again = (await store.list()).find((entry) => entry.id === quiet.id)
+  assert.equal(again.follow, true, 'without follow, the chat that starts a task follows it, as todo_update start does')
+  assert.equal(started[1].message, todoChatMessage(again, (threadId) => titles[threadId] ?? ''), 'without a lead, the brief alone')
+})
+
 test('todo_update start refuses while a check-in runs in the calling chat; other chats and scheduled starts go ahead', async (t) => {
   const { store, tool, started, control } = await setUp(t)
   const passport = (await store.create({ text: 'Renew the passport', note: null, cwd: null, dueAtIso: null })).todo

@@ -336,6 +336,7 @@
                 </div>
               </div>
 
+              <div v-if="isMobile" ref="pipPlaceInNewChat" class="chat-pip-place" />
               <VoiceDeliveryBanner
                 v-if="visibleVoiceDelivery"
                 :key="visibleVoiceDelivery.result.code"
@@ -449,6 +450,8 @@
               </div>
 
               <div class="composer-with-queue">
+                <!-- Phones: the floating ask card docks here (ChatPip.vue), off the feed's text. -->
+                <div v-if="isMobile" ref="pipPlaceInChat" class="chat-pip-place" />
                 <TaskOpenQuestion v-if="isTaskRoute && taskThreadId" :thread-id="taskThreadId" />
                 <!-- Its chat's approvals and questions, pinned here by the conversation (pinRequestsTo). -->
                 <div v-if="isTaskRoute && taskThreadId" id="task-pinned-requests" />
@@ -584,7 +587,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch, watchEffect } from 'vue'
 import { ArrowLeft, Blocks, Check, ChevronDown, ChevronRight, Ellipsis, ListChecks, Menu, Plus, Search } from '@lucide/vue'
 import { useRoute, useRouter, type RouteLocationRaw } from 'vue-router'
 import DesktopLayout from './components/layout/DesktopLayout.vue'
@@ -603,6 +606,7 @@ import InboxCardSheet from './components/content/inbox/InboxCardSheet.vue'
 import TaskDetails from './components/content/tasks/TaskDetails.vue'
 import type { TaskEdit } from './components/content/tasks/TaskBrief.vue'
 import TaskOpenQuestion from './components/content/tasks/TaskOpenQuestion.vue'
+import { pipPlace } from './components/content/inbox/pipPlace'
 import TaskPageHost from './components/content/tasks/TaskPageHost.vue'
 import TasksScreen from './components/content/tasks/TasksScreen.vue'
 import { copyText } from './components/content/chat/clipboard'
@@ -910,6 +914,10 @@ const routeTargetThreadId = computed(() => {
 /** The phone's channels drawer (the ☰), and the desktop's channel picker. */
 const channelPickerOpen = ref(false)
 const channelSheet = ref<{ open: boolean; channel: Channel | null }>({ open: false, channel: null })
+/** Phones: where the floating ask card docks, above the reply bar of the screen that shows. */
+const pipPlaceInChat = ref<HTMLElement | null>(null)
+const pipPlaceInNewChat = ref<HTMLElement | null>(null)
+watchEffect(() => { pipPlace.value = pipPlaceInChat.value ?? pipPlaceInNewChat.value })
 const taskDetailsOpen = ref(false)
 const taskMenuOpen = ref(false)
 const taskDeleteConfirming = ref(false)
@@ -3137,6 +3145,19 @@ async function submitFirstMessageForNewThread(
  * descendant selector: `:global(…) .x` would compile to the whole layout and hide the composer.
  */
 .desktop-layout.is-keyboard-open .phone-tab-bar {
+  display: none;
+}
+
+/* Phones: the floating ask card's place, as wide as the reply bar under it. */
+.chat-pip-place {
+  width: 100%;
+  max-width: calc(var(--chat-column-width) + 2.5rem);
+  margin: 0 auto;
+  padding: 0 12px;
+}
+
+/* While Jo types, the card steps aside, as it did when it floated: the keyboard leaves little room. */
+.desktop-layout.is-keyboard-open .chat-pip-place {
   display: none;
 }
 

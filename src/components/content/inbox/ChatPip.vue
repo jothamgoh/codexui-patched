@@ -1,13 +1,15 @@
 <template>
-  <Teleport to="body">
+  <Teleport :to="docked ? pipPlace! : 'body'">
     <Transition name="chat-pip" mode="out-in">
       <aside
-        v-if="pip && placement.visible"
+        v-if="pip && (docked || placement.visible)"
         :key="pip.threadId"
         ref="cardRef"
         class="chat-pip"
-        :style="placementStyle"
+        :class="{ 'is-docked': docked }"
+        :style="docked ? undefined : placementStyle"
         aria-label="Chat status"
+        data-chat-pip
       >
         <button class="chat-pip-open" type="button" :aria-label="openLabel" @click="emit('open', pip.threadId)">
           <span class="chat-pip-title">{{ pip.title }}</span>
@@ -15,13 +17,16 @@
             <span class="chat-pip-lead">{{ pip.lead }}</span>
             <span class="chat-pip-detail">{{ pip.detail }}</span>
           </span>
+          <ChevronRight v-if="docked" class="chat-pip-chevron" aria-hidden="true" />
         </button>
         <button class="chat-pip-close" type="button" aria-label="Hide until something changes" title="Hide until something changes" @click="emit('dismiss')">
           <X aria-hidden="true" />
         </button>
       </aside>
     </Transition>
-    <!-- Says when a chat needs Jo. -->
+  </Teleport>
+  <!-- Says when a chat needs Jo; it stays put wherever the card goes. -->
+  <Teleport to="body">
     <p class="sr-only" aria-live="polite">{{ announcement }}</p>
   </Teleport>
 </template>
@@ -29,14 +34,17 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { X } from '@lucide/vue'
+import { ChevronRight, X } from '@lucide/vue'
 import { useMobile } from '../../../composables/useMobile'
 import { pipPlacement, type ChatPip } from '../../../utils/chatPip'
+import { pipPlace } from './pipPlace'
 
 /**
  * Claude Duet's floating card for a chat that needs Jo (see utils/chatPip.ts), in orange.
- * Phones: a compact card top-right under the header. Desktop: a small card bottom-right of the
- * chat area, above the composer. A tap opens the chat, or a decision's inbox card.
+ * Phones: a slim card docked just above the reply bar (pipPlace), between the feed and the reply
+ * bar, so it never covers the feed's text; where a screen has no reply bar, a compact card
+ * top-right under the header. Desktop: a small card bottom-right of the chat area, above the
+ * composer. A tap opens the chat, or a decision's inbox card.
  */
 const props = defineProps<{ pip: ChatPip | null }>()
 const emit = defineEmits<{
@@ -47,6 +55,8 @@ const emit = defineEmits<{
 const { isMobile } = useMobile()
 const route = useRoute()
 const cardRef = ref<HTMLElement | null>(null)
+/** Phones dock the card above the reply bar wherever the screen keeps a place for it. */
+const docked = computed(() => isMobile.value && pipPlace.value !== null)
 
 const announcement = computed(() => props.pip ? `${props.pip.lead} in ${props.pip.title}: ${props.pip.detail.toLowerCase()}.` : '')
 const openLabel = computed(() => props.pip ? `${announcement.value} Open the ${props.pip.cardId ? 'card' : 'chat'}.` : '')
@@ -236,6 +246,68 @@ watch(() => [props.pip?.threadId, route.fullPath], () => { void nextTick(schedul
   height: 15px;
 }
 
+/*
+ * Phones, docked above the reply bar: a slim card the width of the reply bar, ✕ on the left, the
+ * chat's name and what it needs on two lines, and a chevron. The feed ends above it.
+ */
+.chat-pip.is-docked {
+  position: relative;
+  z-index: auto;
+  top: auto;
+  right: auto;
+  width: 100%;
+  margin-bottom: 8px;
+  border-radius: 20px;
+}
+
+.chat-pip.is-docked .chat-pip-open {
+  min-height: 56px;
+  justify-content: center;
+  gap: 1px;
+  padding: 8px 38px 9px 52px;
+}
+
+.chat-pip.is-docked .chat-pip-title {
+  text-indent: 0;
+  font-size: 15px;
+  -webkit-line-clamp: 1;
+}
+
+.chat-pip.is-docked .chat-pip-state {
+  flex-direction: row;
+  align-items: center;
+  gap: 0;
+}
+
+.chat-pip.is-docked .chat-pip-lead {
+  flex: none;
+  max-width: 100%;
+}
+
+.chat-pip.is-docked .chat-pip-detail::before {
+  content: '·';
+  margin: 0 6px;
+  color: rgba(255, 255, 255, 0.75);
+}
+
+.chat-pip.is-docked .chat-pip-close {
+  top: 50%;
+  left: 9px;
+  width: 30px;
+  height: 30px;
+  transform: translateY(-50%);
+}
+
+.chat-pip-chevron {
+  position: absolute;
+  top: 50%;
+  right: 12px;
+  width: 18px;
+  height: 18px;
+  color: rgba(255, 255, 255, 0.85);
+  transform: translateY(-50%);
+}
+
 /* Desktop: bottom-right of the chat area, just above the composer (see pipPlacement). */
 @media (min-width: 768px) {
   .chat-pip {
@@ -312,6 +384,11 @@ watch(() => [props.pip?.threadId, route.fullPath], () => { void nextTick(schedul
   opacity: 0;
 }
 
+/* Docked above the reply bar, and on desktop, it rises into place. */
+.chat-pip.is-docked.chat-pip-enter-from {
+  transform: translateY(8px) scale(0.98);
+}
+
 @media (min-width: 768px) {
   .chat-pip-enter-from {
     transform: translateY(8px) scale(0.98);
@@ -323,7 +400,8 @@ watch(() => [props.pip?.threadId, route.fullPath], () => { void nextTick(schedul
     transition: opacity 120ms linear;
   }
 
-  .chat-pip-enter-from {
+  .chat-pip-enter-from,
+  .chat-pip.is-docked.chat-pip-enter-from {
     transform: none;
   }
 }

@@ -247,6 +247,30 @@ test('one reply starts at most three tasks; a start that fails gives its place b
   assert.match(codex.contentItems[0].text, /^Started "From Codex" in a new Claude chat, claude-task-\d+,/u)
 })
 
+test('startTask starts a task as todo_update start does for callers that make no tool call: no reply allowance, any effort, and the reply it started', async (t) => {
+  const { store, tool, started, titles, folders } = await setUp(t)
+  const suggested = (await store.create({ text: 'Check the job boards', note: 'New roles since yesterday.', cwd: folders.project, dueAtIso: null, suggestedByThreadId: 'chat-old' })).todo
+
+  const run = await tool.startTask({ threadId: TRAVEL_CHAT, todoId: suggested.id, effort: 'low' })
+  const [todo] = await store.list()
+  assert.deepEqual(run, { todo, threadId: 'claude-task-1', turnId: 'turn-task-1' })
+  assert.deepEqual(started, [{ cwd: folders.project, name: 'Check the job boards', message: todoChatMessage(todo, (threadId) => titles[threadId] ?? ''), effort: 'low' }])
+  assert.deepEqual(
+    { threadId: todo.threadId, suggestedByThreadId: todo.suggestedByThreadId, follow: todo.follow, channelId: todo.channelId, resources: todo.resources },
+    { threadId: 'claude-task-1', suggestedByThreadId: TRAVEL_CHAT, follow: true, channelId: TRAVEL, resources: [{ label: null, detail: null, link: { kind: 'chat', target: 'chat-old' } }] },
+    'the chat that starts it follows it, and the one that suggested it stays linked',
+  )
+
+  for (const text of ['One', 'Two', 'Three']) await tool.run(TRAVEL_CHAT, { action: 'start', text }, 'turn-1')
+  await assert.rejects(tool.run(TRAVEL_CHAT, { action: 'start', text: 'Four' }, 'turn-1'), /^Error: This reply already started 3 tasks/u)
+  for (const text of ['A', 'B', 'C', 'D']) {
+    const created = await tool.startTask({ threadId: TRAVEL_CHAT, create: { text, note: null, cwd: null, dueAtIso: null } })
+    assert.deepEqual([created.todo.text, created.todo.channelId, created.todo.suggestedByThreadId], [text, TRAVEL, TRAVEL_CHAT])
+  }
+  assert.equal(started.length, 8, "no reply's allowance limits starts that are no tool call")
+  assert.equal(started.slice(1).some((input) => 'effort' in input), false, 'without an effort, chats start at the default')
+})
+
 test("start refuses what it can't run, says why, and leaves nothing half made", async (t) => {
   const { store, tool, started, control, directory } = await setUp(t)
   const done = (await store.create({ text: 'Done already', note: null, cwd: null, dueAtIso: null })).todo

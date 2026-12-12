@@ -8,7 +8,7 @@ import { taskMessageText, type TaskMessageSender } from '../utils/taskMessages'
 import { taskNoteTitle } from '../utils/taskNotes'
 import type { StartedChat } from './claudeChats'
 import type { TaskProgress } from './taskFollower'
-import { parseNewTodo, parseResources, parseTodoPatch, parseUpdates, type TodoChange, type TodoStore } from './todoStore'
+import { parseNewTodo, parseResources, parseTodoPatch, parseUpdates, type NewTodo, type TodoChange, type TodoStore } from './todoStore'
 
 export const TODO_ACTIONS = ['add', 'list', 'complete', 'reopen', 'update', 'delete', 'start', 'message'] as const
 
@@ -125,6 +125,22 @@ type TodoToolOptions = {
   taskChats?: TaskChats
   maxStartsPerTurn?: number
 }
+
+/** A task to start now in a new chat of its own, for a chat's todo_update start or for the scheduler. */
+export type StartTaskInput = ({ todoId: string } | { create: NewTodo }) & {
+  /** The chat that starts it, which follows it from then on. */
+  threadId: string
+  /**
+   * For a todo_update call: the reply making it, which may start at most maxStartsPerTurn tasks.
+   * Scheduled runs aren't tool calls and leave it out.
+   */
+  toolCall?: { turnId: string }
+  /** The new chat's reasoning effort, in place of the default. */
+  effort?: ReasoningEffort
+}
+
+/** A started task, its new chat, and the reply its brief started there ('' when Claude named none). */
+export type StartedTask = { todo: TodoItem; threadId: string; turnId: string }
 
 export type TodoTool = ReturnType<typeof createTodoTool>
 
@@ -278,29 +294,28 @@ export function createTodoTool(options: TodoToolOptions) {
   }
 
   /**
-   * Runs a to-do now as a new Claude chat with its brief, created first when no todoId is given.
-   * The chat that starts a task follows it; one that suggested it before stays linked on its page.
+   * Runs a to-do now as a new Claude chat with its brief, created first from `create`. The chat
+   * that starts a task follows it; one that suggested it before stays linked on its page.
    */
-  const start = async (threadId: string, turnId: string, args: Record<string, unknown>): Promise<string> => {
+  const startTask = async (input: StartTaskInput): Promise<StartedTask> => {
     if (!taskChats) throw new Error('Starting tasks is not available here.')
-    if (!threadId) throw new Error('start could not tell which chat called it.')
-    const todoId = readTodoId(args)
-    const existing = todoId ? await findTodo(todoId) : null
+    const { threadId } = input
+    const existing = 'todoId' in input ? await findTodo(input.todoId) : null
     if (existing?.completedAtIso) throw new Error(`"${existing.text}" is done. Reopen it with reopen before starting it again.`)
     if (existing?.threadId) throw new Error(`"${existing.text}" already has a chat, ${existing.threadId}. Send it what to do with message instead.`)
-    const input = existing ? null : parseNewTodo(args)
-    const giveBack = reserveStart(threadId, turnId)
+    const fields = 'create' in input ? input.create : null
+    const giveBack = input.toolCall ? reserveStart(threadId, input.toolCall.turnId) : () => undefined
     try {
       const channel = channelOf(await channelsNow(), threadId)
-      const folder = existing?.cwd ?? input?.cwd ?? channel?.cwd ?? await readThreadCwd(threadId).catch(() => null)
+      const folder = existing?.cwd ?? fields?.cwd ?? channel?.cwd ?? await readThreadCwd(threadId).catch(() => null)
       if (!folder) throw new Error('Give the task a folder to run in with cwd.')
       const cwd = await taskChats.checkFolder(folder).catch((error: unknown) => {
         throw new Error(`The task's folder, ${folder}, can't be used: ${errorMessage(error)} Give it another with cwd.`)
       })
       await taskChats.ready()
       let todo = existing
-      if (!todo && input) {
-        const created = await store.create({ ...input, cwd, suggestedByThreadId: threadId, channelId: taskChannelId(channel) }, threadId)
+      if (!todo && fields) {
+        const created = await store.create({ ...fields, cwd, suggestedByThreadId: threadId, channelId: taskChannelId(channel) }, threadId)
         publish(created.todos)
         todo = created.todo
       }
@@ -311,29 +326,41 @@ export function createTodoTool(options: TodoToolOptions) {
         : todo.resources
       const brief: TodoItem = { ...todo, suggestedByThreadId: threadId, resources }
       const titles = new Map(await Promise.all(linkedChatIds(brief).map(async (id) => [id, await taskChats.chatTitle(id).catch(() => '')] as const)))
-      let chatId: string
+      let chat: StartedChat
       try {
-        chatId = (await taskChats.start({ cwd, name: taskNoteTitle(todo.text), message: todoChatMessage(brief, (id) => titles.get(id) ?? '') })).threadId
+        chat = await taskChats.start({
+          cwd,
+          name: taskNoteTitle(todo.text),
+          message: todoChatMessage(brief, (id) => titles.get(id) ?? ''),
+          ...(input.effort ? { effort: input.effort } : {}),
+        })
       } catch (error) {
         const added = existing ? '' : `"${todo.text}" is saved as a suggested task (to-do id ${todo.id}), but `
         throw new Error(`${added}its chat could not start: ${errorMessage(error)}`)
       }
       const channelId = taskChannelId(channel)
       const change = await store.update(todo.id, (current) => ({
-        threadId: chatId,
+        threadId: chat.threadId,
         cwd,
         suggestedByThreadId: threadId,
         follow: true,
         resources,
         ...(current.channelId || !channelId ? {} : { channelId }),
       }), threadId)
-      const started = settle(change, todo.id)
-      return `Started "${started.text}" in a new Claude chat, ${chatId}, with its brief as the first message. You follow it: a [Task] note comes each time its chat finishes a reply. Send it follow-ups with message. `
-        + `Its task page is ${todoPageHref(started.id)}; link it in your reply as ${todoMarkdownLink(started.text, started.id)}`
+      return { todo: settle(change, todo.id), threadId: chat.threadId, turnId: chat.turnId }
     } catch (error) {
       giveBack()
       throw error
     }
+  }
+
+  /** todo_update start: the calling chat starts a task, within its reply's allowance. */
+  const start = async (threadId: string, turnId: string, args: Record<string, unknown>): Promise<string> => {
+    if (!threadId) throw new Error('start could not tell which chat called it.')
+    const todoId = readTodoId(args)
+    const { todo, threadId: chatId } = await startTask({ threadId, ...(todoId ? { todoId } : { create: parseNewTodo(args) }), toolCall: { turnId } })
+    return `Started "${todo.text}" in a new Claude chat, ${chatId}, with its brief as the first message. You follow it: a [Task] note comes each time its chat finishes a reply. Send it follow-ups with message. `
+      + `Its task page is ${todoPageHref(todo.id)}; link it in your reply as ${todoMarkdownLink(todo.text, todo.id)}`
   }
 
   /**
@@ -427,5 +454,5 @@ export function createTodoTool(options: TodoToolOptions) {
     return { contentItems: [{ type: 'inputText' as const, text }], success: true }
   }
 
-  return { run, handleDynamicToolCall }
+  return { run, handleDynamicToolCall, startTask }
 }

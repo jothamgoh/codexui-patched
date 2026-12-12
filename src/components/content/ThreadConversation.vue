@@ -88,6 +88,9 @@
               @open="openTodoList"
             />
           </div>
+          <div v-else-if="message.inboxPost" class="message-stack" data-role="system">
+            <InboxPostRow :call="message.inboxPost" @open="openInboxCard" />
+          </div>
           <div v-else class="message-stack" :data-role="message.role">
             <TaskNotificationNote v-if="isTaskNotification(message)" :text="message.text" />
             <article
@@ -241,6 +244,11 @@
                     @pointerdown="onResponseSelectionPointerDown($event)"
                     @pointerup="onResponseSelectionPointerUp($event, message)"
                     @keyup="onResponseSelectionKeyUp($event, message)"
+                  />
+                  <InboxReplyNote
+                    v-else-if="inboxRepliesFor(message).length > 0"
+                    :replies="inboxRepliesFor(message)"
+                    @open="openInboxCard"
                   />
                   <div
                     v-else-if="message.text.length > 0"
@@ -892,6 +900,10 @@ import PlanPill from './chat/PlanPill.vue'
 import ChatDetailsSheet from './chat/ChatDetailsSheet.vue'
 import type { AvailableModel } from '../../api/codexGateway'
 import TodoToolRow from './chat/TodoToolRow.vue'
+import InboxPostRow from './chat/InboxPostRow.vue'
+import InboxReplyNote from './chat/InboxReplyNote.vue'
+import { useInboxCards } from '../../composables/useInboxCards'
+import { parseInboxReplies, type InboxReply } from '../../utils/inbox'
 import { useChatTodos } from './chat/useChatTodos'
 import type { ChangedFile } from './chat/chatDetails'
 import { firstNewRowId, timeLabelsByRowId, turnTimesFrom } from './chat/streamMarks'
@@ -1516,6 +1528,13 @@ function toggleWorkSegment(key: string, line: HTMLElement | null): void {
 /** Claude Code files a finished background task as a user message. */
 function isTaskNotification(message: UiMessage): boolean {
   return message.role === 'user' && message.text.trimStart().startsWith('<task-notification>')
+}
+
+const { openCard: openInboxCard } = useInboxCards()
+
+/** Jo's answers from the inbox, which reach the chat as "[Inbox] …" messages. */
+function inboxRepliesFor(message: UiMessage): InboxReply[] {
+  return message.role === 'user' ? parseInboxReplies(message.text) : []
 }
 
 const messageMenu = useMessageMenu({

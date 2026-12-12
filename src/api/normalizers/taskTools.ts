@@ -1,11 +1,13 @@
-import type { UiPlanStep, UiPlanStepStatus, UiPlanUpdate, UiTodoToolCall } from '../../types/codex'
+import type { UiInboxPostCall, UiPlanStep, UiPlanStepStatus, UiPlanUpdate, UiTodoToolCall } from '../../types/codex'
 import { TODO_TOOL_NAME } from '../chatTasks'
+import { INBOX_TOOL_NAME } from '../inbox'
 
 /**
- * The structured side of two kinds of tool call the chat shows specially:
- * Claude's plan tools (TodoWrite, TaskCreate, TaskUpdate), which the Claude
- * backend files as "Update plan" MCP calls, and the `todo_update` tool chats
- * use for Jo's to-dos (a Codex dynamic tool, a Claude MCP tool).
+ * The structured side of the tool calls the chat shows specially: Claude's
+ * plan tools (TodoWrite, TaskCreate, TaskUpdate), which the Claude backend
+ * files as "Update plan" MCP calls, and the tools CodexUI gives chats (a Codex
+ * dynamic tool, a Claude MCP tool on the `codexui` server): `todo_update` for
+ * Jo's to-dos and `inbox_post` for cards in his inbox.
  */
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -92,10 +94,14 @@ export function readPlanUpdate(item: Record<string, unknown>): UiPlanUpdate | un
   return { kind: 'create', taskId, step }
 }
 
-function isTodoTool(item: Record<string, unknown>): boolean {
-  if (readText(item.tool) !== TODO_TOOL_NAME) return false
+function isCodexuiTool(item: Record<string, unknown>, name: string): boolean {
+  if (readText(item.tool) !== name) return false
   // Claude's copy is an MCP tool served by CodexUI itself; Codex's is a dynamic tool.
   return item.type === 'dynamicToolCall' || item.type === 'dynamic_tool_call' || readText(item.server) === 'codexui'
+}
+
+function isTodoTool(item: Record<string, unknown>): boolean {
+  return isCodexuiTool(item, TODO_TOOL_NAME)
 }
 
 /** The first number a list result gives, as in "You have 3 to-dos", or the length of a JSON `todos` list. */
@@ -135,6 +141,21 @@ export function readTodoToolCall(item: Record<string, unknown>): UiTodoToolCall 
     todoId: readText(args.todoId) || readText(todo?.id),
     status: readStatus(item),
     count: action === 'list' ? readTodoCount(resultText) : null,
+    resultText,
+  }
+}
+
+/** A call of the inbox tool, or undefined for any other item. Its answer names the card, as in "Posted … as ibx_3f9a…". */
+export function readInboxPostCall(item: Record<string, unknown>): UiInboxPostCall | undefined {
+  if (!isCodexuiTool(item, INBOX_TOOL_NAME)) return undefined
+  const args = readArguments(item)
+  const resultText = readResultText(item)
+  const status = readStatus(item)
+  return {
+    cardId: status === 'completed' ? /\b(ibx_[a-z0-9]+)\b/u.exec(resultText)?.[1] ?? '' : '',
+    kind: readText(args.kind).toLowerCase(),
+    title: readText(args.title),
+    status,
     resultText,
   }
 }

@@ -314,6 +314,8 @@ export type UiMessage = {
   planUpdate?: UiPlanUpdate
   /** A call of the to-do tool chats use for Jo's to-dos. */
   todoTool?: UiTodoToolCall
+  /** A call of the inbox_post tool: the chat put a card in Jo's inbox. */
+  inboxPost?: UiInboxPostCall
 }
 
 export type UiPlanStepStatus = 'pending' | 'inProgress' | 'completed'
@@ -340,6 +342,17 @@ export type UiTodoToolCall = {
   status: 'inProgress' | 'completed' | 'failed'
   /** Open to-dos a list call reported, when its result says. */
   count: number | null
+  /** What the tool answered, or why it failed. */
+  resultText: string
+}
+
+export type UiInboxPostCall = {
+  /** The card the tool answered with, such as "ibx_3f9a…"; '' while it runs or when it failed. */
+  cardId: string
+  /** decision, review, idea or fyi, as the chat asked; '' when it did not say. */
+  kind: string
+  title: string
+  status: 'inProgress' | 'completed' | 'failed'
   /** What the tool answered, or why it failed. */
   resultText: string
 }

@@ -1,6 +1,6 @@
 import { todoPageHref, type TodoItem } from '../api/chatTasks'
 import { EVERYTHING_CHANNEL_ID } from '../types/channels'
-import { SCHEDULE_CHAT_MODES, type Schedule, type ScheduleChatMode, type ScheduleRun } from '../types/schedules'
+import { SCHEDULE_CHAT_MODES, type Schedule, type ScheduleChatMode, type ScheduleRun, type SchedulesSnapshot, type TaskRepeat } from '../types/schedules'
 import { TASK_BRIEF_LIFECYCLE } from '../utils/inboxTasks'
 import { dayTimeWords, repeatPartBody, repeatPartText, ruleWords, type RepeatNote } from '../utils/scheduleParts'
 import { taskNoteTitle } from '../utils/taskNotes'
@@ -54,6 +54,18 @@ export type RepeatSummary = {
   off?: true
 }
 
+/**
+ * What the task page needs (scheduleRoutes.ts): each task's repeat, set or stopped as todo_update
+ * repeat sets it, and run now. Each throws ScheduleRequestError, a missing task with 404.
+ */
+export type TaskRepeatPage = {
+  read: (todoId: string) => Promise<TaskRepeat>
+  /** Takes what todo_update's `repeat` takes, null stopping it. */
+  set: (todoId: string, value: unknown) => Promise<TaskRepeat>
+  /** Runs it now, as the scheduler's Run now does: refused while its last run is still going. */
+  runNow: (todoId: string) => Promise<{ run: ScheduleRun; repeat: TaskRepeat }>
+}
+
 /** What todo_update repeat and list need (todoTool.ts). */
 export type TaskRepeats = {
   /** Sets the task's repeat from todo_update's `repeat`, or stops it with null. Answers what to tell the chat; throws ScheduleRequestError. */
@@ -65,7 +77,7 @@ export type TaskRepeats = {
 }
 
 type TaskSchedulesOptions = {
-  scheduler: Pick<Scheduler, 'read' | 'create' | 'update' | 'delete'>
+  scheduler: Pick<Scheduler, 'read' | 'create' | 'update' | 'delete' | 'runNow'>
   todos: Pick<TodoStore, 'list' | 'update'>
   /**
    * A channel's chat, made if it has none. A run of a task nobody follows starts it for the chat
@@ -214,14 +226,36 @@ function chatWords(chat: ScheduleChatMode): string {
   return chat === 'fresh' ? 'in a new chat each time' : 'in its own chat'
 }
 
+/** A task's schedule, if it has one. */
+function scheduleOf(snapshot: Pick<SchedulesSnapshot, 'schedules'>, todoId: string): Schedule | null {
+  return snapshot.schedules.find((schedule) => schedule.owner.kind === 'task' && schedule.owner.todoId === todoId) ?? null
+}
+
+/** A task's repeat as the task page reads it, from a snapshot of the schedules. */
+function repeatIn(snapshot: SchedulesSnapshot, todoId: string): TaskRepeat {
+  const schedule = scheduleOf(snapshot, todoId)
+  return {
+    todoId,
+    schedule,
+    when: schedule ? ruleWords(schedule.rule, snapshot.timeZone) : '',
+    nextIso: schedule ? snapshot.nextRuns[schedule.id] ?? null : null,
+  }
+}
+
 // ── The owner ───────────────────────────────────────────────────────────
 
-/** The scheduler's owner of task schedules (Scheduler.addOwner), and what todo_update needs (TodoTool.useRepeats). */
-export function createTaskSchedules(options: TaskSchedulesOptions): { owner: ScheduleOwnerAdapter; repeats: TaskRepeats } {
+/** The scheduler's owner of task schedules (Scheduler.addOwner), what todo_update needs (TodoTool.useRepeats), and what the task page needs. */
+export function createTaskSchedules(options: TaskSchedulesOptions): { owner: ScheduleOwnerAdapter; repeats: TaskRepeats; page: TaskRepeatPage } {
   const { scheduler, todos, channelChat, publishTodos, timeZone } = options
   const now = options.now ?? Date.now
 
   const findTodo = async (todoId: string): Promise<TodoItem | null> => (await todos.list()).find((todo) => todo.id === todoId) ?? null
+
+  const requireTodo = async (todoId: string): Promise<TodoItem> => {
+    const todo = await findTodo(todoId)
+    if (!todo) throw new ScheduleRequestError('This task no longer exists.', 404)
+    return todo
+  }
 
   /** A run's [Repeat] part, numbered as the run log numbers it. */
   const noteFor = (schedule: Schedule, run: ScheduleRun, todo: TodoItem, text: string): RepeatNote => (
@@ -274,20 +308,26 @@ export function createTaskSchedules(options: TaskSchedulesOptions): { owner: Sch
     },
   }
 
+  /**
+   * Sets a task's repeat from todo_update's `repeat`, or stops it with null: what the tool and the
+   * task page both do. Answers whether it repeated before, and the schedules after.
+   */
+  const change = async (todo: TodoItem, value: unknown): Promise<{ before: Schedule | null; snapshot: SchedulesSnapshot }> => {
+    const before = scheduleOf(await scheduler.read(), todo.id)
+    if (value === null) return { before, snapshot: before ? await scheduler.delete(before.id) : await scheduler.read() }
+    const changes = readRepeat(value, before, timeZone(), new Date(now()))
+    const { snapshot } = before
+      ? await scheduler.update(before.id, { ...changes, enabled: true })
+      : await scheduler.create({ owner: { kind: 'task', todoId: todo.id }, ...changes })
+    return { before, snapshot }
+  }
+
   const repeats: TaskRepeats = {
     set: async (todo, value) => {
-      const current = (await scheduler.read()).schedules.find((schedule) => schedule.owner.kind === 'task' && schedule.owner.todoId === todo.id) ?? null
-      if (value === null) {
-        if (!current) return `"${todo.text}" doesn't repeat.`
-        await scheduler.delete(current.id)
-        return `"${todo.text}" no longer repeats.`
-      }
-      const changes = readRepeat(value, current, timeZone(), new Date(now()))
-      const { schedule, snapshot } = current
-        ? await scheduler.update(current.id, { ...changes, enabled: true })
-        : await scheduler.create({ owner: { kind: 'task', todoId: todo.id }, ...changes })
-      const next = snapshot.nextRuns[schedule.id]
-      return `"${todo.text}" repeats ${ruleWords(schedule.rule, snapshot.timeZone)}, ${chatWords(schedule.chat)}.${next ? ` Next run: ${dayTimeWords(next, snapshot.timeZone)}.` : ''}`
+      const { before, snapshot } = await change(todo, value)
+      if (value === null) return before ? `"${todo.text}" no longer repeats.` : `"${todo.text}" doesn't repeat.`
+      const { schedule, when, nextIso } = repeatIn(snapshot, todo.id)
+      return `"${todo.text}" repeats ${when}, ${chatWords(schedule?.chat ?? 'same')}.${nextIso ? ` Next run: ${dayTimeWords(nextIso, snapshot.timeZone)}.` : ''}`
     },
     list: async () => {
       const snapshot = await scheduler.read()
@@ -307,5 +347,20 @@ export function createTaskSchedules(options: TaskSchedulesOptions): { owner: Sch
     offersOn: async () => (await scheduler.read()).settings.chatOffers,
   }
 
-  return { owner, repeats }
+  const page: TaskRepeatPage = {
+    read: async (todoId) => {
+      await requireTodo(todoId)
+      return repeatIn(await scheduler.read(), todoId)
+    },
+    set: async (todoId, value) => repeatIn((await change(await requireTodo(todoId), value)).snapshot, todoId),
+    runNow: async (todoId) => {
+      await requireTodo(todoId)
+      const schedule = scheduleOf(await scheduler.read(), todoId)
+      if (!schedule) throw new ScheduleRequestError("This task doesn't repeat, so it has no run to start.", 404)
+      const run = await scheduler.runNow(schedule.id)
+      return { run, repeat: repeatIn(await scheduler.read(), todoId) }
+    },
+  }
+
+  return { owner, repeats, page }
 }

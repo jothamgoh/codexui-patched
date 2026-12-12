@@ -53,7 +53,7 @@ import { ClaudeBackend, isClaudeModelId, isClaudeThreadId } from './claudeBacken
 import { createClaudeAutomationTool } from './claudeAutomationTool'
 import { createClaudeTodoTool } from './claudeTodoTool'
 import { createTodoTool } from './todoTool'
-import { createTaskSchedules } from './taskSchedules'
+import { createTaskSchedules, type TaskRepeatPage } from './taskSchedules'
 import { TODO_TOOL_NAME, TODOS_UPDATED_METHOD } from '../api/chatTasks'
 import { ChatMailbox } from './chatMailbox'
 import { createUserMessageSender, type SendUserMessage } from './userMessage'
@@ -86,6 +86,7 @@ import { Scheduler } from './scheduler'
 import { SCHEDULES_STATE_FILENAME, ScheduleStore } from './schedules'
 import { checkInRunsIn, createCheckIns, type CheckIns } from './checkIns'
 import { createCheckInRoutes } from './checkInRoutes'
+import { createScheduleRoutes } from './scheduleRoutes'
 
 type JsonRpcCall = {
   jsonrpc: '2.0'
@@ -1726,6 +1727,8 @@ type SharedBridgeState = {
   scheduler: Scheduler
   /** Each channel's check-in, off until switched on, run by the scheduler. */
   checkIns: CheckIns
+  /** Each task's repeat as the task page reads and sets it, as todo_update repeat does. */
+  taskRepeats: TaskRepeatPage
 }
 
 /** Chats mid-reply at shutdown, continued once after the next start. */
@@ -1956,6 +1959,7 @@ function getSharedBridgeState(): SharedBridgeState {
     channels,
     scheduler,
     checkIns,
+    taskRepeats: taskSchedules.page,
   }
   globalScope[SHARED_BRIDGE_KEY] = created
   return created
@@ -1985,6 +1989,7 @@ export function createCodexBridgeMiddleware(): CodexBridgeMiddleware {
   })
   const handleChannelRoute = createChannelRoutes(shared.channels)
   const handleCheckInRoute = createCheckInRoutes(shared.checkIns)
+  const handleScheduleRoute = createScheduleRoutes({ scheduler: shared.scheduler, repeats: shared.taskRepeats })
   const handleInboxRoute = createInboxRoutes(shared.inbox)
   const handleThreadOutcomeRoute = createThreadOutcomeRoute(shared.threadOutcomes)
   const handleMadeRoute = createMadeRoutes({
@@ -2363,11 +2368,6 @@ export function createCodexBridgeMiddleware(): CodexBridgeMiddleware {
         }
 
         setJson(res, 200, { result: await resumeThreadLite(appServer, threadId) })
-        return
-      }
-
-      if (req.method === 'GET' && url.pathname === '/codex-api/schedules') {
-        setJson(res, 200, { data: await shared.scheduler.read() })
         return
       }
 
@@ -2762,6 +2762,7 @@ export function createCodexBridgeMiddleware(): CodexBridgeMiddleware {
       if (await handleChatTaskRoute(req, res, url)) return
       if (await handleChannelRoute(req, res, url)) return
       if (await handleCheckInRoute(req, res, url)) return
+      if (await handleScheduleRoute(req, res, url)) return
       if (await handleInboxRoute(req, res, url)) return
       if (await handleThreadOutcomeRoute(req, res, url)) return
       if (await handleMadeRoute(req, res, url)) return

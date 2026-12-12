@@ -191,14 +191,6 @@ test('stops the chat-title Codex engine two minutes after the last title, and st
   assert.equal(stops, 2, 'dispose stops it once and cancels the idle timer')
 })
 
-test('GET /codex-api/schedules answers the schedules, their runs and settings as data', async () => {
-  const snapshot = { settings: { chatOffers: false }, schedules: [], runs: [] }
-  const route = await bridgeRouteHarness('/codex-api/schedules', { shared: { scheduler: { read: async () => snapshot } } })
-  const response = {}
-  await route({ url: '/codex-api/schedules', method: 'GET', socket: { localPort: 12345 } }, response)
-  assert.deepEqual([response.status, response.body], [200, { data: snapshot }])
-})
-
 test("the scheduler hears turn events before any other listener, so a run's reply is tagged before the notifiers read it", async () => {
   const source = await readFile(new URL('../src/server/codexAppServerBridge.ts', import.meta.url), 'utf8')
   const shared = source.slice(source.indexOf('function getSharedBridgeState()'), source.indexOf('export function createCodexBridgeMiddleware()'))

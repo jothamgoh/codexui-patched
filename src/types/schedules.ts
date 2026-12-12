@@ -6,7 +6,8 @@ import type { RunNotify } from '../utils/turnAlerts'
  * Schedules: work CodexUI starts by itself. A task's repeat messages the task's chat or starts a new
  * chat for it; a channel's check-in messages the channel's chat. One scheduler runs them all, in
  * the server holding codexui-scheduler.lock, and logs each run. GET /codex-api/schedules answers
- * `{ data: SchedulesSnapshot }`.
+ * `{ data: SchedulesSnapshot }`; GET and PUT /codex-api/schedules/settings read and change the
+ * settings, `{ data: ScheduleSettings }`.
  */
 
 /** When a schedule runs: once at an instant, or by an RRULE on the home time zone's clock, at least an hour apart. */
@@ -97,6 +98,22 @@ export type SchedulesSnapshot = SchedulesData & {
    * occurrence after then. A schedule that is off, or never runs again, has none.
    */
   nextRuns: Record<string, string>
+}
+
+/**
+ * A task's repeat, as GET and PUT /codex-api/todos/:id/repeat answer it `{ data }`. PUT takes what
+ * todo_update's repeat takes: `{ every, at?, on?, chat?, prompt? }`, an RRULE, `{ rule, chat?,
+ * prompt? }`, or null to stop it. POST /codex-api/todos/:id/repeat/run runs it now and answers
+ * `{ data: { run, repeat } }`. Its runs are in GET /codex-api/schedules, under its schedule's id.
+ */
+export type TaskRepeat = {
+  todoId: string
+  /** null when the task doesn't repeat. */
+  schedule: Schedule | null
+  /** When it runs, in plain words on the home clock: "daily at 8:45 AM"; '' when it doesn't repeat. */
+  when: string
+  /** Its next run, as ISO; null when it doesn't repeat, is off, or never runs again. */
+  nextIso: string | null
 }
 
 /** How a run's message to a chat begins, by owner, as the scheduler sends it through the chat mailbox. */

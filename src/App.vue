@@ -1398,8 +1398,9 @@ function onSelectThread(threadId: string, options: { fromBell?: boolean } = {}):
   void router.push(options.fromBell && isMobile.value ? { ...(target as object), state: { returnTo: 'bell' } } as RouteLocationRaw : target)
 }
 
-function onSelectThreadFromBell(threadId: string): void {
-  onSelectThread(threadId, { fromBell: true })
+/** A chat the bell opened: from its list, Back reopens the bell; from the floating card, it does not. */
+function onSelectThreadFromBell(threadId: string, fromInbox: boolean): void {
+  onSelectThread(threadId, { fromBell: fromInbox })
 }
 
 /**

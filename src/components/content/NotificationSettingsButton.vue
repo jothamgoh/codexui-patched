@@ -163,7 +163,8 @@ const props = defineProps<{
 }>()
 
 const emit = defineEmits<{
-  (event: 'selectThread', threadId: string): void
+  /** Open this chat; `fromInbox` when the inbox was open, so Back returns to it (not from the floating card). */
+  (event: 'selectThread', threadId: string, fromInbox: boolean): void
   (event: 'refreshHelpers'): void
   (event: 'setThreadPinned', intent: SetThreadPinnedIntent): void
   /** The in-app link of a voice command said into the panel's mic. */
@@ -500,7 +501,7 @@ function openThread(threadId: string): void {
     })
   }
   void markThreadHistoryRead(threadId)
-  emit('selectThread', threadId)
+  emit('selectThread', threadId, isOpen.value)
   isOpen.value = false
 }
 

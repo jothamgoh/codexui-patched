@@ -83,6 +83,8 @@ import { readHomeTimeZone } from './notificationSchedule'
 import { createProcessLease } from './processLease'
 import { Scheduler } from './scheduler'
 import { SCHEDULES_STATE_FILENAME, ScheduleStore } from './schedules'
+import { checkInRunsIn, createCheckIns, type CheckIns } from './checkIns'
+import { createCheckInRoutes } from './checkInRoutes'
 
 type JsonRpcCall = {
   jsonrpc: '2.0'
@@ -1721,6 +1723,8 @@ type SharedBridgeState = {
   channels: ChannelService
   /** Runs task repeats and check-ins, once units add their owners; idle with no schedules. */
   scheduler: Scheduler
+  /** Each channel's check-in, off until switched on, run by the scheduler. */
+  checkIns: CheckIns
 }
 
 /** Chats mid-reply at shutdown, continued once after the next start. */
@@ -1762,6 +1766,8 @@ function getSharedBridgeState(): SharedBridgeState {
     publish: (method, params) => appServer.publishLocalNotification(method, params),
     mailbox,
     answered: (item) => taskLifecycle.cardAnswered(item),
+    // A check-in's own push says what needs the user: only its urgent cards alert meanwhile.
+    isCheckInTurn: (threadId) => checkInRunsIn(scheduler, threadId),
   })
   const taskMessages = new TaskMessageStore({ stateFilePath: join(getCodexHomeDir(), TASK_MESSAGES_STATE_FILENAME) })
   mailbox.addSource(taskMessageMail(taskMessages))
@@ -1786,6 +1792,7 @@ function getSharedBridgeState(): SharedBridgeState {
     chats: claudeChats,
     checkFolder: checkChannelFolder,
     publish: (method, params) => appServer.publishLocalNotification(method, params),
+    removed: (channelId) => checkIns.channelRemoved(channelId),
   })
   /** A chat's name as pages show it: CodexUI's saved title, else the chat's own. */
   const readChatTitle = async (threadId: string): Promise<string> => {
@@ -1825,6 +1832,8 @@ function getSharedBridgeState(): SharedBridgeState {
       },
       chatTitle: readChatTitle,
     },
+    // Looked up when a chat calls start: a check-in suggests work, it never starts it.
+    isCheckInTurn: (threadId) => checkInRunsIn(scheduler, threadId),
   })
   const inboxTool = createInboxTool(inbox)
   const claude = new ClaudeBackend(join(getCodexHomeDir(), 'codexui-claude-threads.json'), {
@@ -1848,6 +1857,16 @@ function getSharedBridgeState(): SharedBridgeState {
     publish: (method, params) => appServer.publishLocalNotification(method, params),
     timeZone: () => readHomeTimeZone(getCodexHomeDir()),
   })
+  const checkIns = createCheckIns({
+    scheduler,
+    channels,
+    todos: todoStore,
+    progress: (todos) => taskFollower.progress(todos),
+    inbox,
+    lastUserWrite: (threadId) => mailbox.lastUserWrite(threadId),
+    timeZone: () => readHomeTimeZone(getCodexHomeDir()),
+  })
+  scheduler.addOwner(checkIns.owner)
   // First of all listeners: a scheduled run's reply gets its tag (codexuiRun) before anyone reads it.
   claude.onNotification((notification) => scheduler.handleNotification(notification))
   appServer.onNotification((notification) => scheduler.handleNotification(notification))
@@ -1925,6 +1944,7 @@ function getSharedBridgeState(): SharedBridgeState {
     threadOutcomes,
     channels,
     scheduler,
+    checkIns,
   }
   globalScope[SHARED_BRIDGE_KEY] = created
   return created
@@ -1953,6 +1973,7 @@ export function createCodexBridgeMiddleware(): CodexBridgeMiddleware {
     channelExists: async (channelId) => (await channelStore.read()).channels.some((channel) => channel.id === channelId),
   })
   const handleChannelRoute = createChannelRoutes(shared.channels)
+  const handleCheckInRoute = createCheckInRoutes(shared.checkIns)
   const handleInboxRoute = createInboxRoutes(shared.inbox)
   const handleThreadOutcomeRoute = createThreadOutcomeRoute(shared.threadOutcomes)
   const handleMadeRoute = createMadeRoutes({
@@ -2729,6 +2750,7 @@ export function createCodexBridgeMiddleware(): CodexBridgeMiddleware {
 
       if (await handleChatTaskRoute(req, res, url)) return
       if (await handleChannelRoute(req, res, url)) return
+      if (await handleCheckInRoute(req, res, url)) return
       if (await handleInboxRoute(req, res, url)) return
       if (await handleThreadOutcomeRoute(req, res, url)) return
       if (await handleMadeRoute(req, res, url)) return

@@ -5,7 +5,7 @@
       <p><span>From voice:</span> “{{ heard }}”</p>
       <p v-if="note" class="voice-draft-banner-note">{{ note }}</p>
       <template v-if="projectChoices.length > 0 && oneTap">
-        <div class="voice-draft-banner-projects is-one-tap" role="group" aria-label="Start in which project?">
+        <div class="voice-draft-banner-projects is-one-tap" role="group" aria-label="Start in which folder?">
           <span>Start in</span>
           <button v-for="project in projectChoices" :key="project.id" type="button" :disabled="busy" :aria-label="`Start in ${project.label}`" @click="emit('startProject', project.id)">{{ project.label }}</button>
         </div>
@@ -14,8 +14,8 @@
           <button type="button" @click="emit('otherProject')">None of these…</button>
         </div>
       </template>
-      <div v-else-if="projectChoices.length > 0" class="voice-draft-banner-projects" role="group" aria-label="Which project?">
-        <span>Which project?</span>
+      <div v-else-if="projectChoices.length > 0" class="voice-draft-banner-projects" role="group" aria-label="Which folder?">
+        <span>Which folder?</span>
         <button v-for="project in projectChoices" :key="project.id" type="button" @click="emit('chooseProject', project.id)">{{ project.label }}</button>
         <button class="is-quiet" type="button" @click="emit('otherProject')">Other…</button>
       </div>

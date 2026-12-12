@@ -231,7 +231,7 @@ function stepKind(step: VoiceStepLink): StepRow['kind'] {
 function stepMeta(step: VoiceStepLink): string[] {
   const chat = step.candidates[0]
   if (step.action === 'list_chats') return [step.outcome === 'empty' ? 'None right now' : `${step.candidates.length} ${step.candidates.length === 1 ? 'chat' : 'chats'}`]
-  if (step.outcome === 'new_chat') return [step.agent === 'claude' ? 'Claude' : step.agent === 'codex' ? 'Codex' : '', step.project ? '' : 'Pick a project'].filter(Boolean)
+  if (step.outcome === 'new_chat') return [step.agent === 'claude' ? 'Claude' : step.agent === 'codex' ? 'Codex' : '', step.project ? '' : 'Pick a folder'].filter(Boolean)
   if (step.outcome === 'picker') return [`${step.candidates.length} possible chats`]
   if (chat && (step.outcome === 'open_chat' || step.outcome === 'send_ready')) return [chat.projectName, chat.agent === 'claude' ? 'Claude' : 'Codex']
   return []

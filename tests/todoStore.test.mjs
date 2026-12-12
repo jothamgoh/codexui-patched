@@ -59,7 +59,7 @@ function storedTodo(id, fields = {}) {
 }
 
 /** The empty brief a to-do without one reads with. */
-const NO_BRIEF = { suggestedByThreadId: null, steps: [], updates: [], resources: [] }
+const NO_BRIEF = { suggestedByThreadId: null, follow: false, steps: [], updates: [], resources: [] }
 
 test('adds, edits, completes and deletes to-dos, and keeps them across a reload', async (t) => {
   const { directory, stateFilePath } = await scratchFile(t)
@@ -322,4 +322,26 @@ test(`past ${MAX_TODOS}, drops the to-dos completed longest ago first, then the 
 
   await writeFile(stateFilePath, JSON.stringify({ todos: [...seeded, storedTodo('extra', { createdAtIso: at(1) })] }))
   assert.equal((await store.list()).length, MAX_TODOS, 'an oversized file loads capped')
+})
+
+test("only a suggested to-do is followed: by default, until turned off, and also when saved before following existed", async (t) => {
+  const { stateFilePath } = await scratchFile(t)
+  await writeFile(stateFilePath, JSON.stringify({ todos: [
+    storedTodo('old-suggested', { suggestedByThreadId: 'chat-c', createdAtIso: at(3) }),
+    storedTodo('old-unfollowed', { suggestedByThreadId: 'chat-c', follow: false, createdAtIso: at(2) }),
+    storedTodo('old-own', { follow: true, createdAtIso: at(1) }),
+  ] }))
+  const store = new TodoStore({ stateFilePath, now: tickingClock() })
+  assert.deepEqual((await store.list()).map((todo) => [todo.id, todo.follow]), [['old-suggested', true], ['old-unfollowed', false], ['old-own', false]])
+
+  const suggested = (await store.create({ ...draft('Book the car'), suggestedByThreadId: 'chat-c' })).todo
+  const quiet = (await store.create({ ...draft('Water the plants'), suggestedByThreadId: 'chat-c', follow: false })).todo
+  const own = (await store.create({ ...draft('Call mum'), follow: true })).todo
+  assert.deepEqual([suggested.follow, quiet.follow, own.follow], [true, false, false], 'a to-do no chat suggested has nobody to tell')
+
+  assert.equal((await store.update(suggested.id, parseTodoPatch({ follow: false }))).todo.follow, false)
+  assert.equal((await store.update(quiet.id, parseTodoPatch({ follow: true }))).todo.follow, true)
+  assert.equal((await store.update(own.id, parseTodoPatch({ follow: true }))).todo.follow, false)
+  assert.throws(() => parseTodoPatch({ follow: 'yes' }), /follow must be true or false/u)
+  assert.equal(parseNewTodo({ text: 'x', follow: false }).follow, false)
 })

@@ -64,6 +64,10 @@ export const TODO_DYNAMIC_TOOL_SPEC = {
           },
         },
       },
+      follow: {
+        type: 'boolean',
+        description: 'Whether this chat follows the task it suggested: true unless set. A followed task sends this chat a [Task] note when its chat finishes a reply and when it is marked done or deleted. false stops the notes, as for a plain reminder.',
+      },
     },
   },
 } satisfies Record<string, unknown>
@@ -159,11 +163,11 @@ export function createTodoTool(options: TodoToolOptions) {
       const todo = settle(await store.update(todoId, { completed: action === 'complete' }), todoId)
       return `${action === 'complete' ? 'Marked done' : 'Reopened'}: "${todo.text}".`
     }
-    const patch = parseTodoPatch({ text: args.text, note: args.note, dueAtIso: args.dueAtIso, cwd: args.cwd, steps: args.steps })
+    const patch = parseTodoPatch({ text: args.text, note: args.note, dueAtIso: args.dueAtIso, cwd: args.cwd, steps: args.steps, follow: args.follow })
     const updates = args.updates === undefined ? [] : parseUpdates(args.updates)
     const resources = args.resources === undefined ? [] : parseResources(args.resources)
     if (Object.keys(patch).length === 0 && updates.length === 0 && resources.length === 0) {
-      throw new Error('Give text, note, dueAtIso, cwd, steps, updates or resources to update.')
+      throw new Error('Give text, note, dueAtIso, cwd, steps, updates, resources or follow to update.')
     }
     // Updates and resources add to the lists; the store works them out from the to-do as it is then.
     const withAdditions = (current: TodoItem): TodoPatch => ({

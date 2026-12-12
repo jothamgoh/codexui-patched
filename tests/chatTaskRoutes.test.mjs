@@ -169,7 +169,7 @@ test('GET, POST, PATCH and DELETE /codex-api/todos answer and broadcast the whol
   assert.deepEqual(todo, {
     id: todo.id, text: 'Check the backups', note: 'A check you set for Monday.', createdAtIso: NOW, updatedAtIso: NOW,
     completedAtIso: null, threadId: null, cwd: null, dueAtIso: '2026-12-14T01:00:00.000Z',
-    suggestedByThreadId: null, steps: [], updates: [], resources: [],
+    suggestedByThreadId: null, follow: false, steps: [], updates: [], resources: [],
   })
   assert.deepEqual(created.body.data.todos, [todo])
 

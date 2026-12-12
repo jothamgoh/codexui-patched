@@ -62,6 +62,12 @@ export type TodoItem = {
   dueAtIso: string | null
   /** The chat that suggested it; null when Jo added it himself. */
   suggestedByThreadId: string | null
+  /**
+   * Whether the chat that suggested it follows it: hears, as [Task] notes, when the task's chat
+   * finishes a reply and when the task is done. True unless that chat or Jo turned it off; always
+   * false for Jo's own to-dos.
+   */
+  follow: boolean
   /** "Suggested steps": what the chat would do once started. */
   steps: string[]
   /** "Decisions and updates", oldest first. */
@@ -76,6 +82,8 @@ export type TodoPatch = {
   threadId?: string | null
   cwd?: string | null
   dueAtIso?: string | null
+  /** Only a suggested to-do can be followed. */
+  follow?: boolean
   /** Each list replaces the to-do's own. */
   steps?: string[]
   updates?: TodoUpdateDraft[]

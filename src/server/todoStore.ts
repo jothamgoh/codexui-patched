@@ -23,6 +23,8 @@ export const MAX_TODO_LINK_LENGTH = 2048
 
 export type NewTodo = Pick<TodoItem, 'text' | 'note' | 'cwd' | 'dueAtIso'> & {
   suggestedByThreadId?: string | null
+  /** Defaults to true for a suggested to-do. */
+  follow?: boolean
   steps?: string[]
   updates?: TodoUpdateDraft[]
   resources?: TodoResource[]
@@ -81,6 +83,11 @@ function readDueAt(value: unknown): string | null {
     throw new TodoInputError('dueAtIso must be an ISO 8601 date-time with an offset, such as 2026-12-14T09:00:00+08:00.')
   }
   return new Date(time).toISOString()
+}
+
+function readFollow(value: unknown): boolean {
+  if (typeof value !== 'boolean') throw new TodoInputError('follow must be true or false.')
+  return value
 }
 
 function readList(value: unknown, name: string, max: number): unknown[] {
@@ -163,6 +170,7 @@ export function parseNewTodo(value: unknown): NewTodo {
     note: readOptionalString(record.note, 'note', MAX_TODO_NOTE_LENGTH),
     cwd: readOptionalString(record.cwd, 'cwd'),
     dueAtIso: readDueAt(record.dueAtIso),
+    ...(record.follow === undefined ? {} : { follow: readFollow(record.follow) }),
     ...(record.steps === undefined ? {} : { steps: parseSteps(record.steps) }),
     ...(record.updates === undefined ? {} : { updates: parseUpdates(record.updates) }),
     ...(record.resources === undefined ? {} : { resources: parseResources(record.resources) }),
@@ -182,6 +190,7 @@ export function parseTodoPatch(value: unknown): TodoPatch {
     ...(record.threadId === undefined ? {} : { threadId: readOptionalString(record.threadId, 'threadId') }),
     ...(record.cwd === undefined ? {} : { cwd: readOptionalString(record.cwd, 'cwd') }),
     ...(record.dueAtIso === undefined ? {} : { dueAtIso: readDueAt(record.dueAtIso) }),
+    ...(record.follow === undefined ? {} : { follow: readFollow(record.follow) }),
     ...(record.steps === undefined ? {} : { steps: parseSteps(record.steps) }),
     ...(record.updates === undefined ? {} : { updates: parseUpdates(record.updates) }),
     ...(record.resources === undefined ? {} : { resources: parseResources(record.resources) }),
@@ -228,6 +237,8 @@ function normalizeTodo(value: unknown): TodoItem | null {
     dueAtIso: storedString(record.dueAtIso),
     // To-dos saved before tasks had briefs read as Jo's own, with nothing listed.
     suggestedByThreadId: storedString(record.suggestedByThreadId),
+    // Suggested to-dos saved before following existed are followed, as new ones are.
+    follow: storedString(record.suggestedByThreadId) !== null && record.follow !== false,
     steps: storedEntries(record.steps, (entry) => parseSteps([entry])).slice(0, MAX_TODO_STEPS),
     updates: storedEntries(record.updates, storedUpdate).slice(-MAX_TODO_UPDATES),
     resources: storedEntries(record.resources, (entry) => parseResources([entry])).slice(-MAX_TODO_RESOURCES),
@@ -307,6 +318,7 @@ export class TodoStore {
         cwd: input.cwd,
         dueAtIso: input.dueAtIso,
         suggestedByThreadId: input.suggestedByThreadId ?? null,
+        follow: Boolean(input.suggestedByThreadId) && input.follow !== false,
         steps: input.steps ?? [],
         updates: stampUpdates(input.updates ?? [], nowIso),
         resources: input.resources ?? [],
@@ -335,6 +347,7 @@ export class TodoStore {
         ...(patch.threadId === undefined ? {} : { threadId: patch.threadId }),
         ...(patch.cwd === undefined ? {} : { cwd: patch.cwd }),
         ...(patch.dueAtIso === undefined ? {} : { dueAtIso: patch.dueAtIso }),
+        ...(patch.follow === undefined ? {} : { follow: Boolean(existing.suggestedByThreadId) && patch.follow }),
         ...(patch.completed === undefined ? {} : { completedAtIso: patch.completed ? existing.completedAtIso ?? nowIso : null }),
         ...(patch.steps === undefined ? {} : { steps: patch.steps.slice(0, MAX_TODO_STEPS) }),
         ...(patch.updates === undefined ? {} : { updates: stampUpdates(patch.updates, nowIso).slice(-MAX_TODO_UPDATES) }),

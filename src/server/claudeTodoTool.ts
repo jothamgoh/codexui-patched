@@ -33,6 +33,7 @@ export function createClaudeTodoTool(tool: TodoTool): ClaudeHostTool {
         label: z.string().optional().describe(resourceFields.label.description),
         detail: z.string().optional().describe(resourceFields.detail.description),
       })).optional().describe(properties.resources.description),
+      follow: z.boolean().optional().describe(properties.follow.description),
     },
     handler: (context, args) => tool.run(context.threadId, args),
   }

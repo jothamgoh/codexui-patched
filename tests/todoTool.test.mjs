@@ -53,9 +53,10 @@ test("add puts a to-do in the chat's folder and broadcasts the whole list", asyn
 
   const reply = await call({ action: 'add', text: ' Sign in on the Mac mini ', note: 'Claude is signed out there.', dueAtIso: '2026-12-13T09:00:00+08:00' })
   const [todo] = await store.list()
-  assert.equal(reply, `Added to the user's to-dos: "Sign in on the Mac mini" (due Sun 13 Dec, 09:00). To-do id: ${todo.id}`)
-  assert.deepEqual({ text: todo.text, note: todo.note, cwd: todo.cwd, dueAtIso: todo.dueAtIso, threadId: todo.threadId }, {
-    text: 'Sign in on the Mac mini', note: 'Claude is signed out there.', cwd: '/work/app', dueAtIso: '2026-12-13T01:00:00.000Z', threadId: null,
+  assert.equal(reply, `Added to the user's to-dos: "Sign in on the Mac mini" (due Sun 13 Dec, 09:00). To-do id: ${todo.id}. `
+    + `Its task page is #/?todo=${todo.id}; link it in your reply as [Sign in on the Mac mini](#/?todo=${todo.id})`)
+  assert.deepEqual({ text: todo.text, note: todo.note, cwd: todo.cwd, dueAtIso: todo.dueAtIso, threadId: todo.threadId, suggestedByThreadId: todo.suggestedByThreadId }, {
+    text: 'Sign in on the Mac mini', note: 'Claude is signed out there.', cwd: '/work/app', dueAtIso: '2026-12-13T01:00:00.000Z', threadId: null, suggestedByThreadId: 'chat-1',
   })
   assert.deepEqual(cwdLookups, ['chat-1'])
   assert.deepEqual(published, [await store.list()])
@@ -86,6 +87,50 @@ test('complete, reopen, update and delete find the to-do by id and say what chan
   assert.deepEqual(published.at(-1), [])
 })
 
+test("add suggests a task with its whole brief, and the reply's link names it", async (t) => {
+  const { store, call } = await setUp(t)
+
+  const reply = await call({
+    action: 'add',
+    text: 'Book the [Nagano] rental car',
+    note: 'Your Madarao stay runs 23 to 30 Jan. Once you start, I will compare winter cars and pickup points, and leave the booking to you.',
+    steps: ['Compare winter cars with snow tyres for 23 to 30 Jan', 'Pick the best pickup point', 'Book the car once you choose one'],
+    updates: [
+      { text: 'Stay booked for 23 to 30 Jan, two guests (mail, 2 Dec)', source: 'Finance Tracker', link: 'https://example.com/booking' },
+      { text: 'Mac Mini review listed the car as unbooked (11 Dec)', source: 'Mac Mini session' },
+    ],
+    resources: [{ label: 'Mac Mini workspace review', detail: 'Claude Code, 11 Dec', link: 'claude-0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0' }],
+  })
+  const [todo] = await store.list()
+  assert.ok(reply.endsWith(`link it in your reply as [Book the \\[Nagano\\] rental car](#/?todo=${todo.id})`), reply)
+  assert.equal(todo.suggestedByThreadId, 'chat-1')
+  assert.equal(todo.steps.length, 3)
+  assert.deepEqual(todo.updates.map((update) => [update.source, update.atIso, update.link?.kind ?? null]), [
+    ['Finance Tracker', '2026-12-12T09:00:00.000Z', 'url'],
+    ['Mac Mini session', '2026-12-12T09:00:00.000Z', null],
+  ])
+  assert.deepEqual(todo.resources[0].link, { kind: 'chat', target: 'claude-0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0' })
+
+  assert.match(await call({ action: 'add', text: 'From no chat' }, ''), /^Added to the user's to-dos: "From no chat"\./u)
+  assert.equal((await store.list())[0].suggestedByThreadId, null, 'a call from no chat suggests nothing')
+})
+
+test('update adds updates and resources, replaces steps, and finds the to-do its chat was started from', async (t) => {
+  const { store, call } = await setUp(t)
+  await call({ action: 'add', text: 'Book the rental car', steps: ['Compare cars'], updates: [{ text: 'Stay booked (mail, 2 Dec)' }], resources: [{ link: 'https://example.com/a' }] })
+  const [{ id }] = await store.list()
+  await store.update(id, { threadId: 'chat-work' })
+
+  assert.equal(await call({ action: 'update', updates: [{ text: 'Tabirai has a 4WD with snow tyres (14 Dec)', source: 'Tabirai', link: 'https://example.com/car' }], resources: [{ link: 'https://example.com/a' }, { link: '/work/trip/cars.md', label: 'Car comparison' }], steps: ['Pick the pickup point', 'Book it'] }, 'chat-work'), 'Updated: "Book the rental car".')
+  const [todo] = await store.list()
+  assert.deepEqual(todo.steps, ['Pick the pickup point', 'Book it'])
+  assert.deepEqual(todo.updates.map((update) => update.text), ['Stay booked (mail, 2 Dec)', 'Tabirai has a 4WD with snow tyres (14 Dec)'])
+  assert.deepEqual(todo.resources.map((resource) => resource.link.target), ['https://example.com/a', '/work/trip/cars.md'], 'a resource already listed is not added twice')
+
+  const listed = JSON.parse(await call({ action: 'list' }))
+  assert.deepEqual(listed.todos.map(({ suggested, started, steps, updates }) => ({ suggested, started, steps, updates })), [{ suggested: true, started: true, steps: 2, updates: 2 }])
+})
+
 test('list shows open to-dos first, with dates in Singapore time', async (t) => {
   const { call, store } = await setUp(t)
   assert.equal(await call({ action: 'list' }), 'The user has no to-dos.')
@@ -109,13 +154,17 @@ test('a bad call fails with a message the model can act on and changes nothing',
   await assert.rejects(run({ action: 'add', text: '   ' }), /text is empty/u)
   await assert.rejects(run({ action: 'add', text: 'x', dueAtIso: 'next Sunday' }), /ISO 8601 date-time with an offset/u)
   await assert.rejects(run({ action: 'add', text: 'x', note: 'n'.repeat(1001) }), /note is longer than 1000/u)
+  await assert.rejects(run({ action: 'add', text: 'x', steps: 'Compare cars' }), /steps must be a list/u)
+  await assert.rejects(run({ action: 'add', text: 'x', updates: [{ text: 'Booked', link: 'the booking email' }] }), /updates\[0\]\.link must be an http\(s\) URL, an absolute file path or a chat id/u)
+  await assert.rejects(run({ action: 'add', text: 'x', resources: [{ label: 'Trip plan' }] }), /resources\[0\]\.link is required/u)
   await assert.rejects(run({ action: 'explode' }), /Unsupported to-do action: explode/u)
   await assert.rejects(run({}), /Unsupported to-do action: \(missing\)/u)
   await assert.rejects(run({ action: 'complete' }), /todoId is required to complete/u)
   await assert.rejects(run({ action: 'delete', todoId: 'missing' }), /No to-do has the id missing/u)
   await tool.run('chat-1', { action: 'add', text: 'Keep me' })
   const [kept] = await store.list()
-  await assert.rejects(run({ action: 'update', todoId: kept.id }), /Give text, note, dueAtIso or cwd/u)
+  await assert.rejects(run({ action: 'update', todoId: kept.id }), /Give text, note, dueAtIso, cwd, steps, updates or resources/u)
+  await assert.rejects(run({ action: 'update', text: 'Which one?' }), /todoId is required to update a to-do that this chat was not started from/u)
   await assert.rejects(run({ action: 'update', todoId: kept.id, text: '' }), /text is empty/u)
   assert.deepEqual(await store.list(), [kept])
   assert.equal(published.length, 1)
@@ -128,15 +177,23 @@ test('Claude chats get the same tool, with the instructions in its description',
   assert.equal(claudeTool.name, 'todo_update')
   assert.match(claudeTool.description, /only the user can do/u)
   assert.match(claudeTool.description, /tell the user which date you chose/u)
-  assert.deepEqual(Object.keys(claudeTool.shape), ['action', 'todoId', 'text', 'note', 'dueAtIso', 'cwd'])
+  assert.match(claudeTool.description, /how you propose new work/u)
+  assert.match(claudeTool.description, /Proposals are to-dos, not inbox cards/u)
+  assert.deepEqual(Object.keys(claudeTool.shape), ['action', 'todoId', 'text', 'note', 'dueAtIso', 'cwd', 'steps', 'updates', 'resources'])
   assert.equal(claudeTool.shape.action.safeParse('reopen').success, true)
   assert.equal(claudeTool.shape.action.safeParse('explode').success, false)
   assert.equal(claudeTool.shape.note.safeParse(undefined).success, true)
+  assert.equal(claudeTool.shape.steps.safeParse(['Compare cars', 'Book one']).success, true)
+  assert.equal(claudeTool.shape.updates.safeParse([{ text: 'Booked (mail, 2 Dec)', source: 'Finance Tracker' }]).success, true)
+  assert.equal(claudeTool.shape.updates.safeParse([{ source: 'mail' }]).success, false, 'an update needs its text')
+  assert.equal(claudeTool.shape.resources.safeParse([{ link: 'https://example.com', label: 'Example' }]).success, true)
+  assert.equal(claudeTool.shape.resources.safeParse([{ label: 'No link' }]).success, false)
 
-  const reply = await claudeTool.handler({ threadId: 'chat-1', turnId: 'turn-1', model: 'claude-opus-5-5' }, { action: 'add', text: 'Reply to the landlord' })
-  assert.match(reply, /^Added to the user's to-dos: "Reply to the landlord"\. To-do id: [0-9a-f-]{36}$/u)
+  const reply = await claudeTool.handler({ threadId: 'chat-1', turnId: 'turn-1', model: 'claude-opus-5-5' }, { action: 'add', text: 'Reply to the landlord', steps: ['Draft the reply'] })
+  assert.match(reply, /^Added to the user's to-dos: "Reply to the landlord"\. To-do id: ([0-9a-f-]{36})\. Its task page is #\/\?todo=\1; link it in your reply as \[Reply to the landlord\]\(#\/\?todo=\1\)$/u)
   assert.deepEqual(cwdLookups, ['chat-1'])
-  assert.equal((await store.list())[0].cwd, '/work/app')
+  const [added] = await store.list()
+  assert.deepEqual([added.cwd, added.suggestedByThreadId, added.steps], ['/work/app', 'chat-1', ['Draft the reply']])
 })
 
 test('every Codex chat CodexUI starts gets the tool and its instructions', () => {

@@ -1,36 +1,75 @@
-import { TODO_TOOL_NAME, type TodoItem } from '../api/chatTasks'
+import { TODO_TOOL_NAME, todoPageHref, type TodoItem, type TodoPatch } from '../api/chatTasks'
 import { DEFAULT_AUTOMATION_TIME_ZONE } from '../types/automations'
-import { parseNewTodo, parseTodoPatch, type TodoChange, type TodoStore } from './todoStore'
+import { todoMarkdownLink } from '../utils/taskLinks'
+import { parseNewTodo, parseResources, parseTodoPatch, parseUpdates, type TodoChange, type TodoStore } from './todoStore'
 
 export const TODO_ACTIONS = ['add', 'list', 'complete', 'reopen', 'update', 'delete'] as const
+
+const LINK_DESCRIPTION = 'An http(s) URL, an absolute file path, or a chat id.'
 
 export const TODO_DYNAMIC_TOOL_SPEC = {
   name: TODO_TOOL_NAME,
   description:
-    "Add, list, complete, reopen, update or delete the user's to-dos: things for the user to do later, shown in CodexUI's inbox, where each can be started as a chat. Write the text as a short action and the note as one short line of context.",
+    "Add, list, complete, reopen, update or delete the user's to-dos, shown in CodexUI's inbox. Each opens as a task page the user can start as a chat, so add is also how you propose new work: suggest it as a task instead of starting it. Write text as an action (\"Book the Nagano rental car\"); note as why it matters now, then what you will do once the user starts it (\"…Once you start, I'll compare winter cars and pickup points, and leave the booking to you.\"); 2 to 5 steps; updates as the facts and decisions behind it, each with its source and a date in the text; resources as the chats, files and links it came from. Then name the task in your reply with the markdown link the result gives, followed by a short paragraph: what you found, what you suggest, and \"Once you start this task, I'll … and report back.\"",
   inputSchema: {
     type: 'object',
     additionalProperties: false,
     required: ['action'],
     properties: {
       action: { type: 'string', enum: [...TODO_ACTIONS] },
-      todoId: { type: 'string', description: 'The to-do to complete, reopen, update or delete, as add or list returned it.' },
-      text: { type: 'string', description: 'What to do, as one short line.' },
+      todoId: {
+        type: 'string',
+        description: 'The to-do to complete, reopen, update or delete, as add or list returned it. update can leave it out to change the to-do this chat was started from.',
+      },
+      text: { type: 'string', description: 'What to do, as one short action.' },
       note: {
         type: 'string',
-        description: 'One short line of context, for example "A check you set for Monday 14 Dec, to confirm the nightly backups are running as expected." An empty string clears it.',
+        description: 'A plain to-do: one short line of context, for example "A check you set for Monday 14 Dec." A suggested task: why it matters now, then what you will do once the user starts it, in two to four sentences. An empty string clears it.',
       },
       dueAtIso: {
         type: 'string',
         description: 'When it is due: an ISO 8601 date-time with an offset, in Singapore time, for example 2026-12-14T09:00:00+08:00. An empty string clears it.',
       },
       cwd: { type: 'string', description: "The folder its chat should start in. add uses this chat's folder when it is left out." },
+      steps: {
+        type: 'array',
+        items: { type: 'string' },
+        description: "Suggested steps: 2 to 5 short actions you would take once the user starts it (\"Compare winter cars with snow tyres for 23 to 30 Jan\"). update replaces the list.",
+      },
+      updates: {
+        type: 'array',
+        description: 'Decisions and updates: facts behind the task, oldest first. update adds these to its list.',
+        items: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['text'],
+          properties: {
+            text: { type: 'string', description: 'The fact or decision, with where and when in brackets: "Stay booked for 23 to 30 Jan, two guests (mail, 2 Dec)".' },
+            source: { type: 'string', description: 'Where it came from, as the user knows it: "Finance Tracker", "Mac Mini session".' },
+            link: { type: 'string', description: LINK_DESCRIPTION },
+          },
+        },
+      },
+      resources: {
+        type: 'array',
+        description: 'The chats, files and links the task came from or needs. The chat that adds the task is linked on its own. update adds these to its list.',
+        items: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['link'],
+          properties: {
+            link: { type: 'string', description: LINK_DESCRIPTION },
+            label: { type: 'string', description: "Its name, such as the chat's title or the document's." },
+            detail: { type: 'string', description: 'A short second line, such as "Claude Code, 11 Dec".' },
+          },
+        },
+      },
     },
   },
 } satisfies Record<string, unknown>
 
 export const TODO_TOOL_INSTRUCTIONS =
-  "You can manage the user's to-dos with todo_update. Add one when the user asks you to remember something or to do it later, or when work is left that only the user can do, such as signing in on a device. Don't add to-dos for your own working steps. Interpret dates in Singapore time (Asia/Singapore, GMT+8). When the date was ambiguous, pick one and tell the user which date you chose."
+  "You can manage the user's to-dos with todo_update. Add one when the user asks you to remember something or to do it later, when work is left that only the user can do, such as signing in on a device, or to propose work you could do once the user says go. Proposals are to-dos, not inbox cards: if you also have inbox_post, keep it for decisions, reviews and FYIs that answer back to this chat. Don't add to-dos for your own working steps. Interpret dates in Singapore time (Asia/Singapore, GMT+8). When the date was ambiguous, pick one and tell the user which date you chose."
 
 const LIST_LIMIT = 50
 
@@ -78,6 +117,10 @@ function describeTodos(todos: TodoItem[]): string {
       due: todo.dueAtIso ? dueLabel(todo.dueAtIso) : null,
       done: Boolean(todo.completedAtIso),
       cwd: todo.cwd,
+      suggested: Boolean(todo.suggestedByThreadId),
+      started: Boolean(todo.threadId),
+      steps: todo.steps.length,
+      updates: todo.updates.length,
     })),
   })
 }
@@ -99,24 +142,44 @@ export function createTodoTool(options: TodoToolOptions) {
     if (action === 'add') {
       const input = parseNewTodo(args)
       const cwd = input.cwd ?? (threadId ? await readThreadCwd(threadId).catch(() => null) : null)
-      const { todo, todos } = await store.create({ ...input, cwd })
+      const { todo, todos } = await store.create({ ...input, cwd, suggestedByThreadId: threadId || null })
       publish(todos)
-      return `Added to the user's to-dos: "${todo.text}"${dueSuffix(todo)}. To-do id: ${todo.id}`
+      return `Added to the user's to-dos: "${todo.text}"${dueSuffix(todo)}. To-do id: ${todo.id}. `
+        + `Its task page is ${todoPageHref(todo.id)}; link it in your reply as ${todoMarkdownLink(todo.text, todo.id)}`
     }
     if (action !== 'complete' && action !== 'reopen' && action !== 'update' && action !== 'delete') {
       throw new Error(`Unsupported to-do action: ${action || '(missing)'}. Use one of ${TODO_ACTIONS.join(', ')}.`)
     }
-    const todoId = typeof args.todoId === 'string' ? args.todoId.trim() : ''
-    if (!todoId) throw new Error(`todoId is required to ${action} a to-do.`)
+    const todoId = typeof args.todoId === 'string' && args.todoId.trim()
+      ? args.todoId.trim()
+      : action === 'update' ? await startedFrom(threadId) : ''
+    if (!todoId) throw new Error(`todoId is required to ${action} a to-do${action === 'update' ? ' that this chat was not started from' : ''}.`)
     if (action === 'delete') return `Deleted: "${settle(await store.delete(todoId), todoId).text}".`
     if (action !== 'update') {
       const todo = settle(await store.update(todoId, { completed: action === 'complete' }), todoId)
       return `${action === 'complete' ? 'Marked done' : 'Reopened'}: "${todo.text}".`
     }
-    const patch = parseTodoPatch({ text: args.text, note: args.note, dueAtIso: args.dueAtIso, cwd: args.cwd })
-    if (Object.keys(patch).length === 0) throw new Error('Give text, note, dueAtIso or cwd to update.')
-    const todo = settle(await store.update(todoId, patch), todoId)
+    const patch = parseTodoPatch({ text: args.text, note: args.note, dueAtIso: args.dueAtIso, cwd: args.cwd, steps: args.steps })
+    const updates = args.updates === undefined ? [] : parseUpdates(args.updates)
+    const resources = args.resources === undefined ? [] : parseResources(args.resources)
+    if (Object.keys(patch).length === 0 && updates.length === 0 && resources.length === 0) {
+      throw new Error('Give text, note, dueAtIso, cwd, steps, updates or resources to update.')
+    }
+    // Updates and resources add to the lists; the store works them out from the to-do as it is then.
+    const withAdditions = (current: TodoItem): TodoPatch => ({
+      ...patch,
+      ...(updates.length > 0 ? { updates: [...current.updates, ...updates] } : {}),
+      ...(resources.length > 0 ? { resources: [...current.resources, ...resources.filter((resource) => !current.resources.some((known) => known.link.kind === resource.link.kind && known.link.target === resource.link.target))] } : {}),
+    })
+    const todo = settle(await store.update(todoId, withAdditions), todoId)
     return `Updated: "${todo.text}"${dueSuffix(todo)}.`
+  }
+
+  /** The open to-do this chat was started as, for an update that names none. */
+  const startedFrom = async (threadId: string): Promise<string> => {
+    if (!threadId) return ''
+    const todos = await store.list()
+    return (todos.find((todo) => todo.threadId === threadId && !todo.completedAtIso) ?? todos.find((todo) => todo.threadId === threadId))?.id ?? ''
   }
 
   /** The item/tool/call handler: { threadId, arguments } in, a dynamic tool result out. */

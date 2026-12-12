@@ -38,6 +38,12 @@ export type TodoResource = {
 }
 
 /**
+ * Who ticked a to-do off: the user (on a page, or by approving a review its chat posted), or a
+ * chat with todo_update, such as the task's own chat once its work is done.
+ */
+export type TodoCompletedBy = { kind: 'user' } | { kind: 'chat'; threadId: string }
+
+/**
  * Something to do, captured before it becomes a chat. Jo adds plain ones himself; a chat that
  * suggests a task (as Duet does) also gives its brief: steps, the decisions and updates behind
  * it, and the chats, files and links it came from.
@@ -54,6 +60,8 @@ export type TodoItem = {
   updatedAtIso: string
   /** Set when the to-do was ticked off. */
   completedAtIso: string | null
+  /** Who ticked it off; only on a done to-do, and missing on those done before it was kept. */
+  completedBy?: TodoCompletedBy
   /** The chat this to-do was started as, if any. */
   threadId: string | null
   /** The folder its chat should start in, if one was picked. */

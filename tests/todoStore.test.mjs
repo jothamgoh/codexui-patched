@@ -363,3 +363,43 @@ test('subscribers hear every saved change, before and after, and nothing for a c
     ['Book the car', null, 'open', 0],
   ])
 })
+
+test('a done to-do says who ticked it off; doing it again keeps when and by whom, and reopening forgets both', async (t) => {
+  const { stateFilePath } = await scratchFile(t)
+  const store = new TodoStore({ stateFilePath, now: tickingClock() })
+  const heard = []
+  store.subscribe(({ after }) => heard.push(after?.completedBy ?? null))
+  const byUser = (await store.create(draft('Renew the domain'))).todo
+  const byChat = (await store.create(draft('Book the car', { suggestedByThreadId: 'chat-c' }))).todo
+  await store.update(byChat.id, { threadId: 'chat-t' })
+
+  const done = (await store.update(byUser.id, { completed: true })).todo
+  assert.deepEqual([done.completedAtIso, done.completedBy], [at(3), { kind: 'user' }], 'the page, HTTP and the server act for the user')
+  assert.deepEqual((await store.update(byChat.id, { completed: true }, 'chat-t')).todo.completedBy, { kind: 'chat', threadId: 'chat-t' })
+  const again = await store.update(byUser.id, { completed: true }, 'chat-other')
+  assert.deepEqual([again.todo.completedAtIso, again.todo.completedBy], [at(3), { kind: 'user' }], 'done again changes nothing')
+  assert.equal(heard.length, 5, 'and saves nothing')
+
+  const reopened = (await store.update(byChat.id, { completed: false })).todo
+  assert.equal(reopened.completedAtIso, null)
+  assert.equal('completedBy' in reopened, false, 'an open to-do names nobody')
+  const reloaded = new TodoStore({ stateFilePath })
+  assert.deepEqual((await reloaded.list()).map((todo) => [todo.text, todo.completedBy ?? null]), [['Book the car', null], ['Renew the domain', { kind: 'user' }]])
+  await reloaded.update(byChat.id, { completed: false })
+  assert.equal(heard.length, 6, 'reopening an open one saves nothing')
+})
+
+test('to-dos done before who did it was kept name nobody; a stored name that makes no sense is dropped', async (t) => {
+  const { stateFilePath } = await scratchFile(t)
+  await writeFile(stateFilePath, JSON.stringify({ todos: [
+    storedTodo('old', { completedAtIso: at(5) }),
+    storedTodo('chat', { completedAtIso: at(4), completedBy: { kind: 'chat', threadId: ' chat-t ' } }),
+    storedTodo('odd', { completedAtIso: at(3), completedBy: { kind: 'robot' } }),
+    storedTodo('open', { completedBy: { kind: 'user' } }),
+  ] }))
+  const todos = await new TodoStore({ stateFilePath }).list()
+  assert.deepEqual(Object.fromEntries(todos.map((todo) => [todo.id, todo.completedBy ?? null])), {
+    old: null, chat: { kind: 'chat', threadId: 'chat-t' }, odd: null, open: null,
+  })
+})
+

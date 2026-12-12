@@ -30,6 +30,10 @@ const {
   ChatMailbox,
   TodoStore,
   createTodoTool,
+  createClaudeTodoTool,
+  TODO_DYNAMIC_TOOL_SPEC,
+  TODO_TOOL_INSTRUCTIONS,
+  REPEAT_OFFER,
   createTaskSchedules,
   TaskFollower,
   TaskNoteStore,
@@ -43,6 +47,7 @@ const {
   '../src/server/chatMailbox.ts',
   '../src/server/todoStore.ts',
   '../src/server/todoTool.ts',
+  '../src/server/claudeTodoTool.ts',
   '../src/server/taskSchedules.ts',
   '../src/server/taskFollower.ts',
   '../src/server/taskNoteStore.ts',
@@ -410,4 +415,24 @@ test("deleting a task drops its schedule: the task's runs stop, and other tasks'
   await eventually(async () => assert.deepEqual((await env.scheduler.read()).schedules.map((schedule) => schedule.owner.todoId), [plants.id]))
   await env.tickAt('2026-12-14T09:00:00.050')
   assert.deepEqual(env.chatStarts.map((start) => start.name), ['Water the plants'])
+})
+
+test('the offer to repeat work joins the description only while chat offers are on; repeat works either way', async (t) => {
+  const env = await setUp(t)
+  const claudeTool = createClaudeTodoTool(env.tool)
+  const jobs = await env.task('Check the job boards', { suggestedByThreadId: EVERYTHING_CHAT })
+  const offered = /Should I send you a list like this every morning\?/u
+  assert.equal(await env.tool.description(), TODO_DYNAMIC_TOOL_SPEC.description, 'off, as it ships')
+  assert.doesNotMatch(await claudeTool.describe(), offered)
+
+  await env.scheduler.updateSettings({ chatOffers: true })
+  assert.equal(await env.tool.description(), `${TODO_DYNAMIC_TOOL_SPEC.description} ${REPEAT_OFFER}`)
+  assert.equal(await claudeTool.describe(), `${TODO_DYNAMIC_TOOL_SPEC.description} ${REPEAT_OFFER} ${TODO_TOOL_INSTRUCTIONS}`)
+  assert.match(REPEAT_OFFER, offered)
+  assert.doesNotMatch(claudeTool.description, offered, 'the fixed description, used when the setting cannot be read, never offers')
+  assert.match(await env.tool.run(EVERYTHING_CHAT, { action: 'repeat', todoId: jobs.id, repeat: { every: 'day', at: '09:00' } }), /^"Check the job boards" repeats daily at 9:00 AM/u)
+
+  await env.scheduler.updateSettings({ chatOffers: false })
+  assert.doesNotMatch(await claudeTool.describe(), offered)
+  assert.match(await env.tool.run(EVERYTHING_CHAT, { action: 'repeat', todoId: jobs.id, repeat: { every: 'day', at: '10:00' } }), /^"Check the job boards" repeats daily at 10:00 AM/u, 'offers off: the repeat the user asks for is set all the same')
 })

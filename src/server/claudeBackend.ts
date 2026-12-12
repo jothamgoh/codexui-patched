@@ -931,6 +931,11 @@ type PermissionRequest = {
 export type ClaudeHostTool = {
   name: string
   description: string
+  /**
+   * For a description that follows a setting: read each time a chat's Claude Code starts, in place
+   * of `description`, which stands in when it fails.
+   */
+  describe?: () => Promise<string>
   /** A zod raw shape describing the tool input. */
   shape: Record<string, unknown>
   handler: (
@@ -2180,6 +2185,17 @@ export class ClaudeBackend {
     return { turn: { id: turn.turnId, items: [], status: 'inProgress', error: null } }
   }
 
+  /** A host tool's description as a chat's Claude Code starts: its describe(), else its fixed one. */
+  private async describeTool(hostTool: ClaudeHostTool): Promise<string> {
+    if (!hostTool.describe) return hostTool.description
+    try {
+      return await hostTool.describe()
+    } catch (error) {
+      console.warn(`[claude-backend] Could not describe the ${hostTool.name} tool:`, error instanceof Error ? error.message : error)
+      return hostTool.description
+    }
+  }
+
   /** The chat's own instructions (ClaudeBackendOptions.chatInstructions); none when they can't be read. */
   private async instructionsFor(threadId: string): Promise<string | null> {
     try {
@@ -2337,12 +2353,13 @@ export class ClaudeBackend {
     const mcpServers: NonNullable<Options['mcpServers']> = {}
     if (computerUseMcp) mcpServers.cua_repl = computerUseMcp
     if (this.tools.length > 0) {
+      const descriptions = await Promise.all(this.tools.map((hostTool) => this.describeTool(hostTool)))
       mcpServers.codexui = sdk.createSdkMcpServer({
           name: 'codexui',
           version: '1.0.0',
-          tools: this.tools.map((hostTool) => sdk.tool(
+          tools: this.tools.map((hostTool, index) => sdk.tool(
             hostTool.name,
-            hostTool.description,
+            descriptions[index] ?? hostTool.description,
             hostTool.shape as Parameters<typeof sdk.tool>[2],
             async (args) => {
               try {

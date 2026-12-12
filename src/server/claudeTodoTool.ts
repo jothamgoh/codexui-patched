@@ -11,12 +11,14 @@ const resourceFields = properties.resources.items.properties
 
 /**
  * The to-do tool Codex chats get as a dynamic tool, offered to Claude chats as an in-process MCP
- * tool. Claude chats get no developer instructions, so the description carries them.
+ * tool. Claude chats get no developer instructions, so the description carries them. Each chat's
+ * Claude Code reads it as it starts, so the repeat offer follows the chat offers setting.
  */
 export function createClaudeTodoTool(tool: TodoTool): ClaudeHostTool {
   return {
     name: TODO_TOOL_NAME,
     description: `${TODO_DYNAMIC_TOOL_SPEC.description} ${TODO_TOOL_INSTRUCTIONS}`,
+    describe: async () => `${await tool.description()} ${TODO_TOOL_INSTRUCTIONS}`,
     shape: {
       action: z.enum(TODO_ACTIONS),
       todoId: z.string().optional().describe(properties.todoId.description),

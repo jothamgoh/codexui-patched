@@ -103,6 +103,17 @@ export const TODO_DYNAMIC_TOOL_SPEC = {
   },
 } satisfies Record<string, unknown>
 
+/**
+ * Joins the tool's description while the user lets chats offer to repeat work (the schedules'
+ * chatOffers setting, off until they turn it on). A repeat the user asks for needs no offer.
+ */
+export const REPEAT_OFFER = 'When the user asks for work they will likely want again, such as a daily list, you may end your reply by offering once to repeat it, with times to pick: "Should I send you a list like this every morning? If yes, pick 8 AM or 9 AM." Set the repeat only after they say yes.'
+
+/** The tool's description, with the repeat offer while chats may offer one. */
+export function todoToolDescription(chatOffers: boolean): string {
+  return chatOffers ? `${TODO_DYNAMIC_TOOL_SPEC.description} ${REPEAT_OFFER}` : TODO_DYNAMIC_TOOL_SPEC.description
+}
+
 export const TODO_TOOL_INSTRUCTIONS =
   "You can manage the user's tasks with todo_update. Add one when the user asks you to remember something or do it later, when work is left that only the user can do (their own to-do, such as signing in on a device), or to suggest work nobody asked for. Run work the user asked for yourself, don't suggest it: start it in a chat of its own (at most 3 in one reply), work on it here with start and here: true, or queue it with add, queue: true and a queueReason, and start it once it can go. When something needs the user's explicit permission (spending money, sending messages for them, anything that can't be undone), suggest it and say why in its note, or post a decision card. Before add or start, list the tasks: when an open task already covers the work, update it or message its chat instead of adding a near-duplicate. Send a follow-up that belongs to a started task to its chat with message. Don't add tasks for your own working steps. "
   + "When this chat was started as a task whose brief asks you to, finish it yourself: once its work is complete and nothing needs the user, mark it done with complete, which needs no todoId for your own task. When the user should check the result first, such as a draft to approve, a purchase or anything that can't be undone, post a review card with inbox_post and leave the task open: approving the card marks the task done, so post a review for the finished result and a decision for a question along the way. If the user writes to you after the task is done, it opens again: mark it done again once that is handled. "
@@ -629,5 +640,8 @@ export function createTodoTool(options: TodoToolOptions) {
     repeats = taskRepeats
   }
 
-  return { run, handleDynamicToolCall, startTask, useRepeats }
+  /** The description as chats get it now: with the repeat offer only while chat offers are on. */
+  const description = async (): Promise<string> => todoToolDescription(await repeats?.offersOn() ?? false)
+
+  return { run, handleDynamicToolCall, startTask, useRepeats, description }
 }

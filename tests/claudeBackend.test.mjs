@@ -895,6 +895,47 @@ test('enables Claude in Chrome only for conversational runners', async () => {
   }
 })
 
+test("hands Claude Code each host tool's description as a chat starts, from describe() when the tool has one", async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'codexui-claude-tool-descriptions-'))
+  const offers = { on: false }
+  const tool = (fields) => ({ shape: {}, handler: async () => '', ...fields })
+  const backend = new ClaudeBackend(join(directory, 'threads.json'), {
+    accountSwitcherPath: null,
+    claudeConfigDir: directory,
+    tools: [
+      tool({ name: 'fixed', description: 'Always the same.' }),
+      tool({ name: 'setting', description: 'Without offers.', describe: async () => (offers.on ? 'With offers.' : 'Without offers.') }),
+      tool({ name: 'broken', description: 'Its fixed text.', describe: async () => { throw new Error('The setting is unreadable.') } }),
+    ],
+  })
+  const described = []
+  backend.readRuntime = async () => ({ connected: true, account: {}, models: [] })
+  backend.sdk = async () => ({
+    tool: (name, description) => ({ name, description }),
+    createSdkMcpServer: ({ tools }) => ({ tools }),
+    query: ({ options }) => {
+      described.push(options.mcpServers.codexui.tools.map((entry) => [entry.name, entry.description]))
+      return { async *[Symbol.asyncIterator]() {}, close: () => {}, interrupt: async () => {} }
+    },
+  })
+  const start = (sessionId) => backend.createRunner(`claude-${sessionId}`, sessionId, { cwd: directory, model: 'claude-default', effort: null, createdAtMs: Date.now() }, directory, `claude-default||${directory}`)
+  const warn = console.warn
+  console.warn = () => {}
+  try {
+    await start('11111111-2222-3333-4444-555555555555')
+    offers.on = true
+    await start('11111111-2222-3333-4444-666666666666')
+    assert.deepEqual(described, [
+      [['fixed', 'Always the same.'], ['setting', 'Without offers.'], ['broken', 'Its fixed text.']],
+      [['fixed', 'Always the same.'], ['setting', 'With offers.'], ['broken', 'Its fixed text.']],
+    ])
+  } finally {
+    console.warn = warn
+    backend.dispose()
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
 test('loads guarded Mac control for Claude runners and waits for approval', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'codexui-claude-computer-use-'))
   const configPath = join(directory, 'computer-use.mcp.json')

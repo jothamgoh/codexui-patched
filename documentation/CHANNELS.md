@@ -11,6 +11,21 @@ work the user asks for, sends follow-ups about a started task to that task's
 chat, and suggests work nobody asked for. Ordinary chats are not channels and
 work as before.
 
+## In the app
+
+On a phone, the Chat tab shows the current channel's chat; the channel's name
+in the header, or ☰, opens the channels drawer: Everything, the other
+channels, and New channel (icon and colour, name, purpose and folder). Each
+channel's ⋯ edits it or deletes it. Tasks shows the current channel's tasks
+and the cards its chat and its tasks' chats posted; Everything shows them all.
+On a wide screen the sidebar lists the channels above Tasks and the chats.
+When a channel cannot open its chat, for example while Claude is signed out,
+the Chat tab says why in the server's words and offers Chats (on a wide
+screen, a new chat) and Try again.
+
+A channel's chat lives under its channel: it is left out of the chat list, and
+a link to it opens the channel.
+
 ## The channel's chat
 
 Opening a channel calls `POST /codex-api/channels/<id>/chat`. The first call

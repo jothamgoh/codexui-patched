@@ -291,8 +291,8 @@ function onResizeHandleMouseDown(event: MouseEvent): void {
 }
 
 /*
- * The phone drawer, after Claude Duet: the channels on their own rounded surface. The Chats
- * page below takes the sidebar's rows, larger and rounder, with quieter badges and pill filters.
+ * The phone drawer, after Claude Duet: the channels on their own rounded surface. The Chats page
+ * below takes the sidebar's links, larger; the chat list draws its own cards (SidebarThreadTree).
  */
 .mobile-drawer {
   @apply absolute top-0 left-0 bottom-0 overflow-y-auto;
@@ -321,58 +321,6 @@ function onResizeHandleMouseDown(event: MouseEvent): void {
   width: 22px;
   height: 22px;
   color: var(--text-secondary);
-}
-
-.mobile-sidebar-page :deep(.thread-status-filter) {
-  min-height: 36px;
-  border: 0;
-  border-radius: var(--radius-pill);
-  background: var(--surface-card);
-  box-shadow: none;
-  color: var(--text-secondary);
-  font-size: 13px;
-}
-
-.mobile-sidebar-page :deep(.thread-status-filter[data-active='true']) {
-  background: var(--text-primary);
-  color: var(--content-bg);
-}
-
-.mobile-sidebar-page :deep(.thread-tree-header-row) {
-  border-color: var(--border-subtle);
-}
-
-.mobile-sidebar-page :deep(.thread-row) {
-  min-height: 48px;
-  border-radius: 14px;
-}
-
-.mobile-sidebar-page :deep(.thread-row[data-active='true']) {
-  background: var(--surface-card);
-  box-shadow: none;
-}
-
-.mobile-sidebar-page :deep(.thread-row-title) {
-  color: var(--text-primary);
-  font-size: 16px;
-  line-height: 22px;
-}
-
-.mobile-sidebar-page :deep(.thread-row-provider) {
-  border: 0;
-  padding: 0;
-  color: var(--text-faint);
-}
-
-.mobile-sidebar-page :deep(.thread-rename-button),
-.mobile-sidebar-page :deep(.thread-archive-button:not([data-confirm='true'])) {
-  color: var(--text-faint);
-}
-
-.mobile-sidebar-page :deep(.thread-rename-button .thread-icon),
-.mobile-sidebar-page :deep(.thread-archive-button .thread-icon) {
-  width: 18px;
-  height: 18px;
 }
 
 .drawer-enter-active,

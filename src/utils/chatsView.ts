@@ -256,13 +256,18 @@ export function chatRowLine(row: Pick<ChatRow, 'state' | 'detail' | 'at'>, now: 
   }
 }
 
-/** A folder's counts, Duet's way: "1 needs you · 2 running · 3 unread"; '' when it has none. */
+/** A folder's counts, Duet's way, each in its state's colour: "1 needs you", "2 running", "3 unread". */
+export function folderCountParts(counts: ChatsFolderCounts): Array<{ text: string; tone: InboxTone }> {
+  const parts: Array<{ text: string; tone: InboxTone }> = []
+  if (counts.needsYou) parts.push({ text: `${counts.needsYou.toString()} ${counts.needsYou === 1 ? 'needs' : 'need'} you`, tone: 'attention' })
+  if (counts.running) parts.push({ text: `${counts.running.toString()} running`, tone: 'working' })
+  if (counts.unread) parts.push({ text: `${counts.unread.toString()} unread`, tone: 'quiet' })
+  return parts
+}
+
+/** "1 needs you · 2 running · 3 unread"; '' when the folder has none. */
 export function folderCountsLine(counts: ChatsFolderCounts): string {
-  return [
-    counts.needsYou ? `${counts.needsYou.toString()} ${counts.needsYou === 1 ? 'needs' : 'need'} you` : '',
-    counts.running ? `${counts.running.toString()} running` : '',
-    counts.unread ? `${counts.unread.toString()} unread` : '',
-  ].filter(Boolean).join(' · ')
+  return folderCountParts(counts).map((part) => part.text).join(' · ')
 }
 
 /** `full` with the ids in `subset` put into `subset`'s order, in the places they held. */

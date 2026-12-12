@@ -20,10 +20,13 @@ const props = withDefaults(defineProps<{
   description?: string
   /** Tallest the sheet may grow, as a CSS length. */
   maxHeight?: string
+  /** How wide the centred dialog is on a wide screen, as a CSS length. */
+  width?: string
 }>(), {
   hideHeader: false,
   description: '',
   maxHeight: '88dvh',
+  width: '480px',
 })
 
 const emit = defineEmits<{ 'update:open': [value: boolean] }>()
@@ -34,6 +37,7 @@ const CLOSE_DISTANCE = 80
 
 const panelStyle = computed(() => ({
   maxHeight: props.maxHeight,
+  '--bottom-sheet-width': props.width,
   transform: dragOffset.value > 0 ? `translateY(${String(dragOffset.value)}px)` : undefined,
   transition: dragStartY === null ? undefined : 'none',
 }))
@@ -216,7 +220,7 @@ function onDragEnd(): void {
     right: auto;
     bottom: auto;
     top: 50%;
-    width: min(480px, calc(100vw - 32px));
+    width: min(var(--bottom-sheet-width, 480px), calc(100vw - 32px));
     transform: translate(-50%, -50%);
     border-radius: var(--radius-card);
   }

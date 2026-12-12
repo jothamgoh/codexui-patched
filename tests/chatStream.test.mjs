@@ -117,6 +117,24 @@ test('to-do tool calls from Codex and Claude carry what they did', () => {
   assert.equal(byId.m3.todoTool, undefined)
 })
 
+test('inbox_post calls from Codex and Claude name the card they posted', () => {
+  const posted = 'Posted to the user\'s inbox as ibx_3f9a0c1d2e4b. Their answer will arrive later as a message in this chat starting with [Inbox].'
+  const messages = normalizeThreadMessagesV2(threadWith([{ id: 'a', status: 'completed', items: [
+    { type: 'dynamicToolCall', id: 'd1', tool: 'inbox_post', arguments: { kind: 'decision', title: 'Which cache?', summary: 'Two options.' }, status: 'completed', contentItems: [{ type: 'inputText', text: posted }], success: true },
+    { type: 'mcpToolCall', id: 'm1', server: 'codexui', tool: 'inbox_post', arguments: { kind: 'Review', title: 'Login form' }, status: 'completed', result: { content: [{ type: 'text', text: posted }] }, error: null },
+    { type: 'mcpToolCall', id: 'm2', server: 'codexui', tool: 'inbox_post', arguments: { kind: 'fyi', title: 'Bad call' }, status: 'failed', result: null, error: { message: 'summary is required.' } },
+    { type: 'dynamicToolCall', id: 'd2', tool: 'inbox_post', arguments: '{"kind":"fyi","title":"Still posting"}', status: 'inProgress', contentItems: [], success: null },
+    { type: 'mcpToolCall', id: 'm3', server: 'elsewhere', tool: 'inbox_post', arguments: {}, status: 'completed', result: null, error: null },
+  ] }]))
+  const byId = Object.fromEntries(messages.map((m) => [m.id, m]))
+  assert.deepEqual(byId.d1.inboxPost, { cardId: 'ibx_3f9a0c1d2e4b', kind: 'decision', title: 'Which cache?', status: 'completed', resultText: posted })
+  assert.equal(byId.d1.role, 'system')
+  assert.deepEqual([byId.m1.inboxPost.cardId, byId.m1.inboxPost.kind], ['ibx_3f9a0c1d2e4b', 'review'])
+  assert.deepEqual([byId.m2.inboxPost.status, byId.m2.inboxPost.cardId, byId.m2.inboxPost.resultText], ['failed', '', 'summary is required.'])
+  assert.deepEqual([byId.d2.inboxPost.status, byId.d2.inboxPost.title, byId.d2.inboxPost.cardId], ['inProgress', 'Still posting', ''])
+  assert.equal(byId.m3.inboxPost, undefined, 'only CodexUI’s own tool')
+})
+
 const row = (id, turnId, role = 'assistant') => ({ id, role, text: id, turnId })
 
 test('time labels mark the first turn, a new day and a pause of over an hour', () => {

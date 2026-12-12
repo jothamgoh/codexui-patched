@@ -27,7 +27,7 @@
     :helpers-loading="helpersLoading"
     :helpers-error="helpersError"
     :history-busy="historyBusy"
-    :history-error="historyError"
+    :history-error="historyError || inboxCards.inlineError.value"
     :landing-voice="landing?.voice ?? null"
     :show-landing-note="showLandingNote"
     :highlighted-section="highlightedSection"
@@ -38,7 +38,7 @@
     :arrived-todo-ids="arrivedTodoIds"
     :is-saving-todo="isSavingTodo"
     :now="relativeTimeNow"
-    :undo-offer="doneBatch"
+    :undo-offer="undoOffer"
     :health-problems="healthProblems"
     @open-row="openInboxRow"
     @row-actions="showRowActions"
@@ -55,8 +55,9 @@
     @start-new-todo="startTask($event.id)"
     @read-all="void markAllActivityRead()"
     @mark-all-done="markAllDone"
-    @undo="void undoDoneBatch()"
-    @expire-undo="doneBatch = null"
+    @choose-option="chooseCardOption"
+    @undo="undoLatest"
+    @expire-undo="expireUndo"
     @open-accounts="openAccounts"
     @open-settings="settingsOpen = true"
     @toggle-earlier="earlierExpanded = !earlierExpanded"
@@ -93,7 +94,8 @@
     @open-thread="openThread"
     @started="isOpen = false"
   />
-  <NeedsYouPill :agent="needsYouPill?.agent ?? 'Claude'" :title="needsYouPill?.title ?? ''" @open="needsYouPill && openThread(needsYouPill.threadId)" />
+  <InboxCardSheet :threads="threads" @open-chat="openThread" />
+  <ChatPip :pip="shownPip" @open="openPip" @dismiss="chatPip.dismiss" />
 </template>
 
 <script setup lang="ts">
@@ -112,6 +114,7 @@ import {
 import { updateSharedThreadReadState } from '../../api/codexGateway'
 import { readThreadSummaryOnce } from '../../api/threadSummaryCache'
 import { subscribeInPageRpcNotifications } from '../../api/codexRpcClient'
+import { useInboxCards } from '../../composables/useInboxCards'
 import { useProviderHealth } from '../../composables/useProviderHealth'
 import { useTaskPage } from '../../composables/useTaskPage'
 import { useThreadDone } from '../../composables/useThreadDone'
@@ -130,6 +133,7 @@ import {
   boardQuestionShortcutKey,
   buildInbox,
   INBOX_STATE_TONES,
+  isCoveredByCard,
   isThreadRunning,
   MAX_RECENT_ACTIVITY_ITEMS,
   readLiveStep,
@@ -137,18 +141,22 @@ import {
   selectNotificationActivity,
   selectPinnedActivity,
   shortcutTargets,
+  shownInboxCards,
+  undeliveredInboxCards,
   type InboxRow,
   type InboxTone,
   type RecentActivityItem,
 } from '../../utils/notificationActivity'
 import { planPanelVoiceLanding, type ActivityFocus, type ActivityLanding } from '../../utils/voiceLanding'
 import type { VoiceCommandResponse } from '../../api/voice'
+import ChatPip from './inbox/ChatPip.vue'
+import InboxCardSheet from './inbox/InboxCardSheet.vue'
 import InboxRowActions from './inbox/InboxRowActions.vue'
 import InboxScreen, { type InboxRowAnswer } from './inbox/InboxScreen.vue'
 import InboxSettings, { refreshNotificationSettings } from './inbox/InboxSettings.vue'
 import InboxTrigger from './inbox/InboxTrigger.vue'
-import NeedsYouPill from './inbox/NeedsYouPill.vue'
 import TaskPageHost from './tasks/TaskPageHost.vue'
+import { useChatPip } from './inbox/useChatPip'
 
 type ManualThreadUnreadOverride = {
   unread: boolean
@@ -247,6 +255,8 @@ const liveSteps = ref<Record<string, string>>({})
 const { todos, arrivedIds: arrivedTodoIds, isSaving: isSavingTodo, updateTodo, removeTodo, refresh: refreshTodos } = useTodos()
 const { openTaskPage, closeTaskPage, startTask, closeStart } = useTaskPage()
 const { doneAtByThreadId, setDone, setManyDone, refresh: refreshDone } = useThreadDone()
+/** Cards chats posted to the inbox: decisions, reviews and FYIs. */
+const inboxCards = useInboxCards()
 /** The last "Mark all done", while it can be undone. */
 const doneBatch = ref<DoneBatch | null>(null)
 let doneBatchCount = 0
@@ -304,7 +314,14 @@ const activity = computed(() => selectNotificationActivity({
 const threadHelpers = computed(() => activity.value.threadHelpers)
 const requestAttention = computed(() => activity.value.requestAttention)
 const waitingThreadIds = computed(() => activity.value.waitingThreadIds)
-const needsYouCount = computed(() => props.boardAttention.length + requestAttention.value.length)
+/** Cards on show now: not snoozed, and not being answered. */
+const shownCards = computed(() => shownInboxCards(inboxCards.items.value, relativeTimeNow.value, inboxCards.answeringIds.value))
+const decisionCards = computed(() => shownCards.value.filter((card) => card.kind === 'decision'))
+/** Answers that could not reach their chat; they wait for a Retry under Needs you. */
+const undeliveredCards = computed(() => undeliveredInboxCards(inboxCards.items.value, inboxCards.answeringIds.value))
+/** Reviews and FYIs not opened yet, which count as unread news. */
+const unreadCards = computed(() => shownCards.value.filter((card) => card.kind !== 'decision' && !inboxCards.openedIds.value.has(card.id)))
+const needsYouCount = computed(() => props.boardAttention.length + requestAttention.value.length + decisionCards.value.length + undeliveredCards.value.length)
 const boardWorkActivity = computed(() => activity.value.boardWorkActivity)
 const runningActivity = computed(() => activity.value.runningActivity)
 const allRecentHistory = computed(() => activity.value.allRecentHistory)
@@ -330,6 +347,9 @@ const inboxSections = computed(() => buildInbox({
   todos: todos.value,
   latestByThreadId: latestByThreadId.value,
   lookedUpOutcomes: lookedUpOutcomes.value,
+  cards: inboxCards.items.value,
+  openedCardIds: inboxCards.openedIds.value,
+  answeringCardIds: inboxCards.answeringIds.value,
 }))
 const shownSections = computed(() => searching.value ? searchInbox(inboxSections.value, searchQuery.value ?? '') : inboxSections.value)
 /** The rows on screen, top to bottom: a closed Done group shows none. */
@@ -348,6 +368,7 @@ function shortcutKey(row: InboxRow): string {
   if (target.kind === 'board_work') return `board:${target.work.boardId}:${target.work.featureId}`
   if (target.kind === 'todo') return target.todo.threadId ?? ''
   if (target.kind === 'recent') return target.item.threadId
+  if (target.kind === 'card') return `card:${target.card.id}`
   return target.threadId
 }
 
@@ -355,7 +376,7 @@ const shortcutIds = computed(() => {
   const needsYou = shownSections.value.find((section) => section.id === 'needs_you')?.rows ?? []
   return shortcutTargets({
     boardQuestionIds: needsYou.flatMap((row) => row.target.kind === 'board_question' ? [row.target.question.questionId] : []),
-    waitingThreadIds: needsYou.flatMap((row) => row.target.kind === 'thread' ? [row.target.threadId] : []),
+    waitingThreadIds: needsYou.flatMap((row) => row.target.kind === 'thread' || row.target.kind === 'card' ? [shortcutKey(row)] : []),
     sections: [visibleRows.value.map(shortcutKey).filter(Boolean)],
   })
 })
@@ -386,17 +407,28 @@ function taskChatState(todoId: string): { label: string; tone: InboxTone; update
   return row ? { label: row.stateLabel, tone: INBOX_STATE_TONES[row.state], update: row.update } : null
 }
 
-/** In a chat, the newest other chat waiting for an approval or an answer. */
-const needsYouPill = computed(() => {
-  if (isOpen.value || route.name !== 'thread') return null
-  const waiting = requestAttention.value
-    .filter((item) => item.threadId !== props.activeThreadId)
-    .reduce<typeof requestAttention.value[number] | undefined>((newest, item) =>
-      !newest || Date.parse(item.receivedAtIso) > Date.parse(newest.receivedAtIso) ? item : newest, undefined)
-  if (!waiting) return null
-  return { threadId: waiting.threadId, title: waiting.title, agent: isClaudeThreadId(waiting.threadId) ? 'Claude' as const : 'Codex' as const }
+/** The floating card for a chat at work or waiting, on the home screen and in other chats. */
+const chatPip = useChatPip({
+  activity,
+  threads: computed(() => props.threads),
+  activeThreadId: computed(() => props.activeThreadId),
+  decisionCards,
 })
-const unreadAttentionCount = computed(() => unreadActivity.value.length)
+const shownPip = computed(() => !isOpen.value && (route.name === 'home' || route.name === 'thread') ? chatPip.card.value : null)
+
+/** The floating card opens its chat, or the inbox card it stands for. */
+function openPip(threadId: string): void {
+  const cardId = shownPip.value?.threadId === threadId ? shownPip.value.cardId : ''
+  if (cardId) inboxCards.openCard(cardId)
+  else openThread(threadId)
+}
+
+/** A chat whose card stands for it is not counted again as unread. */
+const unreadChats = computed(() => unreadActivity.value.filter((item) => {
+  const updatedAt = props.threads.find((thread) => thread.id === item.threadId)?.updatedAtIso ?? ''
+  return !isCoveredByCard(inboxCards.items.value, item.threadId, Date.parse(updatedAt) > Date.parse(item.completedAt) ? updatedAt : item.completedAt)
+}))
+const unreadAttentionCount = computed(() => unreadChats.value.length + unreadCards.value.length)
 const totalAttentionCount = computed(() => unreadAttentionCount.value + needsYouCount.value)
 const activitySummary = computed(() => {
   const parts: string[] = []
@@ -454,6 +486,7 @@ watch(isOpen, (open) => {
   void initializeWebPushNotifications(true)
   void refreshTodos()
   void refreshDone()
+  void inboxCards.refresh()
   refreshNotificationSettings()
 })
 
@@ -551,6 +584,8 @@ async function markThreadHistoryRead(threadId: string): Promise<void> {
 
 async function markAllActivityRead(): Promise<void> {
   if (markAllReadBusy.value || unreadAttentionCount.value === 0) return
+  inboxCards.markOpened(unreadCards.value.map((card) => card.id))
+  if (unreadActivity.value.length === 0) return
 
   const threadsToMark = props.threads.filter((thread) =>
     !isThreadRunning(thread) && (
@@ -665,6 +700,7 @@ function openActivityCenter(next: ActivityLanding): void {
   landing.value = next
   if (isOpen.value) applyLandingFocus(next.focus)
   else isOpen.value = true
+  if (next.card) inboxCards.openCard(next.card)
 }
 
 function applyLandingFocus(focus: ActivityFocus): void {
@@ -724,7 +760,8 @@ function selectActivityShortcut(index: number): boolean {
 
 function openInboxRow(row: InboxRow): void {
   const { target } = row
-  if (target.kind === 'board_question') openBoardQuestion(target.question)
+  if (target.kind === 'card') inboxCards.openCard(target.card.id)
+  else if (target.kind === 'board_question') openBoardQuestion(target.question)
   else if (target.kind === 'board_work') {
     if (target.work.threadId) openThread(target.work.threadId)
     else openActivityBoard(target.work)
@@ -783,6 +820,7 @@ function markAllDone(rows: InboxRow[]): void {
   const threadIds = [...new Set(marked.map(rowThreadId))]
   if (threadIds.length === 0) return
   const readItems = marked.flatMap((row) => row.unread && row.item ? [row.item] : [])
+  inboxCards.sendWaitingAnswer()
   const id = ++doneBatchCount
   historyError.value = ''
   const saving = setManyDone(threadIds, true).then(
@@ -814,6 +852,32 @@ async function undoDoneBatch(): Promise<void> {
   } catch (error) {
     historyError.value = error instanceof Error ? error.message : 'Could not bring the chats back'
   }
+}
+
+/** A decision's option tapped in its row: sent after a few seconds unless undone. */
+function chooseCardOption(row: InboxRow, option: string): void {
+  if (row.target.kind !== 'card') return
+  // One offer at a time: the last "Mark all done" is saved already and stops offering its undo.
+  doneBatch.value = null
+  inboxCards.chooseLater(row.target.card, option)
+}
+
+/** The undo note at the foot of the inbox: a card's answer on its way, else the last "Mark all done". */
+const undoOffer = computed(() => {
+  const waiting = inboxCards.waitingAnswer.value
+  if (waiting) return { id: `card:${waiting.id.toString()}`, message: waiting.message }
+  return doneBatch.value ? { id: `done:${doneBatch.value.id.toString()}`, message: doneBatch.value.message } : null
+})
+
+function undoLatest(): void {
+  const waiting = inboxCards.waitingAnswer.value
+  if (waiting) inboxCards.undoWaitingAnswer(waiting.id)
+  else void undoDoneBatch()
+}
+
+function expireUndo(): void {
+  if (inboxCards.waitingAnswer.value) inboxCards.sendWaitingAnswer()
+  else doneBatch.value = null
 }
 
 /** One after the other: each reply carries the whole history and replaces it. */

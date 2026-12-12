@@ -122,7 +122,7 @@ export function workSummaryFor(turnMessages: readonly UiMessage[], times: TurnTi
       helpers += 1
       continue
     }
-    if (message.planUpdate || message.todoTool) continue
+    if (message.planUpdate || message.todoTool || message.inboxPost) continue
     const step = workStepFor(message)
     if (!step || step.category === 'plan' || step.category === 'other') continue
     counts[step.category] += 1

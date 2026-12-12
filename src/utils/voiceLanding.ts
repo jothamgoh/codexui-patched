@@ -6,6 +6,7 @@ import { voiceCodeFromQuery } from './voicePrefill'
  * `/#/?activity=<focus>[&voice=<code>]` opens the notification panel on a
  * section. Voice lists and "didn't catch that" land there instead of a
  * separate page, because the panel already is the app's list of chats.
+ * `&card=<id>` also opens that inbox card's sheet, as a card's push does.
  */
 
 /**
@@ -14,13 +15,16 @@ import { voiceCodeFromQuery } from './voicePrefill'
  */
 export type ActivityFocus = VoiceListType | 'todos' | 'all'
 
-export type ActivityLink = { focus: ActivityFocus; code: string }
+export type ActivityLink = { focus: ActivityFocus; code: string; card?: string }
 
 /** What the panel says about the voice command that opened it. */
 export type VoiceActivityNote = { lead: string; heard: string; note: string }
 
-/** `inPanel`: said into the open panel's mic, so the panel keeps its size instead of becoming a sheet. */
-export type ActivityLanding = { focus: ActivityFocus; voice: VoiceActivityNote | null; inPanel?: boolean }
+/**
+ * `inPanel`: said into the open panel's mic, so the panel keeps its size instead of becoming a sheet.
+ * `card`: an inbox card whose sheet opens over the panel.
+ */
+export type ActivityLanding = { focus: ActivityFocus; voice: VoiceActivityNote | null; inPanel?: boolean; card?: string }
 
 const EMPTY_NOTES: Record<VoiceListType, string> = {
   needs_you: 'Nothing needs you ✓',
@@ -38,13 +42,15 @@ function isActivityFocus(value: string): value is ActivityFocus {
 export function activityLinkFromQuery(query: LocationQuery): ActivityLink | null {
   const value = query.activity
   if (typeof value !== 'string') return null
-  return { focus: isActivityFocus(value) ? value : 'all', code: voiceCodeFromQuery(query) }
+  const card = typeof query.card === 'string' ? query.card.trim() : ''
+  return { focus: isActivityFocus(value) ? value : 'all', code: voiceCodeFromQuery(query), ...(card ? { card } : {}) }
 }
 
 export function queryWithoutActivityLink(query: LocationQuery): LocationQueryRaw {
   const next: LocationQueryRaw = { ...query }
   delete next.activity
   delete next.voice
+  delete next.card
   return next
 }
 

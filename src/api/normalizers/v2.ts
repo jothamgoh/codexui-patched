@@ -18,7 +18,7 @@ import type {
   UiThreadSource,
 } from '../../types/codex'
 import { formatMcpToolCallPresentation, readMcpAppResult } from '../toolCallPresentation'
-import { readPlanUpdate, readTodoToolCall } from './taskTools'
+import { readInboxPostCall, readPlanUpdate, readTodoToolCall } from './taskTools'
 import { normalizeSubAgentActivity } from '../subAgentActivity'
 import { buildReviewChanges } from '../../utils/reviewDiff'
 import { parseThreadReferenceMention } from '../../utils/threadReferences'
@@ -441,6 +441,17 @@ function toUiMessages(item: ThreadItem): UiMessage[] {
       todoTool,
     }]
   }
+  const inboxPost = readInboxPostCall({ ...rawItem, type: itemType })
+  if (itemType === 'dynamicToolCall' && inboxPost) {
+    return [{
+      id: item.id,
+      role: 'system',
+      text: inboxPost.title,
+      messageType: itemType,
+      rawPayload: toRawPayload(item),
+      inboxPost,
+    }]
+  }
 
   if (itemType === 'commandExecution') {
     const raw = item as Record<string, unknown>
@@ -472,13 +483,14 @@ function toUiMessages(item: ThreadItem): UiMessage[] {
       isUnhandled: summary.isUnhandled,
       toolCall: summary.toolCall,
       mcpApp: summary.mcpApp,
-      ...(itemType === 'mcpToolCall' ? taskToolFields(rawItem, todoTool) : {}),
+      ...(itemType === 'mcpToolCall' ? taskToolFields(rawItem, todoTool, inboxPost) : {}),
     },
   ]
 }
 
-function taskToolFields(rawItem: Record<string, unknown>, todoTool: UiMessage['todoTool']): Pick<UiMessage, 'planUpdate' | 'todoTool'> {
+function taskToolFields(rawItem: Record<string, unknown>, todoTool: UiMessage['todoTool'], inboxPost: UiMessage['inboxPost']): Pick<UiMessage, 'planUpdate' | 'todoTool' | 'inboxPost'> {
   if (todoTool) return { todoTool }
+  if (inboxPost) return { inboxPost }
   const planUpdate = readPlanUpdate(rawItem)
   return planUpdate ? { planUpdate } : {}
 }

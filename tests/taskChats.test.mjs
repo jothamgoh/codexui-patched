@@ -271,6 +271,44 @@ test('startTask starts a task as todo_update start does for callers that make no
   assert.equal(started.slice(1).some((input) => 'effort' in input), false, 'without an effort, chats start at the default')
 })
 
+test("a fresh start gives a task with a chat a new one, which becomes the task's chat: its follower hears the new chat, not the old", async (t) => {
+  const { store, tool, started, chats, mailbox, files, cleanups } = await setUp(t)
+  const repeat = (await store.create({ text: 'Check the job boards', note: null, cwd: null, dueAtIso: null, channelId: TRAVEL })).todo
+  await tool.startTask({ threadId: TRAVEL_CHAT, todoId: repeat.id })
+  await assert.rejects(tool.startTask({ threadId: TRAVEL_CHAT, todoId: repeat.id }), {
+    message: '"Check the job boards" already has a chat, claude-task-1. Send it what to do with message instead.',
+  })
+
+  const run = await tool.startTask({ threadId: TRAVEL_CHAT, todoId: repeat.id, fresh: true, effort: 'low' })
+  const todo = (await store.list()).find((entry) => entry.id === repeat.id)
+  assert.deepEqual(run, { todo, threadId: 'claude-task-2', turnId: 'turn-task-2' })
+  assert.deepEqual([todo.threadId, todo.suggestedByThreadId, todo.follow, todo.channelId], ['claude-task-2', TRAVEL_CHAT, true, TRAVEL])
+  assert.equal(started.length, 2)
+  assert.deepEqual(started[1], { ...started[0], effort: 'low' }, 'the new chat gets the same brief, in the same folder')
+
+  const done = (await store.create({ text: 'Done already', note: null, cwd: null, dueAtIso: null })).todo
+  await store.update(done.id, { threadId: 'claude-done', completed: true })
+  await assert.rejects(tool.startTask({ threadId: TRAVEL_CHAT, todoId: done.id, fresh: true }), {
+    message: '"Done already" is done. Reopen it with reopen before starting it again.',
+  })
+  assert.equal(started.length, 2)
+
+  const notes = new TaskNoteStore({ stateFilePath: files.notes })
+  const follower = new TaskFollower({ todos: store, notes, mailbox, isWorking: () => false, chatsWaitingOnUser: async () => new Set(), publishTodos() {}, settleMs: 0 })
+  await follower.start()
+  cleanups.push(() => follower.stop())
+  for (const [chatId, text] of [['claude-task-1', 'Nothing new.'], ['claude-task-2', 'Two new roles.']]) {
+    follower.handleNotification({ method: 'turn/completed', params: { threadId: chatId, turn: { id: `turn-${chatId}`, status: 'completed', items: [{ type: 'agentMessage', text }] } } })
+  }
+  await eventually(() => assert.deepEqual(chats.sent, [{
+    threadId: TRAVEL_CHAT,
+    text: `[Task] “Check the job boards” finished a reply (task ${todo.id}, chat claude-task-2):\nTwo new roles.`,
+  }]))
+  // The send is recorded after it goes out: let that write land before the test ends.
+  await eventually(async () => assert.equal((await notes.ready()).every((note) => note.delivery.state !== 'waiting'), true))
+  assert.equal(chats.sent.length, 1, "the old chat's replies send no notes")
+})
+
 test("start refuses what it can't run, says why, and leaves nothing half made", async (t) => {
   const { store, tool, started, control, directory } = await setUp(t)
   const done = (await store.create({ text: 'Done already', note: null, cwd: null, dueAtIso: null })).todo

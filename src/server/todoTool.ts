@@ -135,6 +135,11 @@ export type StartTaskInput = ({ todoId: string } | { create: NewTodo }) & {
    * Scheduled runs aren't tool calls and leave it out.
    */
   toolCall?: { turnId: string }
+  /**
+   * Starts a new chat even when the task has one, and makes it the task's chat in place of the
+   * old one, which is kept. Without it, a task with a chat is not started again.
+   */
+  fresh?: boolean
   /** The new chat's reasoning effort, in place of the default. */
   effort?: ReasoningEffort
 }
@@ -302,7 +307,7 @@ export function createTodoTool(options: TodoToolOptions) {
     const { threadId } = input
     const existing = 'todoId' in input ? await findTodo(input.todoId) : null
     if (existing?.completedAtIso) throw new Error(`"${existing.text}" is done. Reopen it with reopen before starting it again.`)
-    if (existing?.threadId) throw new Error(`"${existing.text}" already has a chat, ${existing.threadId}. Send it what to do with message instead.`)
+    if (existing?.threadId && !input.fresh) throw new Error(`"${existing.text}" already has a chat, ${existing.threadId}. Send it what to do with message instead.`)
     const fields = 'create' in input ? input.create : null
     const giveBack = input.toolCall ? reserveStart(threadId, input.toolCall.turnId) : () => undefined
     try {

@@ -68,6 +68,8 @@ import type { GitWorkspaceReviewSource } from '../types/codex'
 import type { VoiceBridgeSources } from './voice/voiceRoutes'
 import { voiceChatModel } from './voice/voiceDelivery'
 import type { WatchBridgeSources } from './watch/watchRoutes'
+import { createMadeReader, madeSourcesOfTodo } from './madeFiles'
+import { createMadeRoutes } from './madeRoutes'
 
 type JsonRpcCall = {
   jsonrpc: '2.0'
@@ -1828,6 +1830,16 @@ export function createCodexBridgeMiddleware(): CodexBridgeMiddleware {
   const handleChatTaskRoute = createChatTaskRoutes({ threadDone: threadDoneStore, todos: todoStore, emitLocalNotification })
   const handleInboxRoute = createInboxRoutes(shared.inbox)
   const handleThreadOutcomeRoute = createThreadOutcomeRoute(shared.threadOutcomes)
+  const handleMadeRoute = createMadeRoutes({
+    reader: createMadeReader({
+      readThread: (threadId, includeTurns) => appServer.rpc('thread/read', { threadId, includeTurns }),
+      worktreesRoot: join(getCodexHomeDir(), 'worktrees'),
+    }),
+    todoSources: async (todoId) => {
+      const todo = (await todoStore.list()).find((entry) => entry.id === todoId)
+      return todo ? madeSourcesOfTodo(todo) : null
+    },
+  })
 
   /** Saves a chat's read state and tells every open client. */
   const saveThreadReadState = async (threadId: string, unread: boolean, readAtIso: string): Promise<SharedThreadReadState> => {
@@ -2588,6 +2600,7 @@ export function createCodexBridgeMiddleware(): CodexBridgeMiddleware {
       if (await handleChatTaskRoute(req, res, url)) return
       if (await handleInboxRoute(req, res, url)) return
       if (await handleThreadOutcomeRoute(req, res, url)) return
+      if (await handleMadeRoute(req, res, url)) return
 
       if (req.method === 'GET' && url.pathname === '/codex-api/skills-hub') {
         try {

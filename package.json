@@ -86,7 +86,7 @@
     "test:question-preference": "node --test tests/questionPreference.test.mjs",
     "test:e2e:question-preference": "node tests/questionPreference.e2e.mjs",
     "test:native:question-preference": "node tests/questionPreference.native.mjs",
-    "test:host-folders": "node --test tests/hostFolders.test.mjs",
+    "test:host-folders": "node --test tests/hostFolders.test.mjs tests/madeFiles.test.mjs",
     "test:e2e:host-folders": "node tests/hostFolderPicker.e2e.mjs",
     "test:notification-activity": "node --test tests/notificationActivity.test.mjs tests/notificationInbox.test.mjs tests/inboxTasks.test.mjs tests/inboxComposables.test.mjs tests/inboxCards.test.mjs tests/inboxCardRows.test.mjs tests/providerHealth.test.mjs tests/chatPip.test.mjs",
     "test:event-stream": "node --test tests/eventStreamOptions.test.mjs",

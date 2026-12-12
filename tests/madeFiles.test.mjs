@@ -24,7 +24,7 @@ async function loadModules(...paths) {
   return import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].contents).toString('base64')}`)
 }
 
-const { createMadeReader, createMadeRoutes, madeSourcesOfTodo, openMadePreview, MadePreviewError } = await loadModules(
+const { createLocalImageRoute, createMadeReader, createMadeRoutes, madeSourcesOfTodo, openMadePreview, MadePreviewError } = await loadModules(
   '../src/server/madeFiles.ts',
   '../src/server/madeRoutes.ts',
 )
@@ -323,4 +323,32 @@ test('worktrees under CODEX_HOME preview, though a chat folder inside ~/.codex o
   await feature.handle.close()
   assert.equal(feature.size, 'export const feature = true\n'.length)
   await assert.rejects(openMadePreview(entries.find((entry) => entry.item.label === 'notes.md')), (error) => error.status === 403, 'a link from the worktree to the Codex login')
+})
+
+test('/codex-local-image serves image types only, never sniffed, and SVG sandboxed', async (t) => {
+  const base = await scratch(t)
+  await write(join(base, 'chart.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47]))
+  await write(join(base, 'logo.svg'), '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>')
+  await write(join(base, 'notes.txt'), 'not an image\n')
+  await mkdir(join(base, 'folder.png'))
+  execFileSync('mkfifo', [join(base, 'pipe.png')])
+  const route = createLocalImageRoute()
+  const origin = await listen(t, (req, res) => route(req, res, () => res.writeHead(418).end('next')))
+  const image = (path, init) => fetch(`${origin}/codex-local-image?path=${encodeURIComponent(path)}`, init)
+
+  const svg = await image(join(base, 'logo.svg'))
+  assert.deepEqual([svg.status, headersOf(svg), svg.headers.get('cache-control')], [200, { type: 'image/svg+xml', csp: SANDBOX, nosniff: 'nosniff', disposition: null }, 'private, max-age=300'])
+  assert.equal(await svg.text(), '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>')
+  const png = await image(`file://${join(base, 'chart.png')}`)
+  assert.deepEqual([png.status, headersOf(png)], [200, { type: 'image/png', csp: null, nosniff: 'nosniff', disposition: null }])
+  const head = await image(join(base, 'logo.svg'), { method: 'HEAD' })
+  assert.deepEqual([head.status, head.headers.get('content-security-policy'), await head.text()], [200, SANDBOX, ''])
+  const statuses = {}
+  for (const path of ['relative/chart.png', join(base, 'notes.txt'), join(base, 'missing.png'), join(base, 'folder.png'), join(base, 'pipe.png')]) {
+    const response = await image(path)
+    statuses[path.replace(base, '<base>')] = response.status
+    await response.body?.cancel()
+  }
+  assert.deepEqual(statuses, { 'relative/chart.png': 400, '<base>/notes.txt': 415, '<base>/missing.png': 404, '<base>/folder.png': 404, '<base>/pipe.png': 404 })
+  assert.equal((await fetch(`${origin}/codex-api/other`)).status, 418, 'other requests pass through')
 })

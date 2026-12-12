@@ -1,19 +1,23 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
+import { basename, isAbsolute } from 'node:path'
 import { pipeline } from 'node:stream'
 import type { MadeList, MadePreviewKind } from '../types/made'
 import {
   isTextPreview,
   MadePreviewError,
   openMadePreview,
+  openRegularFile,
+  previewOf,
   type MadeReader,
   type MadeSource,
   type OpenedPreview,
 } from './madeFiles'
 
 /**
- * The routes that serve a task's Made list and its previews (src/types/made.ts). Whatever the
- * file says, the browser never sniffs its type, and SVG, text and PDFs come sandboxed with no
- * sources, so nothing a chat wrote can run as a page of CodexUI's origin.
+ * The routes that serve files from the host to the page: a task's Made list and its previews
+ * (src/types/made.ts), and the local images chats' markdown names by path. Whatever the file
+ * says, the browser never sniffs its type, and SVG, text and PDFs come sandboxed with no sources,
+ * so nothing a chat wrote can run as a page of CodexUI's origin.
  */
 
 type MadeRouteOptions = {
@@ -135,5 +139,57 @@ export function createMadeRoutes(options: MadeRouteOptions) {
       sendJson(res, error.status, { error: error.message })
     }
     return true
+  }
+}
+
+function normalizeLocalImagePath(rawPath: string): string {
+  const trimmed = rawPath.trim()
+  if (!trimmed.startsWith('file://')) return trimmed
+  try {
+    return decodeURIComponent(trimmed.replace(/^file:\/\//u, ''))
+  } catch {
+    return trimmed.replace(/^file:\/\//u, '')
+  }
+}
+
+/**
+ * GET /codex-local-image?path=<absolute path>: an image a chat's markdown names by its path on the
+ * host, as the desktop app shows it. Image types only, with the headers above, so an SVG opened
+ * by itself cannot run its scripts as this origin. Middleware for Express and Vite alike.
+ */
+export function createLocalImageRoute() {
+  return (req: IncomingMessage, res: ServerResponse, next: () => void): void => {
+    if (!req.url || (req.method !== 'GET' && req.method !== 'HEAD')) {
+      next()
+      return
+    }
+    const url = new URL(req.url, 'http://localhost')
+    if (url.pathname !== '/codex-local-image') {
+      next()
+      return
+    }
+    const localPath = normalizeLocalImagePath(url.searchParams.get('path') ?? '')
+    if (!localPath || !isAbsolute(localPath)) {
+      sendJson(res, 400, { error: 'Expected absolute local file path.' })
+      return
+    }
+    const preview = previewOf(localPath)
+    if (preview?.kind !== 'image' && preview?.kind !== 'svg') {
+      sendJson(res, 415, { error: 'Unsupported image type.' })
+      return
+    }
+    void (async () => {
+      const opened = await openRegularFile(localPath, true)
+      if (!opened) {
+        sendJson(res, 404, { error: 'Image file not found.' })
+        return
+      }
+      const file = { ...opened, ...preview, name: basename(localPath) }
+      streamFile(res, file, { ...fileHeaders(file), 'Cache-Control': 'private, max-age=300' }, req.method === 'HEAD')
+    })().catch((error: unknown) => {
+      console.warn('[local-image] Could not serve an image:', error instanceof Error ? error.message : error)
+      if (!res.headersSent) sendJson(res, 500, { error: 'Could not read the image.' })
+      else res.destroy()
+    })
   }
 }

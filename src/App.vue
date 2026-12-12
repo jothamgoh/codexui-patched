@@ -2254,10 +2254,19 @@ async function initialize(): Promise<void> {
   await syncThreadSelectionWithRoute()
 }
 
+/** A sync asked for while one ran: run again once it ends, for what changed meanwhile. */
+let routeSyncRequested = false
+
 async function syncThreadSelectionWithRoute(loadInitialMessages = false): Promise<void> {
-  if (isRouteSyncInProgress.value) return
+  if (isRouteSyncInProgress.value) {
+    routeSyncRequested = true
+    return
+  }
   isRouteSyncInProgress.value = true
+  routeSyncRequested = false
   const requestedRoute = route.fullPath
+  // A channel's chat or a task's chat can become known after the route did.
+  const requestedTarget = routeTargetThreadId.value
 
   try {
     // A channel's chat lives in its Chat tab, so a link to it opens the channel.
@@ -2298,7 +2307,7 @@ async function syncThreadSelectionWithRoute(loadInitialMessages = false): Promis
     }
   } finally {
     isRouteSyncInProgress.value = false
-    if (route.fullPath !== requestedRoute) void syncThreadSelectionWithRoute()
+    if (routeSyncRequested || route.fullPath !== requestedRoute || routeTargetThreadId.value !== requestedTarget) void syncThreadSelectionWithRoute()
   }
 }
 

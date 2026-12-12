@@ -194,6 +194,19 @@
                     @toggle-done="emit('toggleDone', row)"
                     @view-board="emit('viewBoard', row)"
                   >
+                    <InboxCardOptions
+                      v-if="row.card && row.card.item.status === 'open' && row.card.options.length > 0"
+                      :title="row.title"
+                      :options="row.card.options"
+                      @choose="emit('chooseOption', row, $event)"
+                    />
+                    <InboxCardThumb
+                      v-else-if="row.card?.thumbnail"
+                      :src="row.card.thumbnail.src"
+                      :label="row.card.thumbnail.label"
+                      :title="row.title"
+                      @open="emit('openRow', row)"
+                    />
                     <InboxAnswer
                       v-if="section.id === 'needs_you' && answerFor(row) && (answerFor(row)!.answer.kind === 'choice' || expandedKey === row.key)"
                       :answer="answerFor(row)!.answer"
@@ -274,6 +287,8 @@ import VoiceNote from '../VoiceNote.vue'
 import AddTodoField from '../tasks/AddTodoField.vue'
 import TodoRow from '../tasks/TodoRow.vue'
 import InboxAnswer from './InboxAnswer.vue'
+import InboxCardOptions from './InboxCardOptions.vue'
+import InboxCardThumb from './InboxCardThumb.vue'
 import InboxHealthCard from './InboxHealthCard.vue'
 import InboxRow from './InboxRow.vue'
 import InboxUndoToast from './InboxUndoToast.vue'
@@ -316,8 +331,8 @@ const props = defineProps<{
   isSavingTodo: (id: string) => boolean
   /** The time now, in ms. */
   now: number
-  /** What the last change to many rows did, while it can still be undone. */
-  undoOffer: { id: number; message: string } | null
+  /** What the last change did (a decision answered from its row, many rows marked done), while it can still be undone. */
+  undoOffer: { id: number | string; message: string } | null
   /** What stops Codex or Claude from running chats; empty when all is well. */
   healthProblems: ProviderHealthProblem[]
 }>()
@@ -335,6 +350,8 @@ const emit = defineEmits<{
   (event: 'viewBoard', row: InboxRowData): void
   (event: 'toggleAnswer', row: InboxRowData): void
   (event: 'respond', reply: UiServerRequestReply): void
+  /** A decision card's option, tapped under its row. */
+  (event: 'chooseOption', row: InboxRowData, option: string): void
   (event: 'toggleTodo', row: InboxRowData): void
   (event: 'startTodo', row: InboxRowData): void
   (event: 'deleteTodo', row: InboxRowData): void

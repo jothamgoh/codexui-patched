@@ -26,10 +26,11 @@ const UNDO_MS = 6000
 const RESUME_MS = 1500
 
 /**
- * The note a change to many rows leaves at the foot of the inbox, such as "Marked 19 chats
- * done · Undo", for about six seconds. It waits while the pointer or keyboard focus is on it.
+ * The note a change leaves at the foot of the inbox, such as "Marked 19 chats done · Undo" or
+ * "Chose “Postgres” · Undo", for a few seconds. It waits while the pointer or keyboard focus is
+ * on it; an answer it offers to undo is sent on time regardless, and the note goes with it.
  */
-const props = defineProps<{ offer: { id: number; message: string } | null }>()
+const props = defineProps<{ offer: { id: number | string; message: string } | null }>()
 
 const emit = defineEmits<{
   (event: 'undo'): void

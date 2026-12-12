@@ -1,5 +1,5 @@
 import { TODOS_UPDATED_METHOD } from '../api/chatTasks'
-import { RUN_PART_HEADS, SCHEDULES_UPDATED_METHOD, type Schedule, type ScheduleOwner, type ScheduleRun, type SchedulesSnapshot } from '../types/schedules'
+import { RUN_PART_HEADS, SCHEDULES_UPDATED_METHOD, type Schedule, type ScheduleOwner, type ScheduleRun, type SchedulesData, type SchedulesSnapshot } from '../types/schedules'
 import { failedReplyTitle } from '../utils/notificationText'
 import { plainErrorText } from '../utils/plainErrors'
 import { RUN_TURN_TAG, type RunTurnTag } from '../utils/turnAlerts'
@@ -15,6 +15,7 @@ import {
   claimRun,
   isOpenRun,
   latestClaims,
+  nextRunIso,
   parseNewSchedule,
   removeSchedules,
   ScheduleRequestError,
@@ -244,7 +245,7 @@ export class Scheduler {
   // ── Reading and changing schedules ──────────────────────────────────────
 
   async read(): Promise<SchedulesSnapshot> {
-    return snapshotOf(await this.store.read())
+    return this.snapshot(await this.store.read())
   }
 
   /** Adds a schedule (parseNewSchedule); a task's schedule needs the task. Throws ScheduleRequestError. */
@@ -256,7 +257,7 @@ export class Scheduler {
       if (!(await this.todos.list()).some((todo) => todo.id === todoId)) throw new ScheduleRequestError(`No to-do has the id ${todoId}.`, 404)
     }
     const saved = await this.save((state) => ({ state: addSchedule(state, schedule), result: schedule }))
-    return { schedule, snapshot: snapshotOf(saved?.state ?? await this.store.read()) }
+    return { schedule, snapshot: this.snapshot(saved?.state ?? await this.store.read()) }
   }
 
   /** Changes a schedule (applySchedulePatch). Throws ScheduleRequestError. */
@@ -272,7 +273,7 @@ export class Scheduler {
       return { state: { ...state, schedules: state.schedules.map((entry) => (entry === current ? schedule : entry)) }, result: schedule }
     })
     this.nextDue.delete(id)
-    if (saved) return { schedule: saved.result, snapshot: snapshotOf(saved.state) }
+    if (saved) return { schedule: saved.result, snapshot: this.snapshot(saved.state) }
     return { schedule: found.schedule ?? this.findSchedule(await this.store.read(), id), snapshot: await this.read() }
   }
 
@@ -284,7 +285,7 @@ export class Scheduler {
       return { state: removeSchedules(state, new Set([id])), result: null }
     })
     this.forget(new Set([id]))
-    return saved ? snapshotOf(saved.state) : this.read()
+    return saved ? this.snapshot(saved.state) : this.read()
   }
 
   /** Deletes the schedules of a task or channel that is gone; null when it had none. */
@@ -297,7 +298,7 @@ export class Scheduler {
     })
     if (!saved) return null
     this.forget(saved.result)
-    return snapshotOf(saved.state)
+    return this.snapshot(saved.state)
   }
 
   async updateSettings(patch: unknown): Promise<SchedulesSnapshot> {
@@ -306,7 +307,7 @@ export class Scheduler {
       const settings = applySettingsPatch(state.settings, patch)
       return settings.chatOffers === state.settings.chatOffers ? null : { state: { ...state, settings }, result: null }
     })
-    return saved ? snapshotOf(saved.state) : this.read()
+    return saved ? this.snapshot(saved.state) : this.read()
   }
 
   /**
@@ -775,8 +776,20 @@ export class Scheduler {
   /** Saves a change and tells open pages; null when there was nothing to save. */
   private async save<T>(apply: (state: SchedulesState) => StateChange<T> | null): Promise<StateChange<T> | null> {
     const saved = await this.store.change(apply)
-    if (saved) this.publish(SCHEDULES_UPDATED_METHOD, { snapshot: snapshotOf(saved.state) })
+    if (saved) this.publish(SCHEDULES_UPDATED_METHOD, { snapshot: this.snapshot(saved.state) })
     return saved
+  }
+
+  /** The schedules as pages read them: the saved data, the home time zone, and each switched-on schedule's next run as of now. */
+  private snapshot(state: SchedulesData): SchedulesSnapshot {
+    const timeZone = this.timeZone()
+    const nowMs = this.now()
+    const nextRuns: Record<string, string> = {}
+    for (const schedule of state.schedules) {
+      const next = schedule.enabled ? nextRunIso(schedule, state.runs, nowMs, timeZone) : null
+      if (next) nextRuns[schedule.id] = next
+    }
+    return { ...snapshotOf(state), timeZone, nextRuns }
   }
 
   private inBackground(label: string, work: Promise<unknown>): void {

@@ -12,10 +12,10 @@ import {
   type ScheduleRun,
   type ScheduleRunStatus,
   type ScheduleSettings,
-  type SchedulesSnapshot,
+  type SchedulesData,
 } from '../types/schedules'
 import { RUN_NOTIFY_SETTINGS, type RunNotify } from '../utils/turnAlerts'
-import { checkNewRule, ScheduleRuleError } from './scheduleRules'
+import { checkNewRule, dueOccurrence, ScheduleRuleError, TASK_GRACE_MS } from './scheduleRules'
 
 /**
  * The scheduler's state: schedules, their run log and the settings, in one JSON file in CODEX_HOME
@@ -36,7 +36,7 @@ const RUN_STATUSES = ['waiting', 'started', 'finished', 'failed', 'skipped', 'mi
 /** Runs the scheduler started on one day of the home time zone, and whether Jo heard it hit the daily limit. */
 export type DailyRuns = { date: string; runs: number; alerted: boolean }
 
-export type SchedulesState = SchedulesSnapshot & { daily: DailyRuns }
+export type SchedulesState = SchedulesData & { daily: DailyRuns }
 
 /** What a change reads and writes: the state, and what the caller wants back. */
 export type StateChange<T> = { state: SchedulesState; result: T }
@@ -65,7 +65,8 @@ export function isOpenRun(run: Pick<ScheduleRun, 'status'>): boolean {
   return run.status === 'waiting' || run.status === 'started'
 }
 
-export function snapshotOf(state: SchedulesState): SchedulesSnapshot {
+/** What a state keeps for pages, without the day's run count. */
+export function snapshotOf(state: SchedulesData): SchedulesData {
   return { settings: state.settings, schedules: state.schedules, runs: state.runs }
 }
 
@@ -253,6 +254,26 @@ export function latestClaims(runs: readonly ScheduleRun[], scheduleId: string): 
     if (run.trigger === 'schedule' && (!ruleIso || run.occurrenceIso > ruleIso)) ruleIso = run.occurrenceIso
   }
   return { lastIso, ruleIso }
+}
+
+/**
+ * A schedule's next run after now, as ISO: the first occurrence of its rule after now, on the clock
+ * of `timeZone`, searched from its latest claim. Null when its rule has no more, or can't be searched.
+ * Whether it is switched on is the caller's to ask.
+ */
+export function nextRunIso(schedule: Schedule, runs: readonly ScheduleRun[], nowMs: number, timeZone: string): string | null {
+  const { ruleIso } = latestClaims(runs, schedule.id)
+  try {
+    // With everything up to now counted as claimed, what is left is the first occurrence after now.
+    const due = dueOccurrence(schedule.rule, new Date(nowMs), new Date(nowMs).toISOString(), TASK_GRACE_MS, {
+      timeZone,
+      startIso: schedule.ruleStartIso,
+      anchorIso: ruleIso && ruleIso >= schedule.ruleStartIso ? ruleIso : null,
+    })
+    return due.kind === 'none' ? due.nextIso : null
+  } catch {
+    return null
+  }
 }
 
 /**

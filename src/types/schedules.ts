@@ -80,11 +80,23 @@ export type ScheduleSettings = {
   chatOffers: boolean
 }
 
-export type SchedulesSnapshot = {
+/** What the state file keeps: the settings, the schedules and their run log. */
+export type SchedulesData = {
   settings: ScheduleSettings
   schedules: Schedule[]
   /** The run log, oldest first: every open run, the newest settled ones, and each schedule's latest claims. */
   runs: ScheduleRun[]
+}
+
+/** The schedules as pages read them: what is saved, the clock it runs on, and when each runs next. */
+export type SchedulesSnapshot = SchedulesData & {
+  /** The home time zone (the quiet-hours setting's): rules run on its clock, and pages show times on it. */
+  timeZone: string
+  /**
+   * When each switched-on schedule runs next, as ISO, by schedule id, as of the snapshot: the first
+   * occurrence after then. A schedule that is off, or never runs again, has none.
+   */
+  nextRuns: Record<string, string>
 }
 
 /** How a run's message to a chat begins, by owner, as the scheduler sends it through the chat mailbox. */

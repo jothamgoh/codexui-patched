@@ -5,8 +5,8 @@ import { TASK_BRIEF_LIFECYCLE } from '../utils/inboxTasks'
 import { dayTimeWords, repeatPartBody, repeatPartText, ruleWords, type RepeatNote } from '../utils/scheduleParts'
 import { taskNoteTitle } from '../utils/taskNotes'
 import type { ScheduleOwnerAdapter, Scheduler } from './scheduler'
-import { dueOccurrence, TASK_GRACE_MS } from './scheduleRules'
-import { latestClaims, ScheduleRequestError } from './schedules'
+import { TASK_GRACE_MS } from './scheduleRules'
+import { ScheduleRequestError } from './schedules'
 import type { TodoStore } from './todoStore'
 
 /**
@@ -214,22 +214,6 @@ function chatWords(chat: ScheduleChatMode): string {
   return chat === 'fresh' ? 'in a new chat each time' : 'in its own chat'
 }
 
-/** The schedule's next occurrence after now, as ISO; null when its rule has none, or can't be searched. */
-function nextRunIso(schedule: Schedule, runs: readonly ScheduleRun[], nowMs: number, timeZone: string): string | null {
-  const { ruleIso } = latestClaims(runs, schedule.id)
-  try {
-    // With everything up to now counted as claimed, what is left is the first occurrence after now.
-    const due = dueOccurrence(schedule.rule, new Date(nowMs), new Date(nowMs).toISOString(), TASK_GRACE_MS, {
-      timeZone,
-      startIso: schedule.ruleStartIso,
-      anchorIso: ruleIso && ruleIso >= schedule.ruleStartIso ? ruleIso : null,
-    })
-    return due.kind === 'none' ? due.nextIso : null
-  } catch {
-    return null
-  }
-}
-
 // ── The owner ───────────────────────────────────────────────────────────
 
 /** The scheduler's owner of task schedules (Scheduler.addOwner), and what todo_update needs (TodoTool.useRepeats). */
@@ -298,25 +282,23 @@ export function createTaskSchedules(options: TaskSchedulesOptions): { owner: Sch
         await scheduler.delete(current.id)
         return `"${todo.text}" no longer repeats.`
       }
-      const zone = timeZone()
-      const changes = readRepeat(value, current, zone, new Date(now()))
+      const changes = readRepeat(value, current, timeZone(), new Date(now()))
       const { schedule, snapshot } = current
         ? await scheduler.update(current.id, { ...changes, enabled: true })
         : await scheduler.create({ owner: { kind: 'task', todoId: todo.id }, ...changes })
-      const next = nextRunIso(schedule, snapshot.runs, now(), zone)
-      return `"${todo.text}" repeats ${ruleWords(schedule.rule, zone)}, ${chatWords(schedule.chat)}.${next ? ` Next run: ${dayTimeWords(next, zone)}.` : ''}`
+      const next = snapshot.nextRuns[schedule.id]
+      return `"${todo.text}" repeats ${ruleWords(schedule.rule, snapshot.timeZone)}, ${chatWords(schedule.chat)}.${next ? ` Next run: ${dayTimeWords(next, snapshot.timeZone)}.` : ''}`
     },
     list: async () => {
-      const { schedules, runs } = await scheduler.read()
-      const zone = timeZone()
+      const snapshot = await scheduler.read()
       const summaries = new Map<string, RepeatSummary>()
-      for (const schedule of schedules) {
+      for (const schedule of snapshot.schedules) {
         if (schedule.owner.kind !== 'task') continue
-        const next = schedule.enabled ? nextRunIso(schedule, runs, now(), zone) : null
+        const next = snapshot.nextRuns[schedule.id]
         summaries.set(schedule.owner.todoId, {
-          when: ruleWords(schedule.rule, zone),
+          when: ruleWords(schedule.rule, snapshot.timeZone),
           chat: schedule.chat,
-          next: next ? dayTimeWords(next, zone) : null,
+          next: next ? dayTimeWords(next, snapshot.timeZone) : null,
           ...(schedule.enabled ? {} : { off: true as const }),
         })
       }

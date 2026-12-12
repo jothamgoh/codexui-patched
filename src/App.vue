@@ -934,7 +934,10 @@ const taskStates = provideTaskStates({
 })
 
 // The Chat tab: the channel it shows becomes the current one, and its chat is opened (or made).
-watch(() => [routeChannelId.value, channelsLoaded.value, Boolean(routeChannel.value)] as const, ([channelId, loaded]) => {
+// Watched as separate values, so a new channel list with the same channel in it opens nothing:
+// opening a chat answers with a new list, which would otherwise open it again, endlessly.
+const routeChannelKnown = computed(() => routeChannel.value !== null)
+watch([routeChannelId, channelsLoaded, routeChannelKnown], ([channelId, loaded]) => {
   if (!channelId) return
   if (!channelById(channelId)) {
     if (loaded) void router.replace({ name: 'channel', params: { channelId: EVERYTHING_CHANNEL_ID }, query: route.query })

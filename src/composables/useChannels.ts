@@ -62,10 +62,10 @@ function saveCurrent(id: string): void {
   }
 }
 
-/** A newer snapshot replaces the one shown; an older one, arriving late, is ignored. */
+/** A newer snapshot replaces the one shown; the same or an older one, arriving late, is ignored. */
 function apply(next: ChannelsSnapshot): void {
   const current = snapshot.value
-  if (current && next.version < current.version) return
+  if (current && next.version <= current.version) return
   snapshot.value = next
   loaded.value = true
   // A chat the server now names is the one to show.
@@ -116,14 +116,25 @@ function setChatState(id: string, state: ChannelChatState): void {
  * The channel's chat: the one it has at once, while the server is asked to make sure it is there
  * (and to make one if it has none). Answers with its id, or '' when it could not be opened.
  */
-async function openChat(id: string): Promise<string> {
+const opening = new Map<string, Promise<string>>()
+
+function openChat(id: string): Promise<string> {
+  const pending = opening.get(id)
+  if (pending) return pending
+  const opened = openChatNow(id).finally(() => opening.delete(id))
+  opening.set(id, opened)
+  return opened
+}
+
+async function openChatNow(id: string): Promise<string> {
   const channel = channels.value.find((entry) => entry.id === id)
   if (!channel) return ''
   if (chatStates.value[id]?.status !== 'ready') setChatState(id, channel.threadId ? { status: 'ready', threadId: channel.threadId } : { status: 'opening' })
   try {
     const result = await ensureChannelChat(id)
     apply(result.snapshot)
-    setChatState(id, { status: 'ready', threadId: result.threadId })
+    const state = chatStates.value[id]
+    if (state?.status !== 'ready' || state.threadId !== result.threadId) setChatState(id, { status: 'ready', threadId: result.threadId })
     return result.threadId
   } catch (error) {
     // A chat the channel already has stays open; the error matters only when there is none.

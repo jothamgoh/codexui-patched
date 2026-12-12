@@ -67,6 +67,7 @@
               class="project-header-row"
               role="button"
               tabindex="0"
+              :aria-label="folderAccessibleName(folder)"
               :aria-expanded="!isCollapsed(folder.projectName)"
               @click="toggleProjectCollapse(folder.projectName)"
               @keydown="onProjectHeaderKeyDown($event, folder.projectName)"
@@ -989,6 +990,11 @@ function onThreadKeyDown(event: KeyboardEvent, threadId: string, scope: ThreadDr
 
 function getProjectDisplayName(projectName: string): string {
   return props.projectDisplayNameById[projectName] ?? projectName
+}
+
+/** Read aloud as "web-app, 1 running, 1 unread", without the folder's buttons. */
+function folderAccessibleName(folder: ChatsFolder): string {
+  return [getProjectDisplayName(folder.projectName), ...folderCountParts(folder.counts).map((part) => part.text)].join(', ')
 }
 
 function isProjectMenuOpen(projectName: string): boolean {

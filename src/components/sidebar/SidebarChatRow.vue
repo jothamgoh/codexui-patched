@@ -59,6 +59,7 @@
         class="thread-main-button"
         type="button"
         :title="tooltip"
+        :aria-label="accessibleName"
         @click="onClick"
         @contextmenu="gestures.onContextMenu"
         @keydown="emit('keydown', $event)"
@@ -194,6 +195,16 @@ const tags = computed(() => [
   props.row.kind === 'task' ? 'Task' : props.row.kind === 'channel' ? 'Channel' : props.row.kind === 'helper' ? 'Helper' : '',
   isClaudeThreadId(props.row.threadId) ? 'Claude' : '',
 ].filter(Boolean))
+
+/** Read aloud as "Ship the payments cache, Needs your OK: Run the tests, payments-api, Task, Claude". */
+const accessibleName = computed(() => [
+  props.row.title,
+  props.row.unread ? 'unread' : '',
+  props.row.pinned ? 'pinned' : '',
+  [props.line.state, props.line.detail].filter(Boolean).join(': '),
+  props.where,
+  ...tags.value,
+].filter(Boolean).join(', '))
 
 const tooltip = computed(() => {
   const preview = (props.row.thread?.preview ?? '').replace(/\s+/g, ' ').trim()

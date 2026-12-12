@@ -82,7 +82,7 @@
     "preview": "vite preview",
     "prepublishOnly": "npm run build",
     "test:subagent-activity": "node --test tests/subAgentActivity.test.mjs",
-    "test:chat-work-log": "node --test tests/chatWorkLog.test.mjs tests/chatStream.test.mjs",
+    "test:chat-work-log": "node --test tests/chatWorkLog.test.mjs tests/chatStream.test.mjs tests/replyOptions.test.mjs",
     "test:request-user-input": "node --test tests/requestUserInput.test.mjs",
     "test:e2e:request-user-input": "node tests/requestUserInput.e2e.mjs",
     "test:e2e:computer-use-approval": "node tests/computerUseApproval.e2e.mjs",

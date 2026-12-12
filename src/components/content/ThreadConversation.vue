@@ -285,6 +285,17 @@
               </p>
             </article>
 
+            <QuickReplies
+              v-if="replyChoices && replyChoices.messageId === message.id"
+              class="reply-choices"
+              asked-above
+              :question="replyChoices.question"
+              :options="replyChoices.options"
+              :allow-other="false"
+              :sending="replyChoiceState.sending"
+              :error="replyChoiceState.error"
+              @answer="answerReplyChoice"
+            />
             <div v-if="hasMessageActions(message)" class="message-actions" :data-role="message.role">
               <MessageActionsButton
                 :actions="messageMenu.actionsFor(message)"
@@ -902,6 +913,7 @@ import CodeBlockSheet from './chat/CodeBlockSheet.vue'
 import { handleCodeBlockClick, type CodeBlockContent } from './chat/markdownBlocks'
 import { clearChatMarkdownCache, renderChatMarkdown as renderMarkdown, toRenderableImageUrl } from './chat/chatMarkdown'
 import { quickRepliesForAsync, quickRepliesForRequest } from './chat/quickReplies'
+import { replyOptions } from './chat/replyOptions'
 import { isClaudeThreadId } from '../../utils/chatProvider'
 import MessageMenuSheet from './chat/MessageMenuSheet.vue'
 import { replyQuote, useMessageMenu } from './chat/useMessageMenu'
@@ -1405,6 +1417,37 @@ const unplacedApprovalRun = computed<WorkRun | null>(() => {
 })
 /** What the list renders: Duet's conversation, with each turn's work folded into work logs. */
 const streamMessages = computed(() => foldedConversation.value.rows)
+
+/**
+ * The answers the chat's last reply offers, as chips under it, when it ends by asking Jo to pick
+ * (replyOptions.ts) and nothing has happened since: no reply running, no request waiting, nothing
+ * sent after it. A tap sends the answer as Jo's message.
+ */
+const replyChoices = computed(() => {
+  if (props.isTurnInProgress || props.pendingRequests.length > 0 || pendingAsyncQuestionMessages.value.length > 0) return null
+  const rows = streamMessages.value
+  for (let index = rows.length - 1; index >= 0; index -= 1) {
+    const row = rows[index]!
+    if (row.role === 'user') return null
+    if (row.role !== 'assistant' || !row.text.trim()) continue
+    const found = replyOptions(row.text)
+    return found ? { messageId: row.id, question: found.question, options: found.options.map((option) => ({ label: option, value: option, detail: '' })) } : null
+  }
+  return null
+})
+const replyChoiceState = ref({ sending: false, error: '' })
+watch(() => replyChoices.value?.messageId, () => { replyChoiceState.value = { sending: false, error: '' } })
+
+async function answerReplyChoice(answer: string): Promise<void> {
+  if (!props.submitQuestionAnswer || replyChoiceState.value.sending) return
+  replyChoiceState.value = { sending: true, error: '' }
+  try {
+    await props.submitQuestionAnswer(props.activeThreadId, answer)
+    replyChoiceState.value = { sending: false, error: '' }
+  } catch (error) {
+    replyChoiceState.value = { sending: false, error: error instanceof Error ? error.message : 'Could not send your answer. Try again.' }
+  }
+}
 
 /** The open chat's thread, read state at the start of this visit, plan and session, from the app state. */
 const openChatContext = inject(OPEN_CHAT_CONTEXT_KEY, null)
@@ -4024,6 +4067,11 @@ onBeforeUnmount(() => {
   box-shadow: var(--shadow-float);
   color: var(--text-primary);
   backdrop-filter: blur(16px);
+/* The answers a reply offers, under it as in Duet. */
+.reply-choices {
+  margin-top: 4px;
+}
+
 }
 
 .conversation-root .scroll-bottom-button:hover {

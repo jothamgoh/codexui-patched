@@ -13,6 +13,8 @@ const props = defineProps<{
   error: string
   /** Small print under the choices, such as when the agent stops waiting. */
   note?: string
+  /** The question is the reply just above, so only its answers show. */
+  askedAbove?: boolean
 }>()
 
 const emit = defineEmits<{ answer: [value: string] }>()
@@ -35,7 +37,7 @@ function sendOther(): void {
 
 <template>
   <section class="quick-replies" :aria-busy="sending" data-quick-replies>
-    <p class="quick-replies-question">{{ question }}</p>
+    <p v-if="!askedAbove" class="quick-replies-question">{{ question }}</p>
     <div class="quick-replies-chips" role="group" :aria-label="question">
       <button
         v-for="option in options"
@@ -110,6 +112,7 @@ function sendOther(): void {
   gap: 8px;
 }
 
+/* Duet's answer chips: a faint fill, a ↳ and the answer in semibold. */
 .quick-reply {
   display: inline-flex;
   align-items: center;
@@ -119,9 +122,10 @@ function sendOther(): void {
   padding: 0 18px 0 14px;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-pill);
-  background: transparent;
+  background: color-mix(in srgb, var(--text-primary) 4%, transparent);
   color: var(--text-primary);
-  font-size: 1rem;
+  font-size: 0.9375rem;
+  font-weight: 600;
   text-align: left;
 }
 
@@ -135,6 +139,7 @@ function sendOther(): void {
 .quick-reply--other {
   padding: 0 18px;
   color: var(--text-secondary);
+  font-weight: 500;
 }
 
 .quick-reply:not(:disabled):active {
@@ -155,7 +160,7 @@ function sendOther(): void {
   flex: none;
   width: 16px;
   height: 16px;
-  color: var(--text-tertiary);
+  color: var(--text-primary);
 }
 
 .quick-reply.has-detail .quick-reply-icon {
@@ -175,6 +180,7 @@ function sendOther(): void {
 .quick-reply-detail {
   color: var(--text-tertiary);
   font-size: 0.8125rem;
+  font-weight: 430;
   line-height: 1.35;
   overflow-wrap: anywhere;
 }

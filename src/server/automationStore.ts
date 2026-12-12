@@ -1,7 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import rrulePackage from 'rrule'
 import type {
   AutomationDraft,
   AutomationProposal,
@@ -12,6 +11,7 @@ import type {
 } from '../types/automations'
 import { DEFAULT_AUTOMATION_TIME_ZONE } from '../types/automations'
 import type { ReasoningEffort } from '../types/codex'
+import { isSingleRunRrule, nextOccurrenceIso, parseRrule } from './scheduleRules'
 
 type AutomationStoreOptions = {
   stateFilePath: string
@@ -22,7 +22,6 @@ type AutomationStoreOptions = {
 const MAX_RUNS = 250
 const MAX_PROPOSALS = 100
 const AUTOMATION_SCHEMA_VERSION = 3
-const { rrulestr } = rrulePackage
 const REASONING_EFFORTS = new Set<ReasoningEffort>([
   'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra',
 ])
@@ -51,10 +50,13 @@ function normalizeTimeZone(value: unknown): string {
 }
 
 function normalizeRrule(value: unknown): string {
-  const normalized = readString(value).replace(/^RRULE:/iu, '').toUpperCase()
-  if (!normalized) return 'FREQ=DAILY;BYHOUR=9;BYMINUTE=0'
-  rrulestr(`RRULE:${normalized}`)
-  return normalized
+  const text = readString(value)
+  return text ? parseRrule(text) : 'FREQ=DAILY;BYHOUR=9;BYMINUTE=0'
+}
+
+/** The next run of a recurring task, '' when its rule has no more. */
+function nextOccurrence(rrule: string, after: Date, createdAtIso: string, timezone: string): string {
+  return nextOccurrenceIso(normalizeRrule(rrule), after, createdAtIso, normalizeTimeZone(timezone))
 }
 
 function normalizeDraft(value: unknown): AutomationDraft {
@@ -336,108 +338,6 @@ async function recoverLegacyProposalTurnIds(
   }
 }
 
-type ZonedDateParts = {
-  year: number
-  month: number
-  day: number
-  hour: number
-  minute: number
-  second: number
-}
-
-const zonedDateFormatters = new Map<string, Intl.DateTimeFormat>()
-
-function zonedDateParts(date: Date, timezone: string): ZonedDateParts {
-  let formatter = zonedDateFormatters.get(timezone)
-  if (!formatter) {
-    formatter = new Intl.DateTimeFormat('en-CA-u-ca-gregory-nu-latn', {
-      timeZone: timezone,
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-      hour: '2-digit',
-      minute: '2-digit',
-      second: '2-digit',
-      hourCycle: 'h23',
-    })
-    zonedDateFormatters.set(timezone, formatter)
-  }
-  const parts = Object.fromEntries(
-    formatter.formatToParts(date)
-      .filter((part) => part.type !== 'literal')
-      .map((part) => [part.type, Number(part.value)]),
-  )
-  return {
-    year: parts.year,
-    month: parts.month,
-    day: parts.day,
-    hour: parts.hour,
-    minute: parts.minute,
-    second: parts.second,
-  }
-}
-
-function instantToFloatingDate(date: Date, timezone: string): Date {
-  const parts = zonedDateParts(date, timezone)
-  return new Date(Date.UTC(
-    parts.year,
-    parts.month - 1,
-    parts.day,
-    parts.hour,
-    parts.minute,
-    parts.second,
-    date.getUTCMilliseconds(),
-  ))
-}
-
-function floatingDateToInstant(date: Date, timezone: string): Date {
-  const wallTime = Date.UTC(
-    date.getUTCFullYear(),
-    date.getUTCMonth(),
-    date.getUTCDate(),
-    date.getUTCHours(),
-    date.getUTCMinutes(),
-    date.getUTCSeconds(),
-    date.getUTCMilliseconds(),
-  )
-  let candidate = wallTime
-  for (let iteration = 0; iteration < 4; iteration += 1) {
-    const parts = zonedDateParts(new Date(candidate), timezone)
-    const representedWallTime = Date.UTC(
-      parts.year,
-      parts.month - 1,
-      parts.day,
-      parts.hour,
-      parts.minute,
-      parts.second,
-      date.getUTCMilliseconds(),
-    )
-    const adjustment = wallTime - representedWallTime
-    candidate += adjustment
-    if (adjustment === 0) break
-  }
-  return new Date(candidate)
-}
-
-export function nextOccurrenceIso(
-  rrule: string,
-  after: Date,
-  createdAtIso: string,
-  timezone = DEFAULT_AUTOMATION_TIME_ZONE,
-): string {
-  const normalizedTimeZone = normalizeTimeZone(timezone)
-  const createdAt = new Date(createdAtIso)
-  const dtstart = instantToFloatingDate(
-    Number.isFinite(createdAt.getTime()) ? createdAt : after,
-    normalizedTimeZone,
-  )
-  const rule = rrulestr(`RRULE:${normalizeRrule(rrule)}`, {
-    dtstart,
-  })
-  const nextFloating = rule.after(instantToFloatingDate(after, normalizedTimeZone), false)
-  return nextFloating ? floatingDateToInstant(nextFloating, normalizedTimeZone).toISOString() : ''
-}
-
 function nextRunForDraft(draft: AutomationDraft, after: Date, createdAtIso: string): string {
   if (draft.scheduleType === 'once') {
     const runAt = new Date(draft.runAtIso)
@@ -445,11 +345,11 @@ function nextRunForDraft(draft: AutomationDraft, after: Date, createdAtIso: stri
       ? runAt.toISOString()
       : ''
   }
-  return nextOccurrenceIso(draft.rrule, after, createdAtIso, draft.timezone)
+  return nextOccurrence(draft.rrule, after, createdAtIso, draft.timezone)
 }
 
 function isOneTimeSchedule(task: AutomationTask): boolean {
-  return task.scheduleType === 'once' || /(?:^|;)COUNT=1(?:;|$)/iu.test(task.rrule)
+  return task.scheduleType === 'once' || isSingleRunRrule(task.rrule)
 }
 
 export class AutomationStore {
@@ -683,7 +583,7 @@ export class AutomationStore {
                 trigger === 'schedule' && entry.status === 'ACTIVE'
                   ? isOneTimeSchedule(entry)
                     ? ''
-                    : nextOccurrenceIso(entry.rrule, now, entry.createdAtIso, entry.timezone)
+                    : nextOccurrence(entry.rrule, now, entry.createdAtIso, entry.timezone)
                   : entry.nextRunAtIso,
             }
             : entry,
@@ -713,7 +613,7 @@ export class AutomationStore {
           timezone: DEFAULT_AUTOMATION_TIME_ZONE,
           nextRunAtIso:
             task.status === 'ACTIVE'
-              ? nextOccurrenceIso(
+              ? nextOccurrence(
                 task.rrule,
                 nowDate,
                 task.createdAtIso,

@@ -53,7 +53,7 @@
     "test:ui-font-size": "node --test tests/uiFontSize.test.mjs tests/themePreference.test.mjs",
     "test:service-tier": "node --test tests/serviceTier.test.mjs",
     "test:claude-backend": "node --test tests/claudeBackend.test.mjs tests/claudeAccounts.test.mjs",
-    "test:automations": "node --test tests/automationStore.test.mjs",
+    "test:automations": "node --test tests/automationStore.test.mjs tests/scheduleRules.test.mjs",
     "test:e2e:chat-reliability": "node tests/chatReliability.e2e.mjs",
     "test:composer-drafts": "node --test tests/composerDrafts.test.mjs tests/dictationSend.test.mjs",
     "test:composer-mobile": "node --test tests/mobileComposer.test.mjs tests/keyboardViewport.test.mjs",

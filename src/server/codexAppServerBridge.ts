@@ -26,6 +26,7 @@ import { createChannelRoutes } from './channelRoutes'
 import { ChannelService } from './channelService'
 import { ChannelRequestError, ChannelStore } from './channelStore'
 import { createClaudeChats } from './claudeChats'
+import { TaskMessageStore, taskMessageMail } from './taskMessageStore'
 import { getCodexUiChildEnv } from './envFile'
 import {
   paginateThreadReadResult,
@@ -582,6 +583,7 @@ const TODOS_STATE_FILENAME = 'codexui-todos.json'
 const INBOX_STATE_FILENAME = 'codexui-inbox.json'
 const TASK_NOTES_STATE_FILENAME = 'codexui-task-notes.json'
 const CHANNELS_STATE_FILENAME = 'codexui-channels.json'
+const TASK_MESSAGES_STATE_FILENAME = 'codexui-task-messages.json'
 let globalStateMutationQueue: Promise<void> = Promise.resolve()
 
 async function readCodexGlobalStateFile(): Promise<Record<string, unknown>> {
@@ -1737,6 +1739,8 @@ function getSharedBridgeState(): SharedBridgeState {
     publish: (method, params) => appServer.publishLocalNotification(method, params),
     mailbox,
   })
+  const taskMessages = new TaskMessageStore({ stateFilePath: join(getCodexHomeDir(), TASK_MESSAGES_STATE_FILENAME) })
+  mailbox.addSource(taskMessageMail(taskMessages))
   const claudeChats = createClaudeChats({
     claude: {
       rpc: (method, params) => claude.rpc(method, params),
@@ -1759,6 +1763,13 @@ function getSharedBridgeState(): SharedBridgeState {
     checkFolder: checkChannelFolder,
     publish: (method, params) => appServer.publishLocalNotification(method, params),
   })
+  /** A chat's name as pages show it: CodexUI's saved title, else the chat's own. */
+  const readChatTitle = async (threadId: string): Promise<string> => {
+    const saved = (await readThreadTitleCache()).titles[threadId]
+    if (saved) return saved
+    const thread = asRecord(asRecord(await chatBackends.rpc('thread/read', { threadId, includeTurns: false }))?.thread)
+    return typeof thread?.name === 'string' ? thread.name.trim() : ''
+  }
   const taskFollower = new TaskFollower({
     todos: todoStore,
     notes: new TaskNoteStore({ stateFilePath: join(getCodexHomeDir(), TASK_NOTES_STATE_FILENAME) }),
@@ -1779,6 +1790,17 @@ function getSharedBridgeState(): SharedBridgeState {
       return typeof thread?.cwd === 'string' && thread.cwd.trim() ? thread.cwd : null
     },
     readProgress: (todos) => taskFollower.progress(todos),
+    readChannels: async () => (await channelStore.read()).channels,
+    taskChats: {
+      ready: () => claudeChats.ready(),
+      checkFolder: (cwd) => checkHostFolder(cwd),
+      start: (input) => claudeChats.start(input),
+      send: async (message) => {
+        await taskMessages.add(message)
+        mailbox.wake(message.threadId)
+      },
+      chatTitle: readChatTitle,
+    },
   })
   const inboxTool = createInboxTool(inbox)
   const claude = new ClaudeBackend(join(getCodexHomeDir(), 'codexui-claude-threads.json'), {

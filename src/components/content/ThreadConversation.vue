@@ -1561,10 +1561,13 @@ function inboxRepliesFor(message: UiMessage): InboxReply[] {
   return parts.flatMap((part) => part.kind === 'inbox' ? [part.reply] : [])
 }
 
-/** A message CodexUI sent with [Task] notes about the tasks this chat follows, part by part; [] for any other. */
+/**
+ * A message CodexUI sent with [Task] notes about the tasks this chat follows, or with messages
+ * another chat sent this task's chat, part by part; [] for any other.
+ */
 function taskMailFor(message: UiMessage): ChatMailPart[] {
   const parts = message.role === 'user' ? parseChatMail(message.text) : []
-  return parts.some((part) => part.kind === 'task') ? parts : []
+  return parts.some((part) => part.kind !== 'inbox') ? parts : []
 }
 
 const messageMenu = useMessageMenu({

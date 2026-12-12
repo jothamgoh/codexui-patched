@@ -42,8 +42,16 @@ export type TodoStoreChange = {
   /** The chat whose todo_update call made the change; null for the user's (the page, HTTP) and the server's. */
   actorThreadId: string | null
 }
+/**
+ * A patch as the server applies it. Besides what a page may change, the server moves a task to
+ * another channel, and makes the chat that starts or messages a task the one that follows it.
+ */
+export type TodoStorePatch = TodoPatch & {
+  channelId?: string | null
+  suggestedByThreadId?: string | null
+}
 /** A patch, or one worked out from the to-do as it is now: how additions append without a race. */
-export type TodoPatchInput = TodoPatch | ((current: TodoItem) => TodoPatch)
+export type TodoPatchInput = TodoStorePatch | ((current: TodoItem) => TodoStorePatch)
 
 /** Input the caller has to fix; the message says what is wrong. */
 export class TodoInputError extends Error {}
@@ -370,20 +378,24 @@ export class TodoStore {
       if (!existing) return null
       const patch = typeof input === 'function' ? input(existing) : input
       const nowIso = this.now().toISOString()
-      const patched: TodoItem = {
+      const suggestedByThreadId = patch.suggestedByThreadId === undefined ? existing.suggestedByThreadId : patch.suggestedByThreadId
+      const fields: TodoItem = {
         ...existing,
         ...(patch.text === undefined ? {} : { text: patch.text }),
         ...(patch.note === undefined ? {} : { note: patch.note }),
         ...(patch.threadId === undefined ? {} : { threadId: patch.threadId }),
         ...(patch.cwd === undefined ? {} : { cwd: patch.cwd }),
         ...(patch.dueAtIso === undefined ? {} : { dueAtIso: patch.dueAtIso }),
-        ...(patch.follow === undefined ? {} : { follow: Boolean(existing.suggestedByThreadId) && patch.follow }),
+        suggestedByThreadId,
+        follow: Boolean(suggestedByThreadId) && (patch.follow ?? existing.follow),
         ...(patch.completed === undefined ? {} : { completedAtIso: patch.completed ? existing.completedAtIso ?? nowIso : null }),
         ...(patch.steps === undefined ? {} : { steps: patch.steps.slice(0, MAX_TODO_STEPS) }),
         ...(patch.updates === undefined ? {} : { updates: stampUpdates(patch.updates, nowIso).slice(-MAX_TODO_UPDATES) }),
         ...(patch.resources === undefined ? {} : { resources: patch.resources.slice(-MAX_TODO_RESOURCES) }),
       }
-      if ((Object.keys(patched) as Array<keyof TodoItem>).every((key) => sameValue(patched[key], existing[key]))) {
+      const patched = patch.channelId === undefined ? fields : inChannel(fields, patch.channelId)
+      const keys = new Set([...Object.keys(patched), ...Object.keys(existing)]) as Set<keyof TodoItem>
+      if ([...keys].every((key) => sameValue(patched[key], existing[key]))) {
         return { todo: existing, todos: current }
       }
       const todo = { ...patched, updatedAtIso: nowIso }

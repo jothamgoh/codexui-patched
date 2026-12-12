@@ -1,0 +1,90 @@
+import type { ReasoningEffort } from './codex'
+import type { MailDelivery } from './mailbox'
+import type { RunNotify } from '../utils/turnAlerts'
+
+/**
+ * Schedules: work CodexUI starts by itself. A task's repeat messages the task's chat or starts a new
+ * chat for it; a channel's check-in messages the channel's chat. One scheduler runs them all, in
+ * the server holding codexui-scheduler.lock, and logs each run. GET /codex-api/schedules answers
+ * `{ data: SchedulesSnapshot }`.
+ */
+
+/** When a schedule runs: once at an instant, or by an RRULE on the home time zone's clock, at least an hour apart. */
+export type ScheduleRule = { kind: 'once'; atIso: string } | { kind: 'repeat'; rrule: string }
+
+/** What a schedule belongs to; deleting the task or the channel deletes the schedule. */
+export type ScheduleOwner = { kind: 'task'; todoId: string } | { kind: 'checkIn'; channelId: string }
+
+export const SCHEDULE_CHAT_MODES = ['same', 'fresh'] as const
+/** same: message the owner's chat; fresh: start a new Claude chat for every run (task repeats only). */
+export type ScheduleChatMode = (typeof SCHEDULE_CHAT_MODES)[number]
+
+export type Schedule = {
+  id: string
+  owner: ScheduleOwner
+  rule: ScheduleRule
+  /** When the rule took effect: its DTSTART, from which COUNT counts and INTERVAL steps. */
+  ruleStartIso: string
+  /** Check-ins start switched off. */
+  enabled: boolean
+  /** When it was last switched on; occurrences before then never run, so switching on starts no stale run. */
+  enabledAtIso: string
+  chat: ScheduleChatMode
+  /** What a run says; null for the owner's own: the task's text and brief, or the check-in's digest. */
+  prompt: string | null
+  /** For fresh chats only; never sent to a chat that exists. */
+  effort: ReasoningEffort | null
+  /** When a run's reply alerts Jo's devices. */
+  notify: RunNotify
+  createdAtIso: string
+  updatedAtIso: string
+}
+
+/**
+ * waiting: claimed, its message not yet taken by its chat (or its new chat still starting);
+ * started: its reply is running; then finished, failed, or interrupted (a restart, or Jo stopped
+ * the reply). skipped: not run (the previous run was still going, its chat stayed busy, or the
+ * daily limit). missed: due while CodexUI was not running, and too late to start.
+ */
+export type ScheduleRunStatus = 'waiting' | 'started' | 'finished' | 'failed' | 'skipped' | 'missed' | 'interrupted'
+
+export type ScheduleRun = {
+  id: string
+  scheduleId: string
+  /** The occurrence it runs; with scheduleId, the claim: no occurrence runs twice. A run started by hand has the time Jo asked. */
+  occurrenceIso: string
+  trigger: 'schedule' | 'manual'
+  status: ScheduleRunStatus
+  /** Why it was skipped, missed, failed or interrupted; '' otherwise. */
+  reason: string
+  /** The chat it runs in, once known. */
+  threadId: string | null
+  /** The reply it started there, once started. */
+  turnId: string | null
+  /** For a run that messages a chat that exists: its message's way through the chat mailbox. */
+  delivery: MailDelivery | null
+  /** A run still waiting for its chat at this time is skipped. */
+  deadlineIso: string
+  createdAtIso: string
+  startedAtIso: string | null
+  finishedAtIso: string | null
+}
+
+export type ScheduleSettings = {
+  /** Whether chats may offer to schedule work ("8 or 9 AM?"); off until Jo turns it on. */
+  chatOffers: boolean
+}
+
+export type SchedulesSnapshot = {
+  settings: ScheduleSettings
+  schedules: Schedule[]
+  /** Every open run, then the newest settled ones, oldest first. */
+  runs: ScheduleRun[]
+}
+
+/** How a run's message to a chat begins, by owner, as the scheduler sends it through the chat mailbox. */
+export const RUN_PART_HEADS = { task: '[Repeat]', checkIn: '[Check-in]' } as const satisfies Record<ScheduleOwner['kind'], string>
+
+export const SCHEDULES_PATH = '/codex-api/schedules'
+/** Published with `{ snapshot: SchedulesSnapshot }` after every change to schedules, runs or settings. */
+export const SCHEDULES_UPDATED_METHOD = 'codexui/schedules/updated'

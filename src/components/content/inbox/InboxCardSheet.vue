@@ -128,9 +128,9 @@
         </template>
 
         <footer v-if="item.status === 'open'" class="card-sheet-footer">
-          <!-- What should change sits by its Send button, in reach while the review above scrolls. -->
+          <!-- What should change (or a reply to an FYI) sits by its button, in reach while the card above scrolls. -->
           <textarea
-            v-if="item.kind === 'review' && changesOpen"
+            v-if="(item.kind === 'review' || item.kind === 'fyi') && noteOpen"
             ref="noteRef"
             v-model="note"
             class="card-sheet-note is-in-footer"
@@ -150,19 +150,23 @@
               <button v-if="options.length > 0" type="button" class="card-sheet-secondary" :disabled="busy" @click="void send({ verdict: 'reject', comment: note })">None of these</button>
             </template>
             <template v-else-if="item.kind === 'review'">
-              <template v-if="changesOpen">
+              <template v-if="noteOpen">
                 <button type="button" class="card-sheet-primary" :disabled="busy" @click="void send({ verdict: 'changes', comment: note })">{{ busy ? 'Sending…' : 'Send' }}</button>
-                <button type="button" class="card-sheet-secondary" :disabled="busy" @click="changesOpen = false; error = ''">Cancel</button>
+                <button type="button" class="card-sheet-secondary" :disabled="busy" @click="noteOpen = false; error = ''">Cancel</button>
               </template>
               <template v-else>
                 <button type="button" class="card-sheet-primary" :disabled="busy" @click="void send({ verdict: 'approve' })">Approve</button>
-                <button type="button" class="card-sheet-secondary" :disabled="busy" @click="openChanges">Request changes</button>
+                <button type="button" class="card-sheet-secondary" :disabled="busy" @click="openNote">Request changes</button>
               </template>
             </template>
-            <button v-else type="button" class="card-sheet-primary" :disabled="busy" @click="void send({ verdict: 'ack' })">Got it</button>
+            <button v-else type="button" class="card-sheet-primary" :disabled="busy" @click="void send({ verdict: 'ack', comment: note })">{{ note.trim() ? 'Send' : 'Got it' }}</button>
           </div>
           <div class="card-sheet-quiet">
-            <button v-if="item.kind === 'review' && !changesOpen" type="button" class="card-sheet-quiet-button is-danger" :disabled="busy" @click="void send({ verdict: 'reject' })">Reject</button>
+            <button v-if="item.kind === 'review' && !noteOpen" type="button" class="card-sheet-quiet-button is-danger" :disabled="busy" @click="void send({ verdict: 'reject' })">Reject</button>
+            <!-- An FYI needs no answer; a note, when Jo has one, goes back to the chat with his Got it. -->
+            <button v-if="item.kind === 'fyi' && !noteOpen" type="button" class="card-sheet-quiet-button is-reply" :disabled="busy" @click="openNote">
+              <MessageSquare aria-hidden="true" />Reply
+            </button>
             <button type="button" class="card-sheet-quiet-button is-later" :aria-expanded="laterOpen" :disabled="busy" @click="laterOpen = !laterOpen">
               <AlarmClock aria-hidden="true" />Later
             </button>
@@ -200,7 +204,7 @@
 
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
-import { AlarmClock, ArrowUpRight, Check, CircleAlert, CircleCheck, Clock, Copy, FileText, Link2, RefreshCw, Send, ThumbsUp, X } from '@lucide/vue'
+import { AlarmClock, ArrowUpRight, Check, CircleAlert, CircleCheck, Clock, Copy, FileText, Link2, MessageSquare, RefreshCw, Send, ThumbsUp, X } from '@lucide/vue'
 import BottomSheet from '@/components/ui/sheet/BottomSheet.vue'
 import { useInboxCards } from '../../../composables/useInboxCards'
 import { useRelativeTimeClock } from '../../../composables/useRelativeTimeClock'
@@ -240,7 +244,7 @@ const item = computed(() => cardId.value ? inbox.itemById(cardId.value) : undefi
 
 const choice = ref('')
 const note = ref('')
-const changesOpen = ref(false)
+const noteOpen = ref(false)
 const laterOpen = ref(false)
 const busy = ref(false)
 const error = ref('')
@@ -251,7 +255,7 @@ const noteRef = ref<HTMLTextAreaElement | null>(null)
 watch(cardId, () => {
   choice.value = ''
   note.value = ''
-  changesOpen.value = false
+  noteOpen.value = false
   laterOpen.value = false
   busy.value = false
   error.value = ''
@@ -290,6 +294,7 @@ const snoozeChoices = computed(() => inboxSnoozeChoices(new Date(now.value)))
 /** A decision takes a note; one without options is answered in words. A review's note asks what should change. */
 const notePlaceholder = computed(() => {
   if (item.value?.kind === 'review') return 'What should change?'
+  if (item.value?.kind === 'fyi') return 'Reply to the chat (optional)'
   return options.value.length > 0 ? 'Add a note (optional)' : 'Type your answer'
 })
 const canSendDecision = computed(() => options.value.length > 0 ? choice.value !== '' : note.value.trim() !== '')
@@ -365,12 +370,13 @@ function sendDecision(): Promise<void> {
 function submitPrimary(): Promise<void> {
   const card = item.value
   if (card?.kind === 'decision') return sendDecision()
-  if (card?.kind === 'review' && changesOpen.value) return send({ verdict: 'changes', comment: note.value })
+  if (card?.kind === 'review' && noteOpen.value) return send({ verdict: 'changes', comment: note.value })
+  if (card?.kind === 'fyi') return send({ verdict: 'ack', comment: note.value })
   return Promise.resolve()
 }
 
-async function openChanges(): Promise<void> {
-  changesOpen.value = true
+async function openNote(): Promise<void> {
+  noteOpen.value = true
   error.value = ''
   await nextTick()
   noteRef.value?.focus()
@@ -995,8 +1001,12 @@ function onSummaryClick(event: MouseEvent): void {
   height: 17px;
 }
 
-.card-sheet-quiet-button.is-danger {
+.card-sheet-quiet-button.is-danger,
+.card-sheet-quiet-button.is-reply {
   margin-left: -12px;
+}
+
+.card-sheet-quiet-button.is-danger {
   color: var(--status-danger);
 }
 

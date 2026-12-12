@@ -194,7 +194,7 @@
               <HeaderRoundButton v-else-if="phoneTab === 'chats'" class="phone-header-search" :aria-label="`Search chats`" title="Search chats" @click="openChatSearch">
                 <Search :stroke-width="1.75" aria-hidden="true" />
               </HeaderRoundButton>
-              <HeaderRoundButton v-else class="phone-header-back" aria-label="Back" title="Back" @click="goBack">
+              <HeaderRoundButton v-else class="phone-header-back" aria-label="Back" title="Back" @click="void goBack()">
                 <ArrowLeft :stroke-width="1.75" aria-hidden="true" />
               </HeaderRoundButton>
             </template>
@@ -207,7 +207,7 @@
                 @toggle-sidebar="setSidebarCollapsed(!isSidebarCollapsed)"
                 @start-new-thread="onStartNewThreadFromToolbar"
               />
-              <button v-if="isTaskRoute" type="button" class="desktop-back" aria-label="Back" title="Back" @click="goBack">
+              <button v-if="isTaskRoute" type="button" class="desktop-back" aria-label="Back" title="Back" @click="void goBack()">
                 <ArrowLeft aria-hidden="true" />
               </button>
             </template>
@@ -235,17 +235,17 @@
             <ChatHeaderSubtitle :folder="selectedThreadProjectLabel" :status="chatStatus" :title="selectedThread?.cwd || undefined" />
           </template>
           <template #actions>
-            <div v-if="isTaskRoute && taskView.todo.value" class="content-header-tools" :class="{ 'is-phone': isMobile }">
+            <div v-if="isTaskRoute && routeTodo" class="content-header-tools" :class="{ 'is-phone': isMobile }">
               <HeaderRoundButton class="phone-header-more" title="More for this task" aria-label="More for this task" @click="taskMenuOpen = true; taskDeleteConfirming = false">
                 <Ellipsis :stroke-width="1.75" aria-hidden="true" />
               </HeaderRoundButton>
               <button
                 type="button"
                 class="task-header-done chat-done-button"
-                :class="{ 'is-done': Boolean(taskView.todo.value.completedAtIso) }"
-                :aria-pressed="Boolean(taskView.todo.value.completedAtIso)"
-                :aria-label="taskView.todo.value.completedAtIso ? 'Mark not done' : 'Mark as done'"
-                :title="taskView.todo.value.completedAtIso ? 'Mark not done' : 'Mark as done'"
+                :class="{ 'is-done': Boolean(routeTodo.completedAtIso) }"
+                :aria-pressed="Boolean(routeTodo.completedAtIso)"
+                :aria-label="routeTodo.completedAtIso ? 'Mark not done' : 'Mark as done'"
+                :title="routeTodo.completedAtIso ? 'Mark not done' : 'Mark as done'"
                 @click="void toggleRouteTaskDone()"
               >
                 <Check aria-hidden="true" />
@@ -452,22 +452,22 @@
                   @fork="onForkThread"
                   @rollback="onRollback"
                 >
-                  <template v-if="isTaskRoute && taskView.todo.value" #before>
+                  <template v-if="isTaskRoute && routeTodo" #before>
+                    <p v-if="shownTaskError" class="task-action-error is-page" role="alert">{{ shownTaskError }}</p>
                     <TaskDetails
                       v-model:open="taskDetailsOpen"
-                      :todo="taskView.todo.value"
+                      :todo="routeTodo"
                       :now="clockNow"
-                      :chat="taskView.chat.value"
-                      :plan="taskView.plan.value"
-                      :resources="taskView.resources.value"
-                      :followed-by="taskView.followedBy.value"
+                      :threads="notificationThreads"
+                      :home-directory="homeDirectory"
                       @save="void saveRouteTask($event)"
                       @open-thread="onSelectThread"
                       @copy-path="void copyText($event)"
                     />
                   </template>
-                  <template v-if="isChannelRoute && routeChannel" #empty>
-                    <div class="channel-intro">
+                  <template v-if="(isTaskRoute && routeTodo) || (isChannelRoute && routeChannel)" #empty>
+                    <p v-if="isTaskRoute" class="task-chat-empty">Nothing in this task’s chat yet.</p>
+                    <div v-else-if="routeChannel" class="channel-intro">
                       <ChannelIcon :icon="routeChannel.icon" :color="routeChannel.color" size="large" tile />
                       <p class="channel-intro-title">{{ routeChannel.name }}</p>
                       <p class="channel-intro-text">{{ routeChannel.purpose || (routeChannel.id === EVERYTHING_CHANNEL_ID ? 'Your main channel. Ask anything; Claude suggests tasks and follows them here.' : 'Ask anything about this channel.') }}</p>
@@ -586,7 +586,7 @@
         </span>
       </button>
     </div>
-    <p v-if="taskActionError" class="task-action-error" role="alert">{{ taskActionError }}</p>
+    <p v-if="shownTaskError" class="task-action-error" role="alert">{{ shownTaskError }}</p>
   </BottomSheet>
   <ChatSearchDialog
     :open="isChatSearchOpen"
@@ -619,15 +619,14 @@ import ChannelList from './components/content/channels/ChannelList.vue'
 import ChannelSheet from './components/content/channels/ChannelSheet.vue'
 import InboxCardSheet from './components/content/inbox/InboxCardSheet.vue'
 import TaskDetails from './components/content/tasks/TaskDetails.vue'
+import type { TaskEdit } from './components/content/tasks/TaskBrief.vue'
 import TaskPageHost from './components/content/tasks/TaskPageHost.vue'
 import TasksScreen from './components/content/tasks/TasksScreen.vue'
-import { useTaskView } from './components/content/tasks/useTaskView'
 import { copyText } from './components/content/chat/clipboard'
 import { useChannels } from './composables/useChannels'
 import { useTaskPage } from './composables/useTaskPage'
 import { provideTaskStates } from './composables/useTaskStates'
 import { useTodos } from './composables/useTodos'
-import type { TodoPatch } from './api/chatTasks'
 import { EVERYTHING_CHANNEL_ID, type Channel } from './types/channels'
 import { backAction, chatRoute, phoneTabFor, returnOverlayFrom, type PhoneTab } from './utils/appRoutes'
 import type { TaskMessageSender } from './utils/taskMessages'
@@ -906,8 +905,19 @@ const channelChatProblem = computed(() => {
   return state && state.status !== 'ready' ? state : { status: 'opening' as const }
 })
 const routeTodoId = computed(() => isTaskRoute.value && typeof route.params.todoId === 'string' ? route.params.todoId : null)
-const taskView = useTaskView(routeTodoId, { threads: computed(() => notificationThreads.value), now: clockNow, homeDirectory })
-const taskThreadId = computed(() => taskView.todo.value?.threadId ?? '')
+const taskStates = provideTaskStates({
+  threads: computed(() => notificationThreads.value),
+  threadSources: computed(() => threadSourceById.value),
+  pendingRequests: computed(() => pendingServerRequests.value),
+  pinnedThreadIds: computed(() => pinnedThreadIds.value),
+  readAtByThreadId: computed(() => readStateByThreadId.value),
+  channelIdForThread: (threadId) => channelForThread(threadId)?.id ?? null,
+  openTask,
+  openSender: openRelaySender,
+})
+/** The task the route shows; its details (TaskDetails) read the rest of its view themselves. */
+const routeTodo = computed(() => routeTodoId.value ? todosForTasks.value.find((todo) => todo.id === routeTodoId.value) ?? null : null)
+const taskThreadId = computed(() => routeTodo.value?.threadId ?? '')
 /** The chat the route shows: a chat, a channel's chat, or a started task's chat. */
 const routeTargetThreadId = computed(() => {
   if (route.name === 'thread') return routeThreadId.value
@@ -921,18 +931,10 @@ const channelSheet = ref<{ open: boolean; channel: Channel | null }>({ open: fal
 const taskDetailsOpen = ref(false)
 const taskMenuOpen = ref(false)
 const taskDeleteConfirming = ref(false)
-const taskActionError = ref('')
+/** Why marking a task done, saving or deleting it failed, shown on that task's page. */
+const taskActionError = ref<{ todoId: string; message: string } | null>(null)
+const shownTaskError = computed(() => taskActionError.value?.todoId === routeTodoId.value ? taskActionError.value.message : '')
 
-const taskStates = provideTaskStates({
-  threads: computed(() => notificationThreads.value),
-  threadSources: computed(() => threadSourceById.value),
-  pendingRequests: computed(() => pendingServerRequests.value),
-  pinnedThreadIds: computed(() => pinnedThreadIds.value),
-  readAtByThreadId: computed(() => readStateByThreadId.value),
-  channelIdForThread: (threadId) => channelForThread(threadId)?.id ?? null,
-  openTask,
-  openSender: openRelaySender,
-})
 
 // The Chat tab: the channel it shows becomes the current one, and its chat is opened (or made).
 // Watched as separate values, so a new channel list with the same channel in it opens nothing:
@@ -948,10 +950,14 @@ watch([routeChannelId, channelsLoaded, routeChannelKnown], ([channelId, loaded])
   void openChannelChat(channelId)
 }, { immediate: true })
 
-// A task that has not started (or is gone) opens as its page over the channel instead.
-watch(() => [routeTodoId.value, todosLoaded.value, taskThreadId.value] as const, ([todoId, loaded, threadId]) => {
+// Each task's page opens with its details folded, and without another task's error.
+watch(routeTodoId, (todoId) => {
   taskDetailsOpen.value = false
-  taskActionError.value = ''
+  if (taskActionError.value?.todoId !== todoId) taskActionError.value = null
+})
+
+// A task that has not started (or is gone) opens as its page over the channel instead.
+watch([routeTodoId, todosLoaded, taskThreadId], ([todoId, loaded, threadId]) => {
   if (!todoId || !loaded || threadId) return
   void router.replace({ name: 'home', query: { todo: todoId } })
 })
@@ -1065,7 +1071,7 @@ const contentTitle = computed(() => {
   if (isTasksRoute.value) return 'Tasks'
   if (isChatsRoute.value) return 'Chats'
   if (isChannelRoute.value) return routeChannel.value?.name ?? 'Channel'
-  if (isTaskRoute.value) return taskView.todo.value?.text || 'Task'
+  if (isTaskRoute.value) return routeTodo.value?.text || 'Task'
   return selectedThread.value?.title || 'Choose a thread'
 })
 // Phones: a chat, a channel's chat, a task and the chats list scroll under a floating header,
@@ -1095,7 +1101,7 @@ const chatStatus = computed(() => {
 })
 /** A started task's state, as its row in Tasks says it. */
 const taskHeaderState = computed(() => {
-  const todo = taskView.todo.value
+  const todo = routeTodo.value
   if (!todo) return null
   if (todo.completedAtIso) return { label: 'Done', tone: 'quiet' as const }
   const row = taskStates.rowsById.value.get(todo.id)
@@ -1103,7 +1109,7 @@ const taskHeaderState = computed(() => {
 })
 /** "3 updates" once the task has some; else its chat's latest line. */
 const taskHeaderDetail = computed(() => {
-  const todo = taskView.todo.value
+  const todo = routeTodo.value
   const count = todo?.updates.length ?? 0
   if (count > 0) return `${count.toString()} ${count === 1 ? 'update' : 'updates'}`
   return ''
@@ -1477,48 +1483,70 @@ function openRelaySender(from: TaskMessageSender): void {
  * The back button of a full-screen page: back where Jo came from in the app, reopening the bell
  * when that is where he opened the chat; with nothing to go back to, the tab the page belongs to.
  */
-function goBack(): void {
+async function goBack(): Promise<void> {
   const state = window.history.state as unknown
-  const overlay = returnOverlayFrom(state)
-  if (backAction(state) === 'history') {
-    router.back()
-    if (overlay === 'bell') window.setTimeout(() => notificationSettingsRef.value?.openActivityCenter({ focus: 'all', voice: null }), 120)
+  if (backAction(state) !== 'history') {
+    await router.replace(isTaskRoute.value ? { name: 'tasks' } : { name: 'chats' })
     return
   }
-  void router.replace(isTaskRoute.value ? { name: 'tasks' } : { name: 'chats' })
+  const overlay = returnOverlayFrom(state)
+  await backInHistory()
+  // After the bell's own route watcher, which closes it on any navigation, has run.
+  if (overlay === 'bell') notificationSettingsRef.value?.openActivityCenter({ focus: 'all', voice: null })
+}
+
+/** One step back in the app's history, resolved once that page shows (or after a second at most). */
+function backInHistory(): Promise<void> {
+  return new Promise((resolve) => {
+    const done = (): void => {
+      stop()
+      window.clearTimeout(timer)
+      resolve()
+    }
+    const stop = router.afterEach(done)
+    const timer = window.setTimeout(done, 1000)
+    router.back()
+  })
+}
+
+function failTaskAction(todoId: string, cause: unknown, fallback: string): void {
+  taskActionError.value = { todoId, message: cause instanceof Error ? cause.message : fallback }
 }
 
 /** ✓ in a started task's header: done, its chat done too; then back to where it was opened from. */
 async function toggleRouteTaskDone(): Promise<void> {
-  const todo = taskView.todo.value
+  const todo = routeTodo.value
   if (!todo) return
   const completing = !todo.completedAtIso
-  taskActionError.value = ''
+  taskActionError.value = null
   try {
     await updateTodoItem(todo.id, { completed: completing })
     if (todo.threadId) {
       if (completing) await threadDone.setDone(todo.threadId, true)
       else if (threadDone.doneAtByThreadId.value[todo.threadId]) await threadDone.setDone(todo.threadId, false)
     }
-    if (completing) goBack()
+    if (completing) await goBack()
   } catch (cause) {
-    taskActionError.value = cause instanceof Error ? cause.message : 'Could not mark the task done'
+    failTaskAction(todo.id, cause, completing ? 'Could not mark the task done' : 'Could not bring the task back')
   }
 }
 
-async function saveRouteTask(patch: TodoPatch): Promise<void> {
-  const todo = taskView.todo.value
-  if (!todo) return
+/** An edit from the task's details, saved to the task it was made on even if Jo has moved on. */
+async function saveRouteTask(edit: TaskEdit): Promise<void> {
   try {
-    await updateTodoItem(todo.id, patch)
+    await updateTodoItem(edit.todoId, edit.patch)
   } catch (cause) {
-    taskActionError.value = cause instanceof Error ? cause.message : 'Could not save the task'
+    failTaskAction(edit.todoId, cause, 'Could not save the task')
   }
 }
 
-/** The ⋯ sheet's Delete asks once more, then deletes the task (its chat stays) and goes back. */
+/**
+ * The ⋯ sheet's Delete asks once more, then goes back and deletes the task (its chat stays):
+ * leaving first, so the page never shows the task gone. If the delete fails, the task is back
+ * in its list, and opens again saying why.
+ */
 async function deleteRouteTask(): Promise<void> {
-  const todo = taskView.todo.value
+  const todo = routeTodo.value
   if (!todo) return
   if (!taskDeleteConfirming.value) {
     taskDeleteConfirming.value = true
@@ -1526,11 +1554,13 @@ async function deleteRouteTask(): Promise<void> {
   }
   taskDeleteConfirming.value = false
   taskMenuOpen.value = false
+  taskActionError.value = null
+  await goBack()
   try {
     await removeTodoItem(todo.id)
-    goBack()
   } catch (cause) {
-    taskActionError.value = cause instanceof Error ? cause.message : 'Could not delete the task'
+    failTaskAction(todo.id, cause, 'Could not delete the task')
+    openTask(todo.id)
   }
 }
 
@@ -2996,6 +3026,18 @@ async function submitFirstMessageForNewThread(
   margin: 12px 4px 0;
   color: var(--status-danger);
   font-size: 14px;
+}
+
+.task-chat-empty {
+  margin: 8px 0 0;
+  text-align: center;
+}
+
+.task-action-error.is-page {
+  margin: 0 0 10px;
+  padding: 10px 14px;
+  border-radius: var(--radius-card);
+  background: color-mix(in srgb, var(--status-danger) 10%, transparent);
 }
 
 /*

@@ -4181,7 +4181,8 @@ export function useDesktopState() {
   }
 
   async function readThreads() {
-    if (!hasLoadedThreads.value) {
+    const firstLoad = !hasLoadedThreads.value
+    if (firstLoad) {
       isLoadingThreads.value = true
     }
 
@@ -4235,7 +4236,10 @@ export function useDesktopState() {
 
       const currentExists = flatThreads.some((thread) => thread.id === selectedThreadId.value)
 
-      if (selectedThreadId.value && !currentExists) {
+      // A chat remembered from the last visit that is gone gives way to the newest. Later, the
+      // page's route decides: a task's or a channel's chat the list lacks stays open, rather
+      // than another chat showing under its header until the route takes it back.
+      if (firstLoad && selectedThreadId.value && !currentExists) {
         setSelectedThreadId(flatThreads[0]?.id ?? '')
       }
     } finally {

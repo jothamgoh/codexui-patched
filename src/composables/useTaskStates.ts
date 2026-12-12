@@ -76,7 +76,10 @@ export function provideTaskStates(sources: TaskStatesSources): TaskStates & { ac
   return { ...states, activity }
 }
 
-/** The app's task states, where App provided them; null in a component rendered on its own. */
+/**
+ * The app's task states, in components below App, which provides them; null in App itself (a root
+ * component's inject reads the app's provides, not its own) and in a component rendered on its own.
+ */
 export function useTaskStates(): TaskStates | null {
   return inject(TASK_STATES_KEY, null)
 }

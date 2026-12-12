@@ -11,10 +11,10 @@
         ref="briefRef"
         :todo="todo"
         :now="now"
-        :chat="chat"
-        :plan="plan"
-        :resources="resources"
-        :followed-by="followedBy"
+        :chat="view.chat.value"
+        :plan="view.plan.value"
+        :resources="view.resources.value"
+        :followed-by="view.followedBy.value"
         :show-title="false"
         @save="emit('save', $event)"
         @open-thread="emit('openThread', $event)"
@@ -25,34 +25,37 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, toRef, watch } from 'vue'
 import { ChevronDown, TextAlignStart } from '@lucide/vue'
-import type { TodoItem, TodoPatch } from '../../../api/chatTasks'
-import type { ChatPlan } from '../chat/plan'
-import TaskBrief, { type TaskChatState, type TaskResourceView } from './TaskBrief.vue'
+import type { TodoItem } from '../../../api/chatTasks'
+import type { UiThread } from '../../../types/codex'
+import TaskBrief, { type TaskEdit } from './TaskBrief.vue'
+import { useTaskView } from './useTaskView'
 
 /**
  * A started task's brief, folded away above its conversation: "Details" with a count of what is
  * inside, opening to the description, what the chat is doing, the decisions and updates, the
- * resources, who follows the task and when it is due. The header's title opens it too.
+ * resources, who follows the task and when it is due. The header's title opens it too. It reads
+ * the task's view itself: below App, it gets the task states and the open chat's plan that App
+ * provides, which App's own setup cannot inject.
  */
 const props = defineProps<{
   todo: TodoItem
   now: number
-  chat: TaskChatState | null
-  plan: ChatPlan | null
-  resources: TaskResourceView[]
-  followedBy: { threadId: string; title: string } | null
+  /** The chats the page knows, for the names of the chats the task links to. */
+  threads: UiThread[]
+  homeDirectory: string
 }>()
 
 const emit = defineEmits<{
-  (event: 'save', patch: TodoPatch): void
+  (event: 'save', edit: TaskEdit): void
   (event: 'openThread', threadId: string): void
   (event: 'copyPath', path: string): void
 }>()
 
 const open = defineModel<boolean>('open', { default: false })
 const briefRef = ref<InstanceType<typeof TaskBrief> | null>(null)
+const view = useTaskView(computed(() => props.todo.id), { threads: toRef(props, 'threads'), now: toRef(props, 'now'), homeDirectory: toRef(props, 'homeDirectory') })
 
 function plural(count: number, word: string): string {
   return `${count.toString()} ${word}${count === 1 ? '' : 's'}`
@@ -60,11 +63,11 @@ function plural(count: number, word: string): string {
 
 /** "4 steps · 3 updates · 2 resources": what opening it shows. */
 const summary = computed(() => {
-  const steps = props.plan?.steps.length || props.todo.steps.length
+  const steps = view.plan.value?.steps.length || props.todo.steps.length
   const parts = [
     steps ? plural(steps, 'step') : '',
     props.todo.updates.length ? plural(props.todo.updates.length, 'update') : '',
-    props.resources.length ? plural(props.resources.length, 'resource') : '',
+    view.resources.value.length ? plural(view.resources.value.length, 'resource') : '',
   ].filter(Boolean)
   return parts.join(' · ')
 })

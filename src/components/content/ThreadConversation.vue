@@ -6,6 +6,10 @@
       v-else-if="messages.length === 0 && pendingRequests.length === 0 && automationProposals.length === 0 && !liveOverlay && runningTasks.length === 0"
       class="conversation-empty"
     >
+      <!-- A started task's details show even when its chat has nothing to show. -->
+      <div v-if="$slots.before" class="conversation-before-item is-empty">
+        <slot name="before" />
+      </div>
       <slot name="empty">No messages in this thread yet.</slot>
     </div>
 
@@ -3995,7 +3999,15 @@ onBeforeUnmount(() => {
 .conversation-before-item {
   width: 100%;
   max-width: var(--conversation-readable-width);
+  flex-direction: column;
   margin: 0 auto;
+}
+
+.conversation-before-item.is-empty {
+  margin-bottom: 16px;
+  color: var(--text-primary);
+  font-size: 1rem;
+  text-align: left;
 }
 
 .todo-origin {

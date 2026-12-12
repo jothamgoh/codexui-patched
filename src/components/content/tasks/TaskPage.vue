@@ -87,10 +87,10 @@
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { DialogContent, DialogOverlay, DialogPortal, DialogRoot, DialogTitle } from 'reka-ui'
 import { Check, ChevronLeft, TextAlignStart, Trash2, X } from '@lucide/vue'
-import type { TodoItem, TodoPatch } from '../../../api/chatTasks'
+import type { TodoItem } from '../../../api/chatTasks'
 import { useMobile } from '../../../composables/useMobile'
 import type { ChatPlan } from '../chat/plan'
-import TaskBrief, { type TaskChatState, type TaskResourceView } from './TaskBrief.vue'
+import TaskBrief, { type TaskChatState, type TaskEdit, type TaskResourceView } from './TaskBrief.vue'
 
 
 /**
@@ -119,7 +119,7 @@ const props = withDefaults(defineProps<{
 
 const emit = defineEmits<{
   (event: 'close'): void
-  (event: 'save', patch: TodoPatch): void
+  (event: 'save', edit: TaskEdit): void
   (event: 'toggleDone'): void
   (event: 'start'): void
   (event: 'openChat'): void

@@ -48,7 +48,7 @@
       :model-value="todo.dueAtIso"
       :now="now"
       label="Due date"
-      @update:model-value="emit('save', { dueAtIso: $event })"
+      @update:model-value="emit('save', { todoId: todo.id, patch: { dueAtIso: $event } })"
     />
 
     <section v-if="stepViews.length > 0" class="task-section" :aria-label="stepsTitle">
@@ -131,6 +131,11 @@ import DueChips from './DueChips.vue'
 
 export type TaskChatState = { label: string; tone: InboxTone; update: string; agent: 'Claude' | 'Codex' }
 export type TaskResourceView = { key: string; title: string; detail: string; link: TodoLink }
+/**
+ * An edit to one task, named by id: a brief saves as it closes, by when the page may show
+ * another task, so the edit must not go to whichever task shows then.
+ */
+export type TaskEdit = { todoId: string; patch: TodoPatch }
 
 type StepState = 'todo' | 'working' | 'waiting' | 'current' | 'done'
 
@@ -163,7 +168,7 @@ const props = withDefaults(defineProps<{
 }>(), { chat: null, plan: null, resources: () => [], followedBy: null, showTitle: true })
 
 const emit = defineEmits<{
-  (event: 'save', patch: TodoPatch): void
+  (event: 'save', edit: TaskEdit): void
   (event: 'openThread', threadId: string): void
   (event: 'copyPath', path: string): void
 }>()
@@ -244,7 +249,7 @@ function saveText(): void {
   if (!nextTitle) title.value = todo.text
   const nextNote = note.value.trim()
   if (nextNote !== (todo.note ?? '').trim()) patch.note = nextNote || null
-  if (Object.keys(patch).length > 0) emit('save', patch)
+  if (Object.keys(patch).length > 0) emit('save', { todoId: todo.id, patch })
 }
 
 /** The title as typed, so Start can wait for one. */

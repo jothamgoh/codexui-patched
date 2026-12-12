@@ -33,7 +33,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, toRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import type { TodoItem, TodoPatch } from '../../../api/chatTasks'
+import type { TodoItem } from '../../../api/chatTasks'
 import { useTaskPage } from '../../../composables/useTaskPage'
 import { useThreadDone } from '../../../composables/useThreadDone'
 import { useTodos } from '../../../composables/useTodos'
@@ -42,6 +42,7 @@ import { taskRoute } from '../../../utils/appRoutes'
 import { appLinkFromClick } from '../chat/appLinks'
 import { copyText } from '../chat/clipboard'
 import StartTodoSheet from './StartTodoSheet.vue'
+import type { TaskEdit } from './TaskBrief.vue'
 import TaskPage from './TaskPage.vue'
 import { useTaskView } from './useTaskView'
 
@@ -138,12 +139,10 @@ function failed(cause: unknown, fallback: string): void {
   error.value = cause instanceof Error ? cause.message : fallback
 }
 
-async function save(patch: TodoPatch): Promise<void> {
-  const id = page.todo.value?.id
-  if (!id) return
+async function save(edit: TaskEdit): Promise<void> {
   error.value = ''
   try {
-    await updateTodo(id, patch)
+    await updateTodo(edit.todoId, edit.patch)
   } catch (cause) {
     failed(cause, 'Could not save the task')
   }

@@ -78,7 +78,7 @@ import type { GitWorkspaceReviewSource } from '../types/codex'
 import type { VoiceBridgeSources } from './voice/voiceRoutes'
 import { voiceChatModel } from './voice/voiceDelivery'
 import type { WatchBridgeSources } from './watch/watchRoutes'
-import { createMadeReader, madeSourcesOfTodo } from './madeFiles'
+import { createMadeReader, madePlanOfChannel, madePlanOfTodo, repeatRunChats } from './madeFiles'
 import { createMadeRoutes } from './madeRoutes'
 import { readHomeTimeZone } from './notificationSchedule'
 import { createProcessLease } from './processLease'
@@ -1987,14 +1987,24 @@ export function createCodexBridgeMiddleware(): CodexBridgeMiddleware {
   const handleCheckInRoute = createCheckInRoutes(shared.checkIns)
   const handleInboxRoute = createInboxRoutes(shared.inbox)
   const handleThreadOutcomeRoute = createThreadOutcomeRoute(shared.threadOutcomes)
+  /** The chats each task's repeats ran in, whose files its Made list shows; none when the run log can't be read. */
+  const readRunChats = async () => repeatRunChats(await shared.scheduler.read().catch((error: unknown) => {
+    console.warn('[made] Could not read the repeat runs:', getErrorMessage(error, 'Unknown schedules error'))
+    return null
+  }))
   const handleMadeRoute = createMadeRoutes({
     reader: createMadeReader({
       readThread: (threadId, includeTurns) => appServer.rpc('thread/read', { threadId, includeTurns }),
       worktreesRoot: join(getCodexHomeDir(), 'worktrees'),
     }),
-    todoSources: async (todoId) => {
+    todoPlan: async (todoId) => {
       const todo = (await todoStore.list()).find((entry) => entry.id === todoId)
-      return todo ? madeSourcesOfTodo(todo) : null
+      return todo ? madePlanOfTodo(todo, (await readRunChats()).get(todo.id)) : null
+    },
+    channelPlan: async (channelId) => {
+      const [{ channels }, todos, runChats] = await Promise.all([channelStore.read(), todoStore.list(), readRunChats()])
+      const channel = channels.find((entry) => entry.id === channelId)
+      return channel ? madePlanOfChannel(channel, todos, runChats) : null
     },
   })
 

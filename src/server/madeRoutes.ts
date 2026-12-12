@@ -8,8 +8,8 @@ import {
   openMadePreview,
   openRegularFile,
   previewOf,
+  type MadePlan,
   type MadeReader,
-  type MadeSource,
   type OpenedPreview,
 } from './madeFiles'
 
@@ -22,10 +22,10 @@ import {
 
 type MadeRouteOptions = {
   reader: MadeReader
-  /** The chats a task's list draws on; null for an unknown task. */
-  todoSources: (todoId: string) => Promise<MadeSource[] | null>
-  /** The chats a channel's list draws on; null for an unknown channel. Without it, a channel lists nothing. */
-  channelSources?: (channelId: string) => Promise<MadeSource[] | null>
+  /** What a task's list draws on (madePlanOfTodo); null for an unknown task. */
+  todoPlan: (todoId: string) => Promise<MadePlan | null>
+  /** What a channel's list draws on (madePlanOfChannel); null for an unknown channel. */
+  channelPlan: (channelId: string) => Promise<MadePlan | null>
 }
 
 const LIST_PATH = '/codex-api/made'
@@ -98,11 +98,11 @@ function readScope(url: URL): Scope | { error: string } {
   return { [key]: id } as Scope
 }
 
-/** The chats a scope's list draws on; null for an unknown task or channel. A chat's own list is its files alone. */
-async function sourcesOf(scope: Scope, options: MadeRouteOptions): Promise<MadeSource[] | null> {
-  if ('threadId' in scope) return [{ threadId: scope.threadId, folders: [] }]
-  if ('todoId' in scope) return options.todoSources(scope.todoId)
-  return options.channelSources ? options.channelSources(scope.channelId) : []
+/** What a scope's list draws on; null for an unknown task or channel. A chat's own list is its files alone. */
+async function planOf(scope: Scope, options: MadeRouteOptions): Promise<MadePlan | null> {
+  if ('threadId' in scope) return { chats: [{ threadId: scope.threadId, folders: [] }], declared: [] }
+  if ('todoId' in scope) return options.todoPlan(scope.todoId)
+  return options.channelPlan(scope.channelId)
 }
 
 /**
@@ -124,12 +124,12 @@ export function createMadeRoutes(options: MadeRouteOptions) {
       sendJson(res, 400, { error: scope.error })
       return true
     }
-    const sources = await sourcesOf(scope, options)
-    if (!sources) {
+    const plan = await planOf(scope, options)
+    if (!plan) {
       sendJson(res, 404, { error: 'todoId' in scope ? 'There is no such task.' : 'There is no such channel.' })
       return true
     }
-    const entries = await options.reader.entries(sources)
+    const entries = await options.reader.entries(plan)
     if (url.pathname === LIST_PATH) {
       const list: MadeList = { items: entries.map((entry) => entry.item) }
       sendJson(res, 200, { data: list })

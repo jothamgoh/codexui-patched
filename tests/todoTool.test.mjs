@@ -249,7 +249,7 @@ test('Claude chats get the same tool, with the instructions in its description',
   assert.match(claudeTool.description, /add a decision or update to the task with update, post a review card with inbox_post when the user should sign off, or end your turn with a one-line remark/u)
   assert.match(claudeTool.description, /Don't repeat the outcome to the user at length/u)
   assert.match(claudeTool.description, /follow: false stops the notes/u)
-  assert.deepEqual(Object.keys(claudeTool.shape), ['action', 'todoId', 'text', 'note', 'dueAtIso', 'cwd', 'steps', 'updates', 'resources', 'queue', 'queueReason', 'here', 'follow', 'message'])
+  assert.deepEqual(Object.keys(claudeTool.shape), ['action', 'todoId', 'text', 'note', 'dueAtIso', 'cwd', 'steps', 'updates', 'resources', 'queue', 'queueReason', 'reason', 'here', 'follow', 'message'])
   assert.equal(claudeTool.shape.here.safeParse(true).success, true)
   assert.equal(claudeTool.shape.queue.safeParse('later').success, false)
   assert.equal(claudeTool.shape.follow.safeParse(false).success, true)

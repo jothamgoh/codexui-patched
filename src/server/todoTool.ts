@@ -83,6 +83,7 @@ export const TODO_DYNAMIC_TOOL_SPEC = {
         description: "For add or update: true queues the task for this chat to start itself later, with start, instead of leaving it for the user to start; false takes it off the queue. The user sees it as queued by this chat, not as a suggestion.",
       },
       queueReason: { type: 'string', description: 'With queue: why it waits, as a short phrase: "after the current builders finish".' },
+      reason: { type: 'string', description: 'Same as queueReason.' },
       here: {
         type: 'boolean',
         description: 'For start: true works on the task in this chat, with your own tools or helpers, instead of a new chat. It shows as Working in this chat until you mark it done with complete.',
@@ -263,8 +264,10 @@ function readQueue(args: Record<string, unknown>, threadId: string): TodoQueue |
   if (args.queue !== undefined && typeof args.queue !== 'boolean') throw new Error('queue must be true or false.')
   if (args.queue === false) return null
   if (!threadId) throw new Error('queue could not tell which chat called it.')
-  if (args.queueReason !== undefined && typeof args.queueReason !== 'string') throw new Error('queueReason must be a short phrase.')
-  const reason = typeof args.queueReason === 'string' ? args.queueReason.replace(/\s+/gu, ' ').trim() : ''
+  // Models often name it plain `reason`; take that too rather than drop it without a word.
+  const given = args.queueReason !== undefined ? args.queueReason : args.reason
+  if (given !== undefined && typeof given !== 'string') throw new Error('queueReason must be a short phrase.')
+  const reason = typeof given === 'string' ? given.replace(/\s+/gu, ' ').trim() : ''
   if (reason.length > MAX_QUEUE_REASON_LENGTH) throw new Error(`queueReason is longer than ${String(MAX_QUEUE_REASON_LENGTH)} characters.`)
   return { byThreadId: threadId, reason: reason || null }
 }

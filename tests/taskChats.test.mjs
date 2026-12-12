@@ -547,3 +547,13 @@ test('a chat finishing what it worked on here is not told the user writing will 
   assert.equal(await tool.run(TRAVEL_CHAT, { action: 'complete', todoId: todo.id }), 'Marked done: "Compare ski passes".')
   assert.deepEqual((await store.list())[0].completedBy, { kind: 'chat', threadId: TRAVEL_CHAT })
 })
+
+test('a queue reason sent as plain `reason` is kept, as models often name it', async (t) => {
+  const { store, tool } = await setUp(t)
+  await tool.run(TRAVEL_CHAT, { action: 'add', text: 'Book the ski school', queue: true, reason: '  after the lodge   is booked ' })
+  const [todo] = await store.list()
+  assert.deepEqual(todo.queued, { byThreadId: TRAVEL_CHAT, reason: 'after the lodge is booked' })
+  // Without queue, a stray reason queues nothing.
+  await tool.run(TRAVEL_CHAT, { action: 'add', text: 'Pack the skis', reason: 'whenever' })
+  assert.equal((await store.list()).find((item) => item.text === 'Pack the skis').queued ?? null, null)
+})

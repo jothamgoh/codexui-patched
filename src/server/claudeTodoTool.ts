@@ -35,6 +35,7 @@ export function createClaudeTodoTool(tool: TodoTool): ClaudeHostTool {
       })).optional().describe(properties.resources.description),
       queue: z.boolean().optional().describe(properties.queue.description),
       queueReason: z.string().optional().describe(properties.queueReason.description),
+      reason: z.string().optional().describe(properties.reason.description),
       here: z.boolean().optional().describe(properties.here.description),
       follow: z.boolean().optional().describe(properties.follow.description),
       message: z.string().optional().describe(properties.message.description),

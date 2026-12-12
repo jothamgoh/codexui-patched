@@ -4,7 +4,7 @@
     :class="{ 'is-covered': isOpen }"
     :running="runningActivity.length > 0"
     :needs-you="needsYouCount"
-    :unread="unreadAttentionCount > 0"
+    :unread="counts.unread > 0"
     :alert="healthProblems.length > 0"
     :aria-label="triggerLabel"
     :title="`${triggerLabel} (⌘J)`"
@@ -102,6 +102,7 @@ import type { SetThreadPinnedIntent } from '../../utils/pinnedThreads'
 import type { ThreadSourceMap } from '../../utils/threadHelpers'
 import {
   buildInbox,
+  inboxCounts,
   isThreadRunning,
   MAX_RECENT_ACTIVITY_ITEMS,
   searchInbox,
@@ -142,9 +143,9 @@ const relativeTimeNow = useRelativeTimeClock()
 
 /**
  * The bell: chat activity, the way Jo reads his chats as notifications. Needs you (chats waiting
- * on an approval or a question), Working, Ready for review, Pinned, Earlier and Done, with mark
- * done, read all, search and swipe. To-dos and the cards chats post live in Tasks. It also hosts
- * the floating card for a chat that needs Jo.
+ * on an approval or a question, or whose reply failed), Working, Ready for review, Pinned, Earlier
+ * and Done, with mark done, read all, search and swipe. To-dos and the cards chats post live in
+ * Tasks. It also hosts the floating card for a chat that waits on an approval or an answer.
  */
 const props = defineProps<{
   threads: UiThread[]
@@ -241,11 +242,8 @@ const activity = computed(() => selectNotificationActivity({
   readAtByThreadId: props.readAtByThreadId,
 }))
 const threadHelpers = computed(() => activity.value.threadHelpers)
-const requestAttention = computed(() => activity.value.requestAttention)
 const waitingThreadIds = computed(() => activity.value.waitingThreadIds)
 const decisionCards = computed(() => shownInboxCards(inboxCards.items.value, relativeTimeNow.value, inboxCards.answeringIds.value).filter((card) => card.kind === 'decision'))
-/** Chats waiting on an approval or a question. */
-const needsYouCount = computed(() => requestAttention.value.length)
 const runningActivity = computed(() => activity.value.runningActivity)
 const allRecentHistory = computed(() => activity.value.allRecentHistory)
 const unreadActivity = computed(() => activity.value.unreadActivity)
@@ -269,6 +267,10 @@ const inboxSections = computed(() => buildInbox({
   lookedUpOutcomes: lookedUpOutcomes.value,
 }))
 const shownSections = computed(() => searching.value ? searchInbox(inboxSections.value, searchQuery.value ?? '') : inboxSections.value)
+/** What the bell's badge counts, from its groups before any search. */
+const counts = computed(() => inboxCounts(inboxSections.value, unreadActivity.value))
+/** Chats waiting on an approval or a question, or whose reply failed. */
+const needsYouCount = computed(() => counts.value.needsYou)
 /** The rows on screen, top to bottom: a closed Done group shows none. */
 const visibleRows = computed(() => shownSections.value.flatMap((section) =>
   section.id === 'done' && !doneExpanded.value && !searching.value ? [] : section.rows))
@@ -325,15 +327,16 @@ function openPip(threadId: string): void {
   else openThread(threadId)
 }
 
+/** Every unread chat, a failed one under Needs you too: what Read all reads. */
 const unreadAttentionCount = computed(() => unreadActivity.value.length)
-const totalAttentionCount = computed(() => unreadAttentionCount.value + needsYouCount.value)
+const totalAttentionCount = computed(() => counts.value.needsYou + counts.value.unread)
 const activitySummary = computed(() => {
   const parts: string[] = []
   if (runningActivity.value.length > 0) {
     parts.push(`${runningActivity.value.length.toString()} running`)
   }
   if (needsYouCount.value > 0) parts.push(`${needsYouCount.value.toString()} need you`)
-  if (unreadAttentionCount.value > 0) parts.push(`${unreadAttentionCount.value.toString()} unread`)
+  if (counts.value.unread > 0) parts.push(`${counts.value.unread.toString()} unread`)
   return parts.length > 0 ? parts.join(' · ') : 'Nothing needs you'
 })
 /** The voice result's "nothing here" note, until live activity shows that section has rows. */

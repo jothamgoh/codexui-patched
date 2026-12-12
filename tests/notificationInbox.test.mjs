@@ -17,11 +17,14 @@ async function loadModule(path) {
 
 const {
   buildInbox,
+  chatStatusReader,
+  inboxCounts,
   inboxLatestUpdate,
   readLiveStep,
   searchInbox,
   selectNotificationActivity,
   selectPinnedActivity,
+  shortcutTargets,
 } = await loadModule('../src/utils/notificationActivity.ts')
 
 const NOW = Date.UTC(2026, 11, 12, 12, 0, 0)
@@ -278,6 +281,133 @@ test('a failed reply is red wherever it lands', () => {
   const sections = inboxFor({ threads, history })
   assert.deepEqual([rowFor(sections, 'Broke').state, rowFor(sections, 'Broke').update], ['failed', 'Build failed on step 3.'])
   assert.deepEqual([rowFor(sections, 'Old break').state, rowFor(sections, 'Old break').stateLabel], ['failed', 'Failed'])
+})
+
+// --- Failed chats need you -----------------------------------------------------------
+
+/** Claude Code's raw error when the API is overloaded, as an older push history stored it. */
+const OVERLOADED = `API Error: 529 ${JSON.stringify({ type: 'error', error: { type: 'overloaded_error', message: 'Overloaded' } })}`
+
+/** Two asks, a failed chat with news, one failed days ago and read, a finished chat and a running one. */
+function failedFixture(overrides = {}) {
+  const threads = [
+    thread('approve', { title: 'Approve migration', inProgress: true, updatedAtIso: minutesAgo(3) }),
+    thread('broke', { title: 'Broke', unread: true, updatedAtIso: minutesAgo(5) }),
+    thread('old-break', { title: 'Old break', updatedAtIso: minutesAgo(DAYS_AGO) }),
+    thread('fine', { title: 'Fine', unread: true, updatedAtIso: minutesAgo(8) }),
+    thread('build', { title: 'Nightly build', inProgress: true, updatedAtIso: minutesAgo(1) }),
+  ]
+  return {
+    threads,
+    pendingRequests: [{ id: 1, method: 'item/commandExecution/requestApproval', threadId: 'approve', receivedAtIso: minutesAgo(3) }],
+    history: [
+      historyItem('h-broke', 'broke', { status: 'failed', body: OVERLOADED, readAt: null, completedAt: minutesAgo(5) }),
+      historyItem('h-old', 'old-break', { status: 'failed', body: 'Timed out after 10 minutes.', completedAt: minutesAgo(DAYS_AGO) }),
+      historyItem('h-fine', 'fine', { body: 'Shipped the fix.', readAt: null, completedAt: minutesAgo(8) }),
+    ],
+    ...overrides,
+  }
+}
+
+test('a failed chat needs you, as a failed task does in Tasks, with "Failed" and the reason in plain words', () => {
+  const input = failedFixture()
+  const sections = inboxFor(input)
+  assert.deepEqual(titles(sections, 'needs_you'), ['Approve migration', 'Broke', 'Old break'], 'asks lead, then failed chats newest first')
+  assert.deepEqual(titles(sections, 'ready'), ['Fine'], 'a failed chat is no longer filed under Ready for review')
+  assert.deepEqual(titles(sections, 'earlier'), [], 'nor does an old one slip into Earlier: it still needs you')
+  const broke = rowFor(sections, 'Broke')
+  assert.deepEqual([broke.state, broke.stateLabel, broke.update], ['failed', 'Failed', 'Claude was too busy to answer (error 529). Try again in a minute.'])
+  assert.deepEqual([broke.unread, broke.doneAction, broke.target.kind], [true, 'mark_done', 'recent'], 'it can be opened, swiped away or marked done')
+  assert.equal(rowFor(sections, 'Old break').update, 'Timed out after 10 minutes.')
+
+  const activity = selectNotificationActivity({ dismissedActivityByThreadId: {}, ...input })
+  const taskState = chatStatusReader({ activity, threads: input.threads })
+  assert.deepEqual(['broke', 'old-break'].map((id) => taskState(id, '').state), ['failed', 'failed'], 'the Tasks screen reads both as failed, which it puts under Needs you')
+})
+
+test('a failed chat whose own time lands just after its failure still needs you, as Tasks reads it', () => {
+  const input = failedFixture()
+  // Recorded a little before the chat's own last activity: the chat row is its newest news, yet its reply failed.
+  input.threads = input.threads.map((row) => row.id === 'broke' ? { ...row, updatedAtIso: minutesAgo(4.99) } : row)
+  const sections = inboxFor(input)
+  assert.deepEqual(titles(sections, 'needs_you'), ['Approve migration', 'Broke', 'Old break'])
+  assert.deepEqual(titles(sections, 'ready'), ['Fine'])
+  const broke = rowFor(sections, 'Broke')
+  assert.deepEqual([broke.state, broke.update], ['failed', 'Claude was too busy to answer (error 529). Try again in a minute.'])
+  const activity = selectNotificationActivity({ dismissedActivityByThreadId: {}, ...input })
+  assert.equal(chatStatusReader({ activity, threads: input.threads })('broke', '').state, 'failed')
+})
+
+/** Mark done as the bell does it: the chats are marked done now, and read. */
+function markedDone(input, ids) {
+  return {
+    ...input,
+    doneAtByThreadId: Object.fromEntries(ids.map((id) => [id, minutesAgo(2)])),
+    threads: input.threads.map((row) => ids.includes(row.id) ? { ...row, unread: false } : row),
+    history: input.history.map((item) => ids.includes(item.threadId) ? { ...item, readAt: minutesAgo(2) } : item),
+  }
+}
+
+test('Mark done clears a failed chat from Needs you, and a newer failure brings it back', () => {
+  const marked = markedDone(failedFixture(), ['broke', 'old-break'])
+  const sections = inboxFor(marked)
+  assert.deepEqual(titles(sections, 'needs_you'), ['Approve migration'])
+  assert.deepEqual(titles(sections, 'done'), ['Broke', 'Old break'])
+  assert.deepEqual([rowFor(sections, 'Broke').state, rowFor(sections, 'Broke').doneAction], ['done', 'mark_not_done'])
+
+  const failedAgain = {
+    ...marked,
+    threads: marked.threads.map((row) => row.id === 'broke' ? { ...row, unread: true, updatedAtIso: minutesAgo(1) } : row),
+    history: [historyItem('h-broke-2', 'broke', { status: 'failed', body: 'Stopped with an error', readAt: null, completedAt: minutesAgo(1) }), ...marked.history],
+  }
+  assert.deepEqual(titles(inboxFor(failedAgain), 'needs_you'), ['Approve migration', 'Broke'])
+})
+
+test('the Unread filter lists failed chats under Needs you, read or not, and never again under Ready', () => {
+  const sections = inboxFor(failedFixture(), { filter: 'unread' })
+  assert.deepEqual(sections.map((entry) => entry.id), ['needs_you', 'ready'])
+  assert.deepEqual(titles(sections, 'needs_you'), ['Approve migration', 'Broke', 'Old break'])
+  assert.deepEqual(titles(sections, 'ready'), ['Fine'])
+})
+
+test('a pinned chat whose reply failed needs you and stays in Pinned', () => {
+  const input = failedFixture({ pinnedThreadIds: ['old-break'] })
+  const sections = inboxFor(input)
+  assert.deepEqual(titles(sections, 'needs_you'), ['Approve migration', 'Broke', 'Old break'])
+  assert.deepEqual(titles(sections, 'pinned'), ['Old break'])
+  const [needs, pinned] = [section(sections, 'needs_you').rows[2], section(sections, 'pinned').rows[0]]
+  assert.notEqual(needs.key, pinned.key)
+  assert.deepEqual([needs.state, needs.doneAction, needs.update], ['failed', 'mark_done', 'Timed out after 10 minutes.'])
+  assert.deepEqual(titles(inboxFor({ ...input, doneAtByThreadId: { 'old-break': minutesAgo(1) } }), 'needs_you'), ['Approve migration', 'Broke'], 'marked done, it leaves Needs you')
+})
+
+test("the bell's badge counts each chat under Needs you once, and Read all leaves a failed chat there", () => {
+  const input = failedFixture()
+  const activity = selectNotificationActivity({ dismissedActivityByThreadId: {}, ...input })
+  assert.deepEqual(activity.unreadActivity.map((item) => item.threadId).sort(), ['broke', 'fine'], 'the failed chat is unread news too')
+  assert.deepEqual(inboxCounts(inboxFor(input), activity.unreadActivity), { needsYou: 3, unread: 1 }, 'but it counts once, as needing you')
+  assert.deepEqual(inboxCounts(inboxFor(input, { filter: 'unread' }), activity.unreadActivity), { needsYou: 3, unread: 1 }, 'whichever tab shows')
+
+  // Read all: every notification read, and no chat marked unread.
+  const read = {
+    ...input,
+    threads: input.threads.map((row) => ({ ...row, unread: false })),
+    history: input.history.map((item) => ({ ...item, readAt: minutesAgo(0) })),
+  }
+  const readActivity = selectNotificationActivity({ dismissedActivityByThreadId: {}, ...read })
+  const readSections = inboxFor(read)
+  assert.deepEqual(inboxCounts(readSections, readActivity.unreadActivity), { needsYou: 3, unread: 0 })
+  assert.deepEqual([rowFor(readSections, 'Broke').unread, section(readSections, 'needs_you').rows.length], [false, 3], 'read, it still needs you until marked done')
+})
+
+test('⌘1–9 number a failed chat with the asks, ahead of the rows below Needs you', () => {
+  const sections = inboxFor(failedFixture())
+  const chatOf = (row) => row.target.kind === 'recent' ? row.target.item.threadId : row.target.threadId
+  const numbered = shortcutTargets({
+    waitingThreadIds: section(sections, 'needs_you').rows.map(chatOf),
+    sections: [sections.filter((entry) => entry.id !== 'done').flatMap((entry) => entry.rows).map(chatOf)],
+  })
+  assert.deepEqual(numbered, ['approve', 'broke', 'old-break', 'build', 'fine'])
 })
 
 test('the Unread filter shows what needs you and everything unread, pinned chats too', () => {

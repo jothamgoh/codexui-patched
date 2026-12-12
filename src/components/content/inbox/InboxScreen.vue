@@ -182,7 +182,7 @@
                       @open-chat="emit('openRow', row)"
                     />
                     <ThreadHelpers
-                      v-if="(section.id === 'needs_you' || section.id === 'working') && helpersByOwnerId[row.ownerThreadId]?.length"
+                      v-if="(section.id === 'needs_you' || section.id === 'working') && row.state !== 'failed' && helpersByOwnerId[row.ownerThreadId]?.length"
                       class="inbox-row-helpers"
                       :helpers="helpersByOwnerId[row.ownerThreadId] ?? []"
                       :waiting-thread-ids="waitingThreadIds"

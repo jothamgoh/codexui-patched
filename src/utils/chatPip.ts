@@ -12,7 +12,7 @@ import type { RequestAttentionItem } from './notificationActivity'
  */
 
 export type ChatPipInput = {
-  /** Every chat waiting on Jo, as the inbox's Needs you lists them. */
+  /** Every chat waiting on Jo's approval or answer, as the inbox's Needs you lists them. */
   waiting: readonly Pick<RequestAttentionItem, 'threadId' | 'requestId' | 'label' | 'title' | 'receivedAtIso'>[]
   /** Open decision cards in the inbox: chats waiting on Jo's choice. */
   decisions?: readonly { id: string; threadId: string; title: string; createdAtIso: string }[]

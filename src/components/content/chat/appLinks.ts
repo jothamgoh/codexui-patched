@@ -1,19 +1,44 @@
 import type MarkdownIt from 'markdown-it'
-import { parseAppHref, type AppLink } from '../../../utils/taskLinks'
+import { classifyTodoLink, parseAppHref, type AppLink } from '../../../utils/taskLinks'
 import type { TodoLinkState } from '../../../utils/inboxTasks'
+
+/**
+ * A link to a file on the host, as a reply writes it: an absolute path, `~/…`, or a path relative
+ * to the chat's folder. Null for web pages, mail, in-app links and anchors.
+ */
+export function fileHref(href: string): string | null {
+  const value = href.trim()
+  let path = classifyTodoLink(value)?.kind === 'file' ? value : ''
+  if (!path && value && !/^[a-z][a-z\d+.-]*:/iu.test(value) && !/^(?:#|\?|\/\/|\/#)/u.test(value)) path = value
+  if (!path) return null
+  try {
+    return decodeURI(path)
+  } catch {
+    return path
+  }
+}
 
 /**
  * In-app links in rendered replies: `#/?todo=<id>` becomes a task link, as in Duet's chat (a
  * small glyph for the task's state, then its title, underlined in the link colour), and
- * `#/thread/<id>` a chat link. Both open in place instead of a new tab; every other link renders
- * as before. The glyph's state is added after rendering, since the cached HTML outlives it;
- * appLinks.css styles both, loaded with the renderer.
+ * `#/thread/<id>` a chat link. Both open in place instead of a new tab. A file on the host gets
+ * Duet's doc link, a page glyph before its name, and opens a preview (fileLinkFromClick); every
+ * other link renders as before. The glyph's state is added after rendering, since the cached
+ * HTML outlives it; appLinks.css styles them all, loaded with the renderer.
  */
 export function installAppLinks(md: MarkdownIt): void {
   const next = md.renderer.rules.link_open ?? ((tokens, idx, options, _env, self) => self.renderToken(tokens, idx, options))
   md.renderer.rules.link_open = (tokens, idx, options, env, self) => {
     const token = tokens[idx]!
-    const link = parseAppHref(token.attrGet('href') ?? '')
+    const href = token.attrGet('href') ?? ''
+    const link = parseAppHref(href)
+    const file = link ? null : fileHref(href)
+    if (file) {
+      token.attrSet('class', 'md-file-link')
+      token.attrSet('data-file-path', file)
+      // Where nothing opens its preview (an inbox card), the link still opens in a new tab as before.
+      return `${next(tokens, idx, options, env, self)}<span class="md-file-glyph" aria-hidden="true"></span>`
+    }
     if (!link) return next(tokens, idx, options, env, self)
     if (link.kind === 'thread') {
       token.attrSet('class', 'md-chat-link')
@@ -50,4 +75,15 @@ export function appLinkFromClick(event: MouseEvent): AppLink | null {
   if (todoId) return { kind: 'todo', todoId }
   const threadId = anchor.dataset.threadLink
   return threadId ? { kind: 'thread', threadId } : null
+}
+
+/** The file a plain click on a file link names, to preview in place; null for any other click. */
+export function fileLinkFromClick(event: MouseEvent): string | null {
+  if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return null
+  const target = event.target instanceof Element ? event.target : null
+  const anchor = target?.closest<HTMLAnchorElement>('a[data-file-path]')
+  if (!anchor) return null
+  const selection = window.getSelection()
+  if (selection && !selection.isCollapsed && selection.containsNode(anchor, true)) return null
+  return anchor.dataset.filePath || null
 }

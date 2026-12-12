@@ -1,0 +1,64 @@
+import type { UiMessage } from '../../../types/codex'
+import type { MadeItem, MadePreviewKind } from '../../../types/made'
+
+/**
+ * The files a chat made, as Duet shows them in its chat: a card under the reply of the turn that
+ * made each one ("finance-sync-runner · Code · SH"), and links to them that open a preview. Cards
+ * go to what a reply hands Jo (pages, documents, pictures, PDFs, text), not every source file a
+ * coding turn writes: code gets a card only when the reply names it.
+ */
+
+const SHOWN_KINDS = new Set<MadePreviewKind>(['markdown', 'html', 'image', 'svg', 'pdf', 'text'])
+const MAX_CARDS = 4
+
+const KIND_NAMES: Record<MadePreviewKind, string> = {
+  markdown: 'Document',
+  html: 'Page',
+  code: 'Code',
+  text: 'Text',
+  image: 'Picture',
+  svg: 'Picture',
+  pdf: 'PDF',
+}
+
+/** "Page · HTML", "Code · SH", "PDF": what a file is, as Duet's file card says it. */
+export function madeFileType(item: Pick<MadeItem, 'label' | 'preview'>): string {
+  const extension = item.label.includes('.') ? item.label.split('.').at(-1)!.toUpperCase() : ''
+  const name = item.preview ? KIND_NAMES[item.preview] : 'File'
+  return extension && extension !== name ? `${name} · ${extension}` : name
+}
+
+/** A link's path names the file: the whole path, the part after `~`, or a relative path's end. */
+function samePath(itemPath: string, path: string): boolean {
+  const written = path.trim()
+  if (written.startsWith('~/')) return itemPath.endsWith(written.slice(1))
+  if (written.startsWith('/')) return itemPath === written
+  const relative = written.replace(/^\.\//u, '')
+  return Boolean(relative) && itemPath.endsWith(`/${relative}`)
+}
+
+/**
+ * For each turn's answer, the files that turn made which get a card: from the turn's changes card
+ * (its added files) and the chat's list (which knows each file's id and preview).
+ */
+export function madeCardsByMessage(rows: readonly UiMessage[], items: readonly MadeItem[]): Map<string, MadeItem[]> {
+  const cards = new Map<string, MadeItem[]>()
+  if (items.length === 0) return cards
+  const made = items.filter((item) => item.kind === 'made' && item.preview)
+  for (const row of rows) {
+    if (row.messageType !== 'turnDiff' || !row.turnId || !row.reviewChanges) continue
+    const answer = rows.filter((candidate) => candidate.turnId === row.turnId && candidate.role === 'assistant' && candidate.text.trim()).at(-1)
+    if (!answer) continue
+    const added = row.reviewChanges.files.filter((file) => file.kind === 'add').map((file) => file.path)
+    const shown = made.filter((item) => added.some((path) => samePath(item.path, path))
+      && (SHOWN_KINDS.has(item.preview!) || answer.text.includes(item.label)))
+    if (shown.length > 0) cards.set(answer.id, shown.slice(0, MAX_CARDS))
+  }
+  return cards
+}
+
+/** The file of the chat's list a link names: by its path, or by its end when the link is relative. */
+export function madeItemForPath(items: readonly MadeItem[], path: string): MadeItem | null {
+  const plain = path.replace(/^file:\/\//u, '').replace(/[?#].*$/u, '')
+  return items.find((item) => samePath(item.path, plain)) ?? null
+}

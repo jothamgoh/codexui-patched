@@ -18,7 +18,7 @@ async function loadModule(path) {
 }
 
 const { renderChatMarkdown } = await loadModule('../src/components/content/chat/chatMarkdown.ts')
-const { appLinkFromClick, withTaskLinkStates } = await loadModule('../src/components/content/chat/appLinks.ts')
+const { appLinkFromClick, fileHref, fileLinkFromClick, withTaskLinkStates } = await loadModule('../src/components/content/chat/appLinks.ts')
 
 const TODO = 'a1f0c9d2-1111-4c55-9a0e-000000000001'
 const CHAT = 'claude-0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0'
@@ -34,7 +34,7 @@ test('a reply links a task as Duet does and opens it in place, leaving other lin
   assert.match(html, new RegExp(`<a href="#/thread/${CHAT}" class="md-chat-link" data-thread-link="${CHAT}">the review</a>`, 'u'))
   assert.doesNotMatch(html, /data-todo-link="[^"]*"[^>]*target=/u, 'an in-app link does not open a new tab')
   assert.match(html, /<a href="https:\/\/example\.com\/docs" target="_blank" rel="noreferrer noopener">Docs<\/a>/u)
-  assert.match(html, /<a href="\/work\/plan\.md" target="_blank" rel="noreferrer noopener">the plan<\/a>/u, 'a file link renders as before')
+  assert.match(html, /<a href="\/work\/plan\.md" class="md-file-link" data-file-path="\/work\/plan\.md" target="_blank" rel="noreferrer noopener"><span class="md-file-glyph" aria-hidden="true"><\/span>the plan<\/a>/u, 'a file link is a doc link, with a new tab where nothing previews it')
   assert.match(html, /<a href="https:\/\/example\.com\/auto" class="md-link-chip" title="https:\/\/example\.com\/auto" target="_blank" rel="noreferrer noopener">/u, 'a bare address opens in a new tab as a site chip')
 })
 
@@ -51,6 +51,27 @@ test('a file name or a site named in a sentence stays text instead of linking to
   const html = renderChatMarkdown('Updated README.md, deploy.sh and main.py; rated 9.9 on Trip.com.')
   assert.doesNotMatch(html, /<a /u)
   assert.match(renderChatMarkdown('mail jo@example.com'), /<a href="mailto:jo@example\.com"/u, 'e-mail addresses still link')
+})
+
+test('a link to a file on the host, absolute, from home or relative, is a doc link; web, mail, in-app and anchor links are not', () => {
+  assert.equal(fileHref('/tmp/trip/nagano-cars.html'), '/tmp/trip/nagano-cars.html')
+  assert.equal(fileHref('~/notes/plan.md'), '~/notes/plan.md')
+  assert.equal(fileHref('docs/my%20plan.md'), 'docs/my plan.md', 'markdown-it encodes spaces; the path is the file')
+  assert.equal(fileHref('./report.md'), './report.md')
+  for (const href of ['https://example.com/a.md', 'mailto:a@b.co', '#/?todo=x', '/#/thread/claude-1', '#section', '//cdn.example.com/x.js', '?q=1', '']) {
+    assert.equal(fileHref(href), null, href)
+  }
+  assert.match(renderChatMarkdown('[report](~/report.md)'), /class="md-file-link" data-file-path="~\/report\.md"/u)
+})
+
+test('a plain click on a file link names the file to preview; a click for a new tab or on selected text does not', () => {
+  globalThis.Element = class {}
+  const asElement = (event) => { Object.setPrototypeOf(event.target, Element.prototype); return event }
+  const anchor = { dataset: { filePath: '/tmp/trip/nagano-cars.html' } }
+  assert.equal(fileLinkFromClick(asElement(clickOn(anchor))), '/tmp/trip/nagano-cars.html')
+  assert.equal(fileLinkFromClick(asElement(clickOn(anchor, { metaKey: true }))), null)
+  assert.equal(fileLinkFromClick(asElement(clickOn(anchor, { selection: { isCollapsed: false, containsNode: () => true } }))), null)
+  assert.equal(fileLinkFromClick(asElement(clickOn(null))), null)
 })
 
 test("each task link carries its to-do's state for the glyph, and other HTML is untouched", () => {

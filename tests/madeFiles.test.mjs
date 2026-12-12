@@ -285,6 +285,37 @@ test('the preview takes ids only: no path, no other task\'s file, and nothing ou
   await assert.rejects(openMadePreview(climbing), (error) => error instanceof MadePreviewError && error.status === 403)
 })
 
+test("a chat's own list: its files only, previewed by id from its folders, for the cards under its replies", async (t) => {
+  const { base, project, outside, thread } = await projectFixture(t)
+  const other = { id: 'other-chat', cwd: outside, updatedAt: 1, status: { type: 'idle' }, turns: [turn(1, [fileChange('completed', [add(join(outside, 'secret.md'))])])] }
+  const chats = fakeChats({ 'claude-task-chat': thread, 'other-chat': other })
+  const reader = createMadeReader({ readThread: chats.readThread, worktreesRoot: join(base, 'worktrees') })
+  const origin = await serveMade(t, { reader, todoSources: async () => null })
+  const list = async (query) => {
+    const response = await fetch(`${origin}/codex-api/made${query}`)
+    return [response.status, await response.json()]
+  }
+
+  const [status, { data }] = await list('?thread=claude-task-chat')
+  assert.equal(status, 200)
+  const byLabel = Object.fromEntries(data.items.map((item) => [item.label, item]))
+  assert.deepEqual(['report.md', 'page.html', 'chart.png', 'app.ts'].map((label) => [byLabel[label].kind, byLabel[label].preview]),
+    [['made', 'markdown'], ['made', 'html'], ['made', 'image'], ['changed', 'code']])
+  assert.equal(byLabel['summary.md'].preview, null, "a file outside the chat's folder has no preview")
+  assert.equal(byLabel['.env.local'], undefined, 'secrets are not listed')
+  const page = data.items.find((item) => item.label === 'page.html')
+  const preview = await fetch(`${origin}/codex-api/made/preview?thread=claude-task-chat&item=${page.id}`)
+  assert.equal(preview.status, 200)
+  assert.equal(preview.headers.get('content-type'), 'text/plain; charset=utf-8', 'a page arrives as text, never as a page of this origin')
+  assert.equal(preview.headers.get('content-security-policy'), "default-src 'none'; sandbox")
+
+  const otherItem = (await list('?thread=other-chat'))[1].data.items[0]
+  assert.equal((await fetch(`${origin}/codex-api/made/preview?thread=claude-task-chat&item=${otherItem.id}`)).status, 404, "another chat's file is not in this chat's list")
+  assert.deepEqual(await list('?thread=no-such-chat'), [200, { data: { items: [] } }], 'a chat that cannot be read made nothing')
+  assert.equal((await list('?thread=claude-task-chat&todo=todo-1'))[0], 400, 'one scope at a time')
+  assert.equal((await list(`?thread=${'x'.repeat(201)}`))[0], 400)
+})
+
 test("channels list their chats' files once the channel store is wired in; a file two chats wrote is listed once", async (t) => {
   const { base, project, thread } = await projectFixture(t)
   const channelChat = { id: 'channel-chat', cwd: project, updatedAt: 5, status: { type: 'idle' }, turns: [turn(5, [fileChange('completed', [update(join(project, 'final.md')), add(join(project, 'plan.md'))])])] }

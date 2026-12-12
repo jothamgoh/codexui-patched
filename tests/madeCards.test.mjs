@@ -1,0 +1,67 @@
+import assert from 'node:assert/strict'
+import { fileURLToPath } from 'node:url'
+import test from 'node:test'
+import { build } from 'esbuild'
+
+async function loadModule(path) {
+  const { outputFiles } = await build({
+    entryPoints: [fileURLToPath(new URL(path, import.meta.url))],
+    bundle: true,
+    write: false,
+    format: 'esm',
+    platform: 'node',
+    logLevel: 'silent',
+  })
+  return import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].contents).toString('base64')}`)
+}
+
+const { madeCardsByMessage, madeFileType, madeItemForPath } = await loadModule('../src/components/content/chat/madeFiles.ts')
+
+const DIR = '/Users/you/trip'
+const made = (label, preview, kind = 'made') => ({ id: `id-${label}`, kind, label, path: `${DIR}/${label}`, threadId: 'claude-1', atIso: null, preview })
+const reply = (id, turnId, text) => ({ id, role: 'assistant', text, messageType: 'agentMessage', turnId })
+const changes = (turnId, files) => ({
+  id: `${turnId}:turn-diff`, role: 'system', text: '', messageType: 'turnDiff', turnId,
+  reviewChanges: { files: files.map(([path, kind]) => ({ path, kind, additions: 1, deletions: 0, lines: [], totalLines: 1, isTruncated: false })), fileCount: files.length },
+})
+
+test("a file card goes under the reply of the turn that made the file, for what a reply hands over", () => {
+  const items = [
+    made('nagano-cars.html', 'html'), made('trip-notes.md', 'markdown'), made('chart.png', 'image'),
+    made('runner.sh', 'code'), made('helper.ts', 'code'), made('old.md', 'markdown'), made('edited.md', 'markdown', 'changed'),
+    made('archive.zip', null),
+  ]
+  const rows = [
+    reply('a1', 't1', 'Started on the notes in old.md.'),
+    changes('t1', [['old.md', 'add']]),
+    { id: 'u2', role: 'user', text: 'Compare the cars', turnId: 't2' },
+    reply('n2', 't2', 'Comparing now.'),
+    reply('a2', 't2', 'I put them in nagano-cars.html, with runner.sh to refresh it.'),
+    changes('t2', [['nagano-cars.html', 'add'], ['trip-notes.md', 'add'], ['chart.png', 'add'], ['runner.sh', 'add'], ['helper.ts', 'add'], ['edited.md', 'update'], ['archive.zip', 'add']]),
+  ]
+  const cards = madeCardsByMessage(rows, items)
+  assert.deepEqual([...cards.keys()], ['a1', 'a2'], 'the last thing each turn said')
+  assert.deepEqual(cards.get('a1').map((item) => item.label), ['old.md'])
+  assert.deepEqual(cards.get('a2').map((item) => item.label), ['nagano-cars.html', 'trip-notes.md', 'chart.png', 'runner.sh'],
+    'code only when the reply names it; changed files and files with no preview get none; at most four')
+  assert.equal(madeCardsByMessage(rows, []).size, 0)
+})
+
+test("a link finds its file in the chat's list by path, from home or relative to the chat's folder", () => {
+  const items = [made('nagano-cars.html', 'html'), made('docs/plan.md', 'markdown')]
+  assert.equal(madeItemForPath(items, `${DIR}/nagano-cars.html`)?.label, 'nagano-cars.html')
+  assert.equal(madeItemForPath(items, 'docs/plan.md')?.label, 'docs/plan.md')
+  assert.equal(madeItemForPath(items, './nagano-cars.html')?.label, 'nagano-cars.html')
+  assert.equal(madeItemForPath(items, '~/trip/nagano-cars.html')?.label, 'nagano-cars.html')
+  assert.equal(madeItemForPath(items, `${DIR}/nagano-cars.html#top`)?.label, 'nagano-cars.html')
+  assert.equal(madeItemForPath(items, '/elsewhere/nagano-cars.html'), null, 'an absolute path must match whole')
+  assert.equal(madeItemForPath(items, 'cars.html'), null, 'a relative path matches whole segments')
+})
+
+test('a file says what it is as Duet does', () => {
+  assert.equal(madeFileType({ label: 'nagano-cars.html', preview: 'html' }), 'Page · HTML')
+  assert.equal(madeFileType({ label: 'finance-sync-runner.sh', preview: 'code' }), 'Code · SH')
+  assert.equal(madeFileType({ label: 'brief.pdf', preview: 'pdf' }), 'PDF')
+  assert.equal(madeFileType({ label: 'Makefile', preview: 'code' }), 'Code')
+  assert.equal(madeFileType({ label: 'archive.zip', preview: null }), 'File · ZIP')
+})

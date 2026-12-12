@@ -285,6 +285,15 @@
               </p>
             </article>
 
+            <div v-if="madeCards.get(message.id)" class="made-cards">
+              <MadeFileCard
+                v-for="item in madeCards.get(message.id)"
+                :key="item.id"
+                :item="item"
+                :thread-id="activeThreadId"
+                @open="filePreview = { threadId: activeThreadId, item: $event }"
+              />
+            </div>
             <QuickReplies
               v-if="replyChoices && replyChoices.messageId === message.id"
               class="reply-choices"
@@ -512,6 +521,10 @@
     />
 
     <CodeBlockSheet :block="expandedCode" @close="expandedCode = null" />
+
+    <FilePreviewSheet :file="filePreview" @close="filePreview = null" />
+
+    <InboxImageViewer :image="replyImage" @close="replyImage = null" />
 
     <MessageMenuSheet
       :open="messageMenu.menuMessage.value !== null"
@@ -914,6 +927,13 @@ import { handleCodeBlockClick, type CodeBlockContent } from './chat/markdownBloc
 import { clearChatMarkdownCache, renderChatMarkdown as renderMarkdown, toRenderableImageUrl } from './chat/chatMarkdown'
 import { quickRepliesForAsync, quickRepliesForRequest } from './chat/quickReplies'
 import { replyOptions } from './chat/replyOptions'
+import MadeFileCard from './chat/MadeFileCard.vue'
+import FilePreviewSheet, { type FilePreview } from './chat/FilePreviewSheet.vue'
+import InboxImageViewer from './inbox/InboxImageViewer.vue'
+import { madeCardsByMessage, madeItemForPath } from './chat/madeFiles'
+import { fileLinkFromClick } from './chat/appLinks'
+import { fetchChatMade } from '../../api/madeFiles'
+import type { MadeItem } from '../../types/made'
 import { isClaudeThreadId } from '../../utils/chatProvider'
 import MessageMenuSheet from './chat/MessageMenuSheet.vue'
 import { replyQuote, useMessageMenu } from './chat/useMessageMenu'
@@ -1701,8 +1721,40 @@ const expandedCode = ref<CodeBlockContent | null>(null)
 
 function onConversationClick(event: MouseEvent): void {
   const block = handleCodeBlockClick(event)
-  if (block) expandedCode.value = block
+  if (block) {
+    expandedCode.value = block
+    return
+  }
+  // A file on the host opens its preview here, as Duet opens a doc, instead of a broken tab.
+  const path = fileLinkFromClick(event)
+  if (path) {
+    event.preventDefault()
+    const item = madeItemForPath(madeItems.value, path)
+    filePreview.value = item ? { threadId: props.activeThreadId, item } : { threadId: props.activeThreadId, missing: path }
+    return
+  }
+  // A picture in a reply opens full size, with what the reply calls it.
+  const target = event.target instanceof HTMLImageElement ? event.target : null
+  if (target?.closest('.message-markdown-content, .work-narration') && !target.closest('a')) {
+    replyImage.value = { src: target.currentSrc || target.src, label: target.alt }
+  }
 }
+
+/** The files this chat made or changed, for the cards under its replies and its file links. */
+const madeItems = ref<MadeItem[]>([])
+const filePreview = ref<FilePreview | null>(null)
+const replyImage = ref<{ src: string; label: string } | null>(null)
+/** Changes cards so far: a new one means a turn wrote files, and the list is read again. */
+const changedTurns = computed(() => streamMessages.value.filter((message) => message.messageType === 'turnDiff').length)
+watch([() => props.activeThreadId, changedTurns], async ([threadId, turns]) => {
+  if (!threadId || turns === 0) {
+    madeItems.value = []
+    return
+  }
+  const items = await fetchChatMade(threadId).catch(() => [] as MadeItem[])
+  if (threadId === props.activeThreadId) madeItems.value = items
+}, { immediate: true })
+const madeCards = computed(() => madeCardsByMessage(streamMessages.value, madeItems.value))
 
 function isMessagePinned(message: UiMessage): boolean {
   return Boolean(message.mcpApp)
@@ -4065,6 +4117,18 @@ onBeforeUnmount(() => {
 
 .message-delivery-status {
   font-size: 0.75rem;
+}
+
+/* Files a turn made, 8px under its reply as Duet's file cards. */
+.made-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.message-markdown-content :deep(img) {
+  cursor: zoom-in;
 }
 
 /* The answers a reply offers, under it as in Duet. */

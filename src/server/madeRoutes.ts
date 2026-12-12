@@ -82,17 +82,32 @@ async function sendText(res: ServerResponse, file: OpenedPreview, headers: Recor
   }
 }
 
-function readScope(url: URL): { todoId: string } | { channelId: string } | { error: string } {
-  const todoId = url.searchParams.get('todo')?.trim() ?? ''
-  const channelId = url.searchParams.get('channel')?.trim() ?? ''
-  if (Boolean(todoId) === Boolean(channelId) || todoId.length > MAX_ID_LENGTH || channelId.length > MAX_ID_LENGTH) {
-    return { error: 'Send one of todo or channel: the id of a task or of a channel.' }
+type Scope = { todoId: string } | { channelId: string } | { threadId: string }
+
+function readScope(url: URL): Scope | { error: string } {
+  const ids = {
+    todoId: url.searchParams.get('todo')?.trim() ?? '',
+    channelId: url.searchParams.get('channel')?.trim() ?? '',
+    threadId: url.searchParams.get('thread')?.trim() ?? '',
   }
-  return todoId ? { todoId } : { channelId }
+  const given = Object.entries(ids).filter(([, id]) => id)
+  if (given.length !== 1 || given[0]![1].length > MAX_ID_LENGTH) {
+    return { error: 'Send one of todo, channel or thread: the id of a task, a channel or a chat.' }
+  }
+  const [key, id] = given[0]!
+  return { [key]: id } as Scope
+}
+
+/** The chats a scope's list draws on; null for an unknown task or channel. A chat's own list is its files alone. */
+async function sourcesOf(scope: Scope, options: MadeRouteOptions): Promise<MadeSource[] | null> {
+  if ('threadId' in scope) return [{ threadId: scope.threadId, folders: [] }]
+  if ('todoId' in scope) return options.todoSources(scope.todoId)
+  return options.channelSources ? options.channelSources(scope.channelId) : []
 }
 
 /**
- * GET /codex-api/made?todo=<id> (or ?channel=<id>) answers `{ data: MadeList }`;
+ * GET /codex-api/made?todo=<id> (or ?channel=<id>, or ?thread=<id> for one chat, whose replies
+ * show the files it made) answers `{ data: MadeList }`;
  * GET /codex-api/made/preview?todo=<id>&item=<id> answers the file. The preview takes ids only:
  * the list is built again, the item found in it, and its file checked (openMadePreview).
  * Resolves false for any other request.
@@ -109,9 +124,7 @@ export function createMadeRoutes(options: MadeRouteOptions) {
       sendJson(res, 400, { error: scope.error })
       return true
     }
-    const sources = 'todoId' in scope
-      ? await options.todoSources(scope.todoId)
-      : options.channelSources ? await options.channelSources(scope.channelId) : []
+    const sources = await sourcesOf(scope, options)
     if (!sources) {
       sendJson(res, 404, { error: 'todoId' in scope ? 'There is no such task.' : 'There is no such channel.' })
       return true

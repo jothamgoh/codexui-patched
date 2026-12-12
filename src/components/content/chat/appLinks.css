@@ -1,11 +1,13 @@
 /*
  * In-app links in rendered markdown (chat/appLinks.ts): a task as in Duet's chat, a speech
  * bubble (a dashed ring once started, a tick once done) and its title, underlined in the link
- * colour; a chat in the same colour. Global, since replies, work-log narration and inbox cards
- * share the renderer; `:root body` outranks the message styles' plain links. Glyphs: Lucide (ISC).
+ * colour; a chat in the same colour; a file on the host as Duet's doc link, a page before its
+ * name. Global, since replies, work-log narration and inbox cards share the renderer;
+ * `:root body` outranks the message styles' plain links. Glyphs: Lucide (ISC).
  */
 :root body a.md-task-link[data-todo-link],
-:root body a.md-chat-link[data-thread-link] {
+:root body a.md-chat-link[data-thread-link],
+:root body a.md-file-link[data-file-path] {
   color: var(--status-working);
   text-decoration: underline;
   text-decoration-thickness: 1px;
@@ -16,7 +18,8 @@
 }
 
 :root body a.md-task-link[data-todo-link]:hover,
-:root body a.md-chat-link[data-thread-link]:hover {
+:root body a.md-chat-link[data-thread-link]:hover,
+:root body a.md-file-link[data-file-path]:hover {
   text-decoration-color: currentColor;
 }
 
@@ -39,4 +42,16 @@ a.md-task-link[data-todo-state='started'] > .md-task-glyph {
 a.md-task-link[data-todo-state='done'] > .md-task-glyph {
   --md-task-glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='10'/%3E%3Cpath d='m9 12 2 2 4-4'/%3E%3C/svg%3E");
   color: var(--status-ready);
+}
+
+/* The page glyph of a file link, before its name, as Duet marks a doc. */
+a.md-file-link[data-file-path] > .md-file-glyph {
+  display: inline-block;
+  width: 1em;
+  height: 1em;
+  margin: 0 0.3em 0 0.02em;
+  vertical-align: -0.14em;
+  background: currentColor;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z'/%3E%3Cpath d='M14 2v4a2 2 0 0 0 2 2h4'/%3E%3Cpath d='M10 9H8'/%3E%3Cpath d='M16 13H8'/%3E%3Cpath d='M16 17H8'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z'/%3E%3Cpath d='M14 2v4a2 2 0 0 0 2 2h4'/%3E%3Cpath d='M10 9H8'/%3E%3Cpath d='M16 13H8'/%3E%3Cpath d='M16 17H8'/%3E%3C/svg%3E") center / contain no-repeat;
 }

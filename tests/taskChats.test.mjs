@@ -94,13 +94,15 @@ async function setUp(t) {
   ]
   const titles = { [MAIN_CHAT]: 'Main', [TRAVEL_CHAT]: 'Travel', [CODEX_CHAT]: 'Fix the build', 'chat-old': 'Trip research' }
   const started = []
-  const control = { notReady: '', startFailure: '' }
+  // checkIns: the chats a check-in reply is running in.
+  const control = { notReady: '', startFailure: '', checkIns: new Set() }
   const published = []
   const tool = createTodoTool({
     store,
     publish: (todos) => published.push(todos),
     readThreadCwd: async (threadId) => (threadId === CODEX_CHAT ? folders.project : null),
     readChannels: async () => channels,
+    isCheckInTurn: (threadId) => control.checkIns.has(threadId),
     taskChats: {
       ready: async () => {
         if (control.notReady) throw new Error(control.notReady)
@@ -307,6 +309,27 @@ test("a fresh start gives a task with a chat a new one, which becomes the task's
   // The send is recorded after it goes out: let that write land before the test ends.
   await eventually(async () => assert.equal((await notes.ready()).every((note) => note.delivery.state !== 'waiting'), true))
   assert.equal(chats.sent.length, 1, "the old chat's replies send no notes")
+})
+
+test('todo_update start refuses while a check-in runs in the calling chat; other chats and scheduled starts go ahead', async (t) => {
+  const { store, tool, started, control } = await setUp(t)
+  const passport = (await store.create({ text: 'Renew the passport', note: null, cwd: null, dueAtIso: null })).todo
+  control.checkIns.add(TRAVEL_CHAT)
+  const refusal = { message: "A check-in doesn't start tasks: suggest the work with add instead, for the user to start." }
+  await assert.rejects(tool.run(TRAVEL_CHAT, { action: 'start', text: 'Book the car' }, 'turn-1'), refusal)
+  await assert.rejects(tool.run(TRAVEL_CHAT, { action: 'start', todoId: passport.id }, 'turn-1'), refusal)
+  await assert.rejects(tool.handleDynamicToolCall({ threadId: TRAVEL_CHAT, turnId: 'turn-1', arguments: { action: 'start', text: 'From Codex' } }), refusal)
+  assert.deepEqual(started, [])
+  assert.deepEqual((await store.list()).map((todo) => [todo.text, todo.threadId]), [['Renew the passport', null]], 'nothing was added or started')
+  assert.match(await tool.run(TRAVEL_CHAT, { action: 'add', text: 'Book the car' }), /^Added to the user's to-dos: "Book the car"/u, 'add still suggests work')
+
+  await tool.run(MAIN_CHAT, { action: 'start', text: 'Water the plants' }, 'turn-1')
+  await tool.startTask({ threadId: TRAVEL_CHAT, todoId: passport.id })
+  assert.deepEqual(started.map((input) => input.name), ['Water the plants', 'Renew the passport'], 'another chat, and a start that is no tool call')
+
+  control.checkIns.delete(TRAVEL_CHAT)
+  for (const text of ['One', 'Two', 'Three']) await tool.run(TRAVEL_CHAT, { action: 'start', text }, 'turn-1')
+  assert.equal(started.length, 5, "refused calls used none of the reply's starts")
 })
 
 test("start refuses what it can't run, says why, and leaves nothing half made", async (t) => {

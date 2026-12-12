@@ -124,6 +124,8 @@ type TodoToolOptions = {
   /** What start and message need; without it they fail. */
   taskChats?: TaskChats
   maxStartsPerTurn?: number
+  /** Whether a check-in reply is running in the chat now: start refuses during one. Without it, none ever is. */
+  isCheckInTurn?: (threadId: string) => boolean
 }
 
 /** A task to start now in a new chat of its own, for a chat's todo_update start or for the scheduler. */
@@ -255,6 +257,7 @@ function linkedChatIds(todo: TodoItem): string[] {
 export function createTodoTool(options: TodoToolOptions) {
   const { store, publish, readThreadCwd, readProgress, readChannels, taskChats } = options
   const maxStartsPerTurn = options.maxStartsPerTurn ?? MAX_STARTS_PER_TURN
+  const isCheckInTurn = options.isCheckInTurn ?? (() => false)
   /** Tasks each reply started, by chat and reply. */
   const startsByTurn = new Map<string, number>()
 
@@ -359,9 +362,10 @@ export function createTodoTool(options: TodoToolOptions) {
     }
   }
 
-  /** todo_update start: the calling chat starts a task, within its reply's allowance. */
+  /** todo_update start: the calling chat starts a task, within its reply's allowance and never in a check-in. */
   const start = async (threadId: string, turnId: string, args: Record<string, unknown>): Promise<string> => {
     if (!threadId) throw new Error('start could not tell which chat called it.')
+    if (isCheckInTurn(threadId)) throw new Error("A check-in doesn't start tasks: suggest the work with add instead, for the user to start.")
     const todoId = readTodoId(args)
     const { todo, threadId: chatId } = await startTask({ threadId, ...(todoId ? { todoId } : { create: parseNewTodo(args) }), toolCall: { turnId } })
     return `Started "${todo.text}" in a new Claude chat, ${chatId}, with its brief as the first message. You follow it: a [Task] note comes each time its chat finishes a reply. Send it follow-ups with message. `

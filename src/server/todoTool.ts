@@ -82,7 +82,7 @@ export const TODO_DYNAMIC_TOOL_SPEC = {
       },
       made: {
         type: 'array',
-        description: "What the task's work made that your file edits don't show: files a command wrote (renders, screenshots, PDFs) and pages you put online. Save files in the task's folder so the user can open them on its page. update adds these to its list.",
+        description: "What the task's work made that your file edits don't show: files a command wrote (renders, screenshots, PDFs) and pages you put online. Save files in the task's folder so the user can open them on its page. update adds these to its list, and listing a file or page again replaces its earlier entry.",
         items: {
           type: 'object',
           additionalProperties: false,

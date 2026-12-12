@@ -40,8 +40,9 @@ const presentation = computed(() => {
     return { icon: Circle, tone: 'running', label: running[call.action] ?? 'Updating your tasks…' }
   }
   switch (call.action) {
-    case 'complete': return { icon: CircleCheck, tone: 'done', label: `Marked done: ${text.value}` }
-    case 'reopen': return { icon: Circle, tone: 'open', label: withDue(`Reopened: ${text.value}`) }
+    // A task's own chat ends or reopens its task without naming it.
+    case 'complete': return { icon: CircleCheck, tone: 'done', label: props.todo || call.text ? `Marked done: ${text.value}` : 'Marked this task done' }
+    case 'reopen': return { icon: Circle, tone: 'open', label: props.todo || call.text ? withDue(`Reopened: ${text.value}`) : 'Reopened this task' }
     // A task's own chat updates its task without naming it.
     case 'update': return { icon: Circle, tone: 'open', label: props.todo || call.text ? withDue(`Updated: ${text.value}`) : 'Updated this task' }
     case 'message': return { icon: MessageSquare, tone: 'open', label: `Sent a follow-up to ${props.todo || call.text ? text.value : 'a task'}` }

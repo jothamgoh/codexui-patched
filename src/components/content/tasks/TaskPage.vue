@@ -1,15 +1,16 @@
 <template>
   <DialogRoot :open="open" @update:open="!$event && close()">
     <DialogPortal>
-      <DialogOverlay class="task-page-overlay" />
+      <DialogOverlay class="task-page-overlay" :style="overlayStyle" :data-dismissed="dismissedByDrag || undefined" />
       <DialogContent
         class="task-page"
+        :data-dismissed="dismissedByDrag || undefined"
         v-bind="{ 'aria-describedby': undefined }"
         @open-auto-focus="onOpenAutoFocus"
         @keydown="onKeydown"
       >
         <header class="task-page-header">
-          <button type="button" class="task-round" :aria-label="isMobile ? 'Back' : 'Close'" :title="isMobile ? 'Back' : 'Close (Esc)'" @click="close">
+          <button type="button" class="task-round" :aria-label="isMobile ? 'Back' : 'Close'" :title="isMobile ? 'Back' : 'Close (Esc)'" @click="closeAnimated">
             <ChevronLeft v-if="isMobile" aria-hidden="true" />
             <X v-else aria-hidden="true" />
           </button>
@@ -89,6 +90,8 @@ import { DialogContent, DialogOverlay, DialogPortal, DialogRoot, DialogTitle } f
 import { Check, ChevronLeft, TextAlignStart, Trash2, X } from '@lucide/vue'
 import type { TodoItem } from '../../../api/chatTasks'
 import { useMobile } from '../../../composables/useMobile'
+import { useSheetDrag } from '../../../composables/useSheetDrag'
+import { appScreen, recedeScreen } from '../../../utils/presentingScreen'
 import type { ChatPlan } from '../chat/plan'
 import TaskBrief, { type TaskChatState, type TaskEdit, type TaskResourceView } from './TaskBrief.vue'
 
@@ -164,6 +167,47 @@ function close(): void {
   emit('close')
 }
 
+/**
+ * Phones show the page as an iOS page sheet over the screen it came from, which recedes behind
+ * it; a pull down from its header, or from its brief scrolled to the top, closes it.
+ */
+const page = computed(() => scrollRef.value?.closest<HTMLElement>('.task-page') ?? null)
+/** The page was dragged away, so it leaves where the finger let it go, without its own slide. */
+const dismissedByDrag = ref(false)
+const overlayStyle = ref<Record<string, string>>({})
+const RECEDE = '360ms cubic-bezier(0.32, 0.72, 0, 1)'
+
+const drag = useSheetDrag({
+  sheet: page,
+  scroller: () => scrollRef.value,
+  isHandle: (target) => Boolean(target.closest('.task-page-header')),
+  enabled: () => props.open && isMobile.value,
+  onDismiss: () => {
+    dismissedByDrag.value = true
+    close()
+  },
+  onProgress: (progress, transition) => {
+    overlayStyle.value = { opacity: String(1 - progress), transition: transition === 'none' ? 'none' : `opacity ${transition}` }
+    recedeScreen(appScreen(), 1 - progress, transition)
+  },
+})
+
+/** Back slides the sheet down on a phone, as a drag would; a wider screen just closes the panel. */
+function closeAnimated(): void {
+  if (isMobile.value) void drag.dismiss()
+  else close()
+}
+
+watch(() => props.open && isMobile.value, (sheet, wasSheet) => {
+  if (sheet) {
+    dismissedByDrag.value = false
+    overlayStyle.value = {}
+    recedeScreen(appScreen(), 1, RECEDE)
+  } else if (wasSheet) {
+    recedeScreen(appScreen(), 0, dismissedByDrag.value ? 'none' : '260ms cubic-bezier(0.4, 0, 1, 1)')
+  }
+})
+
 function startTask(): void {
   saveText()
   emit('start')
@@ -196,6 +240,7 @@ function onOpenAutoFocus(event: Event): void {
 
 onBeforeUnmount(() => {
   if (confirmTimer) clearTimeout(confirmTimer)
+  if (props.open) recedeScreen(appScreen(), 0)
 })
 </script>
 
@@ -223,14 +268,61 @@ onBeforeUnmount(() => {
   outline: none;
 }
 
-.task-page[data-state='open'] {
-  animation: task-page-in 240ms cubic-bezier(0.2, 0.8, 0.2, 1);
+/*
+ * Phones: an iOS page sheet. It rises over the screen it came from, which recedes behind it
+ * (presentingScreen.ts), leaving that screen's top showing above the sheet's rounded corners.
+ */
+@media (max-width: 767px) {
+  .task-page-overlay {
+    display: block;
+  }
+
+  .task-page-overlay[data-state='open'] {
+    animation: task-fade-in 360ms ease-out;
+  }
+
+  .task-page-overlay[data-state='closed'] {
+    animation: task-fade-out 260ms ease-in;
+  }
+
+  .task-page {
+    /* As iOS: just below the status bar; --sheet-top-gap stands in for it where there is none. */
+    top: var(--sheet-top-gap, calc(env(safe-area-inset-top, 0px) + 10px));
+    padding-top: 6px;
+    overflow: hidden;
+    border-radius: 14px 14px 0 0;
+    box-shadow: 0 -1px 0 var(--border-subtle), var(--shadow-float);
+  }
+
+  .task-page[data-state='open'] {
+    animation: task-page-up 360ms cubic-bezier(0.32, 0.72, 0, 1);
+  }
+
+  .task-page[data-state='closed'] {
+    animation: task-page-down 260ms cubic-bezier(0.4, 0, 1, 1);
+  }
+
+  .task-page[data-dismissed][data-state='closed'],
+  .task-page-overlay[data-dismissed][data-state='closed'] {
+    animation: none;
+  }
 }
 
-@keyframes task-page-in {
+@keyframes task-page-up {
   from {
+    transform: translateY(100%);
+  }
+}
+
+@keyframes task-page-down {
+  to {
+    transform: translateY(100%);
+  }
+}
+
+@keyframes task-fade-out {
+  to {
     opacity: 0;
-    transform: translateX(28px);
   }
 }
 
@@ -563,7 +655,8 @@ onBeforeUnmount(() => {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .task-page[data-state='open'] {
+  .task-page[data-state],
+  .task-page-overlay[data-state] {
     animation: none;
   }
 }

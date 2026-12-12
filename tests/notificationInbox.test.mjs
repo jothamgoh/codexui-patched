@@ -170,7 +170,7 @@ test('the bell groups run Needs you, Working, Ready for review, Pinned, Earlier,
   const approve = rowFor(sections, 'Approve migration')
   assert.deepEqual([approve.state, approve.stateLabel, approve.update], ['needs_ok', 'Needs your OK', 'Run the migration on staging.'])
   const ask = rowFor(sections, 'Pick a cutoff')
-  assert.deepEqual([ask.state, ask.stateLabel, ask.update], ['needs_answer', 'Answer needed', 'Which cutoff should I use?'])
+  assert.deepEqual([ask.state, ask.stateLabel, ask.update], ['needs_answer', 'Needs your answer', 'Which cutoff should I use?'])
   const build = rowFor(sections, 'Nightly build')
   assert.deepEqual([build.state, build.stateLabel, build.update], ['working', 'Working', 'Running npm test'])
   assert.equal(build.item, undefined, 'a live row has no row actions')

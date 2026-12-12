@@ -1,7 +1,7 @@
 <template>
   <BottomSheet
     :open="cardId !== ''"
-    :title="item?.title || 'Inbox card'"
+    :title="item?.title || 'Card'"
     hide-header
     width="560px"
     max-height="90dvh"
@@ -11,10 +11,10 @@
       <div class="card-sheet-head">
         <p class="card-sheet-kind">
           <template v-if="item">
-            <span :class="`is-${kindTone}`">{{ INBOX_KIND_LABELS[item.kind] }}</span>
+            <span :class="`is-${kindTone}`">{{ headLabel }}</span>
             <span v-if="priorityLabel" class="card-sheet-priority" :class="`is-${item.priority}`"> · {{ priorityLabel }}</span>
           </template>
-          <span v-else>Inbox</span>
+          <span v-else>Card</span>
         </p>
         <button type="button" class="card-sheet-close" aria-label="Close" @click="close">
           <X aria-hidden="true" />
@@ -53,8 +53,8 @@
           <p class="card-sheet-recommendation-text">{{ item.recommendation }}</p>
         </aside>
 
-        <section v-if="evidence.length > 0" class="card-sheet-evidence" aria-label="Evidence">
-          <p class="card-sheet-label">Evidence</p>
+        <section v-if="evidence.length > 0" class="card-sheet-evidence" aria-label="Proof">
+          <p class="card-sheet-label">Proof</p>
           <div v-if="images.length > 0" class="card-sheet-images" :class="{ 'is-single': images.length === 1 }">
             <button
               v-for="image in images"
@@ -220,6 +220,7 @@ import {
   inboxEvidenceViews,
   inboxPriorityLabel,
   INBOX_KIND_LABELS,
+  INBOX_NEED_LABELS,
   orderedInboxOptions,
 } from '../../../utils/inboxCards'
 import { activityThreadTitle } from '../../../utils/notificationActivity'
@@ -231,7 +232,7 @@ import DictationField from '../DictationField.vue'
 import InboxImageViewer from './InboxImageViewer.vue'
 
 /**
- * One inbox card, as Duet's task details: what kind it is, the chat that posted it, the summary
+ * One card, as Duet's task details: what it needs from Jo, the chat that posted it, the summary
  * as the chat renders replies, the recommendation, the proof, and the answers its kind offers.
  * After an answer it shows how the answer is getting back to the chat. A card the inbox no
  * longer holds reads "This card was already answered".
@@ -269,9 +270,11 @@ watch(cardId, () => {
   viewing.value = null
 })
 
+/** An open card says what it needs ("Needs your answer"); an answered or replaced one, what it was ("Question"). */
+const headLabel = computed(() => item.value ? (item.value.status === 'open' ? INBOX_NEED_LABELS : INBOX_KIND_LABELS)[item.value.kind] : '')
 const kindTone = computed(() => {
-  const kind = item.value?.kind
-  return kind === 'decision' ? 'attention' : kind === 'fyi' ? 'quiet' : 'ready'
+  const kind = item.value?.status === 'open' ? item.value.kind : undefined
+  return kind === 'decision' ? 'attention' : kind === 'review' ? 'ready' : 'quiet'
 })
 const priorityLabel = computed(() => item.value ? inboxPriorityLabel(item.value.priority) : '')
 const chatTitle = computed(() => {

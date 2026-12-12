@@ -592,7 +592,7 @@ test('a new card that needs an answer is handed to the notification router; FYIs
 test('a card alert says what is needed and from which chat, and opens the card', () => {
   const item = { ...draft({ kind: 'decision', title: 'Pick a database' }), id: 'ibx_0123456789ab', status: 'open', snoozedUntilIso: '' }
   assert.deepEqual(inboxCardPush(item), {
-    title: 'Decision needed · Dark mode',
+    title: 'Needs your answer · Dark mode',
     body: 'Pick a database',
     url: inboxCardLink('ibx_0123456789ab'),
     tag: 'inbox:ibx_0123456789ab',

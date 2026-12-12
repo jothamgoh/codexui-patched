@@ -8,6 +8,7 @@ import {
   type ChatActivityInput,
   type InboxTone,
 } from './notificationActivity'
+import { INBOX_NEED_LABELS } from './inboxCards'
 import { formatTimeAgo } from './relativeTime'
 
 /**
@@ -242,7 +243,7 @@ export function chatRowLine(row: Pick<ChatRow, 'state' | 'detail' | 'at'>, now: 
     case 'needs_answer':
       return { state: INBOX_STATE_LABELS[row.state], tone: 'attention', detail: row.detail }
     case 'decision':
-      return { state: 'Decision', tone: 'attention', detail: row.detail }
+      return { state: INBOX_NEED_LABELS.decision, tone: 'attention', detail: row.detail }
     case 'working':
       return { state: row.detail || 'Working', tone: 'working', detail: '' }
     case 'background':

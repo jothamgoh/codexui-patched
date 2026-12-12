@@ -25,7 +25,7 @@ export type ChatPip = {
   title: string
   /** "Claude needs you" or "Codex needs you". */
   lead: string
-  /** "Approve a request", "Answer a question" or "Make a decision". */
+  /** What Jo is to do: "Give your OK" or "Answer a question". */
   detail: string
   /** The inbox card a waiting decision stands for, opened instead of the chat; '' otherwise. */
   cardId: string
@@ -46,7 +46,7 @@ export function chatPipCandidates(input: ChatPipInput): ChatPip[] {
         key: `needs:${item.requestId.toString()}`,
         title: item.title,
         lead: needsYou(item.threadId),
-        detail: item.label === 'Approval needed' ? 'Approve a request' : 'Answer a question',
+        detail: item.label === 'Approval needed' ? 'Give your OK' : 'Answer a question',
         cardId: '',
       }
       return { pip, at: item.receivedAtIso }
@@ -57,7 +57,7 @@ export function chatPipCandidates(input: ChatPipInput): ChatPip[] {
         key: `card:${card.id}`,
         title: card.title,
         lead: needsYou(card.threadId),
-        detail: 'Make a decision',
+        detail: 'Answer a question',
         cardId: card.id,
       }
       return { pip, at: card.createdAtIso }

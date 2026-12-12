@@ -52,7 +52,11 @@ export function inboxCardLink(id: string): string {
   return `/#/tasks?card=${encodeURIComponent(id)}`
 }
 
-const KIND_NOUN: Record<InboxKind, string> = { decision: 'question', review: 'review', fyi: 'note' }
+/** What each card is, as the answer message and an answered card's sheet name it. */
+export const INBOX_KIND_NOUNS: Record<InboxKind, string> = { decision: 'question', review: 'review', fyi: 'note' }
+
+/** What an open card needs from Jo, as its row, its sheet and its push say it: Duet's words, not the card's kind. */
+export const INBOX_NEED_LABELS: Record<InboxKind, string> = { decision: 'Needs your answer', review: 'Ready for review', fyi: 'No reply needed' }
 
 /**
  * The message that brings the user's answer back to the chat that posted the card. The server
@@ -60,7 +64,7 @@ const KIND_NOUN: Record<InboxKind, string> = { decision: 'question', review: 're
  */
 export function inboxReplyText(item: ResolvedInboxItem): string {
   const { verdict, choice, comment } = item.resolution
-  const card = `your ${KIND_NOUN[item.kind]} “${item.title}” (card ${item.id})`
+  const card = `your ${INBOX_KIND_NOUNS[item.kind]} “${item.title}” (card ${item.id})`
   const head = (() => {
     switch (verdict) {
       case 'approve': return `Approved ${card}.`

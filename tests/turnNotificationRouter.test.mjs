@@ -179,7 +179,7 @@ test('alerts once when an ordinary chat waits for an answer, naming the chat and
     { kind: 'question', threadId: 'claude-abc', requestId: 5, detail: 'Which cutoff should I use?', moreQuestions: 1 },
   )
   assert.deepEqual(inputRequestNotificationCopy(event, threadTitle), {
-    title: 'Answer needed · Clean up old chats',
+    title: 'Needs your answer · Clean up old chats',
     body: 'Which cutoff should I use? (+1 more question)',
   })
 

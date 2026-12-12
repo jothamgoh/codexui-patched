@@ -48,7 +48,7 @@ the user is talking to right now asks in its reply instead.
 A new decision or review that is not `low` priority alerts the user's devices
 the way a chat alert does: Web Push on each device by that device's setting,
 and Telegram when it is on. The title says what is needed and names the chat
-("Decision needed · Dark mode", "Ready for review · …"), the body is the card's
+("Needs your answer · Dark mode", "Ready for review · …"), the body is the card's
 title, and the push opens the card's sheet in Tasks at `/#/tasks?card=<id>`
 (pushes sent before Tasks said `/#/?activity=all&card=<id>`, which still
 opens the card there). Telegram gets the title and the link only. FYIs and `low` cards wait in the inbox

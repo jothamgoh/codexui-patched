@@ -109,7 +109,7 @@ test('a chat at work, or one that just finished or failed, gets no card; once it
     key: 'needs:7',
     title: 'Chat claude-a',
     lead: 'Claude needs you',
-    detail: 'Approve a request',
+    detail: 'Give your OK',
     cardId: '',
   })
 })
@@ -157,7 +157,7 @@ test('an approval or a question gets the card, whichever chat asks', () => {
   })
   const asking = card({ waiting: [waiting('codex-thread', { requestId: 7 })] })
   assert.equal(asking.lead, 'Codex needs you')
-  assert.equal(asking.detail, 'Approve a request')
+  assert.equal(asking.detail, 'Give your OK')
   assert.equal(asking.key, 'needs:7')
 })
 
@@ -167,7 +167,7 @@ test('an open decision card needs Jo as a request does, and opens the card', () 
     key: 'card:ibx_new',
     title: 'Card ibx_new',
     lead: 'Codex needs you',
-    detail: 'Make a decision',
+    detail: 'Answer a question',
     cardId: 'ibx_new',
   })
 })

@@ -169,13 +169,13 @@ test('Tasks run Needs you, Working, Ready for review, To do, then Suggested, wit
 
   const line = (title) => { const row = rowFor(view, title); return [row.state, row.stateLabel, row.update] }
   assert.deepEqual(line('Run the tests'), ['working', 'Working', 'Running npm test'], 'a working task says its step')
-  assert.deepEqual(line('Pick a plan'), ['needs_answer', 'Answer needed', 'Team or Enterprise?'])
+  assert.deepEqual(line('Pick a plan'), ['needs_answer', 'Needs your answer', 'Team or Enterprise?'])
   assert.deepEqual(line('Write the report'), ['ready', 'Ready for review', 'Report written.'])
   assert.deepEqual(line('Clean up the Mac mini'), ['todo', 'Suggested', 'waiting for you to start'])
   assert.deepEqual(line('Draft the plan'), ['done', 'Done', 'Done'], 'a to-do done before who did it was kept names nobody')
-  assert.deepEqual(line('Which day?'), ['needs_answer', 'Decision', 'Monday, so the week starts with it.'])
-  assert.deepEqual(line('Unsubscribe list'), ['ready', 'Review', 'What review asks'])
-  assert.deepEqual(line('Rain on Saturday'), ['finished', 'FYI', 'What fyi asks'])
+  assert.deepEqual(line('Which day?'), ['needs_answer', 'Needs your answer', 'Monday, so the week starts with it.'])
+  assert.deepEqual(line('Unsubscribe list'), ['ready', 'Ready for review', 'What review asks'])
+  assert.deepEqual(line('Rain on Saturday'), ['finished', 'No reply needed', 'What fyi asks'])
   assert.deepEqual(line('Which room?'), ['done', 'You chose: Twin', ''])
   assert.equal(rowFor(view, 'Which day?').context, 'Weekly report', 'a card names the chat that posted it')
   assert.deepEqual(rowFor(view, 'Which day?').card.options.map((option) => option.label), ['Monday', 'Friday'], 'a decision is answered from its row')
@@ -276,7 +276,7 @@ test('urgent and high cards lead their group; snoozed cards wait; unopened ones 
     openedCardIds: new Set(['seen']),
   })
   assert.deepEqual(openTitles(view), ['Urgent decision', 'Normal decision', 'Woken decision', 'Seen review', 'New review'])
-  assert.equal(rowFor(view, 'Urgent decision').stateLabel, 'Urgent decision')
+  assert.equal(rowFor(view, 'Urgent decision').stateLabel, 'Urgent: needs your answer')
   assert.equal(rowFor(view, 'Seen review').unread, false)
   assert.equal(rowFor(view, 'New review').unread, true)
 })

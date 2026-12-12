@@ -341,7 +341,7 @@ export type InboxState =
 
 export const INBOX_STATE_LABELS: Record<InboxState, string> = {
   needs_ok: 'Needs your OK',
-  needs_answer: 'Answer needed',
+  needs_answer: 'Needs your answer',
   working: 'Working',
   ready: 'Ready for review',
   failed: 'Failed',

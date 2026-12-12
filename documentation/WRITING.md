@@ -37,7 +37,7 @@ Each row says its own state.
 | Working | Replying now, or working on a task |
 | Queued | A chat starts it once it can |
 | Ready for review | Finished; look it over or sign it off |
-| No reply needed | News from a chat; read it and tick it off |
+| No reply needed | A note from a chat; read it, nothing to answer |
 | Failed | Stopped with an error |
 | Finished 2 h ago, Done | Over: the reply ended, or you marked it done |
 | To do, Suggested | Your own to-do; a chat's idea waiting for you to start it |

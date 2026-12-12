@@ -6,7 +6,10 @@ import type {
   InboxPriority,
   ResolvedInboxItem,
 } from '../types/inbox'
+import { INBOX_KIND_NOUNS, INBOX_NEED_LABELS } from './inbox'
 import { compactNotificationText } from './notificationText'
+
+export { INBOX_NEED_LABELS }
 
 /**
  * How inbox cards read on screen, kept free of Vue so the tests can load them: the words for
@@ -14,11 +17,9 @@ import { compactNotificationText } from './notificationText'
  * answer tapped in the list waits before it is sent.
  */
 
-export const INBOX_KIND_LABELS: Record<InboxKind, string> = {
-  decision: 'Decision',
-  review: 'Review',
-  fyi: 'FYI',
-}
+/** What a card is, as its sheet names it once answered: "Question", "Review", "Note". */
+export const INBOX_KIND_LABELS = Object.fromEntries(Object.entries(INBOX_KIND_NOUNS)
+  .map(([kind, noun]) => [kind, `${noun.charAt(0).toUpperCase()}${noun.slice(1)}`])) as Record<InboxKind, string>
 
 /** Urgent and high cards lead their group; normal and low ones say nothing about priority. */
 export function isPressingInboxItem(item: Pick<InboxItem, 'priority'>): boolean {
@@ -29,10 +30,10 @@ export function inboxPriorityLabel(priority: InboxPriority): string {
   return priority === 'urgent' ? 'Urgent' : priority === 'high' ? 'High priority' : ''
 }
 
-/** A card's kind word on its row, "Urgent decision" when it is urgent. */
+/** What an open card needs, on its row: "Needs your answer", or "Urgent: needs your answer" when it is urgent. */
 export function inboxRowKindLabel(item: Pick<InboxItem, 'kind' | 'priority'>): string {
-  const kind = INBOX_KIND_LABELS[item.kind]
-  return item.priority === 'urgent' ? `Urgent ${item.kind === 'fyi' ? kind : kind.toLowerCase()}` : kind
+  const need = INBOX_NEED_LABELS[item.kind]
+  return item.priority === 'urgent' ? `Urgent: ${need.charAt(0).toLowerCase()}${need.slice(1)}` : need
 }
 
 /** The line under a card's title: its recommendation, else the first line of its summary that is not a heading. */
@@ -168,14 +169,14 @@ export function inboxAnswerSummary(item: Pick<ResolvedInboxItem, 'kind' | 'resol
   }
 }
 
-/** A card's state in a word or two, as the chat shows it under the card it posted. */
+/** A card's state in a few words, as the chat shows it under the card it posted: what it needs, or how it was answered. */
 export function inboxCardStatus(item: InboxItem | undefined, nowMs: number): string {
   if (!item) return ''
   if (item.status === 'withdrawn') return 'Replaced'
   if (item.status === 'resolved') return inboxAnswerSummary(item)
   const until = Date.parse(item.snoozedUntilIso)
   if (Number.isFinite(until) && until > nowMs) return `Snoozed until ${formatInboxTime(item.snoozedUntilIso, new Date(nowMs))}`
-  return 'Waiting for you'
+  return INBOX_NEED_LABELS[item.kind]
 }
 
 export type InboxDeliveryView = {

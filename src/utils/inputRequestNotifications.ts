@@ -66,10 +66,10 @@ export function inputRequestSummary(asked: InputRequestDetail): string {
 }
 
 export function inputRequestNotificationCopy(event: InputRequestNotification, threadTitle: string): { title: string; body: string } {
-  const label = event.kind === 'question' ? 'Answer needed' : 'Approval needed'
+  const label = event.kind === 'question' ? 'Needs your answer' : 'Needs your OK'
   return {
     title: threadTitle.trim() ? `${label} · ${threadTitle.trim()}` : label,
     body: inputRequestSummary(event)
-      || (event.kind === 'question' ? 'Your answer is needed to continue.' : 'Your approval is needed to continue.'),
+      || (event.kind === 'question' ? 'It waits for your answer to carry on.' : 'It waits for your OK to carry on.'),
   }
 }

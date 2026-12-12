@@ -221,7 +221,7 @@ test('filters keep the chats replying now, or the unread ones newest first with 
 test('the line under a title uses Duet words with the time', () => {
   const at = minutesAgo(125)
   assert.deepEqual(chatRowLine({ state: 'needs_ok', detail: 'npm test', at }, NOW), { state: 'Needs your OK', tone: 'attention', detail: 'npm test' })
-  assert.deepEqual(chatRowLine({ state: 'needs_answer', detail: 'Which day?', at }, NOW), { state: 'Answer needed', tone: 'attention', detail: 'Which day?' })
+  assert.deepEqual(chatRowLine({ state: 'needs_answer', detail: 'Which day?', at }, NOW), { state: 'Needs your answer', tone: 'attention', detail: 'Which day?' })
   assert.deepEqual(chatRowLine({ state: 'working', detail: 'Running wc -l', at }, NOW), { state: 'Running wc -l', tone: 'working', detail: '' })
   assert.deepEqual(chatRowLine({ state: 'finished', detail: '', at }, NOW), { state: 'Finished 2 h ago', tone: 'quiet', detail: '' })
   assert.deepEqual(chatRowLine({ state: 'failed', detail: '', at }, NOW), { state: 'Failed 2 h ago', tone: 'danger', detail: '' })

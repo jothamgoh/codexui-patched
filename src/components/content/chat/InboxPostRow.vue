@@ -3,16 +3,15 @@ import { computed } from 'vue'
 import { ChevronRight } from '@lucide/vue'
 import { useInboxCards } from '../../../composables/useInboxCards'
 import { useRelativeTimeClock } from '../../../composables/useRelativeTimeClock'
-import type { InboxKind } from '../../../types/inbox'
 import type { UiInboxPostCall } from '../../../types/codex'
-import { inboxCardStatus, INBOX_KIND_LABELS } from '../../../utils/inboxCards'
+import { inboxCardStatus } from '../../../utils/inboxCards'
 import type { InboxState } from '../../../utils/notificationActivity'
 import InboxGlyph from '../inbox/InboxGlyph.vue'
 
 /**
- * A card the chat put in Jo's inbox, where the chat posted it: its kind, its title and how it
- * stands now ("Waiting for you", "You chose: Postgres", "Approved"), kept live from the
- * inbox. A tap opens the card's sheet.
+ * A card the chat posted for Jo, where the chat posted it: its title, and what it needs now or how
+ * it was answered ("Needs your answer", "You chose: Postgres", "Approved"), kept live from Tasks.
+ * A tap opens the card's sheet.
  */
 const props = defineProps<{ call: UiInboxPostCall }>()
 const emit = defineEmits<{ open: [cardId: string] }>()
@@ -20,25 +19,23 @@ const emit = defineEmits<{ open: [cardId: string] }>()
 const inbox = useInboxCards()
 const now = useRelativeTimeClock()
 const item = computed(() => props.call.cardId ? inbox.itemById(props.call.cardId) : undefined)
-const kind = computed<InboxKind | ''>(() => item.value?.kind ?? (props.call.kind in INBOX_KIND_LABELS ? props.call.kind as InboxKind : ''))
-const title = computed(() => item.value?.title || props.call.title || 'A card for your inbox')
+const title = computed(() => item.value?.title || props.call.title || 'A card for you')
 
 const presentation = computed((): { state: InboxState; status: string } => {
   const call = props.call
-  if (call.status === 'inProgress') return { state: 'working', status: 'Posting to your inbox…' }
-  if (call.status === 'failed') return { state: 'failed', status: `Couldn't post${call.resultText ? `: ${call.resultText}` : ''}` }
+  if (call.status === 'inProgress') return { state: 'working', status: 'Posting a card…' }
+  if (call.status === 'failed') return { state: 'failed', status: `Couldn't post the card${call.resultText ? `: ${call.resultText}` : ''}` }
   const card = item.value
-  if (!card) return { state: 'finished', status: inbox.loaded.value ? 'In your inbox' : '' }
-  if (card.status === 'resolved') {
-    return { state: card.delivery.state === 'failed' ? 'failed' : 'done', status: inboxCardStatus(card, now.value) }
-  }
-  if (card.status === 'withdrawn') return { state: 'finished', status: 'Replaced' }
+  if (!card) return { state: 'finished', status: inbox.loaded.value ? 'Posted to Tasks' : '' }
   const status = inboxCardStatus(card, now.value)
-  if (status !== 'Waiting for you') return { state: 'paused', status }
+  if (card.status === 'resolved') return { state: card.delivery.state === 'failed' ? 'failed' : 'done', status }
+  if (card.status === 'withdrawn') return { state: 'finished', status }
+  if (Date.parse(card.snoozedUntilIso) > now.value) return { state: 'paused', status }
   return { state: card.kind === 'decision' ? 'needs_answer' : card.kind === 'fyi' ? 'finished' : 'ready', status }
 })
 
-const tone = computed(() => kind.value === 'decision' ? 'attention' : kind.value === 'fyi' || kind.value === '' ? 'quiet' : 'ready')
+/** The line takes the colour of what the card needs now: amber for an answer, green for a review. */
+const tone = computed(() => presentation.value.state === 'needs_answer' ? 'attention' : presentation.value.state === 'ready' ? 'ready' : 'quiet')
 </script>
 
 <template>
@@ -53,8 +50,7 @@ const tone = computed(() => kind.value === 'decision' ? 'attention' : kind.value
     <InboxGlyph :state="presentation.state" class="inbox-post-glyph" />
     <span class="inbox-post-copy">
       <span class="inbox-post-line">
-        <span class="inbox-post-kind" :class="`is-${tone}`">{{ kind ? INBOX_KIND_LABELS[kind] : 'Inbox' }}</span>
-        <span v-if="presentation.status" class="inbox-post-status"><span aria-hidden="true"> · </span>{{ presentation.status }}</span>
+        <span class="inbox-post-kind" :class="`is-${tone}`">{{ presentation.status || '\u00a0' }}</span>
       </span>
       <span class="inbox-post-title">{{ title }}</span>
     </span>

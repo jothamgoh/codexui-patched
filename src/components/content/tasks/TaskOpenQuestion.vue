@@ -2,9 +2,9 @@
   <div class="task-question-place">
     <!-- Outside the question, which leaves once answered while Undo can still take it back. -->
     <InboxUndoToast class="task-question-undo" :offer="undoOffer" @undo="undo" @expire="inbox.sendWaitingAnswer()" />
-    <section v-if="question" class="task-question" data-task-open-question :aria-label="`Waiting for you: ${question.title}`">
+    <section v-if="question" class="task-question" data-task-open-question :aria-label="`Needs your answer: ${question.title}`">
       <div class="task-question-head">
-        <p class="task-question-kind"><span>Decision</span> · Waiting for you</p>
+        <p class="task-question-kind"><span>Needs your answer</span></p>
         <button type="button" class="task-question-hide" aria-label="Hide until the task asks again" title="Hide" @click="hidden.add(question.id)">
           <X aria-hidden="true" />
         </button>

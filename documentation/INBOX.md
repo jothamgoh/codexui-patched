@@ -103,15 +103,20 @@ Booked a 4WD at Iiyama station. Pickup 23 Jan, 10:00.
   an approval, a question, or an open decision or review card: the user is
   alerted directly, and T's next reply brings the news.
 - Marking the task done or deleting it sends a last note and ends the
-  following, unless C did it itself through `todo_update`; reopening the task follows it again. While T is replying,
-  that note waits for T's reply note, and both go out as one message.
+  following, unless C did it itself through `todo_update`; reopening the task
+  follows it again. When T marks its own task done mid-reply, the note waits
+  for that reply's note and both go out as one message; should that reply
+  fail, the task opens again and C hears only of the failure. When anyone else
+  ends the task, the note goes at once, with the note for a reply T had already
+  finished; a reply T is still writing sends nothing.
 - A chat is never told about itself, nor about T's own replies to `[Task]`
   notes, so two chats that follow each other's tasks cannot trade notes.
 - Suggested tasks are followed unless the chat passes `follow: false`; the
   user's own to-dos never are. A chat that starts a task itself with
   `todo_update` `start` follows it too (see [Channels](CHANNELS.md)). `todo_update` `list` shows each task's state
-  (suggested, working, waiting on the user, finished or failed with when and a
-  one-line outcome, or done), its chat id and its `#/?todo=<id>` link.
+  (suggested, queued, working, working here, waiting on the user, finished or
+  failed with when and a one-line outcome, or done), its chat id and its
+  `#/?todo=<id>` link. A task a chat works on here sends no notes.
 - Notes go out through the same mailbox as inbox answers, in one message with
   any answers waiting for C. They survive a restart in
   `$CODEX_HOME/codexui-task-notes.json` (mode 600). A note C does not take

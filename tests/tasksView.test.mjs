@@ -19,10 +19,13 @@ const {
   buildTasks,
   cardInScope,
   EVERYTHING_SCOPE,
+  resolvedByDay,
   runningTasksFor,
   searchTasks,
+  taskDoneByLabel,
   taskLiveState,
   taskRowsByTodoId,
+  tasksNeedingYou,
   todoChannelId,
   todoInScope,
 } = await loadModule('../src/utils/tasksView.ts')
@@ -98,9 +101,9 @@ function answered(id, overrides = {}, resolution = {}, delivery = { state: 'deli
   return { ...fields, status: 'resolved', resolution: { verdict: 'approve', choice: '', comment: '', resolvedAtIso: minutesAgo(5), ...resolution }, delivery }
 }
 
-/** How each chat is doing, as the app reads it from its chats, requests and live steps. */
-function chatStatusFor({ threads = [], pendingRequests = [], liveSteps = {}, doneAtByThreadId = {}, latestByThreadId = {} } = {}) {
-  const activity = selectNotificationActivity({ threads, pendingRequests, history: [], dismissedActivityByThreadId: {} })
+/** How each chat is doing, as the app reads it from its chats, requests, push history and live steps. */
+function chatStatusFor({ threads = [], pendingRequests = [], history = [], liveSteps = {}, doneAtByThreadId = {}, latestByThreadId = {} } = {}) {
+  const activity = selectNotificationActivity({ threads, pendingRequests, history, dismissedActivityByThreadId: {} })
   return chatStatusReader({ activity, threads, liveSteps, doneAtByThreadId, latestByThreadId })
 }
 
@@ -112,17 +115,20 @@ function tasksFor(input, options = {}) {
     answeringCardIds: input.answeringCardIds,
     chatStatus: input.chatStatus ?? chatStatusFor(input),
     chatTitle: (threadId) => input.threads?.find((entry) => entry.id === threadId)?.title ?? '',
+    channels: input.channels,
     scope: options.scope ?? EVERYTHING_SCOPE,
     filter: options.filter ?? 'all',
     now: NOW,
   })
 }
 
-const group = (view, id) => view.groups.find((entry) => entry.id === id)
-const titles = (view, id) => group(view, id)?.rows.map((row) => row.title) ?? []
-const rowFor = (view, title) => view.groups.flatMap((entry) => entry.rows).find((row) => row.title === title)
+/** Every open row's title, top to bottom, whatever its section. */
+const openTitles = (view) => view.sections.flatMap((section) => section.rows.map((row) => row.title))
+const resolvedTitles = (view) => view.resolved.map((row) => row.title)
+const sectionTitles = (view) => view.sections.map((section) => [section.channelId, section.rows.map((row) => row.title)])
+const rowFor = (view, title) => [...view.sections.flatMap((section) => section.rows), ...view.resolved].find((row) => row.title === title)
 
-test('Tasks groups run Needs you, Suggested, Working, Ready for review, To do, Resolved, with every kind of row', () => {
+test('Tasks run Needs you, Working, Ready for review, To do, then Suggested, with Resolved apart, and every kind of row says its state', () => {
   const threads = [
     thread('run', { title: 'Run chat', inProgress: true, updatedAtIso: minutesAgo(1) }),
     thread('ask', { title: 'Ask chat', inProgress: true, updatedAtIso: minutesAgo(2) }),
@@ -150,19 +156,23 @@ test('Tasks groups run Needs you, Suggested, Working, Ready for review, To do, R
     ],
   })
 
-  assert.deepEqual(view.groups.map((entry) => entry.id), ['needs_you', 'suggested', 'working', 'ready', 'todo', 'resolved'])
-  assert.deepEqual(titles(view, 'needs_you'), ['Pick a plan', 'Which day?'], 'a started task waiting on Jo and an open decision, newest first')
-  assert.deepEqual(titles(view, 'suggested'), ['Clean up the Mac mini'])
-  assert.deepEqual(titles(view, 'working'), ['Run the tests'])
-  assert.deepEqual(titles(view, 'ready'), ['Unsubscribe list', 'Write the report', 'Rain on Saturday'], 'started tasks that finished, reviews and FYIs, newest first')
-  assert.deepEqual(titles(view, 'todo'), ['Renew the domain'])
-  assert.deepEqual(titles(view, 'resolved'), ['Draft the plan', 'Which room?'], 'ticked-off tasks and answered cards, newest first')
+  assert.deepEqual(openTitles(view), [
+    'Pick a plan', 'Which day?',
+    'Run the tests',
+    'Unsubscribe list', 'Write the report', 'Rain on Saturday',
+    'Renew the domain',
+    'Clean up the Mac mini',
+  ], 'needs Jo (a task waiting on him, a decision), working, ready (reviews, FYIs and finished tasks), his own to-dos, suggestions last; newest first within each')
+  assert.deepEqual(resolvedTitles(view), ['Draft the plan', 'Which room?'], 'ticked-off tasks and answered cards, newest first')
+  assert.deepEqual(view.sections.map((section) => section.channelId), ['everything'], 'without channels, all of it is Everything’s')
+  assert.equal(tasksNeedingYou(view), 2)
 
   const line = (title) => { const row = rowFor(view, title); return [row.state, row.stateLabel, row.update] }
   assert.deepEqual(line('Run the tests'), ['working', 'Working', 'Running npm test'], 'a working task says its step')
   assert.deepEqual(line('Pick a plan'), ['needs_answer', 'Answer needed', 'Team or Enterprise?'])
   assert.deepEqual(line('Write the report'), ['ready', 'Ready for review', 'Report written.'])
-  assert.deepEqual(line('Clean up the Mac mini'), ['todo', 'Suggested', ''])
+  assert.deepEqual(line('Clean up the Mac mini'), ['todo', 'Suggested', 'waiting for you to start'])
+  assert.deepEqual(line('Draft the plan'), ['done', 'Done', 'Done'], 'a to-do done before who did it was kept names nobody')
   assert.deepEqual(line('Which day?'), ['needs_answer', 'Decision', 'Monday, so the week starts with it.'])
   assert.deepEqual(line('Unsubscribe list'), ['ready', 'Review', 'What review asks'])
   assert.deepEqual(line('Rain on Saturday'), ['finished', 'FYI', 'What fyi asks'])
@@ -179,8 +189,8 @@ test('a started task whose chat was marked done is resolved until it is ticked o
     todos: [todo('t', { text: 'Ship it', threadId: 'c' })],
     doneAtByThreadId: { c: minutesAgo(10) },
   })
-  assert.deepEqual(titles(view, 'resolved'), ['Ship it'])
-  assert.deepEqual(titles(view, 'ready'), [])
+  assert.deepEqual(resolvedTitles(view), ['Ship it'])
+  assert.deepEqual(openTitles(view), [])
   assert.equal(rowFor(view, 'Ship it').todo.item.completedAtIso, null, 'still open: a tick finishes it')
 })
 
@@ -194,7 +204,7 @@ test('To do leads with overdue, then the soonest due, then the newest undated', 
       todo('tomorrow', { dueAtIso: dayAt(1) }),
     ],
   })
-  assert.deepEqual(titles(view, 'todo'), ['Task overdue', 'Task tomorrow', 'Task next-week', 'Task undated-new', 'Task undated-old'])
+  assert.deepEqual(openTitles(view), ['Task overdue', 'Task tomorrow', 'Task next-week', 'Task undated-new', 'Task undated-old'])
   assert.deepEqual(rowFor(view, 'Task overdue').todo.due, { label: 'Overdue', overdue: true, inDays: -2 })
 })
 
@@ -210,12 +220,12 @@ test('Today leaves out to-dos due after today and what was resolved before today
     ],
   }
   const today = tasksFor(input, { filter: 'today' })
-  assert.deepEqual(titles(today, 'todo'), ['Task overdue', 'Task today', 'Task undated'])
-  assert.deepEqual(titles(today, 'resolved'), ['Task ticked-now'])
+  assert.deepEqual(openTitles(today), ['Task overdue', 'Task today', 'Task undated'])
+  assert.deepEqual(resolvedTitles(today), ['Task ticked-now'])
   assert.equal(today.hiddenToday, 2, '"2 more in All"')
   const all = tasksFor(input, { filter: 'all' })
-  assert.deepEqual(titles(all, 'todo'), ['Task overdue', 'Task today', 'Task later', 'Task undated'])
-  assert.deepEqual(titles(all, 'resolved'), ['Task ticked-now', 'Task ticked-long-ago'])
+  assert.deepEqual(openTitles(all), ['Task overdue', 'Task today', 'Task later', 'Task undated'])
+  assert.deepEqual(resolvedTitles(all), ['Task ticked-now', 'Task ticked-long-ago'])
   assert.equal(all.hiddenToday, 0)
 })
 
@@ -236,15 +246,15 @@ test('Everything shows every task; a channel shows its own tasks and the cards i
     threads: [thread('rental-chat', { title: 'Rental chat' })],
   }
   const everything = tasksFor(input)
-  const all = everything.groups.flatMap((entry) => entry.rows.map((row) => row.title)).sort()
+  const all = openTitles(everything).sort()
   assert.deepEqual(all, ['Book the rental car', 'Buy snow chains', 'Renew the domain', 'Ship the cache', 'Which car?', 'Which day?', 'Which lodge?'])
 
   const trip = tasksFor(input, { scope: tripScope })
-  const tripTitles = trip.groups.flatMap((entry) => entry.rows.map((row) => row.title)).sort()
+  const tripTitles = openTitles(trip).sort()
   assert.deepEqual(tripTitles, ['Book the rental car', 'Buy snow chains', 'Which car?', 'Which lodge?'])
 
   const work = tasksFor(input, { scope: { channelId: WORK, channelThreadId: null } })
-  assert.deepEqual(work.groups.flatMap((entry) => entry.rows.map((row) => row.title)), ['Ship the cache'], 'a channel without a chat yet shows its tasks alone')
+  assert.deepEqual(sectionTitles(work), [[WORK, ['Ship the cache']]], 'a channel without a chat yet shows its tasks alone, in one section')
 
   assert.equal(todoChannelId({ channelId: null }), 'everything')
   assert.equal(todoChannelId({}), 'everything', 'a to-do from before channels belongs to Everything')
@@ -265,7 +275,7 @@ test('urgent and high cards lead their group; snoozed cards wait; unopened ones 
     ],
     openedCardIds: new Set(['seen']),
   })
-  assert.deepEqual(titles(view, 'needs_you'), ['Urgent decision', 'Normal decision', 'Woken decision'])
+  assert.deepEqual(openTitles(view), ['Urgent decision', 'Normal decision', 'Woken decision', 'Seen review', 'New review'])
   assert.equal(rowFor(view, 'Urgent decision').stateLabel, 'Urgent decision')
   assert.equal(rowFor(view, 'Seen review').unread, false)
   assert.equal(rowFor(view, 'New review').unread, true)
@@ -279,10 +289,11 @@ test('a card being answered leaves at once; an answer that could not reach its c
     ],
     answeringCardIds: new Set(['answering']),
   })
-  assert.deepEqual(titles(view, 'needs_you'), ['Could not deliver'])
+  assert.deepEqual(openTitles(view), ['Could not deliver'])
   const failed = rowFor(view, 'Could not deliver')
   assert.deepEqual([failed.state, failed.update], ['failed', 'The chat is busy.'])
-  assert.deepEqual(titles(view, 'resolved'), [], 'an undelivered answer is not resolved yet')
+  assert.equal(tasksNeedingYou(view), 1, 'it needs Jo to retry')
+  assert.deepEqual(resolvedTitles(view), [], 'an undelivered answer is not resolved yet')
 })
 
 test('search looks through every group: titles, lines, chats, notes and card summaries', () => {
@@ -290,10 +301,11 @@ test('search looks through every group: titles, lines, chats, notes and card sum
     todos: [todo('call', { text: 'Call the bakery', note: 'About the cafe order' }), todo('passport', { text: 'Renew passport', completedAtIso: minutesAgo(2) })],
     cards: [card('menu', { title: 'Pick a menu', summary: 'The café wants the order by Friday.' })],
   })
-  const found = searchTasks(view.groups, '  CAFE ')
-  assert.deepEqual(found.flatMap((entry) => entry.rows.map((row) => row.title)), ['Pick a menu', 'Call the bakery'])
-  assert.deepEqual(searchTasks(view.groups, 'passport').flatMap((entry) => entry.rows.map((row) => row.title)), ['Renew passport'], 'resolved tasks are found too')
-  assert.equal(searchTasks(view.groups, '  '), view.groups)
+  const found = searchTasks(view, '  CAFE ')
+  assert.deepEqual([openTitles(found), resolvedTitles(found)], [['Pick a menu', 'Call the bakery'], []])
+  const passport = searchTasks(view, 'passport')
+  assert.deepEqual([openTitles(passport), resolvedTitles(passport), passport.sections], [[], ['Renew passport'], []], 'resolved tasks are found too; sections with no match go')
+  assert.equal(searchTasks(view, '  '), view)
 })
 
 test('a chat that follows tasks ends its feed with the ones at work, and names their state now', () => {
@@ -315,4 +327,146 @@ test('a chat that follows tasks ends its feed with the ones at work, and names t
   assert.deepEqual(runningTasksFor('rental-chat', null, todos, rows), [], 'a task never follows itself')
   assert.deepEqual(taskLiveState(rows.get('quiet')), { label: 'Ready for review', tone: 'ready' })
   assert.deepEqual(taskLiveState(rows.get('rental')), { label: 'Working', tone: 'working' })
+})
+
+const CHANNELS = [
+  { id: 'everything', threadId: 'everything-chat' },
+  { id: WORK, threadId: 'work-chat' },
+  { id: TRIP, threadId: 'trip-chat' },
+]
+
+test('in every channel, suggestions come last; within each place the most recently updated comes first', () => {
+  const threads = [thread('busy', { inProgress: true, updatedAtIso: minutesAgo(9) }), thread('fresh', { updatedAtIso: minutesAgo(50) })]
+  const view = tasksFor({
+    threads,
+    todos: [
+      todo('idea-old', { text: 'Old idea, just updated', suggestedByThreadId: 'trip-chat', channelId: TRIP, createdAtIso: minutesAgo(900), updatedAtIso: minutesAgo(1) }),
+      todo('idea-new', { text: 'New idea', suggestedByThreadId: 'trip-chat', channelId: TRIP, createdAtIso: minutesAgo(30), updatedAtIso: minutesAgo(30) }),
+      todo('own', { text: 'Buy snow chains', channelId: TRIP }),
+      todo('busy', { text: 'Book the car', threadId: 'busy', suggestedByThreadId: 'trip-chat', channelId: TRIP }),
+      todo('fresh', { text: 'Compare passes', threadId: 'fresh', suggestedByThreadId: 'trip-chat', channelId: TRIP }),
+    ],
+    cards: [card('which', { title: 'Which lodge?', threadId: 'trip-chat', createdAtIso: minutesAgo(70) })],
+    channels: CHANNELS,
+  }, { scope: { channelId: TRIP, channelThreadId: 'trip-chat' } })
+  assert.deepEqual(sectionTitles(view), [[TRIP, ['Which lodge?', 'Book the car', 'Compare passes', 'Buy snow chains', 'Old idea, just updated', 'New idea']]],
+    "one list, no channel header: needs you, working, ready, Jo's own, then the suggestions, the one updated last first")
+  assert.deepEqual(view.sections[0].rows.slice(-2).map((row) => row.todo.started), [false, false])
+})
+
+test("Everything groups the rows by channel: its own first, then the drawer's order; cards go with the channel of the chat that posted them", () => {
+  const view = tasksFor({
+    threads: [thread('rental-chat', { inProgress: true }), thread('cache-chat')],
+    todos: [
+      todo('rental', { text: 'Book the rental car', channelId: TRIP, threadId: 'rental-chat', suggestedByThreadId: 'trip-chat' }),
+      todo('chains', { text: 'Buy snow chains', channelId: TRIP }),
+      todo('passes', { text: 'Compare ski passes', channelId: TRIP, suggestedByThreadId: 'trip-chat' }),
+      todo('domain', { text: 'Renew the domain' }),
+      todo('cache', { text: 'Ship the cache', channelId: WORK, threadId: 'cache-chat' }),
+      todo('orphan', { text: 'From a channel that is gone', channelId: 'ch_gone00000000' }),
+    ],
+    cards: [
+      card('lodge', { title: 'Which lodge?', threadId: 'trip-chat' }),
+      card('car', { kind: 'review', title: 'Car booked: sign off', threadId: 'rental-chat' }),
+      card('weekly', { kind: 'fyi', title: 'Weekly report', threadId: 'some-chat' }),
+    ],
+    channels: CHANNELS,
+  })
+  assert.deepEqual(sectionTitles(view), [
+    ['everything', ['Weekly report', 'Renew the domain', 'From a channel that is gone']],
+    [WORK, ['Ship the cache']],
+    [TRIP, ['Which lodge?', 'Book the rental car', 'Car booked: sign off', 'Buy snow chains', 'Compare ski passes']],
+  ], "Everything's own first, then the drawer's order; a task's card with its task; a gone channel's task in Everything; suggestions last in each")
+})
+
+test("a started task whose chat failed stays in view as needing Jo, on top, until its chat works again", () => {
+  const threads = [thread('broken', { updatedAtIso: minutesAgo(40) }), thread('fine', { updatedAtIso: minutesAgo(5) })]
+  const history = [{ id: 'broken:t1', threadId: 'broken', turnId: 't1', status: 'failed', title: 'Book the car failed', body: 'Claude is overloaded.', completedAt: minutesAgo(40), readAt: null }]
+  const input = {
+    threads,
+    history,
+    todos: [todo('broken', { text: 'Book the car', threadId: 'broken', suggestedByThreadId: 'c' }), todo('fine', { text: 'Compare passes', threadId: 'fine', suggestedByThreadId: 'c' })],
+  }
+  const view = tasksFor(input, { filter: 'today' })
+  assert.deepEqual(openTitles(view), ['Book the car', 'Compare passes'], 'above a finished one, even though it failed longer ago')
+  assert.deepEqual([rowFor(view, 'Book the car').state, rowFor(view, 'Book the car').stateLabel, rowFor(view, 'Book the car').update], ['failed', 'Failed', 'Claude is overloaded.'])
+  assert.equal(tasksNeedingYou(view), 1, 'it puts the attention dot on Tasks')
+  const again = tasksFor({ ...input, threads: [thread('broken', { inProgress: true, updatedAtIso: minutesAgo(1) }), threads[1]] })
+  assert.deepEqual([rowFor(again, 'Book the car').state, tasksNeedingYou(again)], ['working', 0])
+})
+
+test("a done task's row says who ticked it off and when: its own chat, the user, or the chat that coordinates it", () => {
+  const threads = [thread('everything-chat', { title: 'Everything' })]
+  const view = tasksFor({
+    threads,
+    todos: [
+      todo('own-chat', { text: 'Booked by its chat', threadId: 'task-chat', completedAtIso: minutesAgo(2), completedBy: { kind: 'chat', threadId: 'task-chat' } }),
+      todo('user', { text: 'Ticked by Jo', completedAtIso: minutesAgo(3), completedBy: { kind: 'user' } }),
+      todo('coordinator', { text: 'Closed by Everything', threadId: 'task-2', completedAtIso: minutesAgo(4), completedBy: { kind: 'chat', threadId: 'everything-chat' } }),
+      todo('unknown', { text: 'Closed by a chat nobody knows', completedAtIso: minutesAgo(5), completedBy: { kind: 'chat', threadId: 'gone-chat' } }),
+    ],
+  })
+  assert.deepEqual(view.resolved.map((row) => [row.title, row.update, row.at]), [
+    ['Booked by its chat', 'Done by the task’s chat', minutesAgo(2)],
+    ['Ticked by Jo', 'Done by you', minutesAgo(3)],
+    ['Closed by Everything', 'Done by Everything', minutesAgo(4)],
+    ['Closed by a chat nobody knows', 'Done by another chat', minutesAgo(5)],
+  ])
+  assert.equal(taskDoneByLabel({ threadId: null }, () => ''), 'Done', 'nobody recorded')
+})
+
+test('Resolved by day, newest first: Today, Yesterday, then the date', () => {
+  const now = new Date(NOW)
+  const at = (days, hour) => new Date(now.getFullYear(), now.getMonth(), now.getDate() - days, hour).toISOString()
+  const rows = [['a', at(0, 9)], ['b', at(0, 1)], ['c', at(1, 22)], ['d', at(3, 12)]].map(([title, resolvedAt]) => ({ title, resolvedAt }))
+  const days = resolvedByDay(rows, NOW)
+  const third = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 3)
+  const weekday = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][third.getDay()]
+  const month = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][third.getMonth()]
+  assert.deepEqual(days.map((day) => [day.label, day.rows.map((row) => row.title)]), [
+    ['Today', ['a', 'b']],
+    ['Yesterday', ['c']],
+    [`${weekday} ${String(third.getDate())} ${month}`, ['d']],
+  ])
+})
+
+test('every row says where its task is: suggested for Jo to start, queued by a chat, in its own chat, worked on in a chat, or done', () => {
+  const threads = [
+    thread('everything-chat', { title: 'Everything', inProgress: false }),
+    thread('own-chat', { title: 'Rental chat', inProgress: true, updatedAtIso: minutesAgo(2) }),
+  ]
+  const view = tasksFor({
+    threads,
+    liveSteps: { 'own-chat': 'Reading a page' },
+    todos: [
+      todo('idea', { text: 'Compare ski passes', suggestedByThreadId: 'everything-chat', updatedAtIso: minutesAgo(1) }),
+      todo('queued', { text: 'Book the lodge', suggestedByThreadId: 'everything-chat', queued: { byThreadId: 'everything-chat', reason: 'after the car is booked' }, updatedAtIso: minutesAgo(3) }),
+      todo('queued-plain', { text: 'Book the train', suggestedByThreadId: 'everything-chat', queued: { byThreadId: 'gone-chat', reason: null }, updatedAtIso: minutesAgo(4) }),
+      todo('own-chat', { text: 'Book the rental car', threadId: 'own-chat', suggestedByThreadId: 'everything-chat' }),
+      todo('here', { text: 'Draft the itinerary', threadId: 'everything-chat', runHere: true, suggestedByThreadId: 'everything-chat', updatedAtIso: minutesAgo(5) }),
+      todo('mine', { text: 'Buy snow chains' }),
+      todo('here-done', { text: 'Picked the dates', threadId: 'everything-chat', runHere: true, completedAtIso: minutesAgo(6), completedBy: { kind: 'chat', threadId: 'everything-chat' } }),
+    ],
+  })
+  const line = (title) => { const row = rowFor(view, title); return [row.todo.stage, row.stateLabel, row.update, row.todo.startable] }
+  assert.deepEqual(line('Compare ski passes'), ['suggested', 'Suggested', 'waiting for you to start', false])
+  assert.deepEqual(line('Book the lodge'), ['queued', 'Queued', 'Everything starts it · after the car is booked', false], 'no Start: the chat that queued it starts it')
+  assert.deepEqual(line('Book the train'), ['queued', 'Queued', 'Its chat starts it', false])
+  assert.deepEqual(line('Book the rental car'), ['chat', 'Working', 'Reading a page', false], 'its own chat’s live state')
+  assert.deepEqual(line('Draft the itinerary'), ['here', 'Working', 'in Everything', false], 'Working in the chat that took it on, though that chat is idle now')
+  assert.deepEqual(line('Buy snow chains'), ['todo', 'To do', '', true], 'only Jo’s own to-dos offer Start on their row')
+  assert.deepEqual(line('Picked the dates'), ['done', 'Done', 'Done by Everything', false], 'done by the chat that worked on it, by name')
+  assert.deepEqual(openTitles(view), ['Book the rental car', 'Draft the itinerary', 'Book the lodge', 'Book the train', 'Buy snow chains', 'Compare ski passes'],
+    'working (in its chat or here), then queued, right after; Jo’s own to-dos; suggestions last')
+  assert.equal(rowFor(view, 'Draft the itinerary').state, 'working')
+})
+
+test("a task a chat works on here stays Working whatever that chat's replies do, and only ticking it ends that", () => {
+  const todos = [todo('here', { text: 'Draft the itinerary', threadId: 'main-chat', runHere: true, suggestedByThreadId: 'main-chat' })]
+  for (const [threads, named] of [[[thread('main-chat', { title: 'Main' })], 'in Main'], [[thread('main-chat', { title: 'Main', inProgress: true })], 'in Main'], [[], 'in its chat']]) {
+    const view = tasksFor({ threads, todos, pendingRequests: [] })
+    assert.deepEqual([rowFor(view, 'Draft the itinerary').state, rowFor(view, 'Draft the itinerary').update], ['working', named])
+  }
+  const waitingChat = tasksFor({ threads: [thread('main-chat')], todos, pendingRequests: [{ id: 1, method: 'item/tool/requestUserInput', threadId: 'main-chat', receivedAtIso: minutesAgo(1), params: { threadId: 'main-chat', questions: [{ id: 'q', question: 'Which?' }] } }] })
+  assert.equal(rowFor(waitingChat, 'Draft the itinerary').state, 'working', 'a question the chat asks about something else is not this task waiting')
 })

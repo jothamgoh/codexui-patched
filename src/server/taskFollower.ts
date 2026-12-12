@@ -37,7 +37,7 @@ type Finish = { status: 'completed' | 'failed'; text: string; atIso: string }
 type ChatRun = { pending: Finish | null; timer: ReturnType<typeof setTimeout> | null }
 
 /** How a task is going, as todo_update list reports it to a chat. */
-export type TaskState = 'suggested' | 'not started' | 'working' | 'waiting on the user' | 'started' | 'finished' | 'failed' | 'done'
+export type TaskState = 'suggested' | 'queued' | 'not started' | 'working' | 'working here' | 'waiting on the user' | 'started' | 'finished' | 'failed' | 'done'
 
 export type TaskProgress = {
   state: TaskState
@@ -68,6 +68,11 @@ function warn(error: unknown): void {
   console.warn('[task-follow]', error instanceof Error ? error.message : error)
 }
 
+/** A note's say on how T's reply ended, for one of its tasks. */
+function finishNote(finish: Finish, chatId: string): Pick<NewTaskNote, 'event' | 'chatId' | 'excerpt' | 'heldForChatId'> {
+  return { event: finish.status === 'failed' ? 'failed' : 'finished', chatId, excerpt: taskNoteExcerpt(finish.text), heldForChatId: '' }
+}
+
 /** The last reply a completed turn carries (Claude sends it; Codex sends its items on their own). */
 function turnReply(turn: Record<string, unknown> | null): string {
   const items = Array.isArray(turn?.items) ? turn.items.map(asRecord) : []
@@ -79,7 +84,11 @@ function turnReply(turn: Record<string, unknown> | null): string {
  * suggested it (C) hears how the task's chat (T) is doing. Each time T finishes a reply and then
  * stays idle for a short while, so replies in a row make one note, C gets a [Task] note with the
  * start of T's last reply, or the error it stopped with. Marking the task done or deleting it
- * sends a last note, unless C did it itself; when T is still replying, that note waits for T's reply note.
+ * sends a last note, unless C did it itself:
+ * - T marking its own task done mid-reply holds the note for that reply's, and both go as one
+ *   message. Should that reply fail, the task opens again and C hears only of the failure.
+ * - Anyone else ending it stops the following at once: a reply T finished before goes with the
+ *   note, and one T is still writing sends nothing.
  * Nothing is sent while T waits on the user, who is alerted directly. Notes go out through the
  * chat mailbox, with any inbox answers waiting for C; a note C never takes stops the following.
  */
@@ -207,28 +216,27 @@ export class TaskFollower {
     }
   }
 
-  /** Done or deleted by anyone but C: the last note. It waits for the reply its chat is working on. */
+  /** Done or deleted by anyone but C: the last note (see the class comment for when it goes). */
   private async todoChanged({ before, after, todos, actorThreadId }: TodoStoreChange): Promise<void> {
+    const chatId = before?.threadId ?? ''
+    // Read before index() forgets a chat with no open task left: its last reply may go with the note.
+    const run = chatId ? this.runs.get(chatId) : undefined
     this.index(todos)
     if (!before || !isFollowedTodo(before) || !before.suggestedByThreadId) return
     const event = !after ? 'deleted' : after.completedAtIso ? 'done' : null
     // A chat that ended its own task knows: a note would only cost it a turn.
     if (!event || actorThreadId === before.suggestedByThreadId) return
-    const chatId = before.threadId ?? ''
-    const run = chatId ? this.runs.get(chatId) : undefined
-    const hold = Boolean(chatId) && (this.isWorking(chatId) || Boolean(run?.pending) || Boolean(run?.timer))
-    if (hold) this.holdingChats.add(chatId)
-    await this.notes.add([{
-      event,
-      todoId: before.id,
-      title: taskNoteTitle(before.text),
-      chatId: '',
-      excerpt: '',
-      threadId: before.suggestedByThreadId,
-      heldForChatId: hold ? chatId : '',
-    }])
-    if (!hold) this.mailbox.wake(before.suggestedByThreadId)
-    else if (!this.isWorking(chatId) && !run?.timer) this.arm(chatId, this.settleMs)
+    const note: NewTaskNote = { event, todoId: before.id, title: taskNoteTitle(before.text), chatId: '', excerpt: '', threadId: before.suggestedByThreadId, heldForChatId: '' }
+    if (event === 'done' && chatId && actorThreadId === chatId && this.isWorking(chatId)) {
+      this.holdingChats.add(chatId)
+      await this.notes.add([{ ...note, heldForChatId: chatId }])
+      return
+    }
+    const finish = run?.pending
+    const drafts = finish ? [{ ...finishNote(finish, chatId), todoId: before.id, title: note.title, threadId: note.threadId }, note] : [note]
+    if (run && !this.tasksByChat.has(chatId) && !this.holdingChats.has(chatId)) this.forget(chatId)
+    await this.notes.add(drafts)
+    this.mailbox.wake(note.threadId)
   }
 
   /** T has stayed idle: each chat following its tasks hears how its reply ended, then any last note. */
@@ -238,8 +246,12 @@ export class TaskFollower {
     if (this.isWorking(chatId)) return
     const finish = run.pending
     run.pending = null
-    const ending = await this.notes.heldFor(chatId)
-    if (!finish && ending.length === 0) return
+    const ending = await this.endingNotes(chatId, finish)
+    if (!finish && ending.length === 0) {
+      this.holdingChats.delete(chatId)
+      if (!this.tasksByChat.has(chatId)) this.runs.delete(chatId)
+      return
+    }
     if (finish && ending.length === 0 && (await this.chatsWaitingOnUser()).has(chatId)) {
       // The user is asked directly; the next reply, or the task's end, brings the news.
       run.pending ??= finish
@@ -247,7 +259,7 @@ export class TaskFollower {
     }
     const drafts: NewTaskNote[] = []
     if (finish) {
-      const base = { event: finish.status === 'failed' ? 'failed' as const : 'finished' as const, chatId, excerpt: taskNoteExcerpt(finish.text), heldForChatId: '' }
+      const base = finishNote(finish, chatId)
       for (const todo of this.tasksByChat.get(chatId) ?? []) {
         if (isFollowedTodo(todo) && todo.suggestedByThreadId) drafts.push({ ...base, todoId: todo.id, title: taskNoteTitle(todo.text), threadId: todo.suggestedByThreadId })
       }
@@ -260,6 +272,28 @@ export class TaskFollower {
     this.holdingChats.delete(chatId)
     if (!this.tasksByChat.has(chatId)) this.runs.delete(chatId)
     for (const threadId of new Set([...drafts, ...released].map((note) => note.threadId))) this.mailbox.wake(threadId)
+  }
+
+  /**
+   * The done notes held for T's reply that still hold. A task T marked done in a reply that then
+   * failed opens again, so it shows as failed; a note for a task open again by then (that, or the
+   * user writing to T) is taken back.
+   */
+  private async endingNotes(chatId: string, finish: Finish | null): Promise<StoredTaskNote[]> {
+    const held = await this.notes.heldFor(chatId)
+    if (held.length === 0) return held
+    if (finish?.status === 'failed') {
+      for (const note of held) {
+        const change = await this.todos.update(note.todoId, (todo) => (
+          todo.completedBy?.kind === 'chat' && todo.completedBy.threadId === chatId ? { completed: false } : {}
+        )).catch(() => null)
+        if (change) this.publishTodos(change.todos)
+      }
+    }
+    const open = new Set((this.tasksByChat.get(chatId) ?? []).map((todo) => todo.id))
+    const stale = held.filter((note) => open.has(note.todoId))
+    await this.notes.drop(stale.map((note) => note.id))
+    return held.filter((note) => !open.has(note.todoId))
   }
 
   /**
@@ -276,7 +310,10 @@ export class TaskFollower {
       const set = (state: TaskState, atIso: string | null = null, outcome = '') => progress.set(todo.id, { state, atIso, outcome })
       const finish = chatId ? this.lastFinishes.get(chatId) : undefined
       if (todo.completedAtIso) set('done', todo.completedAtIso)
+      else if (todo.queued) set('queued')
       else if (!chatId) set(todo.suggestedByThreadId ? 'suggested' : 'not started')
+      // Its chat works on it among other things: how that chat's replies go says nothing about it.
+      else if (todo.runHere) set('working here')
       else if (this.isWorking(chatId)) set('working')
       else if (waiting.has(chatId)) set('waiting on the user')
       else if (finish?.status === 'failed') set('failed', finish.atIso, compactNotificationText(finish.text, 'It stopped with an error.', 200))
@@ -302,7 +339,8 @@ export class TaskFollower {
   private index(todos: TodoItem[]): void {
     const tasksByChat = new Map<string, TodoItem[]>()
     for (const todo of todos) {
-      if (todo.threadId && !todo.completedAtIso) tasksByChat.set(todo.threadId, [...tasksByChat.get(todo.threadId) ?? [], todo])
+      // A task worked on here has no chat of its own to follow.
+      if (todo.threadId && !todo.completedAtIso && !todo.runHere) tasksByChat.set(todo.threadId, [...tasksByChat.get(todo.threadId) ?? [], todo])
     }
     this.tasksByChat = tasksByChat
     for (const [chatId, run] of this.runs) {
@@ -320,6 +358,13 @@ export class TaskFollower {
       this.runs.set(chatId, run)
     }
     return run
+  }
+
+  /** Nothing more to tell about this chat: its reply waiting to be told, and its timer, go. */
+  private forget(chatId: string): void {
+    const run = this.runs.get(chatId)
+    if (run?.timer) clearTimeout(run.timer)
+    this.runs.delete(chatId)
   }
 
   private arm(chatId: string, delayMs: number): void {

@@ -57,6 +57,7 @@ import { TODO_TOOL_NAME, TODOS_UPDATED_METHOD } from '../api/chatTasks'
 import { ChatMailbox } from './chatMailbox'
 import { createUserMessageSender, type SendUserMessage } from './userMessage'
 import { TaskFollower } from './taskFollower'
+import { TaskLifecycle } from './taskLifecycle'
 import { TaskNoteStore } from './taskNoteStore'
 import { createClaudeInboxTool } from './claudeInboxTool'
 import { createInboxRoutes } from './inboxRoutes'
@@ -1743,10 +1744,16 @@ function getSharedBridgeState(): SharedBridgeState {
     locateClaudeTranscript: (threadId) => claude.locateTranscript(threadId),
     codexRpc: (method, params) => appServer.rpc(method, params),
   })
+  // Approving a task chat's review closes the task; the user writing into a done task's chat opens it.
+  const taskLifecycle = new TaskLifecycle({
+    todos: todoStore,
+    publishTodos: (todos) => appServer.publishLocalNotification(TODOS_UPDATED_METHOD, { todos }),
+  })
   const mailbox = new ChatMailbox({
     // Inbox answers and task notes go to Codex and Claude chats alike.
     rpc: (method, params) => chatBackends.rpc(method, params),
     isReplying: (threadId) => activeTurns.replyThreadIds().includes(threadId),
+    onUserWrote: (threadId) => void taskLifecycle.userWrote(threadId),
   })
   const sendUserMessage = createUserMessageSender({ rpc: (method, params) => chatBackends.rpc(method, params), mailbox })
   const inbox = new InboxService({
@@ -1754,6 +1761,7 @@ function getSharedBridgeState(): SharedBridgeState {
     rpc: (method, params) => chatBackends.rpc(method, params),
     publish: (method, params) => appServer.publishLocalNotification(method, params),
     mailbox,
+    answered: (item) => taskLifecycle.cardAnswered(item),
   })
   const taskMessages = new TaskMessageStore({ stateFilePath: join(getCodexHomeDir(), TASK_MESSAGES_STATE_FILENAME) })
   mailbox.addSource(taskMessageMail(taskMessages))

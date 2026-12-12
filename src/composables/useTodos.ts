@@ -5,9 +5,11 @@ import {
   listTodos,
   TODOS_UPDATED_METHOD,
   updateTodo,
+  type TodoCompletedBy,
   type TodoItem,
   type TodoLink,
   type TodoPatch,
+  type TodoQueue,
   type TodoResource,
   type TodoUpdate,
 } from '../api/chatTasks'
@@ -61,19 +63,43 @@ function readBrief(raw: Record<string, unknown>): Pick<TodoItem, 'suggestedByThr
   }
 }
 
+function record(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null
+}
+
+/** Who ticked it off, from a server that says; an older one says nobody. */
+function readCompletedBy(value: unknown): TodoCompletedBy | null {
+  const by = record(value)
+  if (by?.kind === 'user') return { kind: 'user' }
+  const threadId = text(by?.threadId)
+  return by?.kind === 'chat' && threadId ? { kind: 'chat', threadId } : null
+}
+
+function readQueue(value: unknown): TodoQueue | null {
+  const queue = record(value)
+  const byThreadId = text(queue?.byThreadId)
+  return byThreadId ? { byThreadId, reason: text(queue?.reason) } : null
+}
+
 function readTodo(value: unknown): TodoItem | null {
-  if (!value || typeof value !== 'object') return null
-  const raw = value as Record<string, unknown>
-  if (typeof raw.id !== 'string' || !raw.id || typeof raw.text !== 'string') return null
+  const raw = record(value)
+  if (!raw || typeof raw.id !== 'string' || !raw.id || typeof raw.text !== 'string') return null
   const createdAtIso = text(raw.createdAtIso) ?? ''
+  const completedAtIso = text(raw.completedAtIso)
+  const completedBy = completedAtIso ? readCompletedBy(raw.completedBy) : null
+  const queued = readQueue(raw.queued)
+  const threadId = text(raw.threadId)
   return {
     id: raw.id,
     text: raw.text,
     note: text(raw.note),
     createdAtIso,
     updatedAtIso: text(raw.updatedAtIso) ?? createdAtIso,
-    completedAtIso: text(raw.completedAtIso),
-    threadId: text(raw.threadId),
+    completedAtIso,
+    ...(completedBy ? { completedBy } : {}),
+    threadId,
+    ...(queued ? { queued } : {}),
+    ...(raw.runHere === true && threadId ? { runHere: true as const } : {}),
     cwd: text(raw.cwd),
     dueAtIso: text(raw.dueAtIso),
     channelId: text(raw.channelId),
@@ -184,14 +210,26 @@ async function addTodo(input: NewTodo): Promise<TodoItem | null> {
   return saved
 }
 
+/** A change as it shows before the server answers, as the server makes it (see TodoStore.update). */
 function patched(todo: TodoItem, patch: TodoPatch): TodoItem {
-  const next = { ...todo, updatedAtIso: new Date().toISOString() }
+  const next: TodoItem = { ...todo, updatedAtIso: new Date().toISOString() }
   if (patch.text !== undefined) next.text = patch.text
   if (patch.note !== undefined) next.note = patch.note
-  if (patch.threadId !== undefined) next.threadId = patch.threadId
+  if (patch.threadId !== undefined) {
+    // Started in a chat of its own: no longer queued, nor worked on in another chat.
+    next.threadId = patch.threadId
+    delete next.queued
+    delete next.runHere
+  }
   if (patch.cwd !== undefined) next.cwd = patch.cwd
   if (patch.dueAtIso !== undefined) next.dueAtIso = patch.dueAtIso
-  if (patch.completed !== undefined) next.completedAtIso = patch.completed ? todo.completedAtIso ?? next.updatedAtIso : null
+  if (patch.completed !== undefined) {
+    next.completedAtIso = patch.completed ? todo.completedAtIso ?? next.updatedAtIso : null
+    // Ticked here, Jo did it; open again, nobody has.
+    if (patch.completed && !todo.completedAtIso) next.completedBy = { kind: 'user' }
+    if (!patch.completed) delete next.completedBy
+    if (patch.completed) delete next.queued
+  }
   if (patch.steps !== undefined) next.steps = patch.steps
   if (patch.updates !== undefined) next.updates = patch.updates.map((update) => ({ ...update, atIso: update.atIso ?? next.updatedAtIso }))
   if (patch.resources !== undefined) next.resources = patch.resources

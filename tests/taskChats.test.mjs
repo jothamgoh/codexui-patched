@@ -171,7 +171,7 @@ test('start runs a new task now as a Claude chat with its brief; the chat that s
     name: 'Book the Nagano rental car',
     message: todoChatMessage(todo, (threadId) => (threadId === TRAVEL_CHAT ? 'Travel' : '')),
   }])
-  assert.match(started[0].message, /^Book the Nagano rental car\n\nYour Madarao stay runs 23 to 30 Jan\.\n\nSuggested steps:\n1\. Compare winter cars\n2\. Book the best one\n\nResources:\n- \[Travel\]\(#\/thread\/claude-22222222-2222-4222-8222-222222222222\)\n\nAs you go, add decisions and updates to this task with todo_update\.$/u)
+  assert.match(started[0].message, /^Book the Nagano rental car\n\nYour Madarao stay runs 23 to 30 Jan\.\n\nSuggested steps:\n1\. Compare winter cars\n2\. Book the best one\n\nResources:\n- \[Travel\]\(#\/thread\/claude-22222222-2222-4222-8222-222222222222\)\n\nAs you go, add decisions and updates to this task with todo_update\. When its work is complete and nothing needs the user, mark the task done with todo_update complete; your own task needs no todoId\. If the user should check the result first/u)
   assert.deepEqual(
     { threadId: todo.threadId, suggestedByThreadId: todo.suggestedByThreadId, follow: todo.follow, channelId: todo.channelId, cwd: todo.cwd },
     { threadId: 'claude-task-1', suggestedByThreadId: TRAVEL_CHAT, follow: true, channelId: TRAVEL, cwd: folders.travel },
@@ -255,7 +255,7 @@ test('startTask starts a task as todo_update start does for callers that make no
 
   const run = await tool.startTask({ threadId: TRAVEL_CHAT, todoId: suggested.id, effort: 'low' })
   const [todo] = await store.list()
-  assert.deepEqual(run, { todo, threadId: 'claude-task-1', turnId: 'turn-task-1' })
+  assert.deepEqual(run, { todo, threadId: 'claude-task-1', turnId: 'turn-task-1', duplicate: false })
   assert.deepEqual(started, [{ cwd: folders.project, name: 'Check the job boards', message: todoChatMessage(todo, (threadId) => titles[threadId] ?? ''), effort: 'low' }])
   assert.deepEqual(
     { threadId: todo.threadId, suggestedByThreadId: todo.suggestedByThreadId, follow: todo.follow, channelId: todo.channelId, resources: todo.resources },
@@ -283,7 +283,7 @@ test("a fresh start gives a task with a chat a new one, which becomes the task's
 
   const run = await tool.startTask({ threadId: TRAVEL_CHAT, todoId: repeat.id, fresh: true, effort: 'low' })
   const todo = (await store.list()).find((entry) => entry.id === repeat.id)
-  assert.deepEqual(run, { todo, threadId: 'claude-task-2', turnId: 'turn-task-2' })
+  assert.deepEqual(run, { todo, threadId: 'claude-task-2', turnId: 'turn-task-2', duplicate: false })
   assert.deepEqual([todo.threadId, todo.suggestedByThreadId, todo.follow, todo.channelId], ['claude-task-2', TRAVEL_CHAT, true, TRAVEL])
   assert.equal(started.length, 2)
   assert.deepEqual(started[1], { ...started[0], effort: 'low' }, 'the new chat gets the same brief, in the same folder')
@@ -435,12 +435,115 @@ test('a chat that messages a task nobody follows follows it from then on; messag
   await assert.rejects(tool.run(MAIN_CHAT, { action: 'message', todoId: waiting.id, message: 'Go.' }), {
     message: '"Not started" has not started, so it has no chat to message. Start it with start, or add what you meant to say to the task with update.',
   })
-  await store.update(own.id, { completed: true })
-  await assert.rejects(tool.run(MAIN_CHAT, { action: 'message', todoId: own.id, message: 'More?' }), { message: '"Plan the route" is done. Reopen it with reopen, then send the message.' })
-  await store.update(own.id, { completed: false })
   await assert.rejects(tool.run('claude-route', { action: 'message', todoId: own.id, message: 'Me?' }), { message: "This is the task's own chat: carry on here instead." })
   await assert.rejects(tool.run(MAIN_CHAT, { action: 'message', todoId: own.id, message: '  ' }), { message: "message is required: what to tell the task's chat." })
   await assert.rejects(tool.run(MAIN_CHAT, { action: 'message', todoId: own.id, message: 'x'.repeat(16_001) }), { message: 'message is longer than 16000 characters.' })
   await assert.rejects(tool.run(MAIN_CHAT, { action: 'message', message: 'Which?' }), { message: 'todoId is required to message a task.' })
   await assert.rejects(tool.run(MAIN_CHAT, { action: 'message', todoId: 'missing', message: 'Hi' }), { message: 'No to-do has the id missing.' })
+})
+
+test('message to a done task opens it again first and says so, so its answer is followed and it can be done again', async (t) => {
+  const { store, tool, chats, published, messages } = await setUp(t)
+  await tool.run(TRAVEL_CHAT, { action: 'start', text: 'Book the car' }, 'turn-1')
+  const [todo] = await store.list()
+  await store.update(todo.id, { completed: true }, 'claude-task-1')
+
+  const reply = await tool.run(TRAVEL_CHAT, { action: 'message', todoId: todo.id, message: 'Also add a ski rack.' })
+  assert.equal(reply, '"Book the car" was done, so it is open again. Sent to the chat of "Book the car" (claude-task-1); it goes out once that chat is not replying. Its answer comes back here as a [Task] note.')
+  const reopened = (await store.list())[0]
+  assert.deepEqual([reopened.completedAtIso, reopened.completedBy, reopened.follow, reopened.threadId], [null, undefined, true, 'claude-task-1'], 'open, still followed, the same chat')
+  assert.deepEqual(published.at(-1), await store.list(), 'open pages hear it is open again')
+  await eventually(() => assert.deepEqual(chats.sent, [{ threadId: 'claude-task-1', text: '[From channel “Travel”] Also add a ski rack.' }]))
+
+  assert.match(await tool.run(TRAVEL_CHAT, { action: 'message', todoId: todo.id, message: 'And snow chains.' }), /^Sent to the chat of "Book the car"/u, 'an open task is not reopened again')
+  await eventually(() => assert.equal(chats.sent.length, 2))
+  // Each send is recorded after it goes out: wait for those writes before the folder goes.
+  await eventually(async () => assert.deepEqual(await messages.waiting(), []))
+})
+
+test('start with the text of an open task in its channel starts that one, or says it runs already, instead of adding another', async (t) => {
+  const { store, tool, started, published } = await setUp(t)
+  const idea = (await store.create({ text: 'Compare ski passes', note: 'Suggested yesterday.', cwd: null, dueAtIso: null, suggestedByThreadId: 'chat-old', channelId: TRAVEL })).todo
+
+  const reply = await tool.run(TRAVEL_CHAT, { action: 'start', text: 'compare ski  passes' }, 'turn-1')
+  assert.match(reply, new RegExp(`^"Compare ski passes" was open already \\(to-do id ${idea.id}\\), so no new task was added: that one started\\. Started "Compare ski passes" in a new Claude chat, claude-task-1`, 'u'))
+  const todos = await store.list()
+  assert.deepEqual(todos.map((todo) => [todo.id, todo.threadId, todo.suggestedByThreadId]), [[idea.id, 'claude-task-1', TRAVEL_CHAT]], 'the open one started; nothing added')
+  assert.match(started[0].message, /^Compare ski passes\n\nSuggested yesterday\./u, 'with its own brief')
+  assert.deepEqual(published.at(-1), todos)
+
+  await assert.rejects(tool.run(TRAVEL_CHAT, { action: 'start', text: 'Compare ski passes' }, 'turn-2'), {
+    message: `"Compare ski passes" is a task already (to-do id ${idea.id}), with a chat of its own, claude-task-1. Send it what to do with message instead of starting it again.`,
+  })
+  assert.equal(started.length, 1)
+  assert.equal((await store.list()).length, 1)
+  for (let attempt = 1; attempt < MAX_STARTS_PER_TURN; attempt += 1) {
+    await assert.rejects(tool.run(TRAVEL_CHAT, { action: 'start', text: 'Compare ski passes' }, 'turn-2'))
+  }
+  await tool.run(TRAVEL_CHAT, { action: 'start', text: 'Book the lodge' }, 'turn-2')
+  assert.equal(started.length, 2, 'refused duplicates give their places in the reply back')
+})
+
+test('a chat queues work the user asked for to start itself later; the queue goes once it starts, and only an unstarted task can be queued', async (t) => {
+  const { store, tool, started } = await setUp(t)
+  const reply = await tool.run(TRAVEL_CHAT, { action: 'add', text: 'Book the lodge', queue: true, queueReason: '  after the   car is booked ' })
+  const [todo] = await store.list()
+  assert.match(reply, new RegExp(`^Queued "Book the lodge" for you to start yourself \\(to-do id ${todo.id}\\): the user sees it as queued by this chat, not as a suggestion\\. Start it with start, or start and here: true to work on it here, once it can go\\.`, 'u'))
+  assert.deepEqual([todo.queued, todo.suggestedByThreadId, todo.channelId], [{ byThreadId: TRAVEL_CHAT, reason: 'after the car is booked' }, TRAVEL_CHAT, TRAVEL])
+  assert.deepEqual(JSON.parse(await tool.run(TRAVEL_CHAT, { action: 'list' })).todos.map(({ state, queuedBy, waitsFor }) => [state, queuedBy, waitsFor]), [['queued', TRAVEL_CHAT, 'after the car is booked']])
+
+  await tool.run(TRAVEL_CHAT, { action: 'update', todoId: todo.id, queue: false })
+  assert.equal('queued' in (await store.list())[0], false)
+  await tool.run(TRAVEL_CHAT, { action: 'update', todoId: todo.id, queue: true })
+  assert.deepEqual((await store.list())[0].queued, { byThreadId: TRAVEL_CHAT, reason: null })
+  await assert.rejects(tool.run(TRAVEL_CHAT, { action: 'update', todoId: todo.id, queue: 'later' }), { message: 'queue must be true or false.' })
+  await assert.rejects(tool.run(TRAVEL_CHAT, { action: 'add', text: 'x', queue: true, queueReason: 'r'.repeat(121) }), { message: 'queueReason is longer than 120 characters.' })
+
+  await tool.run(TRAVEL_CHAT, { action: 'start', todoId: todo.id }, 'turn-1')
+  const running = (await store.list())[0]
+  assert.deepEqual(['queued' in running, running.threadId, started.length], [false, 'claude-task-1', 1], 'starting it takes it off the queue')
+  await assert.rejects(tool.run(TRAVEL_CHAT, { action: 'update', todoId: todo.id, queue: true }), { message: '"Book the lodge" has started already, so it can\'t be queued.' })
+})
+
+test('a chat works on a task here: Working in that chat until it marks it done, with no new chat and no notes', async (t) => {
+  const { store, tool, started, chats, mailbox, files, cleanups } = await setUp(t)
+  const notes = new TaskNoteStore({ stateFilePath: files.notes })
+  const replying = new Set()
+  const follower = new TaskFollower({ todos: store, notes, mailbox, isWorking: (threadId) => replying.has(threadId), chatsWaitingOnUser: async () => new Set(), publishTodos() {}, settleMs: 0 })
+  await follower.start()
+  cleanups.push(async () => {
+    follower.stop()
+    await notes.ready()
+  })
+  const idea = (await store.create({ text: 'Compare ski passes', note: null, cwd: null, dueAtIso: null, suggestedByThreadId: 'chat-old', queued: { byThreadId: TRAVEL_CHAT, reason: null } })).todo
+
+  const reply = await tool.run(TRAVEL_CHAT, { action: 'start', todoId: idea.id, here: true }, 'turn-1')
+  assert.match(reply, /^You work on "Compare ski passes" here now \(to-do id [^)]+\): the user sees it as Working in this chat until you mark it done with complete\./u)
+  const here = (await store.list())[0]
+  assert.deepEqual([here.threadId, here.runHere, here.suggestedByThreadId, 'queued' in here, here.channelId, started.length], [TRAVEL_CHAT, true, TRAVEL_CHAT, false, TRAVEL, 0], 'no chat started; this chat runs it')
+  assert.deepEqual(here.resources, [{ label: null, detail: null, link: { kind: 'chat', target: 'chat-old' } }], 'the chat that suggested it stays linked')
+  assert.match(await tool.run(TRAVEL_CHAT, { action: 'start', todoId: idea.id, here: true }, 'turn-1'), /^You work on "Compare ski passes" here already\./u)
+  assert.equal(JSON.parse(await tool.run(MAIN_CHAT, { action: 'list' })).todos[0].state, 'working here')
+
+  for (const text of ['One', 'Two', 'Three']) await tool.run(TRAVEL_CHAT, { action: 'start', text, here: true }, 'turn-2')
+  await tool.run(TRAVEL_CHAT, { action: 'start', text: 'Four in a chat' }, 'turn-2')
+  assert.equal(started.length, 1, 'work here takes nothing from the reply’s allowance')
+  await assert.rejects(tool.run(TRAVEL_CHAT, { action: 'start', todoId: (await store.list()).find((todo) => todo.text === 'Four in a chat').id, here: true }, 'turn-2'), /already has a chat, claude-task-1/u)
+
+  // The chat's own replies, and the user marking the task done, send nobody a note.
+  follower.handleNotification({ method: 'turn/completed', params: { threadId: TRAVEL_CHAT, turn: { id: 'c-1', status: 'completed', items: [{ type: 'agentMessage', text: 'Compared the passes.' }] } } })
+  await store.update(idea.id, { completed: true })
+  await new Promise((resolve) => setTimeout(resolve, 30))
+  assert.deepEqual(await notes.ready(), [])
+  assert.deepEqual(chats.sent, [])
+  await assert.rejects(tool.run(TRAVEL_CHAT, { action: 'start', todoId: idea.id, here: true }, 'turn-3'), { message: '"Compare ski passes" is done. Reopen it with reopen before starting it again.' })
+  await assert.rejects(tool.run(TRAVEL_CHAT, { action: 'start', text: 'x', here: 'yes' }, 'turn-3'), { message: 'here must be true or false.' })
+})
+
+test('a chat finishing what it worked on here is not told the user writing will reopen it', async (t) => {
+  const { store, tool } = await setUp(t)
+  await tool.run(TRAVEL_CHAT, { action: 'start', text: 'Compare ski passes', here: true }, 'turn-1')
+  const [todo] = await store.list()
+  assert.equal(await tool.run(TRAVEL_CHAT, { action: 'complete', todoId: todo.id }), 'Marked done: "Compare ski passes".')
+  assert.deepEqual((await store.list())[0].completedBy, { kind: 'chat', threadId: TRAVEL_CHAT })
 })

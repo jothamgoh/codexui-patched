@@ -641,7 +641,7 @@ import { useTodos } from './composables/useTodos'
 import { EVERYTHING_CHANNEL_ID, type Channel } from './types/channels'
 import { backAction, chatRoute, phoneTabFor, returnOverlayFrom, type PhoneTab } from './utils/appRoutes'
 import { headName, type TaskMessageSender } from './utils/taskMessages'
-import { buildTasks, EVERYTHING_SCOPE } from './utils/tasksView'
+import { buildTasks, EVERYTHING_SCOPE, taskDoneByLabel, tasksNeedingYou } from './utils/tasksView'
 import { useThreadDone } from './composables/useThreadDone'
 import { useInboxCards } from './composables/useInboxCards'
 import { useRelativeTimeClock } from './composables/useRelativeTimeClock'
@@ -926,12 +926,14 @@ const taskStates = provideTaskStates({
   pinnedThreadIds: computed(() => pinnedThreadIds.value),
   readAtByThreadId: computed(() => readStateByThreadId.value),
   channelIdForThread: (threadId) => channelForThread(threadId)?.id ?? null,
+  chatTitle: chatTitleFor,
   openTask,
   openSender: openRelaySender,
 })
 /** The task the route shows; its details (TaskDetails) read the rest of its view themselves. */
 const routeTodo = computed(() => routeTodoId.value ? todosForTasks.value.find((todo) => todo.id === routeTodoId.value) ?? null : null)
-const taskThreadId = computed(() => routeTodo.value?.threadId ?? '')
+// A task a chat works on here has no conversation of its own: it opens as its page (below).
+const taskThreadId = computed(() => routeTodo.value?.runHere ? '' : routeTodo.value?.threadId ?? '')
 /** The chat the route shows: a chat, a channel's chat, or a started task's chat. */
 const routeTargetThreadId = computed(() => {
   if (route.name === 'thread') return routeThreadId.value
@@ -970,7 +972,7 @@ watch(routeTodoId, (todoId) => {
   if (taskActionError.value?.todoId !== todoId) taskActionError.value = null
 })
 
-// A task that has not started (or is gone) opens as its page over the channel instead.
+// A task that has not started, is worked on in another chat (runHere), or is gone opens as its page over the channel instead.
 watch([routeTodoId, todosLoaded, taskThreadId], ([todoId, loaded, threadId]) => {
   if (!todoId || !loaded || threadId) return
   void router.replace({ name: 'home', query: { todo: todoId } })
@@ -1117,7 +1119,7 @@ const chatStatus = computed(() => {
 const taskHeaderState = computed(() => {
   const todo = routeTodo.value
   if (!todo) return null
-  if (todo.completedAtIso) return { label: 'Done', tone: 'quiet' as const }
+  if (todo.completedAtIso) return { label: taskDoneByLabel(todo, chatTitleFor), tone: 'quiet' as const }
   // Its chat's open decision is pinned above the reply bar (TaskOpenQuestion), waiting on Jo.
   if (todo.threadId && decisionCardThreadIds.value.includes(todo.threadId)) return { label: 'Needs you', tone: 'attention' as const }
   const row = taskStates.rowsById.value.get(todo.id)
@@ -1145,8 +1147,7 @@ const channelBadges = computed<Record<string, number>>(() => {
   const counts: Record<string, number> = {}
   for (const channel of channelList.value) {
     if (channel.id === EVERYTHING_CHANNEL_ID) continue
-    const view = buildTasks({ ...tasksBase.value, scope: { channelId: channel.id, channelThreadId: channel.threadId } })
-    const needsYou = view.groups.find((group) => group.id === 'needs_you')?.rows.length ?? 0
+    const needsYou = tasksNeedingYou(buildTasks({ ...tasksBase.value, scope: { channelId: channel.id, channelThreadId: channel.threadId } }))
     if (needsYou > 0) counts[channel.id] = needsYou
   }
   return counts
@@ -1164,11 +1165,11 @@ const tasksBase = computed(() => ({
 }))
 /** Everything's Tasks, for the tab's dot and the sidebar's count. */
 const everythingTasks = computed(() => buildTasks({ ...tasksBase.value, scope: EVERYTHING_SCOPE }))
-const tasksNeedYou = computed(() => everythingTasks.value.groups.find((group) => group.id === 'needs_you')?.rows.length ?? 0)
+const tasksNeedYou = computed(() => tasksNeedingYou(everythingTasks.value))
 const tabDots = computed(() => {
   const dots: Partial<Record<PhoneTab, 'attention' | 'unread'>> = {}
   if (tasksNeedYou.value > 0) dots.tasks = 'attention'
-  else if (everythingTasks.value.groups.some((group) => group.id !== 'resolved' && group.rows.some((row) => row.unread))) dots.tasks = 'unread'
+  else if (everythingTasks.value.sections.some((section) => section.rows.some((row) => row.unread))) dots.tasks = 'unread'
   const channelThread = currentChannel.value.threadId ? notificationThreads.value.find((thread) => thread.id === currentChannel.value.threadId) : null
   if (channelThread?.unread && phoneTab.value !== 'chat') dots.chat = 'unread'
   return dots

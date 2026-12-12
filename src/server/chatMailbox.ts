@@ -60,6 +60,8 @@ type ChatMailboxOptions = {
   retryIntervalMs?: number
   /** Pause after a reply ends before sending, so a chat that carries on by itself starts first. */
   settleDelayMs?: number
+  /** Hears each message the user writes to a chat, after the sources: never mail the mailbox sends. */
+  onUserWrote?: (threadId: string) => void
 }
 
 const DEFAULT_RETRY_INTERVAL_MS = 30_000
@@ -99,6 +101,7 @@ export class ChatMailbox {
   private readonly retryIntervalMs: number
   private readonly settleDelayMs: number
   private readonly sources: MailSource[] = []
+  private readonly onUserWrote: ((threadId: string) => void) | null
   /** Chats that may have mail waiting; a send that finds none forgets the chat. */
   private readonly waitingThreadIds = new Set<string>()
   private readonly sendingThreadIds = new Set<string>()
@@ -113,6 +116,7 @@ export class ChatMailbox {
     this.isReplying = options.isReplying
     this.retryIntervalMs = options.retryIntervalMs ?? DEFAULT_RETRY_INTERVAL_MS
     this.settleDelayMs = options.settleDelayMs ?? DEFAULT_SETTLE_DELAY_MS
+    this.onUserWrote = options.onUserWrote ?? null
   }
 
   addSource(source: MailSource): void {
@@ -170,6 +174,11 @@ export class ChatMailbox {
       } catch (caught) {
         console.warn('[mailbox] A source could not hear that the user wrote:', errorMessage(caught))
       }
+    }
+    try {
+      this.onUserWrote?.(threadId)
+    } catch (caught) {
+      console.warn('[mailbox] Could not tell that the user wrote:', errorMessage(caught))
     }
   }
 

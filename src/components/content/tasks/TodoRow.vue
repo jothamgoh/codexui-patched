@@ -1,8 +1,9 @@
 <template>
   <div class="todo-row" :class="{ 'is-swiping': offset !== 0, 'is-arriving': arriving, 'is-completed': completed }">
     <div class="todo-row-swipe is-left" :class="{ 'is-shown': offset < 0 }" aria-hidden="true">
-      <Trash2 />
-      <span>Delete</span>
+      <X v-if="idea" />
+      <Trash2 v-else />
+      <span>{{ idea ? 'Dismiss' : 'Delete' }}</span>
     </div>
     <div class="todo-row-swipe is-right" :class="[completed ? 'is-undone' : 'is-done', { 'is-shown': offset > 0 }]" aria-hidden="true">
       <RotateCcw v-if="completed" />
@@ -19,6 +20,9 @@
     >
       <span v-if="idea" class="todo-row-idea" aria-hidden="true">
         <Lightbulb />
+      </span>
+      <span v-else-if="queued" class="todo-row-idea" aria-hidden="true">
+        <Hourglass />
       </span>
       <span v-else-if="live" class="todo-row-glyph" aria-hidden="true">
         <InboxGlyph :state="row.state" />
@@ -46,25 +50,23 @@
       >
         <span class="todo-row-top">
           <span class="todo-row-title">{{ row.title }}</span>
-          <span v-if="todo.started && !completed" class="todo-row-when">
+          <span v-if="(todo.started && !completed) || (completed && time)" class="todo-row-when">
             <kbd v-if="shortcut" class="todo-row-shortcut" :aria-label="`Command ${shortcut}`">⌘{{ shortcut }}</kbd>
             <span v-if="row.unread" class="todo-row-dot" />
             <span v-if="row.unread" class="sr-only">Unread,</span>
             <span>{{ time }}</span>
           </span>
         </span>
-        <span v-if="idea && why" class="todo-row-why">
-          <template v-if="todo.due"><span :class="{ 'is-overdue': todo.due.overdue }">{{ todo.due.label }}</span> · </template>{{ why }}
-        </span>
-        <span v-else-if="lineParts.length > 0" class="todo-row-line">
+        <span v-if="lineParts.length > 0" class="todo-row-line">
           <template v-for="(part, index) in lineParts" :key="index">
             <span v-if="index > 0" class="todo-row-sep" aria-hidden="true"> · </span>
             <span :class="part.tone ? `is-${part.tone}` : undefined">{{ part.text }}</span>
           </template>
         </span>
+        <span v-if="idea && why" class="todo-row-why">{{ why }}</span>
       </button>
       <button
-        v-if="!todo.started && !completed && !idea"
+        v-if="todo.startable"
         class="todo-row-start"
         type="button"
         :aria-label="`Start ${row.title} as a chat`"
@@ -79,8 +81,7 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
-import { Check, Lightbulb, RotateCcw, Trash2 } from '@lucide/vue'
-import { isSuggestedTodo } from '../../../utils/inboxTasks'
+import { Check, Hourglass, Lightbulb, RotateCcw, Trash2, X } from '@lucide/vue'
 import { INBOX_STATE_TONES, type InboxTone } from '../../../utils/notificationActivity'
 import type { TaskRow, TaskTodo } from '../../../utils/tasksView'
 import InboxGlyph from '../inbox/InboxGlyph.vue'
@@ -88,10 +89,12 @@ import { useRowGestures } from '../inbox/useRowGestures'
 
 /**
  * A to-do in Tasks, as in Duet's list: a square tick box, the text, then its due date and note
- * on one line, and a Start pill. A task a chat suggested shows a lightbulb and the first lines of
- * why it matters instead. Once started, it leads with its chat's status glyph and the line is its
- * chat's state. A tap or a long press opens the task; a swipe to the left deletes it, a swipe to
- * the right ticks it off.
+ * on one line, and a Start pill. A task a chat suggested shows a lightbulb, "Suggested · waiting
+ * for you to start" and why it matters instead; one a chat queued, an hourglass and which chat
+ * starts it. Once started, it leads with its chat's status glyph and the line is its chat's state
+ * ("Working · in Everything" for a task a chat works on itself); once done, who ticked it off and
+ * when. Only Jo's own to-dos offer Start. A tap or a long press opens the task; a swipe to the left
+ * deletes it (dismisses a suggestion), a swipe to the right ticks it off.
  */
 const props = withDefaults(defineProps<{
   row: Pick<TaskRow, 'title' | 'state' | 'stateLabel' | 'update' | 'unread'>
@@ -114,28 +117,31 @@ const emit = defineEmits<{
 }>()
 
 const todo = computed(() => props.todo)
-const completed = computed(() => Boolean(todo.value.item.completedAtIso))
-/** A suggested task not started yet: Duet's lightbulb, and why it matters. */
-const idea = computed(() => isSuggestedTodo(todo.value.item) && !todo.value.started && !completed.value)
+const completed = computed(() => todo.value.stage === 'done')
+/** A suggested task not started yet: Duet's lightbulb, the words saying it waits for Jo, and why it matters. */
+const idea = computed(() => todo.value.stage === 'suggested')
+/** Queued: the chat that queued it starts it itself, so an hourglass rather than a lightbulb or Start. */
+const queued = computed(() => todo.value.stage === 'queued')
 const why = computed(() => todo.value.item.note?.replace(/\s+/gu, ' ').trim() ?? '')
 /** A started task still open shows its chat's glyph: working, waiting on Jo, ready for review. */
 const live = computed(() => todo.value.started && !completed.value)
 
 type LinePart = { text: string; tone?: InboxTone | 'overdue' }
 const lineParts = computed<LinePart[]>(() => {
-  if (todo.value.started && !completed.value) {
-    const tone = INBOX_STATE_TONES[props.row.state]
-    return [{ text: props.row.stateLabel, tone: tone === 'quiet' ? undefined : tone }, ...(props.row.update ? [{ text: props.row.update }] : [])]
-  }
-  const parts: LinePart[] = []
+  // Who ticked it off: "Done by the task's chat".
+  if (completed.value) return props.row.update ? [{ text: props.row.update }] : []
   const due = todo.value.due
-  if (due) parts.push({ text: due.label, tone: due.overdue ? 'overdue' : undefined })
+  const dueParts: LinePart[] = due ? [{ text: due.label, tone: due.overdue ? 'overdue' : undefined }] : []
+  // "Working · in Everything", "Suggested · waiting for you to start", "Queued · Everything starts it".
+  if (todo.value.stage !== 'todo') {
+    const tone = INBOX_STATE_TONES[props.row.state]
+    return [{ text: props.row.stateLabel, tone: tone === 'quiet' ? undefined : tone }, ...(props.row.update ? [{ text: props.row.update }] : []), ...(todo.value.started ? [] : dueParts)]
+  }
   const note = todo.value.item.note?.trim()
-  if (note) parts.push({ text: note })
-  return parts
+  return [...dueParts, ...(note ? [{ text: note }] : [])]
 })
 
-const mainLabel = computed(() => `${idea.value ? 'Suggested task' : 'Task'}: ${props.row.title}`)
+const mainLabel = computed(() => `${idea.value ? 'Suggested task' : queued.value ? 'Queued task' : 'Task'}: ${props.row.title}`)
 
 const gestures = useRowGestures({
   canLongPress: () => !props.saving,

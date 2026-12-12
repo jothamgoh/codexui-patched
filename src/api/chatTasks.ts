@@ -38,6 +38,18 @@ export type TodoResource = {
 }
 
 /**
+ * Who ticked a to-do off: the user (on a page, or by approving a review its chat posted), or a
+ * chat with todo_update, such as the task's own chat once its work is done.
+ */
+export type TodoCompletedBy = { kind: 'user' } | { kind: 'chat'; threadId: string }
+
+/**
+ * A task the chat that queued it starts itself later, rather than one waiting for Jo to start it,
+ * and why it waits: "after the current builders finish".
+ */
+export type TodoQueue = { byThreadId: string; reason: string | null }
+
+/**
  * Something to do, captured before it becomes a chat. Jo adds plain ones himself; a chat that
  * suggests a task (as Duet does) also gives its brief: steps, the decisions and updates behind
  * it, and the chats, files and links it came from.
@@ -54,8 +66,18 @@ export type TodoItem = {
   updatedAtIso: string
   /** Set when the to-do was ticked off. */
   completedAtIso: string | null
+  /** Who ticked it off; only on a done to-do, and missing on those done before it was kept. */
+  completedBy?: TodoCompletedBy
   /** The chat this to-do was started as, if any. */
   threadId: string | null
+  /** Queued by a chat that starts it itself; gone once it starts (in a chat or here) or is done. */
+  queued?: TodoQueue
+  /**
+   * Worked on here: its chat (threadId) is a chat that took the task on itself, with its own
+   * tools, instead of a chat of its own. It is Working until that chat marks it done, whatever else
+   * that chat does meanwhile, and nobody gets [Task] notes about it.
+   */
+  runHere?: true
   /** The folder its chat should start in, if one was picked. */
   cwd: string | null
   /** When it's due (ISO date-time), if a date was given. */
@@ -97,10 +119,11 @@ export type TodoPatch = {
 
 /**
  * Whether the chat that suggested a to-do hears how it goes: it is followed, not done, and its own
- * chat, if started, is another chat, since a chat is never told about itself.
+ * chat, if started, is another chat, since a chat is never told about itself. A task worked on
+ * here has no chat of its own to hear about.
  */
-export function isFollowedTodo(todo: Pick<TodoItem, 'follow' | 'suggestedByThreadId' | 'threadId' | 'completedAtIso'>): boolean {
-  return todo.follow && Boolean(todo.suggestedByThreadId) && todo.suggestedByThreadId !== todo.threadId && !todo.completedAtIso
+export function isFollowedTodo(todo: Pick<TodoItem, 'follow' | 'suggestedByThreadId' | 'threadId' | 'completedAtIso' | 'runHere'>): boolean {
+  return todo.follow && Boolean(todo.suggestedByThreadId) && todo.suggestedByThreadId !== todo.threadId && !todo.completedAtIso && !todo.runHere
 }
 
 /** The page link that opens a to-do's task page from anywhere: a reply, a push, a Telegram message. */

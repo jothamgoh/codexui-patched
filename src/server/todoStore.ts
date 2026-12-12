@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { basename } from 'node:path'
-import type { TodoItem, TodoLink, TodoPatch, TodoResource, TodoUpdate, TodoUpdateDraft } from '../api/chatTasks'
+import type { TodoCompletedBy, TodoItem, TodoLink, TodoPatch, TodoQueue, TodoResource, TodoUpdate, TodoUpdateDraft } from '../api/chatTasks'
 import { clipAtWord, type Shortening } from '../utils/clipText'
 import { classifyTodoLink } from '../utils/taskLinks'
 
@@ -38,6 +38,8 @@ export type NewTodo = Pick<TodoItem, 'text' | 'note' | 'cwd' | 'dueAtIso'> & {
   channelId?: string | null
   /** Defaults to true for a suggested to-do. */
   follow?: boolean
+  /** Queued by the chat that adds it, which starts it itself later. */
+  queued?: TodoQueue
   steps?: string[]
   updates?: TodoUpdateDraft[]
   resources?: TodoResource[]
@@ -55,11 +57,14 @@ export type TodoStoreChange = {
 }
 /**
  * A patch as the server applies it. Besides what a page may change, the server moves a task to
- * another channel, and makes the chat that starts or messages a task the one that follows it.
+ * another channel, makes the chat that starts or messages a task the one that follows it, queues
+ * a task for the chat that will start it, and marks a task worked on here (with its threadId).
  */
 export type TodoStorePatch = TodoPatch & {
   channelId?: string | null
   suggestedByThreadId?: string | null
+  queued?: TodoQueue | null
+  runHere?: boolean
 }
 /** A patch, or one worked out from the to-do as it is now: how additions append without a race. */
 export type TodoPatchInput = TodoStorePatch | ((current: TodoItem) => TodoStorePatch)
@@ -265,6 +270,53 @@ function storedUpdate(entry: unknown): TodoUpdate[] {
   return update && atIso ? [{ ...update, atIso }] : []
 }
 
+/** Who ticked a stored to-do off, when it says and it is done. */
+function storedCompletedBy(value: unknown): TodoCompletedBy | null {
+  const record = asRecord(value)
+  if (record?.kind === 'user') return { kind: 'user' }
+  const threadId = storedString(record?.threadId)
+  return record?.kind === 'chat' && threadId ? { kind: 'chat', threadId } : null
+}
+
+/** A to-do done (or open again) as of now, and by whom; an open one keeps no completedBy. */
+function withCompletion(todo: TodoItem, completedAtIso: string | null, completedBy: TodoCompletedBy | null): TodoItem {
+  const { completedBy: _previous, ...rest } = todo
+  return completedAtIso && completedBy ? { ...rest, completedAtIso, completedBy } : { ...rest, completedAtIso }
+}
+
+/**
+ * How a to-do runs after a patch. Queued only until it starts or is done. Worked on here only
+ * while its chat is the one that took it on: a new chat for it (a page's start, a fresh start)
+ * ends that, unless the patch says it runs here.
+ */
+function applyRun(todo: TodoItem, patch: TodoStorePatch): TodoItem {
+  const { queued: previousQueue, runHere: previousRunHere, ...rest } = todo
+  const queued = patch.queued === undefined ? previousQueue : patch.queued ?? undefined
+  const runHere = patch.runHere ?? (patch.threadId === undefined ? previousRunHere === true : false)
+  return {
+    ...rest,
+    ...(queued && !rest.threadId && !rest.completedAtIso ? { queued } : {}),
+    ...(runHere && rest.threadId ? { runHere: true as const } : {}),
+  }
+}
+
+/** A stored queue, on a to-do that has not started and is not done. */
+function storedQueue(value: unknown): TodoQueue | null {
+  const record = asRecord(value)
+  const byThreadId = storedString(record?.byThreadId)
+  return byThreadId ? { byThreadId, reason: storedString(record?.reason) } : null
+}
+
+/**
+ * A patch's `completed`, applied: true marks the to-do done now by `doneBy`, unless it is done
+ * already, which keeps when and by whom; false opens it again.
+ */
+function applyCompleted(todo: TodoItem, completed: boolean | undefined, nowIso: string, doneBy: TodoCompletedBy): TodoItem {
+  if (completed === undefined) return todo
+  if (!completed) return withCompletion(todo, null, null)
+  return todo.completedAtIso ? todo : withCompletion(todo, nowIso, doneBy)
+}
+
 function normalizeTodo(value: unknown): TodoItem | null {
   const record = asRecord(value)
   const id = storedString(record?.id)
@@ -272,14 +324,23 @@ function normalizeTodo(value: unknown): TodoItem | null {
   const createdAtIso = storedString(record?.createdAtIso)
   if (!record || !id || !text || !createdAtIso) return null
   const channelId = storedString(record.channelId)
+  const completedAtIso = storedString(record.completedAtIso)
+  const completedBy = completedAtIso ? storedCompletedBy(record.completedBy) : null
+  const threadId = storedString(record.threadId)
+  const queued = !threadId && !completedAtIso ? storedQueue(record.queued) : null
   return {
     id,
     text,
     note: storedString(record.note),
     createdAtIso,
     updatedAtIso: storedString(record.updatedAtIso) ?? createdAtIso,
-    completedAtIso: storedString(record.completedAtIso),
-    threadId: storedString(record.threadId),
+    completedAtIso,
+    // Done before who did it was kept: nobody is named.
+    ...(completedBy ? { completedBy } : {}),
+    threadId,
+    // To-dos saved before queues and work here are neither.
+    ...(queued ? { queued } : {}),
+    ...(record.runHere === true && threadId ? { runHere: true as const } : {}),
     cwd: storedString(record.cwd),
     dueAtIso: storedString(record.dueAtIso),
     // To-dos saved before tasks had briefs read as Jo's own, with nothing listed.
@@ -299,15 +360,21 @@ function stampUpdates(updates: TodoUpdateDraft[], nowIso: string): TodoUpdate[] 
   return updates.map((update) => ({ ...update, atIso: update.atIso ?? nowIso }))
 }
 
-/** Lists compare by content, so a patch that repeats them saves nothing. */
+/** Lists and records compare by content, so a patch that repeats them saves nothing. */
 function sameValue(left: unknown, right: unknown): boolean {
-  return left === right || (Array.isArray(left) && Array.isArray(right) && JSON.stringify(left) === JSON.stringify(right))
+  if (left === right) return true
+  return typeof left === 'object' && typeof right === 'object' && left !== null && right !== null && JSON.stringify(left) === JSON.stringify(right)
 }
 
 /** A to-do in a channel, or without one (Everything only) when `channelId` is null. */
 function inChannel(todo: TodoItem, channelId: string | null): TodoItem {
   const { channelId: _previous, ...rest } = todo
   return channelId ? { ...rest, channelId } : rest
+}
+
+/** A to-do's text as duplicates compare: "Book the  Car" is "book the car". */
+function duplicateKey(text: string): string {
+  return text.toLocaleLowerCase().replace(/\s+/gu, '')
 }
 
 function timeOf(iso: string | null): number {
@@ -366,36 +433,54 @@ export class TodoStore {
   }
 
   create(input: NewTodo, actorThreadId: string | null = null): Promise<TodoChange> {
-    return this.enqueue(async () => {
-      const current = await this.load()
-      const nowIso = this.now().toISOString()
-      const todo: TodoItem = {
-        id: randomUUID(),
-        text: input.text,
-        note: input.note,
-        createdAtIso: nowIso,
-        updatedAtIso: nowIso,
-        completedAtIso: null,
-        threadId: null,
-        cwd: input.cwd,
-        dueAtIso: input.dueAtIso,
-        suggestedByThreadId: input.suggestedByThreadId ?? null,
-        follow: Boolean(input.suggestedByThreadId) && input.follow !== false,
-        steps: input.steps ?? [],
-        updates: stampUpdates(input.updates ?? [], nowIso),
-        resources: input.resources ?? [],
-        ...(input.channelId ? { channelId: input.channelId } : {}),
-      }
-      const todos = capTodos([todo, ...current])
-      await this.write(todos)
-      this.notify({ before: null, after: todo, todos, actorThreadId })
-      return { todo, todos }
-    })
+    return this.enqueue(async () => this.insert(await this.load(), input, actorThreadId))
   }
 
   /**
-   * Null when no to-do has the id. Completing keeps an earlier completion time; a patch that
-   * changes nothing saves nothing.
+   * Adds a to-do unless an open one in the same channel has the same text, ignoring case and
+   * whitespace: that one is answered instead, unchanged, with `duplicate` set.
+   */
+  createUnlessDuplicate(input: NewTodo, actorThreadId: string | null = null): Promise<TodoChange & { duplicate: boolean }> {
+    return this.enqueue(async () => {
+      const current = await this.load()
+      const key = duplicateKey(input.text)
+      const channelId = input.channelId ?? null
+      const duplicate = current.find((todo) => !todo.completedAtIso && (todo.channelId ?? null) === channelId && duplicateKey(todo.text) === key)
+      if (duplicate) return { todo: duplicate, todos: current, duplicate: true }
+      return { ...(await this.insert(current, input, actorThreadId)), duplicate: false }
+    })
+  }
+
+  private async insert(current: TodoItem[], input: NewTodo, actorThreadId: string | null): Promise<TodoChange> {
+    const nowIso = this.now().toISOString()
+    const todo: TodoItem = {
+      id: randomUUID(),
+      text: input.text,
+      note: input.note,
+      createdAtIso: nowIso,
+      updatedAtIso: nowIso,
+      completedAtIso: null,
+      threadId: null,
+      cwd: input.cwd,
+      dueAtIso: input.dueAtIso,
+      suggestedByThreadId: input.suggestedByThreadId ?? null,
+      follow: Boolean(input.suggestedByThreadId) && input.follow !== false,
+      steps: input.steps ?? [],
+      updates: stampUpdates(input.updates ?? [], nowIso),
+      resources: input.resources ?? [],
+      ...(input.channelId ? { channelId: input.channelId } : {}),
+      ...(input.queued ? { queued: input.queued } : {}),
+    }
+    const todos = capTodos([todo, ...current])
+    await this.write(todos)
+    this.notify({ before: null, after: todo, todos, actorThreadId })
+    return { todo, todos }
+  }
+
+  /**
+   * Null when no to-do has the id. Completing records who did it (`actorThreadId`'s chat, else the
+   * user); completing a done to-do keeps when and by whom, and reopening an open one changes
+   * nothing, so both can repeat. A patch that changes nothing saves nothing.
    */
   update(id: string, input: TodoPatchInput, actorThreadId: string | null = null): Promise<TodoChange | null> {
     return this.enqueue(async () => {
@@ -405,7 +490,7 @@ export class TodoStore {
       const patch = typeof input === 'function' ? input(existing) : input
       const nowIso = this.now().toISOString()
       const suggestedByThreadId = patch.suggestedByThreadId === undefined ? existing.suggestedByThreadId : patch.suggestedByThreadId
-      const fields: TodoItem = {
+      const edited: TodoItem = {
         ...existing,
         ...(patch.text === undefined ? {} : { text: patch.text }),
         ...(patch.note === undefined ? {} : { note: patch.note }),
@@ -414,11 +499,12 @@ export class TodoStore {
         ...(patch.dueAtIso === undefined ? {} : { dueAtIso: patch.dueAtIso }),
         suggestedByThreadId,
         follow: Boolean(suggestedByThreadId) && (patch.follow ?? existing.follow),
-        ...(patch.completed === undefined ? {} : { completedAtIso: patch.completed ? existing.completedAtIso ?? nowIso : null }),
         ...(patch.steps === undefined ? {} : { steps: patch.steps.slice(0, MAX_TODO_STEPS) }),
         ...(patch.updates === undefined ? {} : { updates: stampUpdates(patch.updates, nowIso).slice(-MAX_TODO_UPDATES) }),
         ...(patch.resources === undefined ? {} : { resources: patch.resources.slice(-MAX_TODO_RESOURCES) }),
       }
+      const doneBy: TodoCompletedBy = actorThreadId ? { kind: 'chat', threadId: actorThreadId } : { kind: 'user' }
+      const fields = applyRun(applyCompleted(edited, patch.completed, nowIso, doneBy), patch)
       const patched = patch.channelId === undefined ? fields : inChannel(fields, patch.channelId)
       const keys = new Set([...Object.keys(patched), ...Object.keys(existing)]) as Set<keyof TodoItem>
       if ([...keys].every((key) => sameValue(patched[key], existing[key]))) {

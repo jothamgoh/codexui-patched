@@ -16,7 +16,7 @@ const emit = defineEmits<{ open: [cardId: string] }>()
   <div class="inbox-reply" data-inbox-reply>
     <p class="inbox-reply-label">
       <Inbox aria-hidden="true" />
-      <span>Inbox</span>
+      <span>{{ replies.length === 1 ? 'Your answer' : 'Your answers' }}</span>
     </p>
     <div v-for="(reply, index) in replies" :key="`${reply.cardId}:${index.toString()}`" class="inbox-reply-entry">
       <button v-if="reply.cardId" type="button" class="inbox-reply-headline is-link" @click="emit('open', reply.cardId)">

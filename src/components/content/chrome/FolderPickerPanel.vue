@@ -1,7 +1,7 @@
 <template>
   <div v-if="!isAdding" class="new-thread-folder-panel" :class="{ 'is-sheet': sheet }">
     <div v-if="!sheet" class="new-thread-folder-heading">
-      <span class="new-thread-folder-title">Workspace</span>
+      <span class="new-thread-folder-title">Folder</span>
       <span class="new-thread-folder-subtitle">Choose where the new chat can edit files</span>
     </div>
 
@@ -13,12 +13,12 @@
       inputmode="search"
       enterkeyhint="search"
       autocomplete="off"
-      placeholder="Search projects"
-      aria-label="Search projects"
+      placeholder="Search folders"
+      aria-label="Search folders"
       @keydown.esc.prevent="closeOrClearSearch"
     />
 
-    <div class="new-thread-folder-options" role="listbox" aria-label="Workspace folders">
+    <div class="new-thread-folder-options" role="listbox" aria-label="Folders">
       <Button
         v-for="option in filteredOptions"
         :key="option.value"
@@ -38,7 +38,7 @@
         <Check v-if="option.value === modelValue" class="new-thread-folder-option-check" />
       </Button>
 
-      <p v-if="filteredOptions.length === 0" class="new-thread-folder-empty">No matching projects</p>
+      <p v-if="filteredOptions.length === 0" class="new-thread-folder-empty">No matching folders</p>
     </div>
 
     <div class="new-thread-folder-more">
@@ -55,8 +55,8 @@
 
   <form v-else class="new-thread-folder-add-panel" :class="{ 'is-sheet': sheet }" @submit.prevent="confirmAdd">
     <div class="new-thread-folder-heading">
-      <span class="new-thread-folder-title">Add a project</span>
-      <span class="new-thread-folder-subtitle">Enter a project name or an absolute folder path</span>
+      <span class="new-thread-folder-title">Add a folder</span>
+      <span class="new-thread-folder-subtitle">Enter a name for a new folder, or the full path of one you have</span>
     </div>
     <Input
       ref="addInputRef"
@@ -64,8 +64,8 @@
       class="new-thread-folder-add-input"
       type="text"
       autocomplete="off"
-      placeholder="Project name or absolute path"
-      aria-label="Project name or absolute path"
+      placeholder="Folder name or full path"
+      aria-label="Folder name or full path"
       @keydown.esc.prevent="cancelAdd"
     />
     <div class="new-thread-folder-add-actions">

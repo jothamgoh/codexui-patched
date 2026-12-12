@@ -68,7 +68,7 @@
           <span class="thread-row-title">{{ row.title }}</span>
           <!-- A pinned chat listed under Needs you or Running says it is still pinned. -->
           <IconTablerPin v-if="row.pinned && LIVE_STATES.has(row.state)" class="thread-row-pinned-mark" aria-label="Pinned" />
-          <IconTablerGitFork v-if="row.thread?.hasWorktree" class="thread-row-worktree-icon" title="Worktree thread" />
+          <IconTablerGitFork v-if="row.thread?.hasWorktree" class="thread-row-worktree-icon" title="Chat in a worktree" />
         </span>
         <span class="thread-row-sub">
           <span class="thread-row-line">

@@ -53,7 +53,7 @@ function statusText(item: WorkStep): string {
   const command = item.message.commandExecution
   if (item.status === 'running') return 'Running'
   if (item.status === 'declined') return 'Declined'
-  if (item.status === 'interrupted') return 'Interrupted'
+  if (item.status === 'interrupted') return 'Stopped'
   if (item.status === 'failed') {
     if (command?.exitCode !== null && command?.exitCode !== undefined && command.exitCode !== 0) return `Failed · exit code ${command.exitCode}`
     return item.message.toolCall?.statusLabel?.trim() || 'Failed'

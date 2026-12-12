@@ -359,11 +359,11 @@
                   :default-add-value="defaultNewProjectName" :home-directory="homeDirectory"
                   :disabled="projectRegistrationBusy" @update:model-value="onSelectNewThreadFolder"
                   @add="onAddNewProject" />
-                <p v-if="projectRegistrationBusy" class="new-thread-project-status" role="status">Opening project…</p>
+                <p v-if="projectRegistrationBusy" class="new-thread-project-status" role="status">Opening the folder…</p>
                 <div v-else-if="projectRegistrationError" class="new-thread-project-error" role="alert">
                   <p>{{ projectRegistrationError }}</p>
                   <p v-if="projectRegistrationRequest" class="new-thread-project-path">{{ projectRegistrationRequest.path }}</p>
-                  <Button v-if="projectRegistrationRequest" variant="outline" type="button" @click="onAddNewProject('', true)">Retry opening project</Button>
+                  <Button v-if="projectRegistrationRequest" variant="outline" type="button" @click="onAddNewProject('', true)">Try opening the folder again</Button>
                 </div>
               </div>
 
@@ -2165,7 +2165,7 @@ async function onAddNewProject(rawInput: string, retry = false): Promise<void> {
       projectRegistrationRequest.value = null
       const isPath = looksLikePath(normalizedInput)
       const baseDir = isPath ? '' : await resolveProjectBaseDirectory()
-      if (!isPath && !baseDir) throw new Error('Choose a folder first, then try creating the project again.')
+      if (!isPath && !baseDir) throw new Error('Choose a folder first, then try again.')
       projectRegistrationRequest.value = {
         path: isPath ? normalizedInput : joinPath(baseDir, normalizedInput),
         createIfMissing: !isPath,
@@ -2174,14 +2174,14 @@ async function onAddNewProject(rawInput: string, retry = false): Promise<void> {
     }
     const request = projectRegistrationRequest.value!
     const normalizedPath = await openProjectRoot(request.path, request)
-    if (!normalizedPath) throw new Error('The project folder wasn’t confirmed. Try again.')
+    if (!normalizedPath) throw new Error('The folder wasn’t confirmed. Try again.')
     newThreadCwd.value = normalizedPath
     saveNewThreadCwd(normalizedPath)
     pinProjectToTop(getPathLeafName(normalizedPath))
     projectRegistrationRequest.value = null
     void refreshDefaultProjectName()
   } catch (error) {
-    projectRegistrationError.value = error instanceof Error ? error.message : 'Couldn’t open this project. Try again.'
+    projectRegistrationError.value = error instanceof Error ? error.message : 'Couldn’t open this folder. Try again.'
   } finally {
     projectRegistrationBusy.value = false
   }

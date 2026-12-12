@@ -2,7 +2,7 @@
   <component
     :is="canOpen ? RouterLink : 'div'"
     :to="canOpen ? { name: 'thread', params: { threadId: activity.threadId } } : undefined"
-    :aria-label="canOpen ? `Open ${activity.name} subagent` : undefined"
+    :aria-label="canOpen ? `Open the helper ${activity.name}` : undefined"
     class="subagent-activity-card"
     :class="{ 'subagent-activity-card--link': canOpen }"
     :data-agent-status="activity.status"

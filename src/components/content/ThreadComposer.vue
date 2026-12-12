@@ -32,7 +32,7 @@
             :side-offset="8"
           >
             <div class="thread-composer-response-annotations-header">
-              <span>Added from responses</span>
+              <span>Added from replies</span>
               <span>{{ responseTextAnnotations.length }}</span>
             </div>
             <div class="thread-composer-response-annotations-list">
@@ -208,7 +208,7 @@
               multiline
               label="Goal"
               rows="3"
-              placeholder="Set a goal this chat should keep working on..."
+              placeholder="Set a goal this chat should keep working on…"
               :disabled="isInteractionDisabled"
               @keydown="onGoalInputKeydown"
               @busy-change="goalDictating = $event"
@@ -565,7 +565,7 @@
           <div class="thread-composer-goal-modal-header">
             <h3 class="thread-composer-goal-modal-title">Replace current goal?</h3>
             <p class="thread-composer-goal-modal-copy">
-              This will keep the thread but replace the saved goal with your current composer text.
+              The chat stays, and what you typed replaces its saved goal.
             </p>
           </div>
           <p class="thread-composer-goal-modal-preview">{{ pendingGoalReplacementObjective }}</p>
@@ -905,7 +905,7 @@ const selectedModelChipLabel = computed(() =>
   shortModelLabel(modelChoiceOptions.value.find((option) => option.value === props.selectedModel)?.label || 'Model'))
 const sendButtonLabel = computed(() => pendingDictationSend.value ? 'Transcribing and sending…'
   : dictationState.value !== 'idle' ? 'Transcribe and send'
-  : props.isTurnInProgress ? 'Send steering message' : 'Send message')
+  : props.isTurnInProgress ? 'Send while it replies' : 'Send message')
 const dictationButtonLabel = computed(() => {
   if (dictationState.value === 'recording') return 'Stop dictation'
   if (dictationState.value === 'transcribing') return 'Transcribing'
@@ -970,12 +970,12 @@ function focusComposer(): void {
 
 const goalStatusSummary = computed(() => {
   switch (props.goal?.status) {
-    case 'active': return 'Pursuing goal'
-    case 'paused': return 'Paused goal'
+    case 'active': return 'Working on the goal'
+    case 'paused': return 'Goal paused'
     case 'blocked': return 'Goal blocked'
-    case 'usageLimited': return 'Goal usage limited'
-    case 'budgetLimited': return 'Goal limited'
-    case 'complete': return 'Goal achieved'
+    case 'usageLimited': return 'Goal paused at a usage limit'
+    case 'budgetLimited': return 'Goal hit its limit'
+    case 'complete': return 'Goal reached'
     default: return ''
   }
 })
@@ -1001,7 +1001,7 @@ const composerRootRef = ref<HTMLFormElement | null>(null)
 const composerWidth = ref(0)
 let composerResizeObserver: ResizeObserver | null = null
 const placeholderText = computed(() => {
-  if (!props.activeThreadId) return 'Select a thread to send a message'
+  if (!props.activeThreadId) return 'Choose a chat to send a message'
   const name = props.placeholder?.trim() || composerPlaceholder(props.provider)
   return !isPhone.value && composerWidth.value >= 560 ? `${name} · @ to mention, / for commands` : name
 })

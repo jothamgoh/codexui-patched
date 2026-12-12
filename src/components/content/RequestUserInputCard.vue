@@ -99,7 +99,7 @@ function continueQuestion(): void {
         <DictationField v-else v-model="answer.text" multiline :label="inputLabel" placeholder="Type here" :rows="3" :disabled="sending" @busy-change="dictationBusy = $event" />
       </div>
     </fieldset>
-    <p v-else class="question-card-error" role="alert">This question couldn’t be displayed. Stop the turn and ask {{ agentName }} to try again.</p>
+    <p v-else class="question-card-error" role="alert">This question couldn’t be displayed. Stop the reply and ask {{ agentName }} to try again.</p>
     <p v-if="request.replyError" class="question-card-error" role="alert">{{ request.replyError }} Your answer is still here; try submitting again.</p>
     <div class="question-card-footer">
       <p>{{ waitNote }}</p>

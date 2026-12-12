@@ -195,7 +195,7 @@ function onPill(pill: WorkPill): void {
               :data-tone="helperTone(entry.message)"
               :data-agent-status="entry.message.subAgentActivity?.status"
               :data-agent-thread-id="entry.message.subAgentActivity?.threadId ?? undefined"
-              :aria-label="canOpenHelper(entry.message) ? `Open ${entry.message.subAgentActivity?.name} subagent` : undefined"
+              :aria-label="canOpenHelper(entry.message) ? `Open the helper ${entry.message.subAgentActivity?.name}` : undefined"
             >
               <Bot class="work-row-icon" aria-hidden="true" />
               <span class="work-row-text">

@@ -16,7 +16,7 @@ const summary = computed(() => readTag('summary') || readTag('status') || 'Backg
   <details class="task-note" data-task-notification>
     <summary class="task-note-row">
       <CodeXml class="task-note-icon" aria-hidden="true" />
-      <span class="task-note-summary"><span class="sr-only">Sent to the session: </span>{{ summary }}</span>
+      <span class="task-note-summary"><span class="sr-only">Sent to the chat: </span>{{ summary }}</span>
       <ChevronRight class="task-note-chevron" aria-hidden="true" />
     </summary>
     <pre class="task-note-raw">{{ text.trim() }}</pre>

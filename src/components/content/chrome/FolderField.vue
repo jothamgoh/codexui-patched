@@ -75,7 +75,7 @@ function add(value: string): void {
   const home = props.homeDirectory.replace(/\/+$/u, '')
   const absolute = path.startsWith('/') ? path : path.startsWith('~/') && home ? `${home}${path.slice(1)}` : ''
   if (!absolute) {
-    note.value = 'Enter the folder’s full path, or make the project from New chat first.'
+    note.value = 'Enter the folder’s full path, or add the folder from New chat first.'
     return
   }
   choose(absolute)

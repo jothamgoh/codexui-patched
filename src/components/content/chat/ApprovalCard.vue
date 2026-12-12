@@ -51,7 +51,7 @@ function allows(decision: ApprovalDecision): boolean {
 const refusal = computed<ApprovalDecision | null>(() => allows('decline') ? 'decline' : allows('cancel') ? 'cancel' : null)
 const moreChoices = computed(() => [
   ...(allows('acceptForSession') ? [{ decision: 'acceptForSession' as const, label: 'Allow for this chat', detail: 'Don’t ask again for this in this chat.' }] : []),
-  ...(allows('cancel') && refusal.value !== 'cancel' ? [{ decision: 'cancel' as const, label: 'Cancel', detail: `Decline and stop ${props.agentName}’s turn.` }] : []),
+  ...(allows('cancel') && refusal.value !== 'cancel' ? [{ decision: 'cancel' as const, label: 'Cancel', detail: `Decline, and stop ${props.agentName}’s reply.` }] : []),
 ])
 
 function respond(decision: ApprovalDecision): void {
@@ -73,7 +73,7 @@ function respond(decision: ApprovalDecision): void {
       </p>
       <pre class="approval-code-text">{{ command }}</pre>
     </div>
-    <p v-if="grantRoot" class="approval-reason">Write access to {{ grantRoot }}</p>
+    <p v-if="grantRoot" class="approval-reason">Wants to write to {{ grantRoot }}</p>
     <p v-if="request.replyError" class="approval-error" role="alert">{{ request.replyError }}</p>
     <div class="approval-actions">
       <button

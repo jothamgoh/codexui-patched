@@ -393,7 +393,7 @@ try {
   await scenario('new-chat link fills in project, agent and message', async (page) => {
     await page.goto(`${base}#/?voice=${code('N')}`)
     await page.waitForFunction(() => document.querySelector('textarea.thread-composer-input')?.value === 'find out why customer emails bounce')
-    await page.getByRole('button', { name: 'Choose workspace folder' }).filter({ hasText: 'hr-ai' }).waitFor()
+    await page.getByRole('button', { name: 'Choose a folder' }).filter({ hasText: 'hr-ai' }).waitFor()
     await page.getByText('From voice:').waitFor()
     await waitForHashWithout(page, 'voice=')
     await page.waitForFunction(() => document.body.innerText.includes('Codex Test'))
@@ -403,19 +403,19 @@ try {
   await scenario('a spoken agent switches the new-chat model to that agent', async (page) => {
     await page.goto(`${base}#/?voice=${code('A')}`)
     await page.waitForFunction(() => document.querySelector('textarea.thread-composer-input')?.value === 'tidy the bot copy')
-    await page.getByRole('button', { name: 'Choose workspace folder' }).filter({ hasText: 'slack-ai' }).waitFor()
+    await page.getByRole('button', { name: 'Choose a folder' }).filter({ hasText: 'slack-ai' }).waitFor()
     await page.waitForFunction(() => document.body.innerText.includes('Claude Test'))
     assert.ok(!(await page.evaluate(() => document.body.innerText.includes('Codex Test'))), 'the Codex model is no longer selected')
   })
 
   await scenario('new-chat link with an unclear project opens the project picker', async (page) => {
     await page.goto(`${base}#/?voice=${code('U')}`)
-    await page.getByRole('listbox', { name: 'Workspace folders' }).waitFor()
+    await page.getByRole('listbox', { name: 'Folders' }).waitFor()
     await page.waitForFunction(() => document.querySelector('textarea.thread-composer-input')?.value === 'check the logs')
     await page.screenshot({ path: `${shotsDir}/06-new-chat-project-picker.png` })
     await page.keyboard.press('Escape')
     await page.getByRole('group', { name: 'Which project?' }).getByRole('button', { name: 'slack-ai' }).click()
-    await page.getByRole('button', { name: 'Choose workspace folder' }).filter({ hasText: 'slack-ai' }).waitFor()
+    await page.getByRole('button', { name: 'Choose a folder' }).filter({ hasText: 'slack-ai' }).waitFor()
     assert.equal(await page.getByRole('group', { name: 'Which project?' }).count(), 0, 'choices go away once chosen')
   })
 
@@ -624,7 +624,7 @@ try {
     await openPanel(page)
     await sayIntoPanel(page)
     await page.waitForFunction(() => document.querySelector('textarea.thread-composer-input')?.value === 'find out why customer emails bounce')
-    await page.getByRole('button', { name: 'Choose workspace folder' }).filter({ hasText: 'hr-ai' }).waitFor()
+    await page.getByRole('button', { name: 'Choose a folder' }).filter({ hasText: 'hr-ai' }).waitFor()
   }, { command: ['N'] })
 
   await scenario('an unclear chat opens the chooser', async (page) => {
@@ -824,7 +824,7 @@ try {
     await page.goto(`${base}#/?voice=${code('U')}`)
     const chips = page.getByRole('group', { name: 'Start in which project?' })
     await chips.waitFor()
-    assert.equal(await page.getByRole('listbox', { name: 'Workspace folders' }).count(), 0, 'the folder list stays closed; the chips are one tap')
+    assert.equal(await page.getByRole('listbox', { name: 'Folders' }).count(), 0, 'the folder list stays closed; the chips are one tap')
     await tallEnough(chips.getByRole('button', { name: 'Start in slack-ai' }), 'project chip')
     await page.getByRole('button', { name: 'Edit first' }).waitFor()
     await page.screenshot({ path: `${shotsDir}/49-one-tap-project-chooser.png` })
@@ -838,7 +838,7 @@ try {
     await page.goto(`${base}#/?voice=${code('U')}`)
     await page.getByRole('button', { name: 'Edit first' }).click()
     await page.getByRole('group', { name: 'Which project?' }).getByRole('button', { name: 'slack-ai' }).click()
-    await page.getByRole('button', { name: 'Choose workspace folder' }).filter({ hasText: 'slack-ai' }).waitFor()
+    await page.getByRole('button', { name: 'Choose a folder' }).filter({ hasText: 'slack-ai' }).waitFor()
     assert.equal(await composer(page).inputValue(), 'check the logs')
     assert.equal(sendRequests.length, 0)
   }, { voiceSettings: { autoSend: true, delaySeconds: 0 } })

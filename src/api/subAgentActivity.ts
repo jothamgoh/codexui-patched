@@ -23,7 +23,7 @@ export function normalizeSubAgentActivity(item: Record<string, unknown>): UiMess
   const kinds = new Map<string, [SubAgentActivityData['status'], string]>([
     ['started', ['active', 'Started working']],
     ['interacted', ['updated', 'Updated']],
-    ['interrupted', ['interrupted', 'Interrupted']],
+    ['interrupted', ['interrupted', 'Stopped']],
     ['completed', ['completed', 'Finished']],
   ])
   const [status, statusLabel] = kinds.get(text(item.kind, 80)) ?? ['unknown', 'Activity']
@@ -33,7 +33,7 @@ export function normalizeSubAgentActivity(item: Record<string, unknown>): UiMess
     : null
   const name = text(item.name ?? item.agentNickname, 120)
     || agentName(item.agentPath ?? item.agent_path)
-    || 'Agent'
+    || 'Helper'
   const task = text(item.prompt ?? item.task ?? item.objective, 600) || null
   return {
     id,

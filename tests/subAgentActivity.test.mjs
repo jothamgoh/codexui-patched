@@ -58,7 +58,7 @@ test('agent lifecycle comes from kind even when the activity item and parent tur
   for (const [kind, status, statusLabel] of [
     ['started', 'active', 'Started working'],
     ['interacted', 'updated', 'Updated'],
-    ['interrupted', 'interrupted', 'Interrupted'],
+    ['interrupted', 'interrupted', 'Stopped'],
     ['completed', 'completed', 'Finished'],
   ]) {
     const message = normalizeSubAgentActivity({ ...base, kind, status: 'completed' })
@@ -78,8 +78,8 @@ test('retains explicit agent names and bounded task context without dumping raw 
 test('unknown kinds and incomplete optional data render a bounded neutral fallback', () => {
   for (const kind of ['future-event', 'toString', undefined]) {
     const message = normalizeSubAgentActivity({ id: 'event-1', type: 'subAgentActivity', kind, agentThreadId: {}, agentPath: '/root/' })
-    assert.equal(message.text, 'Agent activity')
-    assert.deepEqual(message.subAgentActivity, { threadId: null, name: 'Agent', status: 'unknown', statusLabel: 'Activity', task: null })
+    assert.equal(message.text, 'Helper activity')
+    assert.deepEqual(message.subAgentActivity, { threadId: null, name: 'Helper', status: 'unknown', statusLabel: 'Activity', task: null })
   }
   assert.equal(normalizeSubAgentActivity({ type: 'agentMessage', id: 'other' }), null)
 })

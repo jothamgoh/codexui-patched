@@ -4,6 +4,7 @@ import { Check, MessageCircleQuestion } from '@lucide/vue'
 import { Button } from '../ui/button'
 import DictationField from './DictationField.vue'
 import { encodeAsyncQuestionReply, type AsyncQuestion, type AsyncQuestionDraft } from '../../api/requestUserInput'
+import { isClaudeThreadId } from '../../utils/chatProvider'
 
 const props = defineProps<{
   question: AsyncQuestion
@@ -59,7 +60,7 @@ async function send(): Promise<void> {
       <DictationField v-if="draft.choice === -1 || !question.options.length" v-model="draft.text" label="Your answer" multiline :rows="3" :disabled="draft.sending" placeholder="Type or dictate your answer" @busy-change="draft.dictating = $event" />
       <p v-if="draft.error" class="async-question-error" role="alert">{{ draft.error }} Your answer is still here.</p>
       <div class="async-question-footer">
-        <span>Codex can keep working while you decide.</span>
+        <span>{{ isClaudeThreadId(threadId) ? 'Claude' : 'Codex' }} can keep working while you decide.</span>
         <Button type="submit" :disabled="!submit || busy || !answerText">{{ draft.sending ? 'Sending…' : 'Send answer' }}</Button>
       </div>
     </template>

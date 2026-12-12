@@ -11,7 +11,7 @@
             class="new-thread-where-row"
             type="button"
             :disabled="disabled"
-            aria-label="Choose workspace folder"
+            aria-label="Choose a folder"
           >
             <IconTablerFolder class="new-thread-where-icon" aria-hidden="true" />
             <span class="new-thread-where-label">Where</span>

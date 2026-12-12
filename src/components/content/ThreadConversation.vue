@@ -420,27 +420,27 @@
               <fieldset class="request-decisions" :disabled="request.replyState === 'sending'">
 
               <section v-if="request.method === 'item/commandExecution/requestApproval'" class="request-actions">
-                <button type="button" class="request-button request-button-primary" v-if="requestAllowsDecision(request, 'accept')" @click="onRespondApproval(request.id, 'accept')">Accept</button>
-                <button type="button" class="request-button" v-if="requestAllowsDecision(request, 'acceptForSession')" @click="onRespondApproval(request.id, 'acceptForSession')">Accept for Session</button>
+                <button type="button" class="request-button request-button-primary" v-if="requestAllowsDecision(request, 'accept')" @click="onRespondApproval(request.id, 'accept')">Allow once</button>
+                <button type="button" class="request-button" v-if="requestAllowsDecision(request, 'acceptForSession')" @click="onRespondApproval(request.id, 'acceptForSession')">Allow for this chat</button>
                 <button type="button" class="request-button" v-if="requestAllowsDecision(request, 'decline')" @click="onRespondApproval(request.id, 'decline')">Decline</button>
                 <button type="button" class="request-button" v-if="requestAllowsDecision(request, 'cancel')" @click="onRespondApproval(request.id, 'cancel')">Cancel</button>
               </section>
 
               <section v-else-if="request.method === 'item/fileChange/requestApproval' || request.method === 'item/permissions/requestApproval'" class="request-actions">
-                <button type="button" class="request-button request-button-primary" v-if="requestAllowsDecision(request, 'accept')" @click="onRespondApproval(request.id, 'accept')">Accept</button>
-                <button type="button" class="request-button" v-if="requestAllowsDecision(request, 'acceptForSession')" @click="onRespondApproval(request.id, 'acceptForSession')">{{ asRecord(request.params)?.permissionKind === 'computerUse' ? 'Allow for this chat' : 'Accept for Session' }}</button>
+                <button type="button" class="request-button request-button-primary" v-if="requestAllowsDecision(request, 'accept')" @click="onRespondApproval(request.id, 'accept')">Allow once</button>
+                <button type="button" class="request-button" v-if="requestAllowsDecision(request, 'acceptForSession')" @click="onRespondApproval(request.id, 'acceptForSession')">Allow for this chat</button>
                 <button type="button" class="request-button" v-if="requestAllowsDecision(request, 'decline')" @click="onRespondApproval(request.id, 'decline')">Decline</button>
                 <button type="button" class="request-button" v-if="requestAllowsDecision(request, 'cancel')" @click="onRespondApproval(request.id, 'cancel')">Cancel</button>
               </section>
 
               <section v-else-if="request.method === 'item/tool/call'" class="request-actions">
-                <button type="button" class="request-button request-button-primary" @click="onRespondToolCallFailure(request.id)">Fail Tool Call</button>
-                <button type="button" class="request-button" @click="onRespondToolCallSuccess(request.id)">Success (Empty)</button>
+                <button type="button" class="request-button request-button-primary" @click="onRespondToolCallFailure(request.id)">Fail the tool call</button>
+                <button type="button" class="request-button" @click="onRespondToolCallSuccess(request.id)">Answer with nothing</button>
               </section>
 
               <section v-else class="request-actions">
-                <button type="button" class="request-button request-button-primary" @click="onRespondEmptyResult(request.id)">Return Empty Result</button>
-                <button type="button" class="request-button" @click="onRejectUnknownRequest(request.id)">Reject Request</button>
+                <button type="button" class="request-button request-button-primary" @click="onRespondEmptyResult(request.id)">Answer with nothing</button>
+                <button type="button" class="request-button" @click="onRejectUnknownRequest(request.id)">Refuse</button>
               </section>
               </fieldset>
             </article>
@@ -565,7 +565,7 @@
           <div class="continue-chat-dialog-header">
             <DialogTitle class="continue-chat-dialog-title">Continue in a new chat</DialogTitle>
             <DialogDescription id="continue-chat-description" class="continue-chat-dialog-description">
-              Choose whether the new chat should share these files or work in an isolated Git checkout.
+              Choose whether the new chat shares these files or works in a Git checkout of its own.
             </DialogDescription>
           </div>
 
@@ -580,12 +580,12 @@
               <IconTablerGitFork class="continue-chat-option-icon" />
               <span class="continue-chat-option-copy">
                 <span class="continue-chat-option-label">
-                  {{ threadHasWorktree ? 'Use this worktree' : 'Use this workspace' }}
+                  {{ threadHasWorktree ? 'Use this worktree' : 'Use this folder' }}
                 </span>
                 <span class="continue-chat-option-description">
                   {{ threadHasWorktree
-                    ? 'Continue from this response in the same worktree'
-                    : 'Continue from this response in a new local chat' }}
+                    ? 'Carry on from this reply in the same worktree'
+                    : 'Carry on from this reply in a new chat, in the same folder' }}
                 </span>
               </span>
             </Button>
@@ -600,7 +600,7 @@
               <IconTablerGitFork class="continue-chat-option-icon" />
               <span class="continue-chat-option-copy">
                 <span class="continue-chat-option-label">Use a new worktree</span>
-                <span class="continue-chat-option-description">Continue from this response in a new isolated Git worktree</span>
+                <span class="continue-chat-option-description">Carry on from this reply in a new Git worktree of its own</span>
               </span>
             </Button>
           </div>
@@ -670,7 +670,7 @@
         data-response-selection-actions
         data-response-selection-mode="mobile"
         role="toolbar"
-        aria-label="Selected response text actions"
+        aria-label="Actions for the selected text"
         @pointerdown.stop
       >
         <span v-if="!isResponseAnnotationDictationSupported" class="response-selection-dock-label">
@@ -819,7 +819,7 @@
             'is-selected': editingResponseAnnotationId === marker.id || hoveredResponseAnnotationId === marker.id,
           }"
           :style="responseAnnotationMarkerStyle(marker)"
-          :aria-label="`Response annotation ${marker.label}`"
+          :aria-label="`Comment ${marker.label}`"
           :aria-describedby="marker.annotation.annotation?.trim() ? `response-annotation-preview-${marker.id}` : undefined"
           :data-response-text-annotation-id="marker.id"
           @pointerdown.stop
@@ -1019,9 +1019,9 @@ function messageDeliveryState(message: UiMessage): 'pending' | 'sent' | 'failed'
 
 function messageDeliveryLabel(message: UiMessage): string {
   const state = messageDeliveryState(message)
-  if (state === 'pending') return 'Steering…'
-  if (state === 'sent') return 'Sent to current turn'
-  if (state === 'failed') return 'Couldn’t steer'
+  if (state === 'pending') return 'Sending while it replies…'
+  if (state === 'sent') return 'Sent while it was replying'
+  if (state === 'failed') return 'Couldn’t send'
   return ''
 }
 
@@ -1116,10 +1116,10 @@ function commandStatusLabel(message: UiMessage): string {
   if (!ce) return ''
   switch (ce.status) {
     case 'inProgress': return '⟳ Running'
-    case 'completed': return ce.exitCode === 0 ? '✓ Completed' : `✗ Exit ${ce.exitCode ?? '?'}`
+    case 'completed': return ce.exitCode === 0 ? '✓ Done' : `✗ Failed (exit code ${ce.exitCode ?? '?'})`
     case 'failed': return '✗ Failed'
     case 'declined': return '⊘ Declined'
-    case 'interrupted': return '⊘ Interrupted'
+    case 'interrupted': return '⊘ Stopped'
     default: return ''
   }
 }
@@ -2366,7 +2366,7 @@ function requestTitle(request: UiServerRequest): string {
   if (request.method === 'item/commandExecution/requestApproval') return 'Permission to run a command'
   if (request.method === 'item/fileChange/requestApproval') return 'Permission to edit files'
   if (request.method === 'item/permissions/requestApproval' && asRecord(request.params)?.permissionKind === 'computerUse') return 'Permission to control this Mac'
-  if (request.method === 'item/tool/call') return 'Tool response needed'
+  if (request.method === 'item/tool/call') return 'A tool needs an answer'
   return request.method
 }
 
@@ -2379,7 +2379,7 @@ function requestCommand(request: UiServerRequest): string {
 
 function requestPath(request: UiServerRequest): string {
   const params = asRecord(request.params)
-  if (request.method === 'item/fileChange/requestApproval' && typeof params?.grantRoot === 'string') return `Requested write access: ${params.grantRoot}`
+  if (request.method === 'item/fileChange/requestApproval' && typeof params?.grantRoot === 'string') return `Wants to write to: ${params.grantRoot}`
   return typeof params?.cwd === 'string' ? `Folder: ${params.cwd}` : ''
 }
 
@@ -2501,7 +2501,7 @@ const rollbackConfirmBody = computed(() => {
   ), message.turnIndex)
   const later = lastTurnIndex - message.turnIndex
   return later > 0
-    ? `This removes this message and ${later} later ${later === 1 ? 'turn' : 'turns'}.`
+    ? `This removes this message and everything after it: ${later} more ${later === 1 ? 'message' : 'messages'} and their replies.`
     : 'This removes this message.'
 })
 

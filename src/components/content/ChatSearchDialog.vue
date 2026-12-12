@@ -244,7 +244,7 @@ const emptyTitle = computed(() =>
 const emptyDescription = computed(() => {
   if (!normalizedQuery.value) return 'Your recent conversations will appear here.'
   if (searchFailed.value) return 'Message search is temporarily unavailable. Try again.'
-  return 'Try a different title, message, or project name.'
+  return 'Try a different title, message, or folder name.'
 })
 
 function projectLabel(thread: UiThread): string {

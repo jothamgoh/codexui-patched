@@ -37,7 +37,7 @@ try {
   await page.goto('http://127.0.0.1:4195/output/computer-use-approval/index.html')
   await page.getByText('Permission to control this Mac', { exact: true }).waitFor()
   await page.getByText('Claude requested a Computer Use action. Review the current task before allowing it.', { exact: true }).waitFor()
-  assert.equal(await page.getByRole('button', { name: 'Accept', exact: true }).count(), 1)
+  assert.equal(await page.getByRole('button', { name: 'Allow once', exact: true }).count(), 1)
   assert.equal(await page.getByRole('button', { name: 'Allow for this chat', exact: true }).count(), 1)
   assert.equal(await page.getByRole('button', { name: 'Decline', exact: true }).count(), 1)
   await page.screenshot({ path: `${output}/desktop.png` })

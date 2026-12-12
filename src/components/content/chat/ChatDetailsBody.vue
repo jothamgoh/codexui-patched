@@ -187,7 +187,7 @@ function folderOf(path: string): string {
     </section>
 
     <section class="details-section" aria-labelledby="details-session">
-      <h3 id="details-session" class="details-heading">Session</h3>
+      <h3 id="details-session" class="details-heading">About this chat</h3>
       <dl class="details-session">
         <template v-for="row in view.session" :key="row.label">
           <dt>{{ row.label }}</dt>

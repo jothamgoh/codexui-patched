@@ -60,6 +60,10 @@ of your computer to this repository.
   that suggested it hears when the task's chat finishes, checks the result and
   reports back, without a second alert. See
   [Task follow-ups](documentation/INBOX.md#task-follow-ups).
+- **Give each topic a channel.** A channel is a Claude chat that knows the
+  topic's purpose, starts tasks for the work you ask for, sends your
+  follow-ups to them and reports back. See the
+  [Channels guide](documentation/CHANNELS.md).
 - **Use voice and attachments.** Dictate a prompt or attach local files and
   images.
 - **Keep a draft in each chat.** Switch between chats without losing unsent

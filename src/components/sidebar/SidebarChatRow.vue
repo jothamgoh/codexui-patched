@@ -1,21 +1,14 @@
 <template>
-  <div class="chat-row" :class="{ 'is-phone': isMobile, 'is-swiping': gestures.offset.value !== 0 || swipeOpen }">
+  <div class="chat-row" :class="{ 'is-phone': isMobile, 'is-swiping': gestures.offset.value !== 0 || leaving }">
     <template v-if="canSwipe">
       <div class="chat-row-swipe is-pin" :class="{ 'is-shown': gestures.offset.value > 0 }" aria-hidden="true">
         <IconTablerPin />
         <span>{{ row.pinned ? 'Unpin' : 'Pin' }}</span>
       </div>
-      <button
-        class="chat-row-swipe is-archive"
-        :class="{ 'is-shown': gestures.offset.value < 0 || swipeOpen }"
-        type="button"
-        :tabindex="swipeOpen ? 0 : -1"
-        :aria-hidden="!swipeOpen"
-        @click="emit('archive')"
-      >
+      <div class="chat-row-swipe is-archive" :class="{ 'is-shown': gestures.offset.value < 0 || leaving }" aria-hidden="true">
         <IconTablerArchive />
         <span>Archive</span>
-      </button>
+      </div>
     </template>
     <SidebarMenuRow
       v-bind="$attrs"
@@ -121,7 +114,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useMobile } from '../../composables/useMobile'
 import type { ChatRow, ChatRowLine, ChatRowState } from '../../utils/chatsView'
 import { isClaudeThreadId } from '../../utils/chatProvider'
@@ -141,7 +134,8 @@ import SidebarMenuRow from './SidebarMenuRow.vue'
  * One chat in the Chats list: its state's mark, its title with what kind of chat it is, and a line
  * in Duet's words ("Needs your OK · Run the tests", "Running wc -l", "Finished 2 h ago · web-app").
  * With a mouse, rename, archive and pin show on hover. On a phone, the ⋯ button or a long press
- * opens its actions, a swipe to the right pins it, and a swipe to the left shows Archive.
+ * opens its actions, a swipe to the right pins it, and a swipe to the left archives it at once: the
+ * row slides away, and the list offers Undo (SidebarThreadTree).
  */
 defineOptions({ inheritAttrs: false })
 
@@ -158,8 +152,6 @@ const props = defineProps<{
   renaming: boolean
   /** With a mouse, Archive waits for a second click. */
   archiveConfirm: boolean
-  /** On a phone, Archive shows after a swipe to the left. */
-  swipeOpen: boolean
 }>()
 
 const renameDraft = defineModel<string>('renameDraft', { default: '' })
@@ -174,8 +166,6 @@ const emit = defineEmits<{
   'rename-busy': [busy: boolean]
   archive: []
   menu: []
-  'swipe-open': []
-  'swipe-close': []
   leave: []
   keydown: [event: KeyboardEvent]
 }>()
@@ -233,34 +223,50 @@ watch([tagsRef, () => tags.value.join('|')], () => void nextTick(measureTags), {
 onMounted(() => { void document.fonts?.ready.then(measureTags) })
 
 const canSwipe = computed(() => isMobile.value && props.actions && !props.renaming)
-const REVEAL_PX = 96
-let ignoreClickUntil = 0
+/** How long the row takes to slide away once a swipe archives it. */
+const LEAVE_MS = 200
+/** The row is sliding away after a swipe that archived it. */
+const leaving = ref(false)
+let leaveTimer: ReturnType<typeof setTimeout> | null = null
 
 const gestures = useRowGestures({
-  canLongPress: () => canSwipe.value,
-  canSwipe: (direction) => canSwipe.value && (direction === 'right' || !props.swipeOpen),
+  canLongPress: () => canSwipe.value && !leaving.value,
+  canSwipe: () => canSwipe.value && !leaving.value,
   onLongPress: () => emit('menu'),
-  onSwipe: (direction) => direction === 'left' ? emit('swipe-open') : emit('pin'),
+  onSwipe: (direction) => direction === 'left' ? archiveBySwipe() : emit('pin'),
+})
+
+/** A swipe to the left archives at once: the row slides off, then the list archives it, with Undo. */
+function archiveBySwipe(): void {
+  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    emit('archive')
+    return
+  }
+  leaving.value = true
+  leaveTimer = setTimeout(() => {
+    leaveTimer = null
+    leaving.value = false
+    emit('archive')
+  }, LEAVE_MS)
+}
+
+onBeforeUnmount(() => {
+  if (leaveTimer) clearTimeout(leaveTimer)
 })
 
 const faceStyle = computed(() => {
+  if (leaving.value) return { transform: 'translateX(-100%)', transition: `transform ${LEAVE_MS.toString()}ms cubic-bezier(0.4, 0, 1, 1)` }
   const offset = gestures.offset.value
   if (offset !== 0) return { transform: `translateX(${offset.toString()}px)`, transition: 'none' }
-  return props.swipeOpen ? { transform: `translateX(-${REVEAL_PX.toString()}px)` } : undefined
+  return undefined
 })
 
-/** A touch on a row whose Archive shows puts the row back, and opens nothing. */
 function onTouchStart(event: TouchEvent): void {
-  if (props.swipeOpen) {
-    ignoreClickUntil = Date.now() + 450
-    emit('swipe-close')
-    return
-  }
   gestures.onTouchStart(event)
 }
 
 function onClick(): void {
-  if (gestures.swallowsClick() || Date.now() < ignoreClickUntil) return
+  if (gestures.swallowsClick() || leaving.value) return
   emit('open')
 }
 </script>
@@ -653,10 +659,10 @@ span.thread-status-indicator.is-background {
   color: var(--accent-strong);
 }
 
+/* Under the row as it is swiped off: red, with Archive at the edge the row leaves from. */
 .chat-row-swipe.is-archive {
-  left: auto;
-  width: 96px;
-  justify-content: center;
+  justify-content: flex-end;
+  padding-right: 20px;
   background: var(--status-danger);
   color: #fff;
 }

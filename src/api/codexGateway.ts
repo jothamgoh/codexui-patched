@@ -773,6 +773,11 @@ export async function archiveThread(threadId: string): Promise<void> {
   await callRpc('thread/archive', { threadId })
 }
 
+/** Brings an archived chat back to the chat lists; Codex and Claude chats both take it. */
+export async function unarchiveThread(threadId: string): Promise<void> {
+  await callRpc('thread/unarchive', { threadId })
+}
+
 export async function deleteThread(threadId: string): Promise<void> {
   await callRpc('thread/delete', { threadId })
 }

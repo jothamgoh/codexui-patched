@@ -205,6 +205,8 @@
         </button>
       </div>
     </BottomSheet>
+    <!-- Phones: a chat archived here can come back for a few seconds. -->
+    <InboxUndoToast v-if="isMobile" class="chats-undo" :offer="archiveUndoOffer(archived)" @undo="undoArchive" @expire="archived = null" />
   </section>
 </template>
 
@@ -237,7 +239,9 @@ import IconTablerFolderOpen from '../icons/IconTablerFolderOpen.vue'
 import IconTablerPin from '../icons/IconTablerPin.vue'
 import DictationField from '../content/DictationField.vue'
 import ThreadHelpers from '../content/ThreadHelpers.vue'
+import InboxUndoToast from '../content/inbox/InboxUndoToast.vue'
 import BottomSheet from '../ui/sheet/BottomSheet.vue'
+import { archivedChat, archiveUndoOffer, undoArchivePins, type ArchivedChat } from './archiveUndo'
 import SidebarChatRow from './SidebarChatRow.vue'
 import SidebarMenuRow from './SidebarMenuRow.vue'
 
@@ -272,6 +276,8 @@ const emit = defineEmits<{
   'set-thread-pinned': [intent: SetThreadPinnedIntent]
   'set-pinned-threads-order': [threadIds: string[]]
   archive: [threadId: string]
+  /** Undo of an archive on a phone: the chat comes back. */
+  unarchive: [threadId: string]
   'rename-thread': [payload: { threadId: string; name: string }]
   'start-new-thread': [projectName: string]
   'rename-project': [payload: { projectName: string; displayName: string }]
@@ -345,8 +351,11 @@ const renamingThreadId = ref('')
 const threadRenameDraft = ref('')
 const threadStatusFilter = ref<ChatsFilter>('all')
 const retainedUnreadThreadIds = ref<string[]>([])
-/** Phones: the row whose Archive shows after a swipe to the left. */
-const swipeOpenThreadId = ref('')
+/** Phones: the chat archived last, while its Undo is on offer. */
+const archived = ref<ArchivedChat | null>(null)
+let archiveCount = 0
+/** Chats archived here that leave the list at once, before the archive comes back from CodexUI. */
+const leavingThreadIds = ref<string[]>([])
 const openProjectMenuId = ref('')
 const projectMenuMode = ref<'actions' | 'rename'>('actions')
 const projectRenameDraft = ref('')
@@ -448,7 +457,9 @@ const isChronologicalView = computed(() => threadViewMode.value === 'chronologic
 
 const view = computed(() => buildChatsView({
   chats: props.chatActivity,
-  groups: props.groups,
+  groups: leavingThreadIds.value.length === 0
+    ? props.groups
+    : props.groups.map((group) => ({ ...group, threads: group.threads.filter((thread) => !leavingThreadIds.value.includes(thread.id)) })),
   pinnedThreadIds: pinnedThreadIds.value,
   pinnedThreads: pinnedThreadById.value,
   decisions: props.decisions,
@@ -636,7 +647,6 @@ function rowProps(row: ChatRow, scope: ThreadDragScope | null, projectName = '',
     renameDraft: threadRenameDraft.value,
     'onUpdate:renameDraft': (value: string) => { threadRenameDraft.value = value },
     archiveConfirm: isArchiveConfirming(threadId),
-    swipeOpen: swipeOpenThreadId.value === threadId,
     draggable: reorder,
     'data-thread-dragging': isThreadDragging(threadId),
     'data-thread-drop-position': scope ? getThreadDropPosition(scope, projectName, index) : null,
@@ -651,10 +661,8 @@ function rowProps(row: ChatRow, scope: ThreadDragScope | null, projectName = '',
     onRenameCancel: cancelThreadRename,
     onRenameBlur: () => { if (!renameDictating.value) commitThreadRename(row) },
     onRenameBusy: (busy: boolean) => onRenameDictation(row, busy),
-    onArchive: () => onArchiveClick(threadId),
+    onArchive: () => onArchiveClick(row),
     onMenu: () => openRowMenu(row),
-    onSwipeOpen: () => { swipeOpenThreadId.value = threadId },
-    onSwipeClose: () => { if (swipeOpenThreadId.value === threadId) swipeOpenThreadId.value = '' },
     onLeave: () => onThreadRowLeave(threadId),
     onKeydown: (event: KeyboardEvent) => { if (scope) onThreadKeyDown(event, threadId, scope, projectName) },
   }
@@ -720,13 +728,11 @@ function togglePin(threadId: string): void {
 }
 
 function onSelect(threadId: string): void {
-  swipeOpenThreadId.value = ''
   emit('select', threadId)
 }
 
 function beginThreadRename(row: ChatRow): void {
   archiveConfirmThreadId.value = ''
-  swipeOpenThreadId.value = ''
   renamingThreadId.value = row.threadId
   threadRenameDraft.value = row.title
   void nextTick(() => {
@@ -765,28 +771,49 @@ function isArchiveConfirming(threadId: string): boolean {
   return !isMobile.value && archiveConfirmThreadId.value === threadId
 }
 
-function archiveThread(threadId: string): void {
+/** How long a chat archived here stays out of the list while CodexUI archives it. */
+const LEAVING_MS = 8000
+
+function archiveThread(row: ChatRow): void {
+  const { threadId } = row
   archiveConfirmThreadId.value = ''
-  swipeOpenThreadId.value = ''
+  if (isMobile.value) {
+    archived.value = archivedChat(++archiveCount, threadId, row.title, pinnedThreadIds.value)
+    leavingThreadIds.value = [...leavingThreadIds.value, threadId]
+    setTimeout(() => { leavingThreadIds.value = leavingThreadIds.value.filter((id) => id !== threadId) }, LEAVING_MS)
+  }
   if (isPinned(threadId)) {
     emit('set-thread-pinned', { threadId, pinned: false })
   }
   emit('archive', threadId)
 }
 
-/** A phone archives from the Archive a swipe showed; a mouse clicks Archive twice. */
-function onArchiveClick(threadId: string): void {
+/** Undo brings the chat back, pinned where it was if it was pinned. */
+function undoArchive(): void {
+  const last = archived.value
+  if (!last) return
+  archived.value = null
+  leavingThreadIds.value = leavingThreadIds.value.filter((id) => id !== last.threadId)
+  emit('unarchive', last.threadId)
+  const pins = undoArchivePins(last, pinnedThreadIds.value)
+  if (!pins) return
+  emit('set-thread-pinned', pins.pin)
+  if (pins.order) emit('set-pinned-threads-order', pins.order)
+}
+
+/** A phone archives with a swipe to the left, Undo on offer; a mouse clicks Archive twice. */
+function onArchiveClick(row: ChatRow): void {
   if (isMobile.value) {
-    archiveThread(threadId)
+    archiveThread(row)
     return
   }
 
-  if (archiveConfirmThreadId.value !== threadId) {
-    archiveConfirmThreadId.value = threadId
+  if (archiveConfirmThreadId.value !== row.threadId) {
+    archiveConfirmThreadId.value = row.threadId
     return
   }
 
-  archiveThread(threadId)
+  archiveThread(row)
 }
 
 /** Phones: a row's ⋯ (or a long press) opens Rename, Pin and Archive in a sheet; archiving takes a second tap there. */
@@ -794,7 +821,6 @@ const rowMenuRow = ref<ChatRow | null>(null)
 const rowMenuArchiveConfirm = ref(false)
 
 function openRowMenu(row: ChatRow): void {
-  swipeOpenThreadId.value = ''
   rowMenuArchiveConfirm.value = false
   rowMenuRow.value = row
 }
@@ -824,7 +850,7 @@ function onRowMenuArchive(): void {
     return
   }
   closeRowMenu()
-  archiveThread(row.threadId)
+  archiveThread(row)
 }
 
 function getNewThreadButtonAriaLabel(projectName: string): string {
@@ -1957,5 +1983,15 @@ onBeforeUnmount(() => {
 .thread-tree-root.is-phone .thread-show-more-button {
   min-height: 36px;
   font-size: 15px;
+}
+
+/* The Undo note floats above the tab bar, as the Tasks tab's does. */
+.chats-undo {
+  position: fixed;
+  z-index: 30;
+  right: 0;
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 84px);
+  left: 0;
+  padding: 0 16px;
 }
 </style>

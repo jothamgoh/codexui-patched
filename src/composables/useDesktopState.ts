@@ -2,6 +2,7 @@ import { normalizeAskedQuestions, normalizeAsyncQuestions } from '../api/request
 import { computed, getCurrentInstance, provide, ref } from 'vue'
 import {
   archiveThread,
+  unarchiveThread,
   clearThreadGoal,
   consumeRateLimitResetCredit,
   createWorktree,
@@ -4467,6 +4468,16 @@ export function useDesktopState() {
     }
   }
 
+  /** Undo of an archive: the chat comes back to the lists. */
+  async function unarchiveThreadById(threadId: string): Promise<void> {
+    try {
+      await unarchiveThread(threadId)
+      await loadThreads()
+    } catch (unknownError) {
+      error.value = unknownError instanceof Error ? unknownError.message : 'Couldn’t bring the chat back'
+    }
+  }
+
   /** Erase a chat for good. Rejects with the server's reason, such as a chat still working. */
   async function deleteThreadById(threadId: string): Promise<void> {
     await deleteThread(threadId)
@@ -5538,6 +5549,7 @@ export function useDesktopState() {
     selectThreadFromSearch,
     setThreadScrollState,
     archiveThreadById,
+    unarchiveThreadById,
     deleteThreadById,
     renameThread,
     createThreadWithGoal,

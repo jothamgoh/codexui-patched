@@ -238,3 +238,31 @@ test('reordering the pinned chats on show keeps the hidden ones where they were'
   assert.deepEqual(mergeSubsetOrder(['a', 'b', 'c', 'd', 'e'], ['d', 'b', 'e']), ['a', 'd', 'c', 'b', 'e'])
   assert.deepEqual(mergeSubsetOrder(['a', 'b'], []), ['a', 'b'])
 })
+
+const { archivedChat, archiveUndoOffer, undoArchivePins } = await loadModule('../src/components/sidebar/archiveUndo.ts')
+const { applyPinnedThreadIntent } = await loadModule('../src/utils/pinnedThreads.ts')
+
+test('a chat archived with a swipe offers Undo, which brings it back pinned where it was', () => {
+  const pinned = ['claude-a', 'claude-b', 'claude-c']
+  const notPinned = archivedChat(1, 'claude-x', '  Draft the   December budget ', pinned)
+  assert.deepEqual(archiveUndoOffer(notPinned), { id: 'archive:1', message: 'Archived “Draft the December budget”' })
+  assert.equal(archiveUndoOffer(archivedChat(2, 'claude-y', '', pinned)).message, 'Chat archived')
+  assert.notEqual(archiveUndoOffer(archivedChat(3, 'claude-x', 'Same', pinned)).id, archiveUndoOffer(archivedChat(4, 'claude-x', 'Same', pinned)).id, 'a second archive starts its own offer')
+  assert.equal(archiveUndoOffer(null), null)
+  assert.equal(undoArchivePins(notPinned, pinned), null, 'a chat that was not pinned comes back unpinned')
+
+  // Undo pins it again as the server allows: PATCH adds a pin, a PUT may only reorder.
+  const after = (archived, today) => {
+    const steps = undoArchivePins(archived, today)
+    const patched = applyPinnedThreadIntent(today, steps.pin)
+    return { steps, order: steps.order ?? patched, sameMembers: steps.order === null || [...steps.order].sort().join() === [...patched].sort().join() }
+  }
+  const middle = archivedChat(5, 'claude-b', 'B', pinned)
+  assert.deepEqual(after(middle, ['claude-a', 'claude-c']), { steps: { pin: { threadId: 'claude-b', pinned: true, beforeThreadId: 'claude-c' }, order: null }, order: ['claude-a', 'claude-b', 'claude-c'], sameMembers: true })
+  const last = archivedChat(6, 'claude-c', 'C', pinned)
+  const lastBack = after(last, ['claude-a', 'claude-b'])
+  assert.deepEqual([lastBack.order, lastBack.sameMembers], [['claude-a', 'claude-b', 'claude-c'], true], 'the last comes back last: pinned, then moved')
+  const first = archivedChat(7, 'claude-a', 'A', pinned)
+  assert.deepEqual(after(first, ['claude-c']).order, ['claude-a', 'claude-c'], 'the chat it came before was unpinned meanwhile: before the next that is still there')
+  assert.deepEqual(after(archivedChat(8, 'claude-b', 'B', pinned), []).steps, { pin: { threadId: 'claude-b', pinned: true }, order: null }, 'the only pin left')
+})

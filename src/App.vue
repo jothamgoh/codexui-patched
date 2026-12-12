@@ -65,7 +65,7 @@
           @shortcut-threads-change="onShortcutThreadsChange"
           @set-thread-pinned="updatePinnedThread"
           @set-pinned-threads-order="reorderPinnedThreads"
-          @archive="onArchiveThread" @rename-thread="onRenameThread" @start-new-thread="onStartNewThread" @rename-project="onRenameProject"
+          @archive="onArchiveThread" @unarchive="onUnarchiveThread" @rename-thread="onRenameThread" @start-new-thread="onStartNewThread" @rename-project="onRenameProject"
           @remove-project="onRemoveProject" @reorder-project="onReorderProject"
           @reorder-thread="onReorderThread" />
 
@@ -737,6 +737,7 @@ const {
   selectThreadFromSearch,
   setThreadScrollState,
   archiveThreadById,
+  unarchiveThreadById,
   deleteThreadById,
   renameThread,
   createThreadWithGoal,
@@ -1630,6 +1631,10 @@ async function onSelectSearchThread(thread: UiThread): Promise<void> {
 
 function onArchiveThread(threadId: string): void {
   void archiveThreadById(threadId)
+}
+
+function onUnarchiveThread(threadId: string): void {
+  void unarchiveThreadById(threadId)
 }
 
 function onRenameThread(payload: { threadId: string; name: string }): void {

@@ -108,6 +108,9 @@ const PANEL = {
     { id: 'history-payouts', threadId: 'claude-payouts', turnId: 'turn-p', status: 'completed', title: 'Stripe payouts report', body: 'Weekly payouts summary sent.', completedAt: iso(1440), readAt: iso(1400) },
   ],
 }
+// `/#/` lands on the Everything channel's chat, empty here; it is not one of the panel's chats.
+const CHANNEL_CHAT = thread('claude-everything', 'Everything', '/work/hr-ai', 5000)
+const CHANNELS = { version: 1, channels: [{ id: 'everything', name: 'Everything', icon: 'layers', color: 'orange', purpose: '', cwd: '/work/hr-ai', threadId: CHANNEL_CHAT.id, createdAtIso: iso(5000), updatedAtIso: iso(5000) }] }
 const MODELS = [
   { id: 'gpt-codex-test', displayName: 'Codex Test', isDefault: true, modelProvider: 'openai' },
   { id: 'claude-test-model', displayName: 'Claude Test', modelProvider: 'anthropic' },
@@ -116,7 +119,7 @@ const MODELS = [
 function rpc(method, params) {
   if (method === 'thread/list') return { data: params?.sourceKinds ? [] : THREADS, nextCursor: null }
   if (method === 'thread/read' || method === 'thread/resume') {
-    const thread = THREADS.find((row) => row.id === params?.threadId)
+    const thread = [...THREADS, CHANNEL_CHAT].find((row) => row.id === params?.threadId)
     if (!thread) throw new Error('thread not found')
     return { thread: { ...thread, turns: [] } }
   }
@@ -261,10 +264,14 @@ async function scenario(name, run, panelOverrides = {}) {
     }
     // The desktop header's provider status is not under test; "unavailable" keeps it quiet.
     if (path.startsWith('/codex-api/providers')) return route.fulfill({ status: 503, json: { error: 'Not available in this test.' } })
+    if (path === '/codex-api/channels') return route.fulfill({ json: { data: CHANNELS } })
+    if (path === '/codex-api/channels/everything/chat') return route.fulfill({ json: { data: { threadId: CHANNEL_CHAT.id, snapshot: CHANNELS } } })
     if (path === '/codex-api/workspace-roots-state') return route.fulfill({ json: { data: { order: PROJECTS.map((project) => project.id), labels: {}, active: [] } } })
     if (path === '/codex-api/thread-read-state') return route.fulfill({ json: { data: { version: 1, readAtByThreadId: {}, unreadThreadIds: panel.unreadThreadIds } } })
     if (path === '/codex-api/pinned-threads') return route.fulfill({ json: { data: { threadIds: panel.pinnedThreadIds } } })
     if (path === '/codex-api/server-requests/pending') return route.fulfill({ json: { data: panel.pending } })
+    // The settings sheet's quiet hours, in the server's shape.
+    if (path === '/codex-api/notifications/schedule') return route.fulfill({ json: { data: { timeZone: 'Europe/London', quietHours: { enabled: false, from: '23:00', to: '08:00' } } } })
     if (path.startsWith('/codex-api/push/history')) return route.fulfill({ json: { data: { items: panel.history, unreadCount: 0, dismissals: [] } } })
     return route.fulfill({ json: { data: [] } })
   })
@@ -284,6 +291,10 @@ async function scenario(name, run, panelOverrides = {}) {
 }
 
 const base = `${vite.url}/output/voice-pages/index.html`
+// `/#/` lands on the current channel, Everything (66d81d2), and the bell's links leave the panel open
+// there; a voice command's new chat lands on the new-chat screen.
+const HOME = '#/channel/everything'
+const NEW_CHAT = '#/new'
 const composer = (page) => page.locator('textarea.thread-composer-input')
 const waitForHashWithout = (page, text) => page.waitForFunction((value) => !window.location.hash.includes(value), text)
 // The inbox: a panel on desktop, the full screen on a phone.
@@ -292,7 +303,7 @@ const bell = (page) => page.locator('button[aria-label^="Notifications:"]')
 const closePanel = (page) => page.getByRole('button', { name: /^Close (notifications|inbox)$/u }).click()
 const rowTitles = (locator) => locator.locator('.notification-row-title, .inbox-row-title')
 const section = (page, name) => page.locator(`[data-activity-section="${name}"]`)
-const filterPressed = (page, label) => page.getByRole('group', { name: 'Activity filter' }).getByRole('button', { name: new RegExp(`^${label}`, 'u') }).getAttribute('aria-pressed')
+const filterPressed = (page, label) => page.getByRole('group', { name: 'Which notifications' }).getByRole('button', { name: new RegExp(`^${label}`, 'u') }).getAttribute('aria-pressed')
 const voiceNote = (page) => page.getByRole('status', { name: 'Voice command' })
 const panelMic = (page) => sheet(page).locator('.inbox-header').getByRole('button', { name: /voice command/u })
 const micStatus = (page) => page.getByRole('status', { name: 'Voice mic' })
@@ -312,10 +323,10 @@ async function sayIntoPanel(page) {
   await micStatus(page).getByText(/^Listening… 0:0\d · tap to stop$/u).waitFor()
   await page.getByRole('button', { name: 'Stop and run the voice command' }).click()
 }
-async function openedOn(page, focus) {
+async function openedOn(page, focus, screen = HOME) {
   await sheet(page).waitFor()
   await page.waitForFunction((name) => document.querySelector(`[data-activity-section="${name}"]`)?.classList.contains('is-landing-focus'), focus)
-  await page.waitForFunction(() => window.location.hash === '#/')
+  await page.waitForFunction((hash) => window.location.hash === hash, screen)
 }
 /** How far the section's top sits below the top of the scrolling list. */
 const sectionOffset = (page, name) => page.evaluate((value) => {
@@ -356,7 +367,8 @@ try {
     assert.deepEqual(await choices.locator('.notification-row-title').allInnerTexts(), ['Stripe webhook bug', 'Stripe checkout copy', 'Stripe payouts report'])
     assert.equal(await choices.locator('.notification-unread-pill.is-accent').innerText(), 'Best match')
     assert.equal(await choices.getByText('Best match').count(), 1)
-    assert.equal((await choices.locator('.notification-row-meta').nth(1).textContent()).trim(), 'booking-platform·Codex·In progress·12m')
+    // Its age (12m when the run started) grows while the run goes on.
+    assert.match((await choices.locator('.notification-row-meta').nth(1).textContent()).trim(), /^booking-platform·Codex·In progress·1\dm$/u)
     assert.equal(await choices.locator('.notification-row-icon.is-running').count(), 1, 'the panel icon for a running chat')
     for (const row of await choices.locator('.notification-row').all()) assert.ok((await row.boundingBox()).height >= 48)
     await page.screenshot({ path: `${shotsDir}/02-close-call-picker.png` })
@@ -401,7 +413,9 @@ try {
     await page.goto(`${base}#/?voice=${code('A')}`)
     await page.waitForFunction(() => document.querySelector('textarea.thread-composer-input')?.value === 'tidy the bot copy')
     await page.getByRole('button', { name: 'Choose a folder' }).filter({ hasText: 'slack-ai' }).waitFor()
-    await page.waitForFunction(() => document.body.innerText.includes('Claude Test'))
+    // The phone's chip names the model without its provider; the placeholder names the agent.
+    await page.waitForFunction(() => document.querySelector('textarea.thread-composer-input')?.placeholder === 'Message Claude')
+    await page.locator('.composer-chip-text').getByText('Test', { exact: true }).waitFor()
     assert.ok(!(await page.evaluate(() => document.body.innerText.includes('Codex Test'))), 'the Codex model is no longer selected')
   })
 
@@ -419,7 +433,7 @@ try {
   await scenario('/new-thread keeps the voice code through its redirect', async (page) => {
     await page.goto(`${base}#/new-thread?voice=${code('N')}`)
     await page.waitForFunction(() => document.querySelector('textarea.thread-composer-input')?.value === 'find out why customer emails bounce')
-    assert.equal(await page.evaluate(() => window.location.hash), '#/')
+    assert.equal(await page.evaluate(() => window.location.hash), NEW_CHAT)
   })
 
   await scenario('an unknown route keeps the voice code through the catch-all redirect', async (page) => {
@@ -427,11 +441,11 @@ try {
     await page.waitForFunction(() => document.querySelector('textarea.thread-composer-input')?.value === 'find out why customer emails bounce')
   })
 
-  await scenario('an unknown chat falls back home and keeps the message', async (page) => {
+  await scenario('an unknown chat falls back to a new chat and keeps the message', async (page) => {
     await page.goto(`${base}#/thread/thread-gone?voice=${code('R')}`)
-    await page.waitForFunction(() => window.location.hash === '#/')
+    await page.waitForFunction((hash) => window.location.hash === hash, NEW_CHAT)
     await page.waitForFunction(() => document.querySelector('textarea.thread-composer-input')?.value === 'deploy it')
-    await page.getByText('That chat could not be opened.', { exact: false }).waitFor()
+    await page.getByText('That chat couldn’t be opened.', { exact: false }).waitFor()
   })
 
   await scenario("didn't catch that opens the panel at the top with what was heard and a mic to say it again", async (page) => {
@@ -439,7 +453,7 @@ try {
     await sheet(page).waitFor()
     await voiceNote(page).getByText("Didn't catch that").waitFor()
     await voiceNote(page).getByText('Heard: “uh can you, the thing from before”').waitFor()
-    await page.waitForFunction(() => window.location.hash === '#/')
+    await page.waitForFunction((hash) => window.location.hash === hash, HOME)
     assert.equal(await filterPressed(page, 'All'), 'true')
     assert.equal(await page.locator('.notification-activity, .inbox-list').evaluate((el) => el.scrollTop), 0)
     assert.equal(await page.locator('.is-landing-focus').count(), 0)
@@ -530,7 +544,7 @@ try {
   await scenario('an unknown section opens the panel at the top', async (page) => {
     await page.goto(`${base}#/?activity=everything`)
     await sheet(page).waitFor()
-    await page.waitForFunction(() => window.location.hash === '#/')
+    await page.waitForFunction((hash) => window.location.hash === hash, HOME)
     assert.equal(await page.locator('.is-landing-focus').count(), 0)
   })
 
@@ -540,14 +554,14 @@ try {
     await page.waitForTimeout(300) // the open animation moves the inbox
     const box = await sheet(page).boundingBox()
     assert.ok(box.y <= 1 && box.y + box.height >= 844 - 1, `the inbox fills the screen (${box.y}, ${box.y + box.height})`)
-    for (const name of ['Close inbox', 'Notification settings', 'Mark all as read', 'All']) {
+    for (const name of ['Close notifications', 'Notification settings', 'Mark all as read', 'All']) {
       const control = await page.getByRole('button', { name, exact: true }).boundingBox()
       assert.ok(control.height >= 44, `${name} is ${control.height}px tall`)
     }
     for (const row of await sheet(page).locator('.inbox-row-main').all()) assert.ok((await row.boundingBox()).height >= 48)
     await closePanel(page)
     await sheet(page).waitFor({ state: 'detached' })
-    assert.equal(await page.evaluate(() => window.location.hash), '#/')
+    assert.equal(await page.evaluate(() => window.location.hash), HOME)
     await composer(page).waitFor()
     await bell(page).click()
     await sheet(page).waitFor()
@@ -557,8 +571,9 @@ try {
   await scenario('the catch-all and /new-thread redirects keep the ?activity= link', async (page) => {
     await page.goto(`${base}#/some/old/link?activity=unread`)
     await openedOn(page, 'unread')
+    // /new-thread is the new-chat screen's old address: the panel opens over that screen.
     await page.goto(`${base}#/new-thread?activity=running`)
-    await openedOn(page, 'running')
+    await openedOn(page, 'running', NEW_CHAT)
   })
 
   // --- The panel's mic ------------------------------------------------------------
@@ -604,7 +619,7 @@ try {
     await page.waitForFunction(() => document.querySelector('[data-activity-section="running"]')?.classList.contains('is-landing-focus'))
     await voiceNote(page).getByText('Heard: “what\'s running”').waitFor()
     assert.equal(await sheet(page).evaluate((el) => el.classList.contains('is-landing')), false)
-    assert.equal(await page.evaluate(() => window.location.hash), '#/')
+    assert.equal(await page.evaluate(() => window.location.hash), HOME)
     await page.screenshot({ path: `${shotsDir}/23-panel-mic-list.png` })
   }, { command: ['G'] })
 
@@ -656,7 +671,7 @@ try {
     await voiceNote(page).getByText("Didn't catch that").waitFor()
     await voiceNote(page).getByText('Heard: “uh can you, the thing from before”').waitFor()
     assert.equal(await panelMic(page).getAttribute('aria-label'), 'Say a voice command')
-    assert.equal(await page.evaluate(() => window.location.hash), '#/')
+    assert.equal(await page.evaluate(() => window.location.hash), HOME)
     await page.screenshot({ path: `${shotsDir}/27-panel-mic-not-understood.png` })
   }, { command: ['X'] })
 
@@ -682,7 +697,7 @@ try {
     await page.evaluate(() => { window.__mic.empty = false })
     await sayIntoPanel(page)
     await micStatus(page).getByText("Didn't hear anything. Tap the mic and try again.").waitFor()
-    assert.equal(await page.evaluate(() => window.location.hash), '#/')
+    assert.equal(await page.evaluate(() => window.location.hash), HOME)
   }, { command: ['Q'] })
 
   await scenario('a failed command offers Retry, which sends the same recording again', async (page, { commandRequests }) => {
@@ -871,8 +886,8 @@ try {
       const delay = group.getByRole('combobox', { name: 'Undo window' })
       assert.equal(await delay.inputValue(), '0')
       assert.deepEqual(await delay.locator('option').allInnerTexts(), ['Send immediately', '3 s to cancel', '5 s to cancel', '10 s to cancel'])
-      const project = group.getByRole('combobox', { name: 'Default project for voice new chats' })
-      assert.equal(await project.locator('option').first().innerText(), 'notes (server)')
+      const project = group.getByRole('combobox', { name: 'Folder for new chats by voice' })
+      assert.equal(await project.locator('option').first().innerText(), 'notes (the default)')
       await group.scrollIntoViewIfNeeded()
       await page.screenshot({ path: `${shotsDir}/51-voice-settings${desktop ? '-desktop' : ''}.png` })
       await delay.selectOption('5')

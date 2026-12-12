@@ -1,7 +1,7 @@
-import { createRouter, createWebHashHistory } from 'vue-router'
+import { createRouter, createWebHashHistory, START_LOCATION } from 'vue-router'
 import { readCurrentChannelId } from '../composables/useChannels'
 import { EVERYTHING_CHANNEL_ID } from '../types/channels'
-import { landingRoute } from '../utils/appRoutes'
+import { coldTaskLanding, landingRoute } from '../utils/appRoutes'
 
 const EmptyRouteView = {
   render: () => null,
@@ -79,6 +79,16 @@ const router = createRouter({
     },
     { path: '/:pathMatch(.*)*', redirect: { name: 'home' } },
   ],
+})
+
+/** Phones, as useMobile reads them. */
+const PHONE_QUERY = '(max-width: 767px)'
+
+// A phone sent straight to a task, the app's first screen being a link to it, opens it over Tasks,
+// as it does from Tasks, instead of over a blank screen (see coldTaskLanding).
+router.beforeEach((to, from) => {
+  if (from !== START_LOCATION || typeof window === 'undefined' || !window.matchMedia(PHONE_QUERY).matches) return true
+  return coldTaskLanding(to) ?? true
 })
 
 export default router

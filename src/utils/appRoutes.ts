@@ -28,7 +28,8 @@ export function legacyCardFromQuery(query: LocationQuery): string {
  * - `?activity=todos`, a chat's link to the to-do list, opens Tasks;
  * - a voice command's new chat (`?voice=<code>`) opens the new-chat screen with it typed in;
  * - anything else opens the current channel's chat, where `?todo=<id>` opens a task page over it
- *   and `?activity=<section>` the bell.
+ *   and `?activity=<section>` the bell; a phone the link opens cold lands on Tasks instead
+ *   (coldTaskLanding).
  */
 export function landingRoute(query: LocationQuery, channelId: string): RouteLocationRaw {
   const card = legacyCardFromQuery(query)
@@ -36,6 +37,19 @@ export function landingRoute(query: LocationQuery, channelId: string): RouteLoca
   if (query.activity === 'todos') return { name: 'tasks', query: {} }
   if (typeof query.voice === 'string' && query.activity === undefined) return { name: 'new-chat', query }
   return { name: 'channel', params: { channelId }, query }
+}
+
+/**
+ * Where a phone opens a task it was sent to cold, the app's first screen being a link to it
+ * (`/#/task/<id>`, or `/#/?todo=<id>` from a push or a message): Tasks, with the task asked for in
+ * its query, so the task opens over the Tasks screen as it does from Tasks, and going back from it
+ * goes to Tasks. Null for any other address, and on Tasks itself, which opens it already.
+ */
+export function coldTaskLanding(to: { name?: unknown; params?: Record<string, unknown>; query: LocationQuery }): RouteLocationRaw | null {
+  if (to.name === 'tasks') return null
+  const raw = to.name === 'task' ? to.params?.todoId : to.query.todo
+  const todoId = typeof raw === 'string' ? raw.trim() : ''
+  return todoId ? { name: 'tasks', query: { todo: todoId } } : null
 }
 
 /** The channel whose chat this is, if any. */

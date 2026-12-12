@@ -36,9 +36,10 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, toRef, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, toRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import type { TodoItem } from '../../../api/chatTasks'
+import { useInboxCards } from '../../../composables/useInboxCards'
 import { useSchedules } from '../../../composables/useSchedules'
 import { useTaskPage } from '../../../composables/useTaskPage'
 import { useThreadDone } from '../../../composables/useThreadDone'
@@ -131,7 +132,29 @@ function openChat(): void {
 /** A started task's conversation, in place of its page. */
 function openStarted(todoId: string): void {
   closeTaskPage()
-  void router.push(taskRoute(todoId))
+  void whenScreenDrawn().then((drawn) => { if (drawn) void router.push(taskRoute(todoId)) })
+}
+
+/**
+ * A phone shows a started task over a still copy of the screen it opens from (App.vue), so the task
+ * waits for that screen to have drawn: Tasks, its list, when a link opened the app on it (a cold
+ * start, see coldTaskLanding), at most a few seconds. False once the app has moved on meanwhile.
+ */
+const inboxCards = useInboxCards()
+async function whenScreenDrawn(): Promise<boolean> {
+  if (route.name !== 'tasks' || inboxCards.loaded.value) return true
+  const from = route.fullPath
+  await new Promise<void>((resolve) => {
+    const timer = setTimeout(done, 2500)
+    const stop = watch(inboxCards.loaded, (isLoaded) => { if (isLoaded) done() })
+    function done(): void {
+      clearTimeout(timer)
+      stop()
+      resolve()
+    }
+  })
+  await nextTick()
+  return route.fullPath === from
 }
 
 watch(taskRequest, (request) => { if (request) open(request.todoId) })

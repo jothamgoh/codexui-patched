@@ -15,7 +15,7 @@ async function loadModule(path) {
   return import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].contents).toString('base64')}`)
 }
 
-const { backAction, chatRoute, channelForThread, landingRoute, legacyCardFromQuery, phoneTabFor, returnOverlayFrom, taskRoute } = await loadModule('../src/utils/appRoutes.ts')
+const { backAction, chatRoute, channelForThread, coldTaskLanding, landingRoute, legacyCardFromQuery, phoneTabFor, returnOverlayFrom, taskRoute } = await loadModule('../src/utils/appRoutes.ts')
 const { inboxCardLink } = await loadModule('../src/utils/inbox.ts')
 const { parseAppHref } = await loadModule('../src/utils/taskLinks.ts')
 const { todoPageHref } = await loadModule('../src/api/chatTasks.ts')
@@ -72,4 +72,15 @@ test('back goes where Jo came from, to the bell when he opened the chat there, e
   assert.equal(backAction(null), 'chats')
   assert.equal(returnOverlayFrom({ back: '/channel/everything', returnTo: 'bell' }), 'bell')
   assert.equal(returnOverlayFrom({ back: '/chats' }), null)
+})
+
+test('a phone sent straight to a task lands on Tasks with the task asked for, so it opens over Tasks', () => {
+  assert.deepEqual(coldTaskLanding({ name: 'task', params: { todoId: 'td-rental' }, query: {} }), { name: 'tasks', query: { todo: 'td-rental' } })
+  // A push's /#/?todo=<id> reaches the router as the current channel with the task in its query.
+  const fromPush = land({ todo: 'td-rental' })
+  assert.deepEqual(coldTaskLanding({ ...fromPush, params: fromPush.params }), { name: 'tasks', query: { todo: 'td-rental' } })
+  assert.equal(coldTaskLanding({ name: 'tasks', query: { todo: 'td-rental' } }), null, 'Tasks opens it itself')
+  assert.equal(coldTaskLanding({ name: 'channel', params: { channelId: 'everything' }, query: {} }), null)
+  assert.equal(coldTaskLanding({ name: 'task', params: { todoId: '  ' }, query: {} }), null)
+  assert.equal(coldTaskLanding({ name: 'thread', params: { threadId: 'claude-a' }, query: { todo: ['a', 'b'] } }), null, 'a repeated query names no one task')
 })

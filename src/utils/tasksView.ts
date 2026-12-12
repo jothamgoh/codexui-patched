@@ -35,7 +35,7 @@ export type TasksFilter = 'today' | 'all'
 
 /** The groups, top to bottom. */
 export type TaskGroupId = 'needs_you' | 'suggested' | 'working' | 'ready' | 'todo' | 'resolved'
-export const TASK_GROUP_IDS: readonly TaskGroupId[] = ['needs_you', 'suggested', 'working', 'ready', 'todo', 'resolved']
+const TASK_GROUP_IDS: readonly TaskGroupId[] = ['needs_you', 'suggested', 'working', 'ready', 'todo', 'resolved']
 
 export const TASK_GROUP_TITLES: Record<TaskGroupId, string> = {
   needs_you: 'Needs you',
@@ -139,7 +139,7 @@ export function cardInScope(card: Pick<InboxItem, 'threadId'>, scope: TaskScope,
 }
 
 /** The row of one to-do: its own state, or once started its chat's. */
-export function taskTodoRow(todo: TodoItem, chatStatus: TasksInput['chatStatus'], now: number): TaskRow {
+function taskTodoRow(todo: TodoItem, chatStatus: TasksInput['chatStatus'], now: number): TaskRow {
   const title = normalizeActivityLabel(todo.text) || 'Untitled task'
   const completed = Boolean(todo.completedAtIso)
   const chat = !completed && todo.threadId ? chatStatus(todo.threadId, title) : null

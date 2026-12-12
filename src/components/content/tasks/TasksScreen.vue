@@ -359,7 +359,6 @@ watch(() => channel.value.id, () => {
 void refreshTodos()
 void inboxCards.refresh()
 
-defineExpose({ startSearch })
 </script>
 
 <style scoped>

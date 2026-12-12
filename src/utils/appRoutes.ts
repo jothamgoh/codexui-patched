@@ -1,4 +1,4 @@
-import type { LocationQuery, LocationQueryRaw, RouteLocationRaw } from 'vue-router'
+import type { LocationQuery, RouteLocationRaw } from 'vue-router'
 import type { Channel } from '../types/channels'
 
 /**
@@ -36,11 +36,6 @@ export function landingRoute(query: LocationQuery, channelId: string): RouteLoca
   if (query.activity === 'todos') return { name: 'tasks', query: {} }
   if (typeof query.voice === 'string' && query.activity === undefined) return { name: 'new-chat', query }
   return { name: 'channel', params: { channelId }, query }
-}
-
-/** The Tasks address that opens a card's sheet, as a card's push link does. */
-export function tasksCardQuery(cardId: string): LocationQueryRaw {
-  return { card: cardId }
 }
 
 /** The channel whose chat this is, if any. */

@@ -128,7 +128,7 @@ function respond(decision: ApprovalDecision): void {
 }
 
 /* Duet's dark card needs no outline: it is lighter than the page. */
-:global(html[data-theme='dark']) .approval-card {
+html[data-theme='dark'] .approval-card {
   box-shadow: none;
 }
 

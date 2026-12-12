@@ -3784,12 +3784,12 @@ onBeforeUnmount(() => {
   color: #b45309;
 }
 
-:global(html[data-theme='dark']) .tool-call-row--warning .tool-call-dot {
-  background: #fbbf24;
+html[data-theme='dark'] .tool-call-row--warning .tool-call-dot {
+  background: var(--status-attention);
 }
 
-:global(html[data-theme='dark']) .tool-call-row--warning .tool-call-status {
-  color: #fbbf24;
+html[data-theme='dark'] .tool-call-row--warning .tool-call-status {
+  color: var(--status-attention);
 }
 
 .tool-call-description {

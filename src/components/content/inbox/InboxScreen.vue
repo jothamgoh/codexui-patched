@@ -947,7 +947,7 @@ defineExpose({ scrollContainer })
     box-shadow: 0 24px 60px rgba(20, 20, 19, 0.18), 0 0 0 1px var(--border-soft);
   }
 
-  :global(html[data-theme='dark']) .inbox-screen {
+  html[data-theme='dark'] .inbox-screen {
     box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55), 0 0 0 1px var(--border-soft);
   }
 

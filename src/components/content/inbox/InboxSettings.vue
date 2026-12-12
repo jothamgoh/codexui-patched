@@ -476,8 +476,8 @@ function onModeChange(event: Event): void {
   color: var(--text-muted);
 }
 
-:global(html[data-theme='dark']) .notification-success {
-  color: #86efac;
+html[data-theme='dark'] .notification-success {
+  color: var(--status-ready);
 }
 
 .is-spinning {

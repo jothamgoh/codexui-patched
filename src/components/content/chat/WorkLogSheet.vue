@@ -396,7 +396,7 @@ function goBack(): void {
   overflow-wrap: anywhere;
 }
 
-:global(html[data-theme='dark']) .work-sheet-code {
+html[data-theme='dark'] .work-sheet-code {
   background: var(--surface-card);
 }
 

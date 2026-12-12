@@ -82,7 +82,7 @@ const emit = defineEmits<{
   box-shadow: 0 0 0 1px var(--border-subtle);
 }
 
-:global(html[data-theme='dark']) .inbox-answer-card {
+html[data-theme='dark'] .inbox-answer-card {
   box-shadow: none;
 }
 

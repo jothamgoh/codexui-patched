@@ -72,7 +72,7 @@ async function copy(): Promise<void> {
   overflow-wrap: anywhere;
 }
 
-:global(html[data-theme='dark']) .code-sheet-code {
+html[data-theme='dark'] .code-sheet-code {
   background: var(--surface-card);
 }
 </style>

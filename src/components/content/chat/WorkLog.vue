@@ -253,7 +253,7 @@ function onPill(pill: WorkPill): void {
   font-size: 1rem;
 }
 
-:global(html[data-theme='dark']) .work-log {
+html[data-theme='dark'] .work-log {
   --work-tint-bg: var(--bubble-assistant-bg);
 }
 

@@ -113,7 +113,7 @@ async function start(): Promise<void> {
   box-shadow: 0 0 0 1px var(--border-subtle);
 }
 
-:global(html[data-theme='dark']) .start-card {
+html[data-theme='dark'] .start-card {
   box-shadow: none;
 }
 

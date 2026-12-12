@@ -83,7 +83,7 @@ const summary = computed(() => readTag('summary') || readTag('status') || 'Backg
   overflow-wrap: anywhere;
 }
 
-:global(html[data-theme='dark']) .task-note-raw {
+html[data-theme='dark'] .task-note-raw {
   background: var(--bubble-assistant-bg);
 }
 </style>

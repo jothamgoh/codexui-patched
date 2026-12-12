@@ -30,7 +30,7 @@
             :channels="channelList"
             :selected-id="routeChannelId"
             :badges="channelBadges"
-            @select="openChannel"
+            @select="openChannel($event, { fromSidebar: true })"
             @edit="editChannel"
             @create="createChannelSheet"
           />
@@ -825,10 +825,14 @@ const decisionCardThreadIds = computed(() => {
 })
 const waitingThreadIds = computed(() => [...new Set([...pendingRequestThreadIds.value, ...decisionCardThreadIds.value])])
 // A chat blocked on the user's answer is not working.
+// A channel's chat lives under Channels, not among the chats; a deleted channel's chat comes back here.
+const channelThreadIds = computed(() => new Set(useChannels().channels.value.flatMap((channel) => channel.threadId ? [channel.threadId] : [])))
 const sidebarProjectGroups = computed<UiProjectGroup[]>(() => projectGroups.value.map((group) => ({
   ...group,
-  threads: group.threads.map((thread) => pendingRequestThreadIds.value.has(thread.id) ? { ...thread, inProgress: false } : thread),
-})))
+  threads: group.threads
+    .filter((thread) => !channelThreadIds.value.has(thread.id))
+    .map((thread) => pendingRequestThreadIds.value.has(thread.id) ? { ...thread, inProgress: false } : thread),
+})).filter((group) => group.threads.length > 0 || !projectGroups.value.find((entry) => entry.projectName === group.projectName)?.threads.length))
 const chatMoreSheetOpen = ref(false)
 const isRouteSyncInProgress = ref(false)
 const hasInitialized = ref(false)
@@ -1387,12 +1391,15 @@ function onSelectThreadFromBell(threadId: string): void {
   onSelectThread(threadId, { fromBell: true })
 }
 
-/** A channel's Chat tab; on the Tasks tab, the channel's tasks instead. */
-function openChannel(channelId: string): void {
+/**
+ * A channel's Chat tab. Picked from the drawer or the picker on the Tasks tab, it shows that
+ * channel's tasks instead; the desktop sidebar's channels always open their chat.
+ */
+function openChannel(channelId: string, options: { fromSidebar?: boolean } = {}): void {
   setCurrentChannel(channelId)
   channelPickerOpen.value = false
   if (isMobile.value) setSidebarCollapsed(true)
-  if (isTasksRoute.value) return
+  if (isTasksRoute.value && !options.fromSidebar) return
   if (routeChannelId.value === channelId) return
   void router.push({ name: 'channel', params: { channelId } })
 }

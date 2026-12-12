@@ -47,7 +47,7 @@
           v-model="name"
           class="channel-form-input"
           type="text"
-          maxlength="60"
+          maxlength="40"
           autocomplete="off"
           enterkeyhint="next"
           placeholder="Q4 planning"
@@ -60,7 +60,7 @@
           v-model="purpose"
           class="channel-form-input is-purpose"
           rows="3"
-          maxlength="1000"
+          maxlength="2000"
           placeholder="What should Claude know about this channel?"
           :disabled="busy"
         />
@@ -154,7 +154,7 @@ const confirmingDelete = ref(false)
 const nameRef = ref<HTMLInputElement | null>(null)
 
 const editing = computed(() => props.channel !== null)
-const canSave = computed(() => !busy.value && name.value.trim() !== '' && cwd.value.trim() !== '')
+const canSave = computed(() => !busy.value && name.value.trim() !== '')
 
 /** A new channel gets the next icon and colour along, so two in a row do not look the same. */
 function freshLook(): { icon: ChannelIconName; color: ChannelColor } {
@@ -186,14 +186,16 @@ async function save(): Promise<void> {
   if (!canSave.value) return
   busy.value = true
   error.value = ''
-  const draft = { name: name.value.trim(), icon: icon.value, color: color.value, purpose: purpose.value.trim(), cwd: cwd.value.trim() }
+  // Without a folder, a channel works in Everything's.
+  const folder = cwd.value.trim()
+  const draft = { name: name.value.trim(), icon: icon.value, color: color.value, purpose: purpose.value.trim(), ...(folder ? { cwd: folder } : {}) }
   try {
     const channel = props.channel
     if (channel) {
       await update(channel.id, draft)
       emit('saved', { ...channel, ...draft })
     } else {
-      emit('saved', await create(draft))
+      emit('saved', await create({ cwd: '', ...draft }))
     }
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : 'Could not save the channel.'

@@ -63,9 +63,10 @@ const emit = defineEmits<{ (event: 'open'): void }>()
   stroke-width: 1.8;
 }
 
+/* The task's name gives way first, so its state and step stay readable. */
 .task-live-title {
-  min-width: 0;
-  flex: 0 1 auto;
+  min-width: 3em;
+  flex: 0 100 auto;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -97,8 +98,8 @@ const emit = defineEmits<{ (event: 'open'): void }>()
 }
 
 .task-live-step {
-  min-width: 0;
-  flex: 1 1 0;
+  min-width: 4em;
+  flex: 0 1 auto;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

@@ -663,7 +663,7 @@ function onSummaryClick(event: MouseEvent): void {
   background: var(--surface-card);
 }
 
-:global(html[data-theme='light']) .card-sheet-recommendation {
+html[data-theme='light'] .card-sheet-recommendation {
   box-shadow: inset 0 0 0 1px var(--border-subtle);
 }
 
@@ -1061,7 +1061,7 @@ function onSummaryClick(event: MouseEvent): void {
   background: var(--surface-card);
 }
 
-:global(html[data-theme='light']) .card-sheet-later {
+html[data-theme='light'] .card-sheet-later {
   box-shadow: inset 0 0 0 1px var(--border-subtle);
 }
 

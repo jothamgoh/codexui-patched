@@ -411,6 +411,7 @@
             <ChannelChatStatus
               :channel="routeChannel"
               :state="channelChatProblem"
+              :wide="!isMobile"
               @retry="retryChannelChat"
               @open-chats="isMobile ? openChats() : onStartNewThreadFromToolbar()"
               @open-accounts="showAccounts"
@@ -2928,6 +2929,28 @@ async function submitFirstMessageForNewThread(
 }
 
 .task-header-done svg {
+  width: 19px;
+  height: 19px;
+}
+
+/* Wide screens: the task's ⋯ is a plain icon button like the chat's header tools. */
+.content-header-tools:not(.is-phone) .header-round-button {
+  width: 36px;
+  height: 36px;
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-secondary);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+.content-header-tools:not(.is-phone) .header-round-button:hover,
+.task-header-done:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.content-header-tools:not(.is-phone) .header-round-button :deep(svg) {
   width: 19px;
   height: 19px;
 }

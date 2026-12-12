@@ -4,11 +4,12 @@
     <template v-if="state.status === 'failed'">
       <h2 class="channel-status-title">{{ channel.name }} can’t open its chat</h2>
       <p class="channel-status-text">{{ state.error }}</p>
-      <p class="channel-status-note">Your other chats are in Chats. Tasks still work.</p>
+      <p class="channel-status-note">{{ wide ? 'Your other chats are in the sidebar, and Tasks still work.' : 'Your other chats are in Chats, and Tasks still work.' }}</p>
       <div class="channel-status-actions">
         <button type="button" class="channel-status-button is-primary" @click="emit('openChats')">
-          <LaptopMinimal aria-hidden="true" />
-          Go to Chats
+          <LaptopMinimal v-if="!wide" aria-hidden="true" />
+          <SquarePen v-else aria-hidden="true" />
+          {{ wide ? 'New chat' : 'Go to Chats' }}
         </button>
         <button type="button" class="channel-status-button" @click="emit('retry')">
           <RotateCw aria-hidden="true" />
@@ -29,7 +30,7 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
-import { LaptopMinimal, LoaderCircle, RotateCw } from '@lucide/vue'
+import { LaptopMinimal, LoaderCircle, RotateCw, SquarePen } from '@lucide/vue'
 import type { ChannelChatState } from '../../../composables/useChannels'
 import type { Channel } from '../../../types/channels'
 import ChannelIcon from './ChannelIcon.vue'
@@ -42,6 +43,8 @@ import ChannelIcon from './ChannelIcon.vue'
 const props = defineProps<{
   channel: Channel
   state: Exclude<ChannelChatState, { status: 'ready' }>
+  /** A wide screen lists the chats in its sidebar, so it offers a new chat instead of Chats. */
+  wide?: boolean
 }>()
 
 const emit = defineEmits<{

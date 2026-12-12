@@ -57,22 +57,73 @@ export function clockWords(hour: number, minute: number): string {
   return `${(hour % 12 || 12).toString()}:${twoDigits(minute)} ${hour < 12 ? 'AM' : 'PM'}`
 }
 
-const dayFormats = new Map<string, Intl.DateTimeFormat>()
-const clockFormats = new Map<string, Intl.DateTimeFormat>()
+type WallFormats = { day: Intl.DateTimeFormat; date: Intl.DateTimeFormat; clock: Intl.DateTimeFormat }
+const wallFormats = new Map<string, WallFormats>()
+const DAY_MS = 24 * 60 * 60 * 1000
+
+/** An instant on the wall clock of `timeZone`: its day ("Mon 14 Dec"), weekday, time ("8:45 AM"), and its date as a day count. */
+function wallWords(iso: string, timeZone: string): { day: string; weekday: string; time: string; dayNumber: number } {
+  let formats = wallFormats.get(timeZone)
+  if (!formats) {
+    formats = {
+      day: new Intl.DateTimeFormat('en-GB', { timeZone, weekday: 'short', day: 'numeric', month: 'short' }),
+      // Gregorian calendar and Latin digits whatever the host locale: YYYY-MM-DD.
+      date: new Intl.DateTimeFormat('en-CA-u-ca-gregory-nu-latn', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }),
+      clock: new Intl.DateTimeFormat('en-GB', { timeZone, hour: 'numeric', minute: 'numeric', hourCycle: 'h23' }),
+    }
+    wallFormats.set(timeZone, formats)
+  }
+  const at = new Date(iso)
+  const clock = Object.fromEntries(formats.clock.formatToParts(at).map((part) => [part.type, part.value]))
+  const [year = 0, month = 1, day = 1] = formats.date.format(at).split('-').map(Number)
+  return {
+    day: formats.day.format(at).replace(',', ''),
+    weekday: formats.day.formatToParts(at).find((part) => part.type === 'weekday')?.value ?? '',
+    time: clockWords(Number(clock.hour), Number(clock.minute)),
+    dayNumber: Math.round(Date.UTC(year, month - 1, day) / DAY_MS),
+  }
+}
 
 /** An instant on the wall clock of `timeZone`: "Mon 14 Dec, 8:45 AM". */
 export function dayTimeWords(iso: string, timeZone: string): string {
-  let day = dayFormats.get(timeZone)
-  let clock = clockFormats.get(timeZone)
-  if (!day || !clock) {
-    day = new Intl.DateTimeFormat('en-GB', { timeZone, weekday: 'short', day: 'numeric', month: 'short' })
-    clock = new Intl.DateTimeFormat('en-GB', { timeZone, hour: 'numeric', minute: 'numeric', hourCycle: 'h23' })
-    dayFormats.set(timeZone, day)
-    clockFormats.set(timeZone, clock)
-  }
-  const at = new Date(iso)
-  const parts = Object.fromEntries(clock.formatToParts(at).map((part) => [part.type, part.value]))
-  return `${day.format(at).replace(',', '')}, ${clockWords(Number(parts.hour), Number(parts.minute))}`
+  const { day, time } = wallWords(iso, timeZone)
+  return `${day}, ${time}`
+}
+
+/**
+ * An instant as a list says it, on the wall clock of `timeZone` from where `nowMs` is: "today
+ * 8:45 AM", "tomorrow 8:45 AM", "yesterday 8:45 AM", "Mon 9:00 AM" within six days either side,
+ * else "Mon 21 Dec, 9:00 AM". A row's "next today 8:45 AM", a run list's "Yesterday 8:45 AM".
+ */
+export function dayClockWords(iso: string, nowMs: number, timeZone: string): string {
+  const at = wallWords(iso, timeZone)
+  const days = at.dayNumber - wallWords(new Date(nowMs).toISOString(), timeZone).dayNumber
+  if (days === 0) return `today ${at.time}`
+  if (days === 1) return `tomorrow ${at.time}`
+  if (days === -1) return `yesterday ${at.time}`
+  return Math.abs(days) < 7 ? `${at.weekday} ${at.time}` : `${at.day}, ${at.time}`
+}
+
+/**
+ * When a repeat runs next, as its row says it after "next", with nothing `when` (its ruleWords)
+ * says already: its day unless that is today ("tomorrow", "Mon" within the week, else "Mon 21
+ * Dec"), and its time unless `when` names it. "Repeats daily at 8:45 AM · next tomorrow", "Repeats
+ * every hour at :30 · next 11:30 PM"; "today" when neither is left to say.
+ */
+export function nextRunWords(iso: string, nowMs: number, timeZone: string, when: string): string {
+  const at = wallWords(iso, timeZone)
+  const days = daysFromToday(iso, nowMs, timeZone)
+  const withinWeek = days >= 1 && days < 7
+  const day = days === 0 ? '' : days === 1 ? 'tomorrow' : withinWeek ? at.weekday : at.day
+  const time = when.includes(`at ${at.time}`) ? '' : at.time
+  if (!day) return time || 'today'
+  if (!time) return day
+  return withinWeek ? `${day} ${time}` : `${day}, ${time}`
+}
+
+/** Days from the day `nowMs` falls on to the day of `iso`, on the calendar of `timeZone`: 0 today, 1 tomorrow, -1 yesterday. */
+export function daysFromToday(iso: string, nowMs: number, timeZone: string): number {
+  return wallWords(iso, timeZone).dayNumber - wallWords(new Date(nowMs).toISOString(), timeZone).dayNumber
 }
 
 function listWords(words: string[]): string {

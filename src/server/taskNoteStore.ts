@@ -124,6 +124,12 @@ export class TaskNoteStore {
     })
   }
 
+  /** Takes back notes that must not go after all, such as a done note for a task open again. */
+  async drop(ids: readonly string[]): Promise<void> {
+    if (ids.length === 0) return
+    await this.mutate((notes) => ({ notes: notes.filter((note) => !ids.includes(note.id)), result: undefined }))
+  }
+
   /** Records one send of these notes: '' when it went out. Returns the notes it changed. */
   async recordDelivery(ids: readonly string[], error: string): Promise<StoredTaskNote[]> {
     return this.mutate((notes, nowIso) => {

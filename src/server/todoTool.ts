@@ -2,7 +2,7 @@ import { TODO_TOOL_NAME, todoPageHref, type TodoItem, type TodoPatch, type TodoR
 import { DEFAULT_AUTOMATION_TIME_ZONE } from '../types/automations'
 import { EVERYTHING_CHANNEL_ID, type Channel } from '../types/channels'
 import type { ReasoningEffort } from '../types/codex'
-import { todoChatMessage } from '../utils/inboxTasks'
+import { isSuggestedTodo, todoChatMessage } from '../utils/inboxTasks'
 import { todoMarkdownLink } from '../utils/taskLinks'
 import { taskMessageText, type TaskMessageSender } from '../utils/taskMessages'
 import { taskNoteTitle } from '../utils/taskNotes'
@@ -30,7 +30,7 @@ export const TODO_DYNAMIC_TOOL_SPEC = {
       action: { type: 'string', enum: [...TODO_ACTIONS] },
       todoId: {
         type: 'string',
-        description: 'The to-do to complete, reopen, update, delete, start or message, as add or list returned it. update can leave it out to change the to-do this chat was started from; start can leave it out to create the task first.',
+        description: 'The to-do to complete, reopen, update, delete, start or message, as add or list returned it. complete, reopen and update can leave it out to act on the task this chat was started as; start can leave it out to create the task first.',
       },
       text: { type: 'string', description: 'What to do, as one short action.' },
       note: {
@@ -88,7 +88,9 @@ export const TODO_DYNAMIC_TOOL_SPEC = {
 } satisfies Record<string, unknown>
 
 export const TODO_TOOL_INSTRUCTIONS =
-  "You can manage the user's to-dos with todo_update. Add one when the user asks you to remember something or to do it later, when work is left that only the user can do, such as signing in on a device, or to propose new work you could do once the user says go, as a suggested task. Proposals are suggested tasks, not inbox cards: inbox_post is for decisions, reviews and FYIs whose answer comes back to this chat. Start a task with start only for work the user asked for, as a task or in a chat of its own; anything they didn't ask for is suggested with add, not started. Send a follow-up that belongs to a started task to its chat with message. Don't add to-dos for your own working steps. Interpret dates in Singapore time (Asia/Singapore, GMT+8). When the date was ambiguous, pick one and tell the user which date you chose."
+  "You can manage the user's to-dos with todo_update. Add one when the user asks you to remember something or to do it later, when work is left that only the user can do, such as signing in on a device, or to propose new work you could do once the user says go, as a suggested task. Proposals are suggested tasks, not inbox cards: inbox_post is for decisions, reviews and FYIs whose answer comes back to this chat. Start a task with start only for work the user asked for, as a task or in a chat of its own; anything they didn't ask for is suggested with add, not started. Before add or start, list the to-dos: when an open task already covers the work, update it or message its chat instead of adding a near-duplicate. Send a follow-up that belongs to a started task to its chat with message. Don't add to-dos for your own working steps. "
+  + "When this chat was started as a task whose brief asks you to, finish it yourself: once its work is complete and nothing needs the user, mark it done with complete, which needs no todoId for your own task. When the user should check the result first, such as a draft to approve, a purchase or anything that can't be undone, post a review card with inbox_post and leave the task open: approving the card marks the task done, so post a review for the finished result and a decision for a question along the way. If the user writes to you after the task is done, it opens again: mark it done again once that is handled. "
+  + 'Interpret dates in Singapore time (Asia/Singapore, GMT+8). When the date was ambiguous, pick one and tell the user which date you chose.'
 
 const LIST_LIMIT = 50
 /** Replies whose starts are counted; the oldest are forgotten past this. */
@@ -435,13 +437,10 @@ export function createTodoTool(options: TodoToolOptions) {
     if (action !== 'complete' && action !== 'reopen' && action !== 'update' && action !== 'delete') {
       throw new Error(`Unsupported to-do action: ${action || '(missing)'}. Use one of ${TODO_ACTIONS.join(', ')}.`)
     }
-    const todoId = readTodoId(args) || (action === 'update' ? await startedFrom(threadId) : '')
-    if (!todoId) throw new Error(`todoId is required to ${action} a to-do${action === 'update' ? ' that this chat was not started from' : ''}.`)
+    const todoId = readTodoId(args) || (action === 'delete' ? '' : await ownTaskId(threadId, action))
+    if (!todoId) throw new Error(`todoId is required to ${action} a to-do${action === 'delete' ? '' : ' that this chat was not started from'}.`)
     if (action === 'delete') return `Deleted: "${settle(await store.delete(todoId, threadId || null), todoId).text}".`
-    if (action !== 'update') {
-      const todo = settle(await store.update(todoId, { completed: action === 'complete' }, threadId || null), todoId)
-      return `${action === 'complete' ? 'Marked done' : 'Reopened'}: "${todo.text}".`
-    }
+    if (action !== 'update') return setDone(threadId, todoId, action === 'complete')
     const patch = parseTodoPatch({ text: args.text, note: args.note, dueAtIso: args.dueAtIso, cwd: args.cwd, steps: args.steps, follow: args.follow })
     const updates = args.updates === undefined ? [] : parseUpdates(args.updates)
     const resources = args.resources === undefined ? [] : parseResources(args.resources)
@@ -458,11 +457,37 @@ export function createTodoTool(options: TodoToolOptions) {
     return `Updated: "${todo.text}"${dueSuffix(todo)}.`
   }
 
-  /** The open to-do this chat was started as, for an update that names none. */
-  const startedFrom = async (threadId: string): Promise<string> => {
+  /**
+   * The task this chat was started as, for a complete, reopen or update that names none: its open
+   * task, else the one it finished last. '' when it runs none; several open ones need a todoId.
+   */
+  const ownTaskId = async (threadId: string, action: string): Promise<string> => {
     if (!threadId) return ''
-    const todos = await store.list()
-    return (todos.find((todo) => todo.threadId === threadId && !todo.completedAtIso) ?? todos.find((todo) => todo.threadId === threadId))?.id ?? ''
+    const own = (await store.list()).filter((todo) => todo.threadId === threadId)
+    const open = own.filter((todo) => !todo.completedAtIso)
+    if (open.length > 1) {
+      throw new Error(`This chat runs ${String(open.length)} open tasks: give the todoId of the one to ${action}: ${open.map((todo) => `${todo.id} ("${todo.text}")`).join(', ')}.`)
+    }
+    const finishedLast = own.sort((left, right) => (Date.parse(right.completedAtIso ?? '') || 0) - (Date.parse(left.completedAtIso ?? '') || 0))[0]
+    return (open[0] ?? finishedLast)?.id ?? ''
+  }
+
+  /**
+   * complete or reopen. Either may repeat: a done task stays done as it was, an open one stays open.
+   * The task's own chat hears what happens next.
+   */
+  const setDone = async (threadId: string, todoId: string, done: boolean): Promise<string> => {
+    const was = { done: false }
+    const todo = settle(await store.update(todoId, (current) => {
+      was.done = Boolean(current.completedAtIso)
+      return { completed: done }
+    }, threadId || null), todoId)
+    if (!done) return was.done ? `Reopened: "${todo.text}".` : `"${todo.text}" is open already.`
+    if (was.done) return `"${todo.text}" is done already.`
+    // Its own chat ran it: writing to that chat again opens it again (TaskLifecycle).
+    return threadId && todo.threadId === threadId && isSuggestedTodo(todo)
+      ? `Marked done: "${todo.text}". It moved to Resolved in the user's tasks. If the user writes to you here again, it opens again: mark it done again once that is handled.`
+      : `Marked done: "${todo.text}".`
   }
 
   /** The item/tool/call handler: { threadId, turnId, arguments } in, a dynamic tool result out. */

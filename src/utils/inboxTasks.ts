@@ -151,7 +151,12 @@ export function sortOpenTodos(todos: TodoItem[]): TodoItem[] {
   })
 }
 
-/** A to-do with a brief from the chat that suggested it, rather than one Jo jotted down. */
+/**
+ * A to-do with a brief from the chat that suggested or started it, rather than one Jo jotted down.
+ * Once started, its chat runs it to the end: the chat marks it done when the work is complete,
+ * approving a review that chat posts marks it done, and Jo writing into the chat after it is done
+ * opens it again. Jo's own to-dos are ticked off by him, or by a chat he asks.
+ */
 export function isSuggestedTodo(todo: Pick<TodoItem, 'suggestedByThreadId'>): boolean {
   return Boolean(todo.suggestedByThreadId)
 }
@@ -195,11 +200,16 @@ export function todoChatMessage(todo: TodoBrief, chatTitle: (threadId: string) =
       return `- ${label ? `${label}: ` : ''}${resource.link.target}`
     })].join('\n'))
   }
-  if (isSuggestedTodo({ suggestedByThreadId: todo.suggestedByThreadId ?? null })) {
-    parts.push('As you go, add decisions and updates to this task with todo_update.')
-  }
+  if (isSuggestedTodo({ suggestedByThreadId: todo.suggestedByThreadId ?? null })) parts.push(TASK_BRIEF_LIFECYCLE)
   return parts.join('\n\n')
 }
+
+/** How a chat started as a task runs it to the end: the brief's last lines. */
+export const TASK_BRIEF_LIFECYCLE = [
+  'As you go, add decisions and updates to this task with todo_update.',
+  'When its work is complete and nothing needs the user, mark the task done with todo_update complete; your own task needs no todoId.',
+  "If the user should check the result first, such as a draft to approve, a purchase or anything that can't be undone, post a review card with inbox_post and leave the task open: approving the card marks it done.",
+].join(' ')
 
 /** What a task page lists under Resources: the chat that suggested it first, then its own, each link once. */
 export function todoResources(todo: Partial<Pick<TodoItem, 'suggestedByThreadId' | 'resources'>>): TodoResource[] {

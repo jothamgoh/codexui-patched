@@ -171,7 +171,7 @@ test('start runs a new task now as a Claude chat with its brief; the chat that s
     name: 'Book the Nagano rental car',
     message: todoChatMessage(todo, (threadId) => (threadId === TRAVEL_CHAT ? 'Travel' : '')),
   }])
-  assert.match(started[0].message, /^Book the Nagano rental car\n\nYour Madarao stay runs 23 to 30 Jan\.\n\nSuggested steps:\n1\. Compare winter cars\n2\. Book the best one\n\nResources:\n- \[Travel\]\(#\/thread\/claude-22222222-2222-4222-8222-222222222222\)\n\nAs you go, add decisions and updates to this task with todo_update\.$/u)
+  assert.match(started[0].message, /^Book the Nagano rental car\n\nYour Madarao stay runs 23 to 30 Jan\.\n\nSuggested steps:\n1\. Compare winter cars\n2\. Book the best one\n\nResources:\n- \[Travel\]\(#\/thread\/claude-22222222-2222-4222-8222-222222222222\)\n\nAs you go, add decisions and updates to this task with todo_update\. When its work is complete and nothing needs the user, mark the task done with todo_update complete; your own task needs no todoId\. If the user should check the result first/u)
   assert.deepEqual(
     { threadId: todo.threadId, suggestedByThreadId: todo.suggestedByThreadId, follow: todo.follow, channelId: todo.channelId, cwd: todo.cwd },
     { threadId: 'claude-task-1', suggestedByThreadId: TRAVEL_CHAT, follow: true, channelId: TRAVEL, cwd: folders.travel },

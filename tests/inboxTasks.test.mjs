@@ -154,8 +154,12 @@ test("a chat started from a suggested task gets its whole brief, its chats as in
       '- Prefers an automatic',
     ].join('\n'),
     ['Resources:', `- [Mac Mini \\[workspace\\] review](#/thread/${REVIEW_CHAT})`, '- Trip plan: /work/trip/plan.md', '- Tabirai [JP]: https://example.com/cars'].join('\n'),
-    'As you go, add decisions and updates to this task with todo_update.',
-  ].join('\n\n'))
+    [
+      'As you go, add decisions and updates to this task with todo_update.',
+      'When its work is complete and nothing needs the user, mark the task done with todo_update complete; your own task needs no todoId.',
+      "If the user should check the result first, such as a draft to approve, a purchase or anything that can't be undone, post a review card with inbox_post and leave the task open: approving the card marks it done.",
+    ].join(' '),
+  ].join('\n\n'), 'a task a chat runs ends saying how the chat finishes it: done when nothing needs the user, else a review card')
   assert.match(todoChatMessage(suggestedTask), new RegExp(`- \\[chat\\]\\(#/thread/${REVIEW_CHAT}\\)`, 'u'), 'an unknown chat is still a link')
   const untitled = todoChatMessage(suggestedTask, () => `I'm going to Madarao from 23 to 30 Jan, and my notes are in trip-plan.md here`)
   assert.match(untitled, new RegExp(`- \\[I'm going to Madarao from 23 to 30 Jan, and my notes are in…\\]\\(#/thread/${REVIEW_CHAT}\\)`, 'u'), 'a chat named by its whole first message is cut short')

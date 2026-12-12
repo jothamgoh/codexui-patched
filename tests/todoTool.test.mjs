@@ -279,6 +279,42 @@ test('a task a chat suggests is followed unless it says not to, and can stop or 
   assert.equal((await store.list())[1].follow, true)
 })
 
+test("a task's own chat completes and reopens it without a todoId, and either can repeat", async (t) => {
+  const { store, tool, published } = await setUp(t)
+  await tool.run('chat-c', { action: 'add', text: 'Book the rental car' })
+  const [task] = await store.list()
+  await store.update(task.id, { threadId: 'chat-t' })
+
+  assert.equal(await tool.run('chat-t', { action: 'complete' }), 'Marked done: "Book the rental car". It moved to Resolved in the user\'s tasks. If the user writes to you here again, it opens again: mark it done again once that is handled.')
+  const done = (await store.list())[0]
+  assert.deepEqual([done.completedAtIso, done.completedBy], ['2026-12-12T09:00:00.000Z', { kind: 'chat', threadId: 'chat-t' }], "done by the task's own chat")
+  assert.deepEqual(published.at(-1), await store.list(), 'open pages hear it')
+  assert.equal(await tool.run('chat-t', { action: 'complete' }), '"Book the rental car" is done already.', 'its done task is still its own')
+  assert.equal(await tool.run('chat-t', { action: 'reopen' }), 'Reopened: "Book the rental car".')
+  assert.equal(await tool.run('chat-t', { action: 'reopen' }), '"Book the rental car" is open already.')
+  assert.equal(await tool.run('chat-t', { action: 'update', note: 'Prefers an automatic.' }), 'Updated: "Book the rental car".')
+  assert.equal((await store.list())[0].note, 'Prefers an automatic.')
+
+  await assert.rejects(tool.run('chat-c', { action: 'complete' }), { message: 'todoId is required to complete a to-do that this chat was not started from.' })
+  await assert.rejects(tool.run('chat-c', { action: 'reopen' }), { message: 'todoId is required to reopen a to-do that this chat was not started from.' })
+  assert.equal(await tool.run('chat-c', { action: 'complete', todoId: task.id }), 'Marked done: "Book the rental car".', 'another chat names it')
+
+  // Jo's own to-do started as a chat: its chat may tick it off when asked, and hears nothing of reopening.
+  const own = (await store.create({ text: 'Renew the passport', note: null, cwd: null, dueAtIso: null })).todo
+  await store.update(own.id, { threadId: 'chat-own' })
+  assert.equal(await tool.run('chat-own', { action: 'complete' }), 'Marked done: "Renew the passport".')
+})
+
+test('a chat running several open tasks names the one to complete', async (t) => {
+  const { store, tool } = await setUp(t)
+  for (const text of ['First task', 'Second task']) {
+    const { todo } = await store.create({ text, note: null, cwd: null, dueAtIso: null, suggestedByThreadId: 'chat-c' })
+    await store.update(todo.id, { threadId: 'chat-t' })
+  }
+  await assert.rejects(tool.run('chat-t', { action: 'complete' }), /^Error: This chat runs 2 open tasks: give the todoId of the one to complete: .+ \("Second task"\), .+ \("First task"\)\.$/u)
+  assert.equal((await store.list()).every((todo) => !todo.completedAtIso), true)
+})
+
 test('add returns an open to-do with the same text in the same channel instead of adding it again, and says so', async (t) => {
   const { store, call, published } = await setUp(t)
   await call({ action: 'add', text: 'Book the rental car' })
@@ -292,3 +328,12 @@ test('add returns an open to-do with the same text in the same channel instead o
   assert.match(await call({ action: 'add', text: 'Book the rental car' }), /^Added to the user's to-dos/u, 'a done one is no duplicate')
 })
 
+test("the tool tells chats to list before adding, and how a task's own chat finishes it", () => {
+  for (const text of [TODO_TOOL_INSTRUCTIONS, createClaudeTodoTool({ run: async () => '' }).description]) {
+    assert.match(text, /Before add or start, list the to-dos: when an open task already covers the work, update it or message its chat instead of adding a near-duplicate/u)
+    assert.match(text, /once its work is complete and nothing needs the user, mark it done with complete, which needs no todoId for your own task/u)
+    assert.match(text, /post a review card with inbox_post and leave the task open: approving the card marks the task done/u)
+    assert.match(text, /If the user writes to you after the task is done, it opens again: mark it done again once that is handled/u)
+  }
+  assert.match(TODO_DYNAMIC_TOOL_SPEC.inputSchema.properties.todoId.description, /complete, reopen and update can leave it out to act on the task this chat was started as/u)
+})

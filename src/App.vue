@@ -178,8 +178,8 @@
           :title="contentTitle"
           :overlay="phoneHeaderOverlay"
           :hide-title="isNewChatRoute"
-          :title-clickable="isChatRoute || isChannelRoute || isTaskRoute"
-          :title-hint="isChannelRoute ? 'Channels' : isTaskRoute ? 'Task details' : 'Chat details'"
+          :title-clickable="isChatRoute || isChannelRoute || isTaskRoute || isTasksRoute"
+          :title-hint="isChannelRoute || isTasksRoute ? 'Channels' : isTaskRoute ? 'Task details' : 'Chat details'"
           @title-click="onTitleClick"
         >
           <template #leading>
@@ -219,11 +219,11 @@
             </span>
           </template>
           <template v-if="isTasksRoute" #meta>
-            <button type="button" class="channel-chip" :title="`Tasks in ${currentChannel.name}. Change the channel.`" @click="openChannelPicker">
+            <span class="channel-chip">
               <ChannelIcon :icon="currentChannel.icon" :color="currentChannel.color" size="small" />
               <span>{{ currentChannel.name }}</span>
               <ChevronDown aria-hidden="true" />
-            </button>
+            </span>
           </template>
           <template v-else-if="isTaskRoute && taskHeaderState" #meta>
             <span class="task-header-state">
@@ -827,7 +827,7 @@ const decisionCardThreadIds = computed(() => {
 const waitingThreadIds = computed(() => [...new Set([...pendingRequestThreadIds.value, ...decisionCardThreadIds.value])])
 // A chat blocked on the user's answer is not working.
 // A channel's chat lives under Channels, not among the chats; a deleted channel's chat comes back here.
-const channelThreadIds = computed(() => new Set(useChannels().channels.value.flatMap((channel) => channel.threadId ? [channel.threadId] : [])))
+const channelThreadIds = computed(() => new Set(channelList.value.flatMap((channel) => channel.threadId ? [channel.threadId] : [])))
 const sidebarProjectGroups = computed<UiProjectGroup[]>(() => projectGroups.value.map((group) => ({
   ...group,
   threads: group.threads
@@ -934,7 +934,7 @@ const taskStates = provideTaskStates({
 })
 
 // The Chat tab: the channel it shows becomes the current one, and its chat is opened (or made).
-watch(() => [routeChannelId.value, channelsLoaded.value] as const, ([channelId, loaded]) => {
+watch(() => [routeChannelId.value, channelsLoaded.value, Boolean(routeChannel.value)] as const, ([channelId, loaded]) => {
   if (!channelId) return
   if (!channelById(channelId)) {
     if (loaded) void router.replace({ name: 'channel', params: { channelId: EVERYTHING_CHANNEL_ID }, query: route.query })
@@ -1106,7 +1106,7 @@ const taskHeaderDetail = computed(() => {
 })
 /** A tap on the title: a chat's details, the channels, or a task's details. */
 function onTitleClick(): void {
-  if (isChannelRoute.value) openChannelPicker()
+  if (isChannelRoute.value || isTasksRoute.value) openChannelPicker()
   else if (isTaskRoute.value) openRouteTaskDetails()
   else openChatDetails(selectedThreadId.value)
 }
@@ -1201,7 +1201,7 @@ const latestTurnReviewChanges = computed(() => {
 })
 const workspaceReviewOpen = ref(false)
 const showWorkspaceSummary = computed(() => Boolean(
-  (route.name === 'thread' || route.name === 'task')
+  route.name === 'thread'
   && selectedThreadId.value
   && selectedThread.value?.cwd?.trim(),
 ))
@@ -2862,8 +2862,6 @@ async function submitFirstMessageForNewThread(
   font-size: 13px;
   font-weight: 500;
   line-height: 18px;
-  pointer-events: auto;
-  -webkit-tap-highlight-color: transparent;
 }
 
 .channel-chip span {
@@ -2880,14 +2878,6 @@ async function submitFirstMessageForNewThread(
   color: var(--text-tertiary);
 }
 
-.channel-chip:hover {
-  color: var(--text-primary);
-}
-
-.channel-chip:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
 
 /* A started task's header line: its state in colour, then how many updates it has. */
 .task-header-state {

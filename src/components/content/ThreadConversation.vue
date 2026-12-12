@@ -29,7 +29,7 @@
       </li>
 
       <li v-else-if="chatTodo" class="conversation-item todo-origin-item">
-        <button type="button" class="todo-origin" data-todo-origin @click="openTaskPage(chatTodo.id)">
+        <button type="button" class="todo-origin" data-todo-origin @click="openTask(chatTodo.id)">
           <CircleCheck v-if="chatTodo.completedAtIso" class="todo-origin-icon" aria-hidden="true" />
           <Circle v-else class="todo-origin-icon" aria-hidden="true" />
           <span class="todo-origin-text">From your to-do: {{ chatTodo.text }}</span>
@@ -454,7 +454,7 @@
       </li>
       <li v-for="task in runningTasks" :key="`task-live:${task.key}`" class="conversation-item task-live-item" data-role="system">
         <div class="message-row"><div class="message-stack">
-          <TaskLiveRow :row="task" @open="task.todo && taskStates?.openTask(task.todo.item.id)" />
+          <TaskLiveRow :row="task" @open="task.todo && openTask(task.todo.item.id)" />
         </div></div>
       </li>
       <li ref="bottomAnchorRef" class="conversation-bottom-anchor" />
@@ -1416,7 +1416,7 @@ const { detailsThreadId, openChatDetails, closeChatDetails } = useChatDetailsShe
 /** The to-do this chat was started from, and to-dos by id for the to-do tool's rows. */
 const { chatTodo, todoById } = useChatTodos(toRef(props, 'activeThreadId'))
 const router = useRouter()
-const { openTaskPage } = useTaskPage()
+const { openTask } = useTaskPage()
 const taskStates = useTaskStates()
 /** The tasks this chat follows (or its channel holds) that are at work now: live rows end the feed. */
 const runningTasks = computed(() => taskStates && props.activeThreadId ? taskStates.runningFor(props.activeThreadId) : [])
@@ -1425,9 +1425,9 @@ function openTodoList(): void {
   void router.push({ name: 'tasks' })
 }
 
-/** A to-do tool row opens its task page; one that names no to-do, the inbox's To do group. */
+/** A to-do tool row opens its task (its conversation once started); one that names no to-do, Tasks. */
 function openTodoFromRow(todoId: string): void {
-  if (todoId) openTaskPage(todoId)
+  if (todoId) openTask(todoId)
   else openTodoList()
 }
 

@@ -8,6 +8,7 @@
 
 <style scoped>
 .header-round-button {
+  position: relative;
   display: inline-flex;
   flex: none;
   align-items: center;
@@ -21,6 +22,14 @@
   -webkit-backdrop-filter: blur(16px);
   backdrop-filter: blur(16px);
   -webkit-tap-highlight-color: transparent;
+}
+
+/* A 44 px target around the 40 px circle. */
+.header-round-button::after {
+  content: '';
+  position: absolute;
+  inset: -2px;
+  border-radius: inherit;
 }
 
 .header-round-button:active {

@@ -17,7 +17,7 @@ import { collectProjectBoardNotifications, projectBoardThreadIds } from './proje
 import { readInputRequestNotification, type InputRequestNotification } from '../utils/inputRequestNotifications'
 import { readTurnContinuation, type TurnContinuation } from '../utils/turnContinuation'
 import { CLAUDE_SIGN_IN_EXPIRED_METHOD, claudeSignInExpiredPush, type ClaudeSignInExpired } from './claudeSignInAlert.js'
-import { INBOX_ALERT_METHOD, inboxCardPush, inboxCardSummaryLine, inboxCardWaitsOutQuietHours } from './inboxAlert.js'
+import { INBOX_ALERT_METHOD, inboxCardPush } from './inboxAlert.js'
 import type { InboxItem } from '../types/inbox'
 import type { HeldPush } from './notificationDigests.js'
 import type { CustomNotification, RecordedTurn, RecordOptions } from './webPushTurnNotifier.js'
@@ -76,8 +76,8 @@ type TurnNotificationRouterOptions = {
   telegramTurnNotifier: TelegramNotificationSink
   webPushTurnNotifier: WebPushNotificationSink
   /**
-   * While quiet, finished chats, board updates, alerts and new idea cards go to the inbox without a
-   * push and wait for one summary; questions, approvals, and decision and review cards still alert.
+   * While quiet, finished chats, board updates and alerts go to the inbox without a push and wait
+   * for one summary; questions, approvals and inbox cards still alert.
    */
   quietHours?: QuietHours
   threadLookupTimeoutMs?: number
@@ -447,13 +447,9 @@ export function createTurnNotificationRouter(
       return
     }
     if (notification.method === INBOX_ALERT_METHOD) {
-      // The inbox service already chose which new cards alert; see shouldAlertInboxItem.
-      const { item } = notification.params as { item: InboxItem }
-      const push = inboxCardPush(item)
-      if (quietNow() && inboxCardWaitsOutQuietHours(item)) {
-        options.quietHours?.hold({ id: push.tag, kind: 'alert', title: inboxCardSummaryLine(item), url: push.url, atIso: notification.atIso || new Date().toISOString() })
-        return
-      }
+      // The inbox service already chose which new cards alert (decisions and reviews; see
+      // shouldAlertInboxItem). They ask for an answer, so like questions they alert in quiet hours too.
+      const push = inboxCardPush((notification.params as { item: InboxItem }).item)
       const warn = (channel: string) => (error: unknown) => {
         console.warn(`[${channel}] Failed to send an inbox card alert:`, error instanceof Error ? error.message : error)
       }

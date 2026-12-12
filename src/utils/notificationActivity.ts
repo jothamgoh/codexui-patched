@@ -449,7 +449,7 @@ export type InboxCardRow = {
   item: InboxItem
   /** A decision's options, the recommended one first, to answer from the row; empty otherwise. */
   options: InboxOptionView[]
-  /** The picture a review or idea shows under its row. */
+  /** The picture a review shows under its row. */
   thumbnail: { src: string; label: string } | null
 }
 
@@ -755,7 +755,7 @@ export function buildInbox(input: InboxInput): InboxSection[] {
     const thread = threadById.get(card.threadId)
     return thread ? activityThreadTitle(thread) : normalizeActivityLabel(card.threadTitle) || 'A chat'
   }
-  /** A card's row: decisions need an answer (amber), reviews and ideas wait for review (green), an FYI is quiet. */
+  /** A card's row: decisions need an answer (amber), reviews wait for review (green), an FYI is quiet. */
   const cardRow = (card: OpenInboxItem): InboxRow => row({
     key: `card:${card.id}`,
     title: normalizeActivityLabel(card.title) || 'Untitled card',

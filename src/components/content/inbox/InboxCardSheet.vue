@@ -144,10 +144,6 @@
                 <button type="button" class="card-sheet-secondary" :disabled="busy" @click="openChanges">Request changes</button>
               </template>
             </template>
-            <template v-else-if="item.kind === 'idea'">
-              <button type="button" class="card-sheet-primary" :disabled="busy" @click="void send({ verdict: 'approve' })">Go ahead</button>
-              <button type="button" class="card-sheet-secondary" :disabled="busy" @click="void send({ verdict: 'reject' })">Not now</button>
-            </template>
             <button v-else type="button" class="card-sheet-primary" :disabled="busy" @click="void send({ verdict: 'ack' })">Got it</button>
           </div>
           <div class="card-sheet-quiet">

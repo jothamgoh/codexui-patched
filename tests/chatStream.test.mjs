@@ -122,7 +122,7 @@ test('inbox_post calls from Codex and Claude name the card they posted', () => {
   const messages = normalizeThreadMessagesV2(threadWith([{ id: 'a', status: 'completed', items: [
     { type: 'dynamicToolCall', id: 'd1', tool: 'inbox_post', arguments: { kind: 'decision', title: 'Which cache?', summary: 'Two options.' }, status: 'completed', contentItems: [{ type: 'inputText', text: posted }], success: true },
     { type: 'mcpToolCall', id: 'm1', server: 'codexui', tool: 'inbox_post', arguments: { kind: 'Review', title: 'Login form' }, status: 'completed', result: { content: [{ type: 'text', text: posted }] }, error: null },
-    { type: 'mcpToolCall', id: 'm2', server: 'codexui', tool: 'inbox_post', arguments: { kind: 'idea', title: 'Bad call' }, status: 'failed', result: null, error: { message: 'summary is required.' } },
+    { type: 'mcpToolCall', id: 'm2', server: 'codexui', tool: 'inbox_post', arguments: { kind: 'fyi', title: 'Bad call' }, status: 'failed', result: null, error: { message: 'summary is required.' } },
     { type: 'dynamicToolCall', id: 'd2', tool: 'inbox_post', arguments: '{"kind":"fyi","title":"Still posting"}', status: 'inProgress', contentItems: [], success: null },
     { type: 'mcpToolCall', id: 'm3', server: 'elsewhere', tool: 'inbox_post', arguments: {}, status: 'completed', result: null, error: null },
   ] }]))

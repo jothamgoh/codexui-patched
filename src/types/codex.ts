@@ -349,7 +349,7 @@ export type UiTodoToolCall = {
 export type UiInboxPostCall = {
   /** The card the tool answered with, such as "ibx_3f9a…"; '' while it runs or when it failed. */
   cardId: string
-  /** decision, review, idea or fyi, as the chat asked; '' when it did not say. */
+  /** decision, review or fyi, as the chat asked; '' when it did not say. */
   kind: string
   title: string
   status: 'inProgress' | 'completed' | 'failed'

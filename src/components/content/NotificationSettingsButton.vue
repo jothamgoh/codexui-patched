@@ -268,7 +268,7 @@ const liveSteps = ref<Record<string, string>>({})
 
 const { todos, arrivedIds: arrivedTodoIds, isSaving: isSavingTodo, updateTodo, removeTodo, refresh: refreshTodos } = useTodos()
 const { doneAtByThreadId, setDone, setManyDone, refresh: refreshDone } = useThreadDone()
-/** Cards chats posted to the inbox: decisions, reviews, ideas and FYIs. */
+/** Cards chats posted to the inbox: decisions, reviews and FYIs. */
 const inboxCards = useInboxCards()
 /** The last "Mark all done", while it can be undone. */
 const doneBatch = ref<DoneBatch | null>(null)
@@ -332,7 +332,7 @@ const shownCards = computed(() => shownInboxCards(inboxCards.items.value, relati
 const decisionCards = computed(() => shownCards.value.filter((card) => card.kind === 'decision'))
 /** Answers that could not reach their chat; they wait for a Retry under Needs you. */
 const undeliveredCards = computed(() => undeliveredInboxCards(inboxCards.items.value, inboxCards.answeringIds.value))
-/** Reviews, ideas and FYIs not opened yet, which count as unread news. */
+/** Reviews and FYIs not opened yet, which count as unread news. */
 const unreadCards = computed(() => shownCards.value.filter((card) => card.kind !== 'decision' && !inboxCards.openedIds.value.has(card.id)))
 const needsYouCount = computed(() => props.boardAttention.length + requestAttention.value.length + decisionCards.value.length + undeliveredCards.value.length)
 const boardWorkActivity = computed(() => activity.value.boardWorkActivity)

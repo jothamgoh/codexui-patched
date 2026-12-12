@@ -86,7 +86,6 @@ test('a card’s status reads as the chat shows it', () => {
   assert.equal(inboxCardStatus(answered('r', { kind: 'review' }, { verdict: 'changes', comment: 'Tighten it' }), now), 'Changes requested')
   assert.equal(inboxCardStatus(answered('r', { kind: 'review' }, { verdict: 'reject' }), now), 'Rejected')
   assert.equal(inboxCardStatus(answered('d', {}, { verdict: 'reject' }), now), 'None of these')
-  assert.equal(inboxCardStatus(answered('i', { kind: 'idea' }, { verdict: 'reject' }), now), 'Not now')
   assert.equal(inboxCardStatus(answered('f', { kind: 'fyi' }, { verdict: 'ack' }, { state: 'none' }), now), 'Got it')
   const { status: _s, snoozedUntilIso: _u, ...fields } = card('w')
   assert.equal(inboxCardStatus({ ...fields, status: 'withdrawn', withdrawnAtIso: minutesAgo(1), replacedById: 'ibx_n' }, now), 'Replaced')

@@ -17,7 +17,6 @@ import { compactNotificationText } from './notificationText'
 export const INBOX_KIND_LABELS: Record<InboxKind, string> = {
   decision: 'Decision',
   review: 'Review',
-  idea: 'Idea',
   fyi: 'FYI',
 }
 
@@ -133,9 +132,9 @@ export function inboxEvidenceViews(evidence: readonly InboxEvidence[]): InboxEvi
   })
 }
 
-/** The picture a review or idea shows under its row, as Duet's task rows do; null when it has none. */
+/** The picture a review shows under its row, as Duet's task rows do; null when it has none. */
 export function inboxCardThumbnail(item: Pick<InboxItem, 'kind' | 'evidence'>): { src: string; label: string } | null {
-  if (item.kind !== 'review' && item.kind !== 'idea') return null
+  if (item.kind !== 'review') return null
   const image = inboxEvidenceViews(item.evidence).find((view) => view.kind === 'image')
   return image && image.kind === 'image' ? { src: image.src, label: image.label } : null
 }
@@ -164,7 +163,7 @@ export function inboxAnswerSummary(item: Pick<ResolvedInboxItem, 'kind' | 'resol
     case 'choose': return choice ? `You chose: ${choice}` : 'You answered'
     case 'approve': return 'Approved'
     case 'changes': return 'Changes requested'
-    case 'reject': return item.kind === 'decision' ? 'None of these' : item.kind === 'idea' ? 'Not now' : 'Rejected'
+    case 'reject': return item.kind === 'decision' ? 'None of these' : 'Rejected'
     case 'ack': return 'Got it'
   }
 }

@@ -83,18 +83,18 @@ const section = (sections, id) => sections.find((entry) => entry.id === id)
 const keys = (sections, id) => section(sections, id)?.rows.map((row) => row.key) ?? []
 const rowFor = (sections, key) => sections.flatMap((entry) => entry.rows).find((row) => row.key === key)
 
-test('a decision waits under Needs you; reviews, ideas and FYIs under Ready for review', () => {
+test('a decision waits under Needs you; reviews and FYIs under Ready for review', () => {
   const sections = inboxFor({
     threads: [thread('a', { title: 'Payments API' })],
     cards: [
       card('ibx_d', { recommendation: 'Use **Postgres** for the cache.' }),
       card('ibx_r', { kind: 'review', summary: '## What changed\nThe login form now remembers you.\n- one\n' }),
-      card('ibx_i', { kind: 'idea' }),
+      card('ibx_r2', { kind: 'review', priority: 'high' }),
       card('ibx_f', { kind: 'fyi', threadId: 'gone', threadTitle: 'An archived chat' }),
     ],
   })
   assert.deepEqual(keys(sections, 'needs_you'), ['card:ibx_d'])
-  assert.deepEqual(keys(sections, 'ready').sort(), ['card:ibx_f', 'card:ibx_i', 'card:ibx_r'])
+  assert.deepEqual(keys(sections, 'ready').sort(), ['card:ibx_f', 'card:ibx_r', 'card:ibx_r2'])
 
   const decision = rowFor(sections, 'card:ibx_d')
   assert.deepEqual([decision.state, decision.stateLabel, decision.context, decision.update], ['needs_answer', 'Decision', 'Payments API', 'Use Postgres for the cache.'])
@@ -102,7 +102,7 @@ test('a decision waits under Needs you; reviews, ideas and FYIs under Ready for 
   assert.equal(decision.target.kind, 'card')
   assert.equal(rowFor(sections, 'card:ibx_r').state, 'ready')
   assert.equal(rowFor(sections, 'card:ibx_r').update, 'The login form now remembers you.', 'no recommendation: the summary’s first line that is not a heading')
-  assert.equal(rowFor(sections, 'card:ibx_i').stateLabel, 'Idea')
+  assert.equal(rowFor(sections, 'card:ibx_r2').stateLabel, 'Review', 'only urgent cards say their priority on the row')
   assert.deepEqual([rowFor(sections, 'card:ibx_f').state, rowFor(sections, 'card:ibx_f').context], ['finished', 'An archived chat'], 'an FYI is a quiet row; an unknown chat goes by the name it had')
 })
 
@@ -119,7 +119,7 @@ test('a chat with an open card leaves Ready for review and Earlier; its live row
     pendingRequests: [{ id: 7, method: 'item/commandExecution/requestApproval', threadId: 'd', receivedAtIso: minutesAgo(3), params: { command: 'npm test' } }],
     cards: [
       card('ibx_a', { kind: 'review', threadId: 'a' }),
-      card('ibx_b', { kind: 'idea', threadId: 'b', snoozedUntilIso: new Date(NOW + 60 * 60_000).toISOString() }),
+      card('ibx_b', { kind: 'review', threadId: 'b', snoozedUntilIso: new Date(NOW + 60 * 60_000).toISOString() }),
       card('ibx_c', { threadId: 'c' }),
       card('ibx_d', { threadId: 'd' }),
     ],
@@ -175,7 +175,7 @@ test('a snoozed card drops out until its time, then comes back', () => {
 })
 
 test('a card is unread until it is opened; the Unread tab lists only unopened ones', () => {
-  const cards = [card('ibx_d'), card('ibx_r', { kind: 'review' }), card('ibx_seen', { kind: 'idea' })]
+  const cards = [card('ibx_d'), card('ibx_r', { kind: 'review' }), card('ibx_seen', { kind: 'fyi' })]
   const all = inboxFor({ threads: [thread('a')], cards, openedCardIds: new Set(['ibx_seen']) })
   assert.equal(rowFor(all, 'card:ibx_r').unread, true)
   assert.equal(rowFor(all, 'card:ibx_seen').unread, false)
@@ -202,12 +202,14 @@ test('a review shows its first picture under its row, and a decision its options
     threads: [thread('a')],
     cards: [
       card('ibx_r', { kind: 'review', evidence: [{ label: 'CI run', url: 'https://ci.example.com/run/1' }, { label: 'Home page', path: '/tmp/shots/home.png' }] }),
-      card('ibx_i', { kind: 'idea', evidence: [{ label: 'Mock', url: 'https://example.com/mock.webp' }] }),
+      card('ibx_r2', { kind: 'review', evidence: [{ label: 'Mock', url: 'https://example.com/mock.webp' }] }),
+      card('ibx_f', { kind: 'fyi', evidence: [{ label: 'Chart', path: '/tmp/chart.png' }] }),
       card('ibx_d', { options: ['Redis', 'Postgres', 'Both'], recommendation: 'Postgres: we already run it.', evidence: [{ label: 'Chart', path: '/tmp/chart.png' }] }),
     ],
   })
   assert.deepEqual(rowFor(sections, 'card:ibx_r').card.thumbnail, { src: '/codex-local-image?path=%2Ftmp%2Fshots%2Fhome.png', label: 'Home page' })
-  assert.deepEqual(rowFor(sections, 'card:ibx_i').card.thumbnail, { src: 'https://example.com/mock.webp', label: 'Mock' })
+  assert.deepEqual(rowFor(sections, 'card:ibx_r2').card.thumbnail, { src: 'https://example.com/mock.webp', label: 'Mock' })
+  assert.equal(rowFor(sections, 'card:ibx_f').card.thumbnail, null, 'an FYI stays a quiet row')
   const decision = rowFor(sections, 'card:ibx_d').card
   assert.equal(decision.thumbnail, null, 'a decision shows its options instead')
   assert.deepEqual(decision.options, [{ label: 'Postgres', recommended: true }, { label: 'Redis', recommended: false }, { label: 'Both', recommended: false }])

@@ -339,7 +339,7 @@ const filesTruncationMessage = computed(() => {
   if (unlistedFileCount.value > 0) {
     return `${unlistedFileCount.value.toString()} more changed ${unlistedFileCount.value === 1 ? 'file is' : 'files are'} not shown.`
   }
-  return 'Some changed files are not shown.'
+  return 'Some changed files aren’t shown.'
 })
 const actionDisabledReason = computed(() => {
   if (actionBusy.value) return ''
@@ -531,7 +531,7 @@ async function runPatchAction(reverse: boolean): Promise<void> {
   } catch (error) {
     actionMessage.value = error instanceof Error
       ? error.message
-      : reverse ? 'Failed to revert changes.' : 'Failed to reapply changes.'
+      : reverse ? 'Couldn’t revert changes.' : 'Couldn’t reapply changes.'
     actionTone.value = 'error'
   } finally {
     actionBusy.value = false

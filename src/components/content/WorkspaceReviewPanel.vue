@@ -332,7 +332,7 @@ const fileCountLabel = computed(() => {
 
 const sourceDescription = computed(() => {
   if (selectedSource.value === 'last-turn') return 'Changes from the most recent Codex turn'
-  if (selectedSource.value === 'unstaged') return 'Working tree changes that are not staged'
+  if (selectedSource.value === 'unstaged') return 'Working tree changes that aren’t staged'
   if (selectedSource.value === 'staged') return 'Changes currently staged for commit'
   if (selectedSource.value === 'branch') return 'Changes on this branch compared with a base branch'
   return 'All staged, unstaged, and untracked changes'

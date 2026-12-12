@@ -42,7 +42,7 @@ function setEnabled(value: boolean): void {
     enabled.value = value
     error.value = ''
   } catch {
-    error.value = 'Could not save the question setting for this browser.'
+    error.value = 'Couldn’t save the question setting for this browser.'
   }
 }
 

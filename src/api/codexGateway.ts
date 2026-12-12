@@ -581,7 +581,7 @@ export async function getThreadGroups(): Promise<UiProjectGroup[]> {
   try {
     return await getThreadGroupsV2()
   } catch (error) {
-    throw normalizeCodexApiError(error, 'Failed to load thread groups', 'thread/list')
+    throw normalizeCodexApiError(error, 'Couldn’t load your chats', 'thread/list')
   }
 }
 
@@ -613,7 +613,7 @@ export async function searchThreads(query: string, limit = 50): Promise<ThreadSe
       }]
     })
   } catch (error) {
-    throw normalizeCodexApiError(error, 'Failed to search chats', 'thread/search')
+    throw normalizeCodexApiError(error, 'Couldn’t search chats', 'thread/search')
   }
 }
 
@@ -625,7 +625,7 @@ export async function getThreadSummary(threadId: string): Promise<UiThread> {
     })
     return normalizeThreadV2(payload.thread)
   } catch (error) {
-    throw normalizeCodexApiError(error, `Failed to load thread ${threadId}`, 'thread/read')
+    throw normalizeCodexApiError(error, 'Couldn’t open this chat', 'thread/read')
   }
 }
 
@@ -633,7 +633,7 @@ export async function getThreadMessages(threadId: string): Promise<UiMessage[]> 
   try {
     return await getThreadMessagesV2(threadId)
   } catch (error) {
-    throw normalizeCodexApiError(error, `Failed to load thread ${threadId}`, 'thread/read')
+    throw normalizeCodexApiError(error, 'Couldn’t open this chat', 'thread/read')
   }
 }
 
@@ -668,7 +668,7 @@ export async function getThreadMessagesWithStatus(
       ...payload.page,
     }
   } catch (error) {
-    throw normalizeCodexApiError(error, `Failed to load thread ${threadId}`, 'thread/read')
+    throw normalizeCodexApiError(error, 'Couldn’t open this chat', 'thread/read')
   }
 }
 
@@ -677,7 +677,7 @@ export async function getThreadGoal(threadId: string): Promise<UiThreadGoal | nu
     const payload = await callRpc<ThreadGoalGetResponse>('thread/goal/get', { threadId })
     return normalizeThreadGoal(payload.goal)
   } catch (error) {
-    throw normalizeCodexApiError(error, `Failed to load thread goal for ${threadId}`, 'thread/goal/get')
+    throw normalizeCodexApiError(error, 'Couldn’t load this chat’s goal', 'thread/goal/get')
   }
 }
 
@@ -702,7 +702,7 @@ export async function setThreadGoal(
     }
     return goal
   } catch (error) {
-    throw normalizeCodexApiError(error, `Failed to update thread goal for ${threadId}`, 'thread/goal/set')
+    throw normalizeCodexApiError(error, 'Couldn’t save this chat’s goal', 'thread/goal/set')
   }
 }
 
@@ -711,7 +711,7 @@ export async function clearThreadGoal(threadId: string): Promise<boolean> {
     const payload = await callRpc<ThreadGoalClearResponse>('thread/goal/clear', { threadId })
     return payload.cleared === true
   } catch (error) {
-    throw normalizeCodexApiError(error, `Failed to clear thread goal for ${threadId}`, 'thread/goal/clear')
+    throw normalizeCodexApiError(error, 'Couldn’t clear this chat’s goal', 'thread/goal/clear')
   }
 }
 
@@ -805,7 +805,7 @@ export async function forkThread(
     const forkPayload = await callRpc<ThreadForkResponse>('thread/fork', params)
     const forkedThreadId = normalizeThreadIdFromPayload(forkPayload)
     if (!forkedThreadId) {
-      throw new Error('thread/fork did not return a thread id')
+      throw new Error('thread/fork didn’t return a thread id')
     }
 
     const numTurnsToDrop = Math.max(0, Math.floor(options.numTurnsToDrop ?? 0))
@@ -822,7 +822,7 @@ export async function forkThread(
       modelConfig: normalizeThreadModelConfig(forkPayload),
     }
   } catch (error) {
-    throw normalizeCodexApiError(error, `Failed to fork thread ${threadId}`, 'thread/fork')
+    throw normalizeCodexApiError(error, 'Couldn’t copy this chat into a new one', 'thread/fork')
   }
 }
 
@@ -835,12 +835,12 @@ export async function createWorktree(cwd: string): Promise<string> {
   const payload = await response.json().catch(() => null) as unknown
   if (!response.ok) {
     const record = asRecord(payload)
-    throw new Error(typeof record?.error === 'string' ? record.error : `Failed to create worktree (${String(response.status)})`)
+    throw new Error(typeof record?.error === 'string' ? record.error : `Couldn’t create the worktree (error ${String(response.status)})`)
   }
   const record = asRecord(payload)
   const data = asRecord(record?.data)
   const path = readString(data?.path)
-  if (!path) throw new Error('Worktree creation did not return a path')
+  if (!path) throw new Error('Worktree creation didn’t return a path')
   return path
 }
 
@@ -879,14 +879,14 @@ export async function startThread(
     const payload = await callRpc<ThreadStartResponse>('thread/start', params)
     const threadId = normalizeThreadIdFromPayload(payload)
     if (!threadId) {
-      throw new Error('thread/start did not return a thread id')
+      throw new Error('thread/start didn’t return a thread id')
     }
     return {
       threadId,
       modelConfig: normalizeThreadModelConfig(payload),
     }
   } catch (error) {
-    throw normalizeCodexApiError(error, 'Failed to start a new thread', 'thread/start')
+    throw normalizeCodexApiError(error, 'Couldn’t start a new chat', 'thread/start')
   }
 }
 
@@ -1013,7 +1013,7 @@ export async function startThreadTurn(
     }
     await callRpc('turn/start', params)
   } catch (error) {
-    throw normalizeCodexApiError(error, `Failed to start turn for thread ${threadId}`, 'turn/start')
+    throw normalizeCodexApiError(error, 'Couldn’t send your message', 'turn/start')
   }
 }
 
@@ -1169,7 +1169,7 @@ export async function interruptThreadTurn(threadId: string, turnId?: string): Pr
     }
     await callRpc('turn/interrupt', { threadId: normalizedThreadId, turnId: normalizedTurnId })
   } catch (error) {
-    throw normalizeCodexApiError(error, `Failed to interrupt turn for thread ${normalizedThreadId}`, 'turn/interrupt')
+    throw normalizeCodexApiError(error, 'Couldn’t stop the reply', 'turn/interrupt')
   }
 }
 
@@ -1177,7 +1177,7 @@ export async function stopBackgroundTask(threadId: string, taskId: string): Prom
   try {
     await callRpc('thread/backgroundTask/stop', { threadId, taskId })
   } catch (error) {
-    throw normalizeCodexApiError(error, 'Failed to stop the background task', 'thread/backgroundTask/stop')
+    throw normalizeCodexApiError(error, 'Couldn’t stop the background task', 'thread/backgroundTask/stop')
   }
 }
 
@@ -1321,7 +1321,7 @@ export async function consumeRateLimitResetCredit(): Promise<string> {
 
 export async function getPinnedThreadIds(): Promise<string[]> {
   const response = await fetch('/codex-api/pinned-threads')
-  if (!response.ok) throw new Error(`Failed to load pinned threads (${String(response.status)})`)
+  if (!response.ok) throw new Error(`Couldn’t load your pinned chats (error ${String(response.status)})`)
   const payload = (await response.json()) as PinnedThreadsResponse
   return normalizeStringArray(payload.data?.threadIds)
 }
@@ -1333,7 +1333,7 @@ export async function setPinnedThreadIds(threadIds: string[]): Promise<string[]>
     body: JSON.stringify({ threadIds: normalizeStringArray(threadIds) }),
     keepalive: true,
   })
-  if (!response.ok) throw new Error(`Failed to save pinned threads (${String(response.status)})`)
+  if (!response.ok) throw new Error(`Couldn’t save your pinned chats (error ${String(response.status)})`)
   const payload = (await response.json()) as PinnedThreadsResponse
   return normalizeStringArray(payload.data?.threadIds)
 }
@@ -1349,7 +1349,7 @@ export async function setThreadPinned(params: SetThreadPinnedParams): Promise<st
     }),
     keepalive: true,
   })
-  if (!response.ok) throw new Error(`Failed to update pinned thread (${String(response.status)})`)
+  if (!response.ok) throw new Error(`Couldn’t pin or unpin the chat (error ${String(response.status)})`)
   const payload = (await response.json()) as PinnedThreadsResponse
   return normalizeStringArray(payload.data?.threadIds)
 }
@@ -1375,7 +1375,7 @@ export function normalizeSharedThreadReadState(value: unknown): SharedThreadRead
 
 export async function getSharedThreadReadState(): Promise<SharedThreadReadState> {
   const response = await fetch('/codex-api/thread-read-state')
-  if (!response.ok) throw new Error(`Failed to load thread read state (${String(response.status)})`)
+  if (!response.ok) throw new Error(`Couldn’t load which chats you’ve read (error ${String(response.status)})`)
   return normalizeSharedThreadReadState(await response.json())
 }
 
@@ -1392,7 +1392,7 @@ export async function updateSharedThreadReadState(
       readAtIso: options.readAtIso?.trim() ?? '',
     }),
   })
-  if (!response.ok) throw new Error(`Failed to save thread read state (${String(response.status)})`)
+  if (!response.ok) throw new Error(`Couldn’t save which chats you’ve read (error ${String(response.status)})`)
   return normalizeSharedThreadReadState(await response.json())
 }
 
@@ -1612,7 +1612,7 @@ export async function getWorkspaceRootsState(): Promise<WorkspaceRootsState> {
   const response = await fetch('/codex-api/workspace-roots-state')
   const payload = (await response.json()) as unknown
   if (!response.ok) {
-    throw new Error('Failed to load workspace roots state')
+    throw new Error('Couldn’t load your folders')
   }
   const envelope =
     payload && typeof payload === 'object' && !Array.isArray(payload)
@@ -1625,7 +1625,7 @@ export async function getHomeDirectory(): Promise<string> {
   const response = await fetch('/codex-api/home-directory')
   const payload = (await response.json()) as unknown
   if (!response.ok) {
-    throw new Error('Failed to load home directory')
+    throw new Error('Couldn’t find your home folder')
   }
   const record =
     payload && typeof payload === 'object' && !Array.isArray(payload)
@@ -1645,7 +1645,7 @@ export async function setWorkspaceRootsState(nextState: WorkspaceRootsState): Pr
     body: JSON.stringify(nextState),
   })
   if (!response.ok) {
-    throw new Error('Failed to save workspace roots state')
+    throw new Error('Couldn’t save your folders')
   }
 }
 
@@ -1661,7 +1661,7 @@ export async function openProjectRoot(path: string, options?: { createIfMissing?
   })
   const payload = (await response.json()) as unknown
   if (!response.ok) {
-    const message = getErrorMessageFromPayload(payload, 'Failed to open project root')
+    const message = getErrorMessageFromPayload(payload, 'Couldn’t open the folder')
     throw new Error(message)
   }
   const record =
@@ -1681,7 +1681,7 @@ export async function getProjectRootSuggestion(basePath: string): Promise<{ name
   const response = await fetch(`/codex-api/project-root-suggestion?${query.toString()}`)
   const payload = (await response.json()) as unknown
   if (!response.ok) {
-    const message = getErrorMessageFromPayload(payload, 'Failed to suggest project name')
+    const message = getErrorMessageFromPayload(payload, 'Couldn’t suggest a folder name')
     throw new Error(message)
   }
   const record =
@@ -1712,7 +1712,7 @@ export async function searchComposerFiles(cwd: string, query: string, limit = 20
   })
   const payload = (await response.json()) as unknown
   if (!response.ok) {
-    const message = getErrorMessageFromPayload(payload, 'Failed to search files')
+    const message = getErrorMessageFromPayload(payload, 'Couldn’t search files')
     throw new Error(message)
   }
   const record =

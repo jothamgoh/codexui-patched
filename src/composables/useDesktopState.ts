@@ -1074,9 +1074,9 @@ function mergeAccountRateLimitSnapshot(
 
 function rateLimitResetErrorMessage(code: string): string {
   if (code === 'no_credit') return 'No resets are available'
-  if (code === 'nothing_to_reset') return 'Your usage does not need a reset right now'
+  if (code === 'nothing_to_reset') return 'Your usage doesn’t need a reset right now'
   if (code === 'already_redeemed') return 'This reset was already used'
-  return 'Failed to use rate limit reset'
+  return 'Couldn’t use rate limit reset'
 }
 
 function areThreadFieldsEqual(first: UiThread, second: UiThread): boolean {
@@ -1651,7 +1651,7 @@ export function useDesktopState() {
       fastModeEnabled.value = previousValue
       fastModeError.value = unknownError instanceof Error
         ? unknownError.message
-        : 'Could not save the Speed setting'
+        : 'Couldn’t save the Speed setting'
     } finally {
       isUpdatingFastMode.value = false
     }
@@ -3661,7 +3661,7 @@ export function useDesktopState() {
       }
       await refreshAccountRateLimits()
     } catch (unknownError) {
-      error.value = unknownError instanceof Error ? unknownError.message : 'Failed to use rate limit reset'
+      error.value = unknownError instanceof Error ? unknownError.message : 'Couldn’t use rate limit reset'
       throw unknownError
     } finally {
       isUsingRateLimitReset.value = false
@@ -4368,7 +4368,7 @@ export function useDesktopState() {
         ...earlierLoadErrorByThreadId.value,
         [threadId]: unknownError instanceof Error
           ? unknownError.message
-          : 'Could not load earlier messages',
+          : 'Couldn’t load earlier messages',
       }
     } finally {
       loadingEarlierByThreadId.value = omitKey(loadingEarlierByThreadId.value, threadId)
@@ -4473,7 +4473,7 @@ export function useDesktopState() {
     try {
       await forgetThread(threadId)
     } catch (unknownError) {
-      error.value = unknownError instanceof Error ? unknownError.message : 'Failed to refresh chats'
+      error.value = unknownError instanceof Error ? unknownError.message : 'Couldn’t refresh chats'
     }
   }
 
@@ -4499,7 +4499,7 @@ export function useDesktopState() {
       applyThreadFlags()
       void persistThreadTitle(threadId, normalizedName)
     } catch (unknownError) {
-      error.value = unknownError instanceof Error ? unknownError.message : 'Failed to rename chat'
+      error.value = unknownError instanceof Error ? unknownError.message : 'Couldn’t rename the chat'
     }
   }
 
@@ -4520,7 +4520,7 @@ export function useDesktopState() {
       void continueActiveThreadGoal(threadId)
       return goal
     } catch (unknownError) {
-      error.value = unknownError instanceof Error ? unknownError.message : 'Failed to set thread goal'
+      error.value = unknownError instanceof Error ? unknownError.message : 'Couldn’t set the chat’s goal'
       throw unknownError
     }
   }
@@ -4571,7 +4571,7 @@ export function useDesktopState() {
       await clearThreadGoal(threadId)
       setThreadGoalForState(threadId, null)
     } catch (unknownError) {
-      error.value = unknownError instanceof Error ? unknownError.message : 'Failed to clear thread goal'
+      error.value = unknownError instanceof Error ? unknownError.message : 'Couldn’t clear the chat’s goal'
       throw unknownError
     }
   }
@@ -4588,7 +4588,7 @@ export function useDesktopState() {
         void continueActiveThreadGoal(threadId)
       }
     } catch (unknownError) {
-      error.value = unknownError instanceof Error ? unknownError.message : 'Failed to update thread goal'
+      error.value = unknownError instanceof Error ? unknownError.message : 'Couldn’t save the chat’s goal'
       throw unknownError
     }
   }
@@ -4872,7 +4872,7 @@ export function useDesktopState() {
         }
       } catch (unknownError) {
         const detail = unknownError instanceof Error ? unknownError.message : 'Unknown application error'
-        throw new Error(`Could not reference chat “${thread.name}”: ${detail}`)
+        throw new Error(`Couldn’t reference chat “${thread.name}”: ${detail}`)
       }
     }))
   }
@@ -4928,7 +4928,7 @@ export function useDesktopState() {
       pendingThreadsRefresh = true
       await syncFromNotifications()
     } catch (unknownError) {
-      const errorMessage = unknownError instanceof Error ? unknownError.message : 'Failed to interrupt active turn'
+      const errorMessage = unknownError instanceof Error ? unknownError.message : 'Couldn’t stop the reply'
       setTurnErrorForThread(threadId, errorMessage)
       error.value = errorMessage
     } finally {
@@ -4969,7 +4969,7 @@ export function useDesktopState() {
       pendingThreadsRefresh = true
       await syncFromNotifications()
     } catch (unknownError) {
-      error.value = unknownError instanceof Error ? unknownError.message : 'Failed to rollback thread'
+      error.value = unknownError instanceof Error ? unknownError.message : 'Couldn’t roll back the chat'
     } finally {
       isRollingBack.value = false
     }
@@ -5031,7 +5031,7 @@ export function useDesktopState() {
       await loadMessages(forked.threadId, { silent: true })
       return forked.threadId
     } catch (unknownError) {
-      error.value = unknownError instanceof Error ? unknownError.message : 'Failed to continue in a new chat'
+      error.value = unknownError instanceof Error ? unknownError.message : 'Couldn’t continue in a new chat'
       throw unknownError
     } finally {
       isForkingThread.value = false
@@ -5355,7 +5355,7 @@ export function useDesktopState() {
       })
       removePendingServerRequestById(reply.id)
     } catch (unknownError) {
-      const message = unknownError instanceof Error ? unknownError.message : 'Failed to reply to server request'
+      const message = unknownError instanceof Error ? unknownError.message : 'Couldn’t send your answer'
       error.value = message
       // Another client may have resolved the request while this reply was in flight.
       const current = optimistic

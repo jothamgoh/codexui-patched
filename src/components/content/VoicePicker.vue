@@ -180,7 +180,7 @@ async function load(code: string): Promise<void> {
     result.value = null
     loadError.value = error instanceof VoiceResultExpiredError
       ? 'This voice result has expired. Say it again.'
-      : error instanceof Error ? error.message : 'Could not load this voice result.'
+      : error instanceof Error ? error.message : 'Couldn’t load this voice result.'
   } finally {
     if (code === props.code) isLoading.value = false
   }
@@ -297,7 +297,7 @@ async function runTap(code: string, target: { threadId: string } | { projectId: 
     if (answer.code === result.value?.code) result.value = answer
     else await refresh()
   } catch (error) {
-    actionError.value = error instanceof Error ? error.message : 'Could not send it.'
+    actionError.value = error instanceof Error ? error.message : 'Couldn’t send it.'
   }
 }
 

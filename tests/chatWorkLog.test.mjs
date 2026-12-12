@@ -330,7 +330,7 @@ test('a to-do call that failed and then worked in the same reply folds into the 
   ])
   assert.deepEqual(rowIds(fixed), ['u1', 'work', 'a1', 'td2'], 'only the call that worked shows as a row')
   const retried = loggedSteps(fixed).find((step) => step.id === 'td1')
-  assert.deepEqual({ label: retried.label, status: retried.status, error: retried.message.toolCall.description }, { label: 'Retried a to-do update', status: 'failed', error: tooLong })
+  assert.deepEqual({ label: retried.label, status: retried.status, error: retried.message.toolCall.description }, { label: 'Retried a task update', status: 'failed', error: tooLong })
 
   const unfixed = conversation([user('u1', 't1'), todoCall('td1', 't1', 'complete', 'failed', 'No to-do has the id x.'), say('a1', 't1', 'I could not find it.', 'final_answer')])
   assert.deepEqual(rowIds(unfixed), ['u1', 'a1', 'td1'], 'a failure nothing recovered from stays a row after the reply')
@@ -369,7 +369,7 @@ test('an inbox card retried and a tool retried show no failure: the card folds i
   const run = [...result.runs.values()][0]
   assert.deepEqual(run.parts.map((part) => part.kind === 'pill' ? `pill:${part.pill.step.id}` : 'segment'), ['segment', 'pill:x1'], 'only the failure nothing fixed is a pill')
   assert.deepEqual(loggedSteps(result).map((step) => `${step.id}:${step.status}`), ['w1:failed', 'w2:done', 'ib1:failed'])
-  assert.equal(loggedSteps(result)[2].label, 'Retried a card for your inbox')
+  assert.equal(loggedSteps(result)[2].label, 'Retried posting a card')
 })
 
 test('plan updates do not show as work log steps', () => {

@@ -407,7 +407,7 @@ async function toggleTodo(row: TaskRow): Promise<void> {
     if (completing) await setDone(todo.threadId, true)
     else if (doneAtByThreadId.value[todo.threadId]) await setDone(todo.threadId, false)
   } catch (cause) {
-    failed(cause, completing ? 'Could not tick off the task' : 'Could not bring the task back')
+    failed(cause, completing ? 'Couldn’t tick off the task' : 'Couldn’t bring the task back')
   }
 }
 
@@ -418,7 +418,7 @@ async function deleteTodo(row: TaskRow): Promise<void> {
   try {
     await removeTodo(todo.id)
   } catch (cause) {
-    failed(cause, 'Could not delete the task')
+    failed(cause, 'Couldn’t delete the task')
   }
 }
 

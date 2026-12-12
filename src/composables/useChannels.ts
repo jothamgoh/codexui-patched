@@ -139,7 +139,7 @@ async function openChatNow(id: string): Promise<string> {
   } catch (error) {
     // A chat the channel already has stays open; the error matters only when there is none.
     if (channel.threadId) return channel.threadId
-    setChatState(id, { status: 'failed', error: error instanceof Error ? error.message : 'Could not open the channel’s chat.' })
+    setChatState(id, { status: 'failed', error: error instanceof Error ? error.message : 'Couldn’t open the channel’s chat.' })
     return ''
   }
 }

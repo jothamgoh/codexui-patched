@@ -1377,7 +1377,7 @@ async function refreshInstalledPlugins(): Promise<void> {
   } catch {
     if (token !== pluginLoadToken) return
     if (installedPlugins.value.length === 0) {
-      pluginLoadError.value = 'Could not load installed plugins'
+      pluginLoadError.value = 'Couldn’t load installed plugins'
     }
   } finally {
     if (token === pluginLoadToken) {

@@ -139,7 +139,7 @@ test('helper activity loads summaries on demand, resolves missing parents, and d
   assert.deepEqual(state.threads.value.find((thread) => thread.id === 'root'), catalog.value[0], 'A parent summary cannot replace newer ordinary-chat activity or unread state')
   globalThis.__helperActivity.rpcCall = async () => { throw new Error('offline') }
   await state.refresh(['root'], [])
-  assert.match(state.error.value, /could not be loaded/u)
+  assert.match(state.error.value, /couldn’t be loaded/u)
   assert.equal(state.threads.value.some((thread) => thread.id === 'child'), true, 'Failure preserves existing activity for retry')
   globalThis.__helperActivity.rpcCall = async () => ({ data: [raw('child', 'middle')], nextCursor: null })
   await state.refresh(['root'], [])

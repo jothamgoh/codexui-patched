@@ -37,7 +37,7 @@ export function useAutomations() {
     try {
       applySnapshot(await getAutomations())
     } catch (caught) {
-      error.value = caught instanceof Error ? caught.message : 'Failed to load scheduled tasks.'
+      error.value = caught instanceof Error ? caught.message : 'Couldn’t load scheduled tasks.'
     } finally {
       isLoading.value = false
     }

@@ -204,7 +204,7 @@ async function save(): Promise<void> {
       emit('saved', await create({ cwd: '', ...draft }))
     }
   } catch (cause) {
-    error.value = cause instanceof Error ? cause.message : 'Could not save the channel.'
+    error.value = cause instanceof Error ? cause.message : 'Couldn’t save the channel.'
   } finally {
     busy.value = false
   }
@@ -223,7 +223,7 @@ async function remove(): Promise<void> {
     await removeChannel(channel.id)
     emit('deleted', channel.id)
   } catch (cause) {
-    error.value = cause instanceof Error ? cause.message : 'Could not delete the channel.'
+    error.value = cause instanceof Error ? cause.message : 'Couldn’t delete the channel.'
   } finally {
     busy.value = false
     confirmingDelete.value = false

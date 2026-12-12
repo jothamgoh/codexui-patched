@@ -38,7 +38,7 @@ async function toggle(): Promise<void> {
   try {
     await setDone(props.threadId, !props.done)
   } catch (cause) {
-    error.value = cause instanceof Error ? cause.message : 'Could not mark the chat done'
+    error.value = cause instanceof Error ? cause.message : 'Couldn’t mark the chat done'
   } finally {
     busy.value = false
   }

@@ -2,7 +2,7 @@
   <div class="inbox-settings">
     <section class="notification-setting-group">
       <div>
-        <p class="notification-setting-title">Web Push</p>
+        <p class="notification-setting-title">Alerts on this device</p>
         <p class="notification-setting-status" :data-status="pushIndicatorStatus">{{ statusLabel }}</p>
       </div>
 
@@ -24,7 +24,7 @@
             @change="onModeChange"
           >
             <option value="off">Never</option>
-            <option value="unfocused">Only when unfocused</option>
+            <option value="unfocused">When the app isn’t in front</option>
             <option value="always">Always</option>
           </select>
         </label>
@@ -39,7 +39,7 @@
           >
             <LoaderCircle v-if="isBusy" class="notification-action-icon is-spinning" />
             <BellRing v-else class="notification-action-icon" />
-            <span>{{ isBusy ? 'Enabling…' : 'Enable notifications' }}</span>
+            <span>{{ isBusy ? 'Turning on…' : 'Turn on alerts' }}</span>
           </button>
 
           <button
@@ -51,17 +51,17 @@
           >
             <LoaderCircle v-if="isBusy" class="notification-action-icon is-spinning" />
             <Bell v-else class="notification-action-icon" />
-            <span>{{ isBusy ? 'Sending…' : 'Send test' }}</span>
+            <span>{{ isBusy ? 'Sending…' : 'Send a test alert' }}</span>
           </button>
         </div>
       </template>
 
       <p v-if="status === 'blocked' && isIOS" class="notification-note">
-        On iPhone, open Settings → Notifications → Agents and turn on Allow Notifications, then reopen this panel.
-        If Agents is not listed there, remove it from the Home Screen, add it again from Safari, and tap Allow when asked.
+        On iPhone, open Settings → Notifications → Agents and turn on Allow Notifications, then open these settings again.
+        If Agents isn’t listed there, remove it from the Home Screen, add it again from Safari, and tap Allow when asked.
       </p>
       <p v-else-if="status === 'blocked'" class="notification-note">
-        Allow Agents notifications in your browser and macOS settings, then reopen this panel.
+        Allow alerts for Agents in your browser and in macOS Settings, then open these settings again.
       </p>
       <p v-if="errorMessage" class="notification-error" role="alert">{{ errorMessage }}</p>
       <p v-if="testMessage" class="notification-success" role="status">
@@ -73,9 +73,9 @@
     <section class="notification-setting-group">
       <div class="notification-toggle-row">
         <div>
-          <p class="notification-setting-title">Telegram fallback</p>
+          <p class="notification-setting-title">Telegram alerts</p>
           <p class="notification-setting-description">
-            Send turn-complete links through the existing bot. Turning this off keeps its setup.
+            Send each chat alert to Telegram too, as a link. Turning this off keeps the bot set up.
           </p>
         </div>
         <button
@@ -84,7 +84,7 @@
           type="button"
           role="switch"
           :aria-checked="telegramConfig?.enabled === true"
-          :aria-label="telegramConfig?.enabled ? 'Disable Telegram notifications' : 'Enable Telegram notifications'"
+          :aria-label="telegramConfig?.enabled ? 'Turn off Telegram alerts' : 'Turn on Telegram alerts'"
           :disabled="telegramBusy || telegramConfig?.available !== true"
           @click="void toggleTelegramNotifications()"
         >
@@ -131,14 +131,14 @@
         </select>
       </label>
       <label class="notification-mode-field">
-        <span class="notification-mode-label">Default project for voice new chats</span>
+        <span class="notification-mode-label">Folder for new chats by voice</span>
         <select
           class="notification-mode-select voice-setting-select"
           :value="voiceSettings?.defaultProject ?? ''"
           :disabled="voiceBusy || !voiceSettings"
           @change="void saveVoice({ defaultProject: ($event.target as HTMLSelectElement).value })"
         >
-          <option value="">{{ voiceFallbackProject ? `${voiceFallbackProject.label} (server)` : 'None: ask me' }}</option>
+          <option value="">{{ voiceFallbackProject ? `${voiceFallbackProject.label} (the default)` : 'None: ask me' }}</option>
           <option v-for="project in voiceProjects" :key="project.id" :value="project.id">{{ project.label }}</option>
         </select>
       </label>
@@ -191,7 +191,7 @@ async function refreshVoiceSettings(): Promise<void> {
   try {
     applyVoiceSettings(await getVoiceSettings())
   } catch (error) {
-    voiceError.value = error instanceof Error ? error.message : 'Could not load voice settings'
+    voiceError.value = error instanceof Error ? error.message : 'Couldn’t load the voice settings'
   }
 }
 
@@ -200,7 +200,7 @@ async function refreshTelegramConfig(): Promise<void> {
   try {
     telegramConfig.value = await getTelegramNotificationConfig()
   } catch (error) {
-    telegramError.value = error instanceof Error ? error.message : 'Could not load Telegram settings'
+    telegramError.value = error instanceof Error ? error.message : 'Couldn’t load the Telegram settings'
   }
 }
 
@@ -242,41 +242,41 @@ const pushIndicatorStatus = computed(() => {
 })
 
 const statusLabel = computed(() => {
-  if (status.value === 'enabled') return 'Enabled on this device'
+  if (status.value === 'enabled') return 'On for this device'
   if (status.value === 'loading') return 'Checking this device…'
-  if (status.value === 'needs-install') return 'Home Screen app required'
+  if (status.value === 'needs-install') return 'Needs the Home Screen app'
   if (status.value === 'blocked') return 'Blocked'
-  if (status.value === 'unsupported') return 'Unavailable'
-  if (status.value === 'error') return 'Needs attention'
-  return 'Not enabled'
+  if (status.value === 'unsupported') return 'Not available here'
+  if (status.value === 'error') return 'Setup didn’t finish'
+  return 'Off'
 })
 
 const statusDescription = computed(() => {
   if (status.value === 'enabled') {
-    return 'Get chat completions and questions, even while this app is closed.'
+    return 'You get an alert when a chat finishes or asks you something, even while the app is closed.'
   }
   if (status.value === 'needs-install') {
-    return 'iPhone only allows Web Push from a Home Screen web app.'
+    return 'On iPhone, alerts only work in the app you add to the Home Screen.'
   }
   if (status.value === 'blocked') {
-    return 'Notification permission was denied for Agents.'
+    return 'Alerts are turned off for Agents on this device.'
   }
   if (status.value === 'unsupported') {
-    return 'This browser or connection does not support secure Web Push.'
+    return 'This browser can’t get alerts here. They need a secure (https) address and a browser that supports them.'
   }
   if (status.value === 'error') {
-    return 'Agents could not finish notification setup.'
+    return 'Agents couldn’t finish setting up alerts. Try again.'
   }
-  return 'Enable chat alerts on this device.'
+  return 'Turn on alerts to hear when a chat finishes or needs you.'
 })
 
 const telegramStatusLabel = computed(() => {
   if (telegramBusy.value) return 'Updating…'
   if (!telegramConfig.value) return 'Checking Telegram setup…'
-  if (!telegramConfig.value.available) return 'No Telegram bot is configured on this server.'
+  if (!telegramConfig.value.available) return 'No Telegram bot is set up on this computer.'
   return telegramConfig.value.enabled
-    ? 'On — chat alerts are also sent to Telegram.'
-    : 'Off — the bot setup is kept and can be re-enabled here.'
+    ? 'On. Chat alerts go to Telegram too.'
+    : 'Off. The bot stays set up, so you can turn this back on.'
 })
 
 async function saveVoice(patch: Partial<VoiceSettings>): Promise<void> {
@@ -286,7 +286,7 @@ async function saveVoice(patch: Partial<VoiceSettings>): Promise<void> {
   try {
     applyVoiceSettings(await saveVoiceSettings(patch))
   } catch (error) {
-    voiceError.value = error instanceof Error ? error.message : 'Could not save voice settings'
+    voiceError.value = error instanceof Error ? error.message : 'Couldn’t save the voice settings'
   } finally {
     voiceBusy.value = false
   }
@@ -299,7 +299,7 @@ async function toggleTelegramNotifications(): Promise<void> {
   try {
     telegramConfig.value = await setTelegramNotificationsEnabled(!telegramConfig.value.enabled)
   } catch (error) {
-    telegramError.value = error instanceof Error ? error.message : 'Could not update Telegram settings'
+    telegramError.value = error instanceof Error ? error.message : 'Couldn’t change the Telegram setting'
   } finally {
     telegramBusy.value = false
   }

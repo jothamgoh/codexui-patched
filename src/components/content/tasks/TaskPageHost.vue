@@ -154,7 +154,7 @@ async function save(edit: TaskEdit): Promise<void> {
   try {
     await updateTodo(edit.todoId, edit.patch)
   } catch (cause) {
-    failed(cause, 'Could not save the task')
+    failed(cause, 'Couldn’t save the task')
   }
 }
 
@@ -171,7 +171,7 @@ async function toggleDone(): Promise<void> {
     if (completing) await setDone(item.threadId, true)
     else if (doneAtByThreadId.value[item.threadId]) await setDone(item.threadId, false)
   } catch (cause) {
-    failed(cause, completing ? 'Could not mark the task done' : 'Could not bring the task back')
+    failed(cause, completing ? 'Couldn’t mark the task done' : 'Couldn’t bring the task back')
   }
 }
 
@@ -183,7 +183,7 @@ async function remove(): Promise<void> {
     await removeTodo(item.id)
     closeTaskPage()
   } catch (cause) {
-    failed(cause, 'Could not delete the task')
+    failed(cause, 'Couldn’t delete the task')
   }
 }
 
@@ -193,7 +193,7 @@ function openThread(threadId: string): void {
 }
 
 function startChatForTodo(text: string, cwd: string): Promise<string> {
-  if (!props.startChat) return Promise.reject(new Error('Chats cannot start from here.'))
+  if (!props.startChat) return Promise.reject(new Error('Chats can’t start from here.'))
   return props.startChat(text, cwd)
 }
 
@@ -202,7 +202,7 @@ function onStarted(payload: { todo: TodoItem; threadId: string; cwd: string }): 
   closeStart()
   closeTaskPage()
   const linking = updateTodo(payload.todo.id, { threadId: payload.threadId, cwd: payload.cwd || null })
-    .catch((cause: unknown) => failed(cause, 'The chat started, but the task could not be linked to it'))
+    .catch((cause: unknown) => failed(cause, 'The chat started, but the task couldn’t be linked to it'))
   void router.push(taskRoute(payload.todo.id))
   void linking
 }

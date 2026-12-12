@@ -334,7 +334,7 @@ const activitySummary = computed(() => {
   }
   if (needsYouCount.value > 0) parts.push(`${needsYouCount.value.toString()} need you`)
   if (unreadAttentionCount.value > 0) parts.push(`${unreadAttentionCount.value.toString()} unread`)
-  return parts.length > 0 ? parts.join(' · ') : 'No work needs attention'
+  return parts.length > 0 ? parts.join(' · ') : 'Nothing needs you'
 })
 /** The voice result's "nothing here" note, until live activity shows that section has rows. */
 const showLandingNote = computed(() => {
@@ -475,7 +475,7 @@ async function markAllActivityRead(): Promise<void> {
     applyHistoryResult(historyResult)
   } catch (error) {
     manualUnreadByThreadId.value = previousOverrides
-    historyError.value = error instanceof Error ? error.message : 'Could not mark all notifications as read'
+    historyError.value = error instanceof Error ? error.message : 'Couldn’t mark all notifications as read'
     void refreshHistory()
   } finally {
     markAllReadBusy.value = false
@@ -628,7 +628,7 @@ async function toggleRowDone(row: InboxRow): Promise<void> {
     await setDone(threadId, done)
     if (done && row.unread && row.item) await setRecentActivityUnread(row.item, false)
   } catch (error) {
-    historyError.value = error instanceof Error ? error.message : 'Could not mark the chat done'
+    historyError.value = error instanceof Error ? error.message : 'Couldn’t mark the chat done'
   }
 }
 
@@ -650,7 +650,7 @@ function markAllDone(rows: InboxRow[]): void {
     },
     (error: unknown) => {
       if (doneBatch.value?.id === id) doneBatch.value = null
-      historyError.value = error instanceof Error ? error.message : 'Could not mark the chats done'
+      historyError.value = error instanceof Error ? error.message : 'Couldn’t mark the chats done'
       return false
     },
   )
@@ -670,7 +670,7 @@ async function undoDoneBatch(): Promise<void> {
     await setManyDone(batch.threadIds, false)
     await setActivityUnread(batch.readItems, true)
   } catch (error) {
-    historyError.value = error instanceof Error ? error.message : 'Could not bring the chats back'
+    historyError.value = error instanceof Error ? error.message : 'Couldn’t bring the chats back'
   }
 }
 
@@ -741,7 +741,7 @@ async function dismissRecentActivity(item: RecentActivityItem): Promise<void> {
     if (previous) next[item.threadId] = previous
     else delete next[item.threadId]
     dismissedActivityByThreadId.value = next
-    historyError.value = error instanceof Error ? error.message : 'Could not dismiss this notification'
+    historyError.value = error instanceof Error ? error.message : 'Couldn’t dismiss this notification'
   }
 }
 
@@ -760,7 +760,7 @@ async function deleteRecentChat(item: RecentActivityItem): Promise<void> {
   try {
     await props.deleteThread(item.threadId)
   } catch (error) {
-    historyError.value = error instanceof Error ? error.message : 'Could not delete this chat'
+    historyError.value = error instanceof Error ? error.message : 'Couldn’t delete this chat'
     return
   } finally {
     pendingDelete.value = null
@@ -806,7 +806,7 @@ async function setRecentActivityUnread(
     if (previous) next[item.threadId] = previous
     else delete next[item.threadId]
     manualUnreadByThreadId.value = next
-    historyError.value = error instanceof Error ? error.message : 'Could not update this notification'
+    historyError.value = error instanceof Error ? error.message : 'Couldn’t update this notification'
     void refreshHistory()
   }
 }

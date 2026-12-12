@@ -95,7 +95,7 @@ async function submit(then: 'add' | 'start'): Promise<void> {
     emit('added', todo)
     if (then === 'start' && todo) emit('start', todo)
   } catch (cause) {
-    error.value = cause instanceof Error ? cause.message : 'Could not add the task.'
+    error.value = cause instanceof Error ? cause.message : 'Couldn’t add the task.'
   } finally {
     busy.value = false
   }

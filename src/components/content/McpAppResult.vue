@@ -507,16 +507,16 @@ function createOpenAiBridgeScript(): string {
       return Promise.resolve({});
     },
     callTool() {
-      return Promise.reject(new Error('Interactive follow-up tool calls are not available in this host'));
+      return Promise.reject(new Error('Interactive follow-up tool calls aren’t available in this host'));
     },
     sendFollowUpMessage() {
-      return Promise.reject(new Error('Widget-authored messages are not available in this host'));
+      return Promise.reject(new Error('Widget-authored messages aren’t available in this host'));
     },
     requestDisplayMode() {
       return Promise.resolve({ mode: 'inline' });
     },
     requestModal() {
-      return Promise.reject(new Error('Widget modals are not available in this host'));
+      return Promise.reject(new Error('Widget modals aren’t available in this host'));
     },
     requestClose() {
       return Promise.resolve();
@@ -581,12 +581,12 @@ async function loadWidgetResource(): Promise<void> {
     )
     if (version !== resourceLoadVersion) return
     if (!resource || !resource.mimeType.toLocaleLowerCase().includes('html')) {
-      throw new Error('The app did not return an HTML view')
+      throw new Error('The app didn’t return an HTML view')
     }
     widgetSrcdoc.value = buildWidgetSrcdoc(resource.text, resource.meta)
   } catch (caught) {
     if (version !== resourceLoadVersion) return
-    resourceError.value = caught instanceof Error ? caught.message : 'Unable to load the interactive view'
+    resourceError.value = caught instanceof Error ? caught.message : 'Couldn’t load the interactive view'
   } finally {
     if (version === resourceLoadVersion) isLoadingResource.value = false
   }

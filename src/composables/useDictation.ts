@@ -108,7 +108,7 @@ function createDictation<T>(options: DictationOptions<T>, upload: (audio: Dictat
     } catch (error) {
       if (currentOperationId !== operationId) return
       cleanup()
-      errorMessage.value = error instanceof Error ? error.message : 'Could not open the microphone.'
+      errorMessage.value = error instanceof Error ? error.message : 'Couldn’t open the microphone.'
       options.onError?.(error)
     } finally {
       if (currentOperationId === operationId) isStarting.value = false
@@ -160,7 +160,7 @@ function createDictation<T>(options: DictationOptions<T>, upload: (audio: Dictat
     } catch (error) {
       if (currentOperationId !== operationId) return
       if (!(error instanceof Error && error.name === 'AbortError')) {
-        errorMessage.value = error instanceof Error ? error.message : 'Could not transcribe audio.'
+        errorMessage.value = error instanceof Error ? error.message : 'Couldn’t transcribe audio.'
         canRetry.value = retryRecording !== null
         options.onError?.(error)
       }

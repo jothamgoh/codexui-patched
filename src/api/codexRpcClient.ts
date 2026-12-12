@@ -345,7 +345,7 @@ export async function respondServerRequest(body: ServerRequestReplyBody): Promis
     })
   } catch (error) {
     throw new CodexApiError(
-      error instanceof Error ? error.message : 'Failed to reply to server request',
+      error instanceof Error ? error.message : 'Couldn’t send your answer',
       { code: 'network_error', method: 'server-requests/respond' },
     )
   }

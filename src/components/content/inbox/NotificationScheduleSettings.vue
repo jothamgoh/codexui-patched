@@ -72,7 +72,7 @@ export function refreshNotificationSchedule(): void {
     schedule.value = value
     errorMessage.value = ''
   }, (error: unknown) => {
-    errorMessage.value = `Could not load quiet hours: ${error instanceof Error ? error.message : 'no answer'}`
+    errorMessage.value = `Couldn’t load quiet hours: ${error instanceof Error ? error.message : 'no answer'}`
   })
 }
 
@@ -99,7 +99,7 @@ function save(patch: NotificationSchedulePatch): void {
       }
     } catch (error) {
       if (id !== latestSave) return
-      errorMessage.value = error instanceof Error ? error.message : 'Could not save the change'
+      errorMessage.value = error instanceof Error ? error.message : 'Couldn’t save the change'
       // Puts the fields back to what the server has.
       schedule.value = await getNotificationSchedule().catch(() => schedule.value)
     }

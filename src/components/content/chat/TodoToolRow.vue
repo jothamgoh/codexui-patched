@@ -8,10 +8,10 @@ import { firstSentences } from './chatDetails'
 import { formatDue } from './useChatTodos'
 
 /**
- * What a chat did with Jo's to-dos. A to-do it added reads as Duet's suggestion: a lightbulb,
+ * What a chat did with Jo's tasks. A task it added reads as Duet's suggestion: a lightbulb,
  * the task's title underlined in the link colour, and the first line of why it matters under
  * it; the glyph follows the task (a dashed ring once started, a tick once done) and a tap opens
- * its task page. Other calls stay one line: "✓ Completed: …" or "Your to-dos (3) ›".
+ * its task page. Other calls stay one line: "✓ Marked done: …" or "Your tasks (3) ›".
  */
 const props = defineProps<{
   call: UiTodoToolCall
@@ -21,7 +21,7 @@ const props = defineProps<{
 
 defineEmits<{ open: [] }>()
 
-const text = computed(() => props.todo?.text || props.call.text || 'a to-do')
+const text = computed(() => props.todo?.text || props.call.text || 'a task')
 /** An added or started task shows as a link to it, as Duet lists the tasks a chat made. */
 const suggestion = computed(() => (props.call.action === 'add' || props.call.action === 'start') && props.call.status === 'completed')
 const state = computed(() => props.todo ? todoLinkState(props.todo) : 'open')
@@ -34,19 +34,19 @@ const due = computed(() => formatDue(props.todo ? props.todo.dueAtIso : props.ca
 const presentation = computed(() => {
   const call = props.call
   const withDue = (words: string) => due.value ? `${words} · ${due.value}` : words
-  if (call.status === 'failed') return { icon: CircleAlert, tone: 'failed', label: `Couldn't update your to-dos${call.resultText ? `: ${call.resultText}` : ''}` }
+  if (call.status === 'failed') return { icon: CircleAlert, tone: 'failed', label: `Couldn't update your tasks${call.resultText ? `: ${call.resultText}` : ''}` }
   if (call.status === 'inProgress') {
-    const running: Record<string, string> = { add: 'Adding to your to-dos…', start: 'Starting a task…', message: 'Sending the task a follow-up…', complete: 'Ticking off a to-do…', list: 'Checking your to-dos…' }
-    return { icon: Circle, tone: 'running', label: running[call.action] ?? 'Updating your to-dos…' }
+    const running: Record<string, string> = { add: 'Adding a task…', start: 'Starting a task…', message: 'Sending the task a follow-up…', complete: 'Marking a task done…', list: 'Checking your tasks…' }
+    return { icon: Circle, tone: 'running', label: running[call.action] ?? 'Updating your tasks…' }
   }
   switch (call.action) {
-    case 'complete': return { icon: CircleCheck, tone: 'done', label: `Completed: ${text.value}` }
+    case 'complete': return { icon: CircleCheck, tone: 'done', label: `Marked done: ${text.value}` }
     case 'reopen': return { icon: Circle, tone: 'open', label: withDue(`Reopened: ${text.value}`) }
     // A task's own chat updates its task without naming it.
     case 'update': return { icon: Circle, tone: 'open', label: props.todo || call.text ? withDue(`Updated: ${text.value}`) : 'Updated this task' }
     case 'message': return { icon: MessageSquare, tone: 'open', label: `Sent a follow-up to ${props.todo || call.text ? text.value : 'a task'}` }
-    case 'delete': return { icon: Trash2, tone: 'muted', label: `Removed from your to-dos: ${text.value}` }
-    default: return { icon: ListTodo, tone: 'muted', label: call.count === null ? 'Your to-dos' : `Your to-dos (${String(call.count)})` }
+    case 'delete': return { icon: Trash2, tone: 'muted', label: `Deleted: ${text.value}` }
+    default: return { icon: ListTodo, tone: 'muted', label: call.count === null ? 'Your tasks' : `Your tasks (${String(call.count)})` }
   }
 })
 </script>
@@ -59,7 +59,7 @@ const presentation = computed(() => {
       <Lightbulb v-else />
     </span>
     <span class="todo-suggestion-text">
-      <span class="sr-only">{{ call.action === 'start' ? 'Started: ' : 'Added to your to-dos: ' }}</span>
+      <span class="sr-only">{{ call.action === 'start' ? 'Started a task: ' : 'Added a task: ' }}</span>
       <span class="todo-suggestion-title">{{ text }}</span>
       <span v-if="why || due" class="todo-suggestion-why"><template v-if="due">{{ due }}<template v-if="why"> · </template></template>{{ why }}</span>
     </span>

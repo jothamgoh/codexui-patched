@@ -78,7 +78,7 @@ async function navigate(path: string): Promise<void> {
     pathDraft.value = result.path
   } catch (caught) {
     if (current.signal.aborted || request !== current) return
-    error.value = caught instanceof Error ? caught.message : 'Could not browse folders.'
+    error.value = caught instanceof Error ? caught.message : 'Couldn’t browse folders.'
   } finally {
     if (request === current) loading.value = false
   }

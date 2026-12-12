@@ -141,9 +141,9 @@ export const TODOS_UPDATED_METHOD = 'codexui/todos/updated'
 export const MAX_THREAD_DONE_BATCH = 200
 
 async function readData<T>(response: Response, action: string): Promise<T> {
-  if (!response.ok) throw new Error(`Failed to ${action} (${String(response.status)})`)
+  if (!response.ok) throw new Error(`Couldn’t ${action} (error ${String(response.status)})`)
   const payload = (await response.json()) as { data?: T }
-  if (!payload.data) throw new Error(`Failed to ${action}: empty response`)
+  if (!payload.data) throw new Error(`Couldn’t ${action}: the server sent nothing back`)
   return payload.data
 }
 

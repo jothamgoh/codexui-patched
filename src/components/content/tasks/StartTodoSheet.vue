@@ -86,10 +86,10 @@ async function start(): Promise<void> {
   error.value = ''
   try {
     const threadId = await props.startChat(message.value.trim(), cwd.value)
-    if (!threadId) throw new Error('The chat did not start. Try again.')
+    if (!threadId) throw new Error('The chat didn’t start. Try again.')
     emit('started', { todo, threadId, cwd: cwd.value })
   } catch (cause) {
-    error.value = cause instanceof Error ? cause.message : 'Could not start the chat.'
+    error.value = cause instanceof Error ? cause.message : 'Couldn’t start the chat.'
   } finally {
     busy.value = false
   }

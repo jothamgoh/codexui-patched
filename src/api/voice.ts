@@ -14,7 +14,7 @@ export async function getVoiceResult(code: string): Promise<VoiceStoredResult> {
   const response = await fetch(`/codex-api/voice/${encodeURIComponent(code)}`, { cache: 'no-store' })
   const payload = await readJson(response)
   if (response.status === 404) throw new VoiceResultExpiredError(typeof payload.error === 'string' ? payload.error : 'This voice result has expired.')
-  if (!response.ok) throw new Error(typeof payload.error === 'string' ? payload.error : `Could not load the voice result (${response.status}).`)
+  if (!response.ok) throw new Error(typeof payload.error === 'string' ? payload.error : `Couldn’t load the voice result (${response.status}).`)
   return payload.data as VoiceStoredResult
 }
 

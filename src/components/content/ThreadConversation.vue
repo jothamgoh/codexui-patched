@@ -1,6 +1,6 @@
 <template>
   <section ref="conversationRootRef" class="conversation-root">
-    <p v-if="isLoading && pendingRequests.length === 0" class="conversation-loading">Loading messages...</p>
+    <p v-if="isLoading && pendingRequests.length === 0" class="conversation-loading">Loading messages…</p>
 
     <div
       v-else-if="messages.length === 0 && pendingRequests.length === 0 && automationProposals.length === 0 && !liveOverlay && runningTasks.length === 0"
@@ -10,7 +10,7 @@
       <div v-if="$slots.before" class="conversation-before-item is-empty">
         <slot name="before" />
       </div>
-      <slot name="empty">No messages in this thread yet.</slot>
+      <slot name="empty">No messages in this chat yet.</slot>
     </div>
 
     <ul v-else ref="conversationListRef" class="conversation-list"
@@ -36,7 +36,7 @@
         <button type="button" class="todo-origin" data-todo-origin @click="openTask(chatTodo.id)">
           <CircleCheck v-if="chatTodo.completedAtIso" class="todo-origin-icon" aria-hidden="true" />
           <Circle v-else class="todo-origin-icon" aria-hidden="true" />
-          <span class="todo-origin-text">From your to-do: {{ chatTodo.text }}</span>
+          <span class="todo-origin-text">Task: {{ chatTodo.text }}</span>
         </button>
       </li>
 
@@ -1372,7 +1372,7 @@ async function answerAsyncQuestion(question: AsyncQuestion, answer: string): Pro
     await props.submitQuestionAnswer(props.activeThreadId, encodeAsyncQuestionReply(question, answer))
     draft.sent = answer
   } catch (error) {
-    draft.error = error instanceof Error ? error.message : 'Could not send your answer. Try again.'
+    draft.error = error instanceof Error ? error.message : 'Couldn’t send your answer. Try again.'
   } finally {
     draft.sending = false
   }
@@ -1479,7 +1479,7 @@ async function answerReplyChoice(answer: string): Promise<void> {
     await props.submitQuestionAnswer(props.activeThreadId, answer)
     replyChoiceState.value = { sending: false, error: '' }
   } catch (error) {
-    replyChoiceState.value = { sending: false, error: error instanceof Error ? error.message : 'Could not send your answer. Try again.' }
+    replyChoiceState.value = { sending: false, error: error instanceof Error ? error.message : 'Couldn’t send your answer. Try again.' }
   }
 }
 

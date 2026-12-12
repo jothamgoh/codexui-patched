@@ -47,7 +47,7 @@ export function planVoicePrefill(result: VoiceStoredResult, target: { route: 'th
     message,
     openProjectPicker: false,
     projectChoices: [],
-    banner: { ...banner, note: 'That chat could not be opened. Pick the chat, or start a new one with this message.' },
+    banner: { ...banner, note: 'That chat couldn’t be opened. Pick the chat, or start a new one with this message.' },
   }
 }
 

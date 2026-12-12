@@ -325,7 +325,7 @@ async function refreshStatus(): Promise<void> {
   } catch (error) {
     if (token !== statusRequestToken) return
     status.value = null
-    statusError.value = error instanceof Error ? error.message : 'Repository details could not be loaded.'
+    statusError.value = error instanceof Error ? error.message : 'Repository details couldn’t be loaded.'
   } finally {
     if (token === statusRequestToken) isLoadingStatus.value = false
   }
@@ -403,13 +403,13 @@ async function switchBranch(branch: string): Promise<void> {
     branchActionMessage.value = result.error || (
       result.status === 'blocked'
         ? 'Commit or stash the changes that would be overwritten, then try again.'
-        : 'Git could not switch branches.'
+        : 'Git couldn’t switch branches.'
     )
     branchActionTone.value = result.status === 'blocked' ? 'blocked' : 'error'
     branchBlockedPaths.value = result.details?.paths?.slice(0, 20) ?? []
   } catch (error) {
     if (token !== branchRequestToken || props.threadId !== threadId || props.cwd !== cwd) return
-    branchActionMessage.value = error instanceof Error ? error.message : 'Git could not switch branches.'
+    branchActionMessage.value = error instanceof Error ? error.message : 'Git couldn’t switch branches.'
     branchActionTone.value = 'error'
     branchBlockedPaths.value = []
   } finally {

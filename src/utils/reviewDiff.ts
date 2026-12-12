@@ -1042,7 +1042,7 @@ export function buildReviewChanges(
       }
       const change = readPatchChange(value, currentCwd, root, includeOutsideRoot)
       if (!change) {
-        if (strict) throw new ReviewDiffDataError('A completed file change cannot be reconstructed safely.')
+        if (strict) throw new ReviewDiffDataError('A completed file change can’t be reconstructed safely.')
         continue
       }
       if (strict && !isStrictUpdateDiffSafe(change)) {

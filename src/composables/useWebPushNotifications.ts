@@ -108,7 +108,7 @@ async function loadConfig(): Promise<void> {
   if (vapidPublicKey) return
   const config = await getWebPushConfig()
   if (!config.supported || !config.publicKey) {
-    throw new Error('Web Push is not configured on this server')
+    throw new Error('Alerts aren’t set up on this computer')
   }
   vapidPublicKey = config.publicKey
 }
@@ -185,7 +185,7 @@ async function initializeWebPushNotifications(force = false): Promise<void> {
   } catch (error) {
     status.value = 'error'
     saveEnabled(false)
-    errorMessage.value = error instanceof Error ? error.message : 'Failed to initialize notifications'
+    errorMessage.value = error instanceof Error ? error.message : 'Couldn’t set up alerts'
   }
 }
 
@@ -231,7 +231,7 @@ async function enableWebPushNotifications(requestedMode?: WebPushMode): Promise<
   } catch (error) {
     status.value = 'error'
     saveEnabled(false)
-    errorMessage.value = error instanceof Error ? error.message : 'Failed to enable notifications'
+    errorMessage.value = error instanceof Error ? error.message : 'Couldn’t turn on alerts'
   } finally {
     isBusy.value = false
   }
@@ -257,7 +257,7 @@ async function disableWebPushNotifications(): Promise<void> {
     status.value = 'ready'
   } catch (error) {
     status.value = 'error'
-    errorMessage.value = error instanceof Error ? error.message : 'Failed to disable notifications'
+    errorMessage.value = error instanceof Error ? error.message : 'Couldn’t turn off alerts'
   } finally {
     isBusy.value = false
   }
@@ -300,7 +300,7 @@ async function setTurnNotificationMode(nextMode: TurnNotificationMode): Promise<
     saveMode(nextMode)
   } catch (error) {
     status.value = 'error'
-    errorMessage.value = error instanceof Error ? error.message : 'Failed to update notifications'
+    errorMessage.value = error instanceof Error ? error.message : 'Couldn’t change the alert setting'
   } finally {
     isBusy.value = false
   }
@@ -322,7 +322,7 @@ async function testWebPushNotification(): Promise<void> {
     await sendWebPushTest(subscription.toJSON(), `/${window.location.hash || '#/'}`)
     testMessage.value = 'Test sent to this device.'
   } catch (error) {
-    errorMessage.value = error instanceof Error ? error.message : 'Failed to send test notification'
+    errorMessage.value = error instanceof Error ? error.message : 'Couldn’t send a test alert'
   } finally {
     isBusy.value = false
   }

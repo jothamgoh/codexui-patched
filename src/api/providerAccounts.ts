@@ -64,7 +64,7 @@ export async function startProviderLogin(provider: ProviderId): Promise<Provider
   const loginId = typeof result.loginId === 'string'
     ? result.loginId
     : typeof result.login_id === 'string' ? result.login_id : ''
-  if (!authUrl) throw new Error(`${provider === 'claude' ? 'Claude' : 'Codex'} did not return a login URL.`)
+  if (!authUrl) throw new Error(`${provider === 'claude' ? 'Claude' : 'Codex'} didn’t return a login URL.`)
   return { provider, loginId, authUrl }
 }
 

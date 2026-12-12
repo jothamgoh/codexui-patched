@@ -15,7 +15,7 @@ export function useChatDone(threadId: Ref<string>) {
     try {
       await threadDone.setDone(threadId.value, done)
     } catch (cause) {
-      error.value = cause instanceof Error ? cause.message : 'Could not save. Try again.'
+      error.value = cause instanceof Error ? cause.message : 'Couldn’t save. Try again.'
     } finally {
       busy.value = false
     }

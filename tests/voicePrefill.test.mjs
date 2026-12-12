@@ -42,7 +42,7 @@ test('a send that lands on home keeps its words with a note', () => {
   const plan = planVoicePrefill({ ...base, action: 'send_to_chat', outcome: 'send_ready', threadId: 'gone', message: 'deploy it' }, { route: 'home' })
   assert.equal(plan.draftKey, NEW_THREAD_DRAFT_KEY)
   assert.equal(plan.message, 'deploy it')
-  assert.match(plan.banner.note, /could not be opened/u)
+  assert.match(plan.banner.note, /couldn’t be opened/u)
   assert.equal(planVoicePrefill({ ...base, action: 'list_chats', outcome: 'picker' }, { route: 'home' }), null)
 })
 

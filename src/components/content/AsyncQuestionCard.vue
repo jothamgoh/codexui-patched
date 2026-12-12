@@ -26,7 +26,7 @@ async function send(): Promise<void> {
     await props.submit(props.threadId, encodeAsyncQuestionReply(props.question, answer))
     props.draft.sent = answer
   } catch (error) {
-    props.draft.error = error instanceof Error ? error.message : 'Could not send your answer. Try again.'
+    props.draft.error = error instanceof Error ? error.message : 'Couldn’t send your answer. Try again.'
   } finally { props.draft.sending = false }
 }
 </script>

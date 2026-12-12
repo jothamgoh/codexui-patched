@@ -67,7 +67,7 @@ async function stop(edit: boolean): Promise<void> {
     const answer = await cancel()
     if (answer?.delivery?.state === 'cancelled') emit('stopped', { result: answer, edit })
   } catch (failure) {
-    error.value = failure instanceof Error ? failure.message : 'Could not cancel.'
+    error.value = failure instanceof Error ? failure.message : 'Couldn’t cancel.'
   } finally {
     busy.value = false
   }

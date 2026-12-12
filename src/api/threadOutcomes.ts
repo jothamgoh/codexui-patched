@@ -28,7 +28,7 @@ function readOutcomes(value: unknown): Record<string, ThreadOutcome> {
  */
 export async function getThreadOutcomes(threadIds: string[]): Promise<Record<string, ThreadOutcome>> {
   const response = await fetch(`/codex-api/thread-outcomes?ids=${threadIds.map(encodeURIComponent).join(',')}`)
-  if (!response.ok) throw new Error(`Failed to look up the chats' last replies (${String(response.status)})`)
+  if (!response.ok) throw new Error(`Couldn’t look up the chats' last replies (error ${String(response.status)})`)
   const payload = (await response.json()) as { data?: { outcomes?: unknown } }
   return readOutcomes(payload.data?.outcomes)
 }

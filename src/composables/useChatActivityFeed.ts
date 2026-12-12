@@ -40,7 +40,7 @@ async function refreshHistory(): Promise<void> {
   try {
     applyHistoryResult(await getWebPushHistory())
   } catch (error) {
-    historyError.value = error instanceof Error ? error.message : 'Could not load recent notifications'
+    historyError.value = error instanceof Error ? error.message : 'Couldn’t load recent notifications'
   } finally {
     historyBusy.value = false
     historyLoaded.value = true

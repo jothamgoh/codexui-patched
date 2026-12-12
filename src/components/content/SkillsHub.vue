@@ -209,7 +209,7 @@ async function fetchSkills(q: string): Promise<void> {
     applySkillsPayload(data)
     writeCache(key, data)
   } catch (e) {
-    error.value = e instanceof Error ? e.message : 'Failed to load skills'
+    error.value = e instanceof Error ? e.message : 'Couldn’t load skills'
   } finally {
     isLoading.value = false
   }
@@ -245,7 +245,7 @@ async function handleInstall(skill: HubSkill): Promise<void> {
     clearCache()
     emit('skills-changed')
   } catch (e) {
-    showToast(e instanceof Error ? e.message : 'Failed to install skill', 'error')
+    showToast(e instanceof Error ? e.message : 'Couldn’t install skill', 'error')
   } finally {
     isInstallActionInFlight.value = false
   }
@@ -271,7 +271,7 @@ async function handleUninstall(skill: HubSkill): Promise<void> {
     clearCache()
     emit('skills-changed')
   } catch (e) {
-    showToast(e instanceof Error ? e.message : 'Failed to uninstall skill', 'error')
+    showToast(e instanceof Error ? e.message : 'Couldn’t uninstall skill', 'error')
   } finally {
     isUninstallActionInFlight.value = false
   }
@@ -284,11 +284,11 @@ async function handleToggleEnabled(skill: HubSkill, enabled: boolean): Promise<v
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ method: 'skills/config/write', params: { path: skill.path, enabled } }),
     })
-    if (!resp.ok) throw new Error('Failed to update skill')
+    if (!resp.ok) throw new Error('Couldn’t update skill')
     showToast(`${skill.displayName || skill.name} skill ${enabled ? 'enabled' : 'disabled'}`)
     await fetchSkills(query.value)
   } catch (e) {
-    showToast(e instanceof Error ? e.message : 'Failed to update skill', 'error')
+    showToast(e instanceof Error ? e.message : 'Couldn’t update skill', 'error')
   }
 }
 

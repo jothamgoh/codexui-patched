@@ -47,7 +47,7 @@ export function useThreadHelperActivity(
         id = sources.value[id]?.parentThreadId || thread.parentThreadId || ''
       }
     }))
-    if (results.some((result) => result.status === 'rejected')) throw new Error('Could not load a helper’s parent chat.')
+    if (results.some((result) => result.status === 'rejected')) throw new Error('Couldn’t load a helper’s parent chat.')
   }
   async function refresh(rootIds: string[], attentionIds: string[]) {
     if (loading.value) return
@@ -83,9 +83,9 @@ export function useThreadHelperActivity(
       }
       const results = await Promise.allSettled([...rootReads, discovery()])
       await resolveAncestors([...attentionIds, ...threads.value.filter((thread) => thread.parentThreadId).map((thread) => thread.id)])
-      if (results.some((result) => result.status === 'rejected')) throw new Error('Could not load helpers.')
+      if (results.some((result) => result.status === 'rejected')) throw new Error('Couldn’t load helpers.')
     } catch {
-      error.value = 'Some helper activity could not be loaded.'
+      error.value = 'Some helper activity couldn’t be loaded.'
     } finally { loading.value = false }
   }
   const unsubscribe = subscribeInPageRpcNotifications(({ method, params }) => {
@@ -105,7 +105,7 @@ export function useThreadHelperActivity(
   })
   watch(() => [selectedId.value, sources.value[selectedId.value]?.parentThreadId], () => {
     if (!sources.value[selectedId.value]?.parentThreadId) return
-    void resolveAncestors([selectedId.value]).catch(() => { error.value = 'The helper’s parent chat could not be loaded.' })
+    void resolveAncestors([selectedId.value]).catch(() => { error.value = 'The helper’s parent chat couldn’t be loaded.' })
   }, { immediate: true })
   onScopeDispose(() => { disposed = true; unsubscribe() })
   return { threads, loading, error, refresh }

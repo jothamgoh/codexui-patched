@@ -41,12 +41,12 @@ watch(() => props.file, async (file) => {
     const response = await fetch(madePreviewUrl(file.threadId, file.item.id))
     if (!response.ok) {
       const body = (await response.json().catch(() => null)) as { error?: string } | null
-      throw new Error(body?.error || `It could not be read (${String(response.status)}).`)
+      throw new Error(body?.error || `It couldn’t be read (${String(response.status)}).`)
     }
     const body = await response.text()
     if (props.file === file) text.value = body
   } catch (cause) {
-    if (props.file === file) error.value = cause instanceof Error ? cause.message : 'It could not be read.'
+    if (props.file === file) error.value = cause instanceof Error ? cause.message : 'It couldn’t be read.'
   } finally {
     if (props.file === file) loading.value = false
   }

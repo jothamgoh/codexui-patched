@@ -236,15 +236,15 @@ export function recoveredFailureIds(messages: readonly UiMessage[]): Set<string>
   return recovered
 }
 
-/** A to-do or inbox call that failed before a retry worked: a quiet step in the work log, its error in the step's sheet. */
+/** A task or card call that failed before a retry worked: a quiet step in the work log, its error in the step's sheet. */
 function retriedCallStep(message: UiMessage): WorkStep {
   const todo = message.todoTool
   const error = todo?.resultText ?? message.inboxPost?.resultText ?? ''
-  const toolCall: ToolCallData = message.toolCall ?? { kind: 'mcp', label: todo ? 'Todo update' : 'Inbox post', detail: 'codexui', status: 'failed', progress: '' }
+  const toolCall: ToolCallData = message.toolCall ?? { kind: 'mcp', label: todo ? 'Task update' : 'Card', detail: 'codexui', status: 'failed', progress: '' }
   return {
     id: message.id,
     category: 'tool',
-    label: todo ? 'Retried a to-do update' : 'Retried a card for your inbox',
+    label: todo ? 'Retried a task update' : 'Retried posting a card',
     code: false,
     status: 'failed',
     message: { ...message, toolCall: { ...toolCall, description: toolCall.description || error } },

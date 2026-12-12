@@ -7,7 +7,7 @@
         @open-auto-focus.prevent
       >
         <header class="inbox-header">
-          <button class="inbox-round inbox-close" type="button" aria-label="Close inbox" title="Close (⌘J)" @click="open = false">
+          <button class="inbox-round inbox-close" type="button" aria-label="Close notifications" title="Close (⌘J)" @click="open = false">
             <X />
           </button>
           <DialogTitle class="inbox-title">Notifications</DialogTitle>
@@ -35,15 +35,15 @@
                 type="search"
                 enterkeyhint="search"
                 autocomplete="off"
-                placeholder="Search inbox"
-                aria-label="Search inbox"
+                placeholder="Search notifications"
+                aria-label="Search notifications"
                 @keydown.esc.stop.prevent="endSearch"
               >
             </label>
             <button class="inbox-search-cancel" type="button" @click="endSearch">Cancel</button>
           </form>
           <template v-else>
-            <div class="inbox-tabs" role="group" aria-label="Activity filter">
+            <div class="inbox-tabs" role="group" aria-label="Which notifications">
               <button
                 class="inbox-tab"
                 :class="{ 'is-active': filter === 'all' }"
@@ -76,7 +76,7 @@
               <CheckCheck v-else />
               <span>{{ readAllBusy ? 'Marking…' : 'Read all' }}</span>
             </button>
-            <button class="inbox-search-open" :class="{ 'is-alone': !canReadAll }" type="button" aria-label="Search inbox" title="Search" @click="startSearch">
+            <button class="inbox-search-open" :class="{ 'is-alone': !canReadAll }" type="button" aria-label="Search notifications" title="Search" @click="startSearch">
               <Search />
             </button>
           </template>
@@ -116,7 +116,7 @@
           <div v-if="!searching && healthProblems.length > 0" class="inbox-health-list">
             <InboxHealthCard v-for="problem in healthProblems" :key="problem.provider" :problem="problem" @open="emit('openAccounts')" />
           </div>
-          <p v-if="helpersLoading" class="inbox-status" role="status">Loading helper activity…</p>
+          <p v-if="helpersLoading" class="inbox-status" role="status">Checking on helpers…</p>
           <p v-else-if="helpersError" class="inbox-status" role="status">
             <span>{{ helpersError }}</span>
             <button type="button" class="inbox-status-action" @click="emit('refreshHelpers')">Retry</button>
@@ -204,7 +204,7 @@
 
           <div v-else-if="searching" class="inbox-empty">
             <p class="inbox-empty-title">No matches</p>
-            <p class="inbox-empty-text">Nothing in the inbox mentions “{{ query.trim() }}”.</p>
+            <p class="inbox-empty-text">No notification mentions “{{ query.trim() }}”.</p>
           </div>
 
           <div v-else-if="historyBusy" class="inbox-empty" role="status">
@@ -215,7 +215,7 @@
           <div v-else class="inbox-empty">
             <p class="inbox-empty-title">{{ filter === 'unread' ? 'Nothing unread' : "You're all caught up" }}</p>
             <p class="inbox-empty-text">
-              {{ filter === 'unread' ? 'Switch to All to see recent activity.' : 'Chat activity will appear here.' }}
+              {{ filter === 'unread' ? 'Switch to All to see recent chats.' : 'Chats that finish or need you show up here.' }}
             </p>
           </div>
         </div>

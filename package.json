@@ -54,7 +54,7 @@
     "test:service-tier": "node --test tests/serviceTier.test.mjs",
     "test:claude-backend": "node --test tests/claudeBackend.test.mjs tests/claudeAccounts.test.mjs",
     "test:automations": "node --test tests/automationStore.test.mjs",
-    "test:schedules": "node --test tests/scheduleRules.test.mjs tests/schedules.test.mjs tests/scheduler.test.mjs tests/processLease.test.mjs",
+    "test:schedules": "node --test tests/scheduleRules.test.mjs tests/schedules.test.mjs tests/scheduler.test.mjs tests/processLease.test.mjs tests/scheduleParts.test.mjs",
     "test:e2e:chat-reliability": "node tests/chatReliability.e2e.mjs",
     "test:composer-drafts": "node --test tests/composerDrafts.test.mjs tests/dictationSend.test.mjs",
     "test:composer-mobile": "node --test tests/mobileComposer.test.mjs tests/keyboardViewport.test.mjs",

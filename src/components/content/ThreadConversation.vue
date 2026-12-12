@@ -1711,8 +1711,8 @@ function inboxRepliesFor(message: UiMessage): InboxReply[] {
 }
 
 /**
- * A message CodexUI sent with [Task] notes about the tasks this chat follows, or with messages
- * another chat sent this task's chat, part by part; [] for any other.
+ * A message CodexUI sent with [Task] notes about the tasks this chat follows, a task's scheduled
+ * run ([Repeat]), or messages another chat sent this task's chat, part by part; [] for any other.
  */
 function taskMailFor(message: UiMessage): ChatMailPart[] {
   const parts = message.role === 'user' ? parseChatMail(message.text) : []

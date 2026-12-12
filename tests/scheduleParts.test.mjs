@@ -20,8 +20,9 @@ async function loadModules(...paths) {
 }
 
 const {
-  repeatPartBody, repeatPartText, parseRepeatPart, ruleWords, clockWords, dayTimeWords, parseChatMail, taskNoteText, RUN_PART_HEADS,
+  repeatPartBody, repeatPartText, parseRepeatPart, ruleWords, clockWords, dayTimeWords, parseChatMail, chatPreviewText, taskNoteText, RUN_PART_HEADS,
 } = await loadModules('../src/utils/scheduleParts.ts', '../src/utils/chatMail.ts', '../src/utils/taskNotes.ts', '../src/types/schedules.ts')
+const { normalizeThreadV2 } = await loadModules('../src/api/normalizers/v2.ts')
 
 const SINGAPORE = 'Asia/Singapore'
 const repeat = { todoId: '4f1c2b9e-0000-4000-8000-000000000001', title: 'Check the job boards', when: 'daily at 8:45 AM', run: 3, text: 'Look for new roles since yesterday.\nWhen the work is complete, mark it done.' }
@@ -86,3 +87,24 @@ test('times and days read as the writing guide asks', () => {
   assert.equal(dayTimeWords('2026-12-14T00:45:00.000Z', SINGAPORE), 'Mon 14 Dec, 8:45 AM')
   assert.equal(dayTimeWords('2026-12-14T00:45:00.000Z', 'Europe/London'), 'Mon 14 Dec, 12:45 AM')
 })
+
+test('a chat a run started is previewed by its run, not by the head CodexUI sent it', () => {
+  const brief = 'Check the job boards\n\nNew roles since yesterday.\n\nResources:\n- [Everything](#/thread/claude-everything)'
+  const first = `${repeatPartText({ ...repeat, text: 'Only roles in Singapore.' })}\n\n${brief}`
+  assert.equal(chatPreviewText(first), 'Repeat run 3 · Check the job boards')
+  assert.equal(chatPreviewText(first.slice(0, 120)), 'Repeat run 3 · Check the job boards', 'cut short, as the server sends previews')
+  assert.equal(chatPreviewText(first.replace(/\s+/gu, ' ')), 'Repeat run 3 · Check the job boards', 'with its lines run together')
+  assert.equal(chatPreviewText(repeatPartText({ ...repeat, title: 'Pay the “Wise” invoice', run: 12, text: '' })), 'Repeat run 12 · Pay the “Wise” invoice')
+  assert.equal(chatPreviewText('[Check-in] Mon 14 Dec, 8:00 AM\nThis is the scheduled check-in for “Work”, sent by CodexUI.'), 'Check-in · Mon 14 Dec, 8:00 AM')
+  assert.equal(chatPreviewText('[Check-in] Mon 14 Dec, 8:00 AM This is the scheduled check-in for “Work”.'), 'Check-in · Mon 14 Dec, 8:00 AM')
+  for (const typed of ['[Repeat] water the plants every day', '[Check-in] how is the trip going?', 'Book the Nagano rental car', '']) {
+    assert.equal(chatPreviewText(typed), typed, 'what the user typed stays as typed')
+  }
+
+  // As the sidebar, the Chats tab and the bell get it: the chat list's preview, and its name when it has none.
+  const thread = (fields) => normalizeThreadV2({ id: 'claude-run-3', preview: first, createdAt: 0, updatedAt: 0, cwd: '/work', ...fields })
+  assert.deepEqual([thread({ name: 'Check the job boards' }).preview, thread({ name: 'Check the job boards' }).title], ['Repeat run 3 · Check the job boards', 'Check the job boards'])
+  assert.equal(thread({ name: null }).title, 'Repeat run 3 · Check the job boards', 'a run chat with no name yet')
+  assert.equal(thread({ preview: 'Find hotels in Johor Bahru' }).preview, 'Find hotels in Johor Bahru')
+})
+

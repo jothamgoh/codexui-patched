@@ -1,3 +1,4 @@
+import { RUN_PART_HEADS } from '../types/schedules'
 import { parseCheckIn, type CheckInPart } from './checkIns'
 import { parseInboxReply, type InboxReply } from './inbox'
 import { parseRepeatPart, type RepeatNote } from './scheduleParts'
@@ -59,3 +60,31 @@ export function parseChatMail(text: string): ChatMailPart[] {
   }
   return parts
 }
+
+/** A [Repeat] head at the start of a preview whose lines were run together: its title and run. */
+const REPEAT_PREVIEW = /^\[Repeat\] “(.+?)” repeats .+?; this is run ([1-9]\d*) \(task [^\s,()]+\):/u
+/** A [Check-in] head at the start of a preview whose lines were run together: its day and time. */
+const CHECK_IN_PREVIEW = /^\[Check-in\] ([A-Z][a-z]{2} \d{1,2} [A-Z][a-z]{2}, \d{1,2}:\d{2} [AP]M)(?:\s|$)/u
+
+/**
+ * A chat's first message as its row says it, in the sidebar, the Chats tab and the bell: a run
+ * CodexUI started as "Repeat run 3 · Check the job boards" or "Check-in · Mon 14 Dec, 8:00 AM",
+ * rather than the head of what it sent the chat; any other message as it is. Previews come cut
+ * short, and some with their lines run together, so only the head has to be there.
+ */
+export function chatPreviewText(preview: string): string {
+  const text = preview.trimStart()
+  const [first = ''] = text.split('\n')
+  if (text.startsWith(`${RUN_PART_HEADS.task} `)) {
+    const repeat = parseRepeatPart(first)
+    if (repeat) return `Repeat run ${repeat.run.toString()} · ${repeat.title}`
+    const head = REPEAT_PREVIEW.exec(text)
+    if (head) return `Repeat run ${head[2] ?? ''} · ${head[1] ?? ''}`
+  }
+  if (text.startsWith(`${RUN_PART_HEADS.checkIn} `)) {
+    const when = parseCheckIn(first)?.when ?? CHECK_IN_PREVIEW.exec(text)?.[1]
+    if (when) return `Check-in · ${when}`
+  }
+  return preview
+}
+

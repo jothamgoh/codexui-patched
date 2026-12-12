@@ -23,6 +23,7 @@ import { normalizeSubAgentActivity } from '../subAgentActivity'
 import { buildReviewChanges } from '../../utils/reviewDiff'
 import { parseThreadReferenceMention } from '../../utils/threadReferences'
 import { classifyCodexThreadSource, readCodexThreadAudience } from '../../utils/codexThreadSource'
+import { chatPreviewText } from '../../utils/chatMail'
 
 function toIso(seconds: number): string {
   return new Date(seconds * 1000).toISOString()
@@ -533,7 +534,7 @@ function pickThreadName(summary: Thread): string {
     raw.title,
     raw.threadName,
     raw.thread_name,
-    summary.preview,
+    chatPreviewText(summary.preview),
   ]
   for (const candidate of direct) {
     if (typeof candidate === 'string' && candidate.trim().length > 0) {
@@ -586,7 +587,8 @@ export function normalizeThreadV2(summary: Thread): UiThread {
     hasWorktree,
     createdAtIso: toIso(summary.createdAt),
     updatedAtIso: toIso(summary.updatedAt),
-    preview: summary.preview,
+    // A run CodexUI started reads "Repeat run 3 · <task>", not the head it sent the chat.
+    preview: chatPreviewText(summary.preview),
     runtimeStatus,
     unread: false,
     inProgress: runtimeStatus === 'active',

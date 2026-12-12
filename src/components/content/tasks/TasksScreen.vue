@@ -137,6 +137,7 @@ import { ChevronDown, ChevronRight, LoaderCircle, Search, X } from '@lucide/vue'
 import { useChannels } from '../../../composables/useChannels'
 import { useChatActivityFeed } from '../../../composables/useChatActivityFeed'
 import { useInboxCards } from '../../../composables/useInboxCards'
+import { useSchedules } from '../../../composables/useSchedules'
 import { useTaskPage } from '../../../composables/useTaskPage'
 import { useTaskStates } from '../../../composables/useTaskStates'
 import { useThreadDone } from '../../../composables/useThreadDone'
@@ -166,7 +167,8 @@ import TodoRow from './TodoRow.vue'
 
 /**
  * Duet's Tasks screen for the channel Jo is in: Today and All, search, the rows buildTasks orders
- * (on Everything's screen under a folding header per channel), Resolved folded at the end, and
+ * (on Everything's screen under a folding header per channel), tasks that repeat waiting between
+ * runs after Ready for review with when they run next, Resolved folded at the end, and
  * "Add a task…" at the foot. Each row says its own state. Rows open the task (its conversation once
  * started, its page before) or a card's sheet; a decision can be answered from its row, with a few
  * seconds to undo. `/#/tasks?card=<id>`, a card's push, opens that card's sheet here.
@@ -214,6 +216,7 @@ const { doneAtByThreadId, setDone } = useThreadDone()
 const { openTaskPage, startTask } = useTaskPage()
 const taskStates = useTaskStates()
 const channels = useChannels()
+const schedules = useSchedules()
 const { outcomes: lookedUpOutcomes, want: wantOutcomes } = useThreadOutcomes()
 
 const filter = ref<TasksFilter>('today')
@@ -249,6 +252,8 @@ const view = computed(() => buildTasks({
   chatStatus: chatStatus.value,
   chatTitle: props.chatTitle,
   channels: channels.channels.value,
+  repeats: schedules.repeatTimings.value,
+  timeZone: schedules.snapshot.value?.timeZone,
   scope: scope.value,
   // The search looks through everything.
   filter: searching.value ? 'all' : filter.value,

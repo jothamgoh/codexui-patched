@@ -35,6 +35,7 @@ const NOW = Date.UTC(2026, 11, 12, 4, 0, 0)
 const minutesAgo = (minutes) => new Date(NOW - minutes * 60_000).toISOString()
 /** Noon on the day `offset` days from NOW, on this machine's calendar, as due dates are kept. */
 const dayAt = (offset) => { const now = new Date(NOW); return new Date(now.getFullYear(), now.getMonth(), now.getDate() + offset, 12).toISOString() }
+const SINGAPORE = 'Asia/Singapore'
 const TRIP = 'ch_000000a1b2c3'
 const WORK = 'ch_000000d4e5f6'
 
@@ -116,6 +117,8 @@ function tasksFor(input, options = {}) {
     chatStatus: input.chatStatus ?? chatStatusFor(input),
     chatTitle: (threadId) => input.threads?.find((entry) => entry.id === threadId)?.title ?? '',
     channels: input.channels,
+    repeats: input.repeats,
+    timeZone: SINGAPORE,
     scope: options.scope ?? EVERYTHING_SCOPE,
     filter: options.filter ?? 'all',
     now: NOW,
@@ -470,3 +473,97 @@ test("a task a chat works on here stays Working whatever that chat's replies do,
   const waitingChat = tasksFor({ threads: [thread('main-chat')], todos, pendingRequests: [{ id: 1, method: 'item/tool/requestUserInput', threadId: 'main-chat', receivedAtIso: minutesAgo(1), params: { threadId: 'main-chat', questions: [{ id: 'q', question: 'Which?' }] } }] })
   assert.equal(rowFor(waitingChat, 'Draft the itinerary').state, 'working', 'a question the chat asks about something else is not this task waiting')
 })
+
+// ── Repeating ───────────────────────────────────────────────────────────────
+
+/** An instant from a wall-clock time in Singapore, such as '2026-12-14T09:00:00'; NOW is noon on Sat 12 Dec there. */
+const sgtIso = (wall) => new Date(`${wall}+08:00`).toISOString()
+const timing = (when, nextWall, lastWall = null) => ({ when, nextAtIso: sgtIso(nextWall), lastRunAtIso: lastWall ? sgtIso(lastWall) : null })
+
+test('a repeating task waits in Repeating between runs, after Ready for review and before To do; a live run keeps it in its chat\'s group, never in both', () => {
+  const threads = [
+    thread('radar-run', { title: 'Job radar, run 4', inProgress: true, updatedAtIso: minutesAgo(1) }),
+    thread('plants-chat', { title: 'Water the plants', updatedAtIso: minutesAgo(15) }),
+  ]
+  const view = tasksFor({
+    threads,
+    liveSteps: { 'radar-run': 'Reading the job boards' },
+    latestByThreadId: { 'plants-chat': { body: 'Watered all six; the fern needs a bigger pot.', completedAt: minutesAgo(15) } },
+    todos: [
+      todo('radar', { text: 'Job radar', threadId: 'radar-run', suggestedByThreadId: 'everything-chat' }),
+      todo('plants', { text: 'Water the plants', threadId: 'plants-chat', suggestedByThreadId: 'everything-chat' }),
+      todo('inbox', { text: 'Tidy the inbox', completedAtIso: minutesAgo(200), completedBy: { kind: 'chat', threadId: 'inbox-run' }, threadId: 'inbox-run' }),
+      todo('report', { text: 'Weekly report', suggestedByThreadId: 'everything-chat' }),
+      todo('own', { text: 'Renew the domain' }),
+      todo('idea', { text: 'Clean up the Mac mini', suggestedByThreadId: 'everything-chat' }),
+      todo('done', { text: 'Draft the plan', completedAtIso: minutesAgo(3) }),
+    ],
+    repeats: new Map([
+      ['radar', timing('daily at 8:45 AM', '2026-12-13T08:45:00', '2026-12-12T11:59:00')],
+      ['plants', timing('daily at 11:00 AM', '2026-12-13T11:00:00', '2026-12-12T11:00:00')],
+      ['inbox', timing('daily at 8:45 AM', '2026-12-13T08:45:00', '2026-12-12T08:45:00')],
+      ['report', timing('every Monday at 9:00 AM', '2026-12-14T09:00:00')],
+    ]),
+  })
+
+  assert.deepEqual(openTitles(view), [
+    'Job radar',
+    'Water the plants',
+    'Tidy the inbox', 'Weekly report',
+    'Renew the domain',
+    'Clean up the Mac mini',
+  ], 'working, ready for review, then what repeats, soonest next run first, then to-dos and suggestions')
+  assert.deepEqual(resolvedTitles(view), ['Draft the plan'], 'a done task that repeats waits for its next run instead of resolving')
+  const all = [...view.sections.flatMap((section) => section.rows), ...view.resolved].map((row) => row.key)
+  assert.equal(new Set(all).size, all.length, 'no task has two rows')
+
+  const line = (title) => { const row = rowFor(view, title); return [row.stateLabel, row.update, row.todo.repeat] }
+  assert.deepEqual(line('Tidy the inbox'), ['Repeats daily at 8:45 AM', 'next tomorrow', { when: 'daily at 8:45 AM', next: 'tomorrow', resting: true }], 'the time its rule says is not said twice')
+  assert.deepEqual(line('Weekly report'), ['Repeats every Monday at 9:00 AM', 'next Mon', { when: 'every Monday at 9:00 AM', next: 'Mon', resting: true }], 'a suggestion that repeats is started by its first run')
+  assert.deepEqual(line('Job radar'), ['Working', 'Reading the job boards', { when: 'daily at 8:45 AM', next: 'tomorrow', resting: false }], 'a live run is its chat\'s row, marked as a repeat')
+  assert.deepEqual(line('Water the plants').slice(0, 2), ['Ready for review', 'Watered all six; the fern needs a bigger pot.'])
+  const inbox = rowFor(view, 'Tidy the inbox')
+  assert.deepEqual([inbox.at, inbox.resolvedAt, inbox.todo.startable, inbox.todo.due], [sgtIso('2026-12-12T08:45:00'), undefined, false, null], 'its time is its last run')
+  assert.equal(rowFor(view, 'Weekly report').todo.startable, false, 'its runs start it')
+  assert.equal(rowFor(view, 'Renew the domain').todo.repeat, undefined)
+  assert.equal(searchTasks(view, 'repeats every monday').sections[0].rows[0].title, 'Weekly report', 'search finds a repeat by when it runs')
+})
+
+test("a repeating task whose chat was marked done waits in Repeating; Today shows repeats that run or ran today", () => {
+  const input = {
+    threads: [thread('c', { updatedAtIso: minutesAgo(30) })],
+    doneAtByThreadId: { c: minutesAgo(10) },
+    todos: [
+      todo('shipped', { text: 'Ship the build', threadId: 'c', suggestedByThreadId: 'everything-chat' }),
+      todo('tonight', { text: 'Back up the photos', completedAtIso: minutesAgo(60 * 24 * 3) }),
+      todo('ran', { text: 'Check the job boards', completedAtIso: minutesAgo(200) }),
+      todo('weekly', { text: 'Pay the cleaner', completedAtIso: minutesAgo(60 * 24 * 6) }),
+    ],
+    repeats: new Map([
+      ['shipped', timing('by the rule FREQ=WEEKLY;INTERVAL=2;BYDAY=FR;BYHOUR=18;BYMINUTE=0', '2026-12-25T18:00:00', '2026-12-11T18:00:00')],
+      ['tonight', timing('every Saturday at 9:00 PM', '2026-12-12T21:00:00', '2026-12-05T21:00:00')],
+      ['ran', timing('every weekday at 8:45 AM', '2026-12-14T08:45:00', '2026-12-12T08:45:00')],
+      ['weekly', timing('every Wednesday at 10:00 AM', '2026-12-16T10:00:00', '2026-12-09T10:00:00')],
+    ]),
+  }
+  const all = tasksFor(input)
+  assert.deepEqual(openTitles(all), ['Back up the photos', 'Check the job boards', 'Pay the cleaner', 'Ship the build'], 'soonest next run first')
+  assert.deepEqual(resolvedTitles(all), [], 'a chat marked done between runs is not resolved while its task repeats')
+  assert.equal(rowFor(all, 'Back up the photos').update, 'next today')
+  assert.equal(rowFor(all, 'Pay the cleaner').update, 'next Wed', 'within the week, its day')
+  assert.equal(rowFor(all, 'Ship the build').update, 'next Fri 25 Dec, 6:00 PM', 'a week or more away, with its date, and the time a rule its words cannot say runs at')
+  assert.equal(rowFor(all, 'Check the job boards').update, 'next Mon')
+
+  const today = tasksFor(input, { filter: 'today' })
+  assert.deepEqual(openTitles(today), ['Back up the photos', 'Check the job boards'], 'runs later today, ran this morning')
+  assert.equal(today.hiddenToday, 2, '"2 more in All"')
+})
+
+test("a task's repeat that is switched off, or never runs again, leaves its row as it was", () => {
+  const view = tasksFor({
+    todos: [todo('off', { text: 'Water the plants', completedAtIso: minutesAgo(5) }), todo('open', { text: 'Renew the domain' })],
+    repeats: new Map(),
+  })
+  assert.deepEqual([openTitles(view), resolvedTitles(view)], [['Renew the domain'], ['Water the plants']])
+})
+

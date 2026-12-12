@@ -23,20 +23,22 @@ import {
   type InboxTone,
 } from './notificationActivity'
 import { compactNotificationText } from './notificationText'
+import { daysFromToday, nextRunWords } from './scheduleParts'
+import type { RepeatTiming } from './schedulesView'
 
 /**
  * The Tasks screen, as Duet's: one list per channel, each row saying its own state, in the order
- * that matters to Jo: what needs him, what runs, what is ready for review, his own to-dos, then
- * what chats suggest, and what is resolved folded away at the end. Tasks are to-dos (his own, or
- * suggested by a chat, started as a chat or not) and the cards chats post. Kept free of Vue so the
- * tests can load it.
+ * that matters to Jo: what needs him, what runs, what is ready for review, what repeats, his own
+ * to-dos, then what chats suggest, and what is resolved folded away at the end. Tasks are to-dos
+ * (his own, or suggested by a chat, started as a chat or not) and the cards chats post. Kept free
+ * of Vue so the tests can load it.
  */
 
 export type TasksFilter = 'today' | 'all'
 
 /** Where an open row stands, top to bottom. */
-export type TaskRank = 'needs_you' | 'working' | 'queued' | 'ready' | 'todo' | 'suggested'
-export const TASK_RANKS: readonly TaskRank[] = ['needs_you', 'working', 'queued', 'ready', 'todo', 'suggested']
+export type TaskRank = 'needs_you' | 'working' | 'queued' | 'ready' | 'repeating' | 'todo' | 'suggested'
+export const TASK_RANKS: readonly TaskRank[] = ['needs_you', 'working', 'queued', 'ready', 'repeating', 'todo', 'suggested']
 
 /**
  * Where a to-do is, so nobody wonders whether it ran: Jo's own to do; a chat's suggestion waiting
@@ -50,7 +52,20 @@ export type TaskStage = 'todo' | 'suggested' | 'queued' | 'chat' | 'here' | 'don
  * whether its row offers Start (only Jo's own to-dos: suggestions start from their page, and a
  * queued task's chat starts it).
  */
-export type TaskTodo = { item: TodoItem; due: TodoDue | null; started: boolean; stage: TaskStage; startable: boolean }
+export type TaskTodo = {
+  item: TodoItem
+  due: TodoDue | null
+  started: boolean
+  stage: TaskStage
+  startable: boolean
+  /**
+   * The task's repeat, switched on with a run to come. `resting` between runs: the row waits in
+   * Repeating and says when ("Repeats daily at 8:45 AM · next tomorrow", "Repeats every hour at
+   * :30 · next 11:30 PM"). Otherwise a run is live, and the row is its chat's, in that chat's group,
+   * with a small repeat mark.
+   */
+  repeat?: { when: string; next: string; resting: boolean }
+}
 
 /** A card on a row: a decision's options (recommended first) and the picture a review shows. */
 export type TaskCard = { item: InboxItem; options: InboxOptionView[]; thumbnail: { src: string; label: string } | null }
@@ -96,6 +111,10 @@ export type TasksInput = {
   chatTitle: (threadId: string) => string
   /** The channels in the drawer's order, Everything first: Everything's screen groups rows by them. */
   channels?: readonly Pick<Channel, 'id' | 'threadId'>[]
+  /** Each task that repeats, switched on with a run to come, by to-do id (schedulesView.repeatTimings). */
+  repeats?: ReadonlyMap<string, RepeatTiming>
+  /** The home time zone, on whose clock repeats run and their rows say when; this device's when left out. */
+  timeZone?: string
   scope: TaskScope
   filter: TasksFilter
   /** The time now, in ms. */
@@ -173,7 +192,7 @@ export function taskStage(todo: Pick<TodoItem, 'completedAtIso' | 'queued' | 'th
  * Everything starts it · <why>", its own chat's live state, "Working · in Everything" for a task
  * a chat works on itself (whatever else that chat is doing), or who ticked it off.
  */
-function taskTodoRow(todo: TodoItem, chatStatus: TasksInput['chatStatus'], now: number, chatTitle: TasksInput['chatTitle'] = () => ''): TaskRow {
+function taskTodoRow(todo: TodoItem, chatStatus: TasksInput['chatStatus'], now: number, chatTitle: TasksInput['chatTitle'] = () => ''): TaskRow & { todo: TaskTodo } {
   const title = normalizeActivityLabel(todo.text) || 'Untitled task'
   const stage = taskStage(todo)
   const chat = stage === 'chat' && todo.threadId ? chatStatus(todo.threadId, title) : null
@@ -216,7 +235,8 @@ export function taskLiveState(row: Pick<TaskRow, 'state' | 'stateLabel'>): { lab
   return { label: row.stateLabel, tone: INBOX_STATE_TONES[row.state] }
 }
 
-type Ranked = { rank: TaskRank; channelId: string; row: TaskRow; updatedAt: number }
+/** An open row and where it goes; a repeating one sorts by its next run (`nextAt`) and shows in Today when it runs or ran today. */
+type Ranked = { rank: TaskRank; channelId: string; row: TaskRow; updatedAt: number; nextAt?: number; today?: boolean }
 
 /**
  * Within a rank, most recent first; pressing (urgent and high) cards lead what needs Jo and what is
@@ -225,6 +245,7 @@ type Ranked = { rank: TaskRank; channelId: string; row: TaskRow; updatedAt: numb
 function sameRankOrder(left: Ranked, right: Ranked): number {
   const pressing = (entry: Ranked) => Boolean(entry.row.card && isPressingInboxItem(entry.row.card.item))
   if (pressing(left) !== pressing(right)) return pressing(left) ? -1 : 1
+  if (left.rank === 'repeating') return (left.nextAt ?? 0) - (right.nextAt ?? 0)
   if (left.rank === 'suggested' || left.rank === 'queued') return right.updatedAt - left.updatedAt
   return newestFirst(left.row, right.row)
 }
@@ -236,12 +257,14 @@ function sameRankOrder(left: Ranked, right: Ranked): number {
  * - Working: started tasks whose chat is at work, and tasks a chat works on itself.
  * - Queued: tasks a chat will start itself, once it can.
  * - Ready for review: started tasks whose chat finished, and review and FYI cards.
+ * - Repeating: tasks that repeat, between runs, the soonest next run first. A run's task is open
+ *   in its chat's group while the run is live, never in both: done, or not started, it is here.
  * - To do: Jo's own to-dos not started, dated first and soonest due first.
  * - Suggested: what chats suggested and Jo has not started, always last.
  * Within each, most recently updated first. Everything's screen groups the rows by channel, in the
  * drawer's order with Everything's own first; a card belongs to the channel whose chat, or whose
  * task's chat, posted it. Resolved rows come apart, newest first. Today leaves out to-dos due after
- * today and what was resolved before today; All shows them.
+ * today, repeats that neither run nor ran today, and what was resolved before today; All shows them.
  */
 export function buildTasks(input: TasksInput): TasksView {
   const { scope, now } = input
@@ -293,13 +316,40 @@ export function buildTasks(input: TasksInput): TasksView {
 
   const ranked: Ranked[] = []
   const resolved: TaskRow[] = []
+  const zone = input.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone
+  const repeatOf = (timing: RepeatTiming, resting: boolean): NonNullable<TaskTodo['repeat']> => (
+    { when: timing.when, next: nextRunWords(timing.nextAtIso, now, zone, timing.when), resting }
+  )
+  /** A repeating task between runs: in Repeating, saying when it runs next, whatever its chat did last. */
+  const resting = (item: TodoItem, row: TaskRow & { todo: TaskTodo }, timing: RepeatTiming): Ranked => {
+    const { lookupThreadId: _lookup, resolvedAt: _resolved, ...kept } = row
+    const repeat = repeatOf(timing, true)
+    const ranToday = timing.lastRunAtIso !== null && daysFromToday(timing.lastRunAtIso, now, zone) === 0
+    return {
+      rank: 'repeating',
+      channelId: todoChannelId(item),
+      row: { ...kept, stateLabel: `Repeats ${repeat.when}`, update: `next ${repeat.next}`, at: timing.lastRunAtIso ?? '', todo: { ...row.todo, due: null, startable: false, repeat } },
+      updatedAt: timeOrZero(item.updatedAtIso),
+      nextAt: timeOrZero(timing.nextAtIso),
+      today: ranToday || daysFromToday(timing.nextAtIso, now, zone) <= 0,
+    }
+  }
   // sortOpenTodos puts Jo's own to-dos in due order; the sort below keeps it.
   for (const item of sortOpenTodos(scopedTodos.filter((entry) => !entry.completedAtIso))) {
     const row = taskTodoRow(item, input.chatStatus, now, input.chatTitle)
-    if (row.state === 'done') resolved.push(row)
-    else ranked.push({ rank: todoRank(item, row), channelId: todoChannelId(item), row, updatedAt: timeOrZero(item.updatedAtIso) })
+    const rank = todoRank(item, row)
+    const timing = input.repeats?.get(item.id)
+    if (timing && (row.state === 'done' || rank === 'todo' || rank === 'suggested')) ranked.push(resting(item, row, timing))
+    else if (row.state === 'done') resolved.push(row)
+    else ranked.push({ rank, channelId: todoChannelId(item), row: timing ? { ...row, todo: { ...row.todo, repeat: repeatOf(timing, false) } } : row, updatedAt: timeOrZero(item.updatedAtIso) })
   }
-  for (const item of scopedTodos) if (item.completedAtIso) resolved.push(taskTodoRow(item, input.chatStatus, now, input.chatTitle))
+  for (const item of scopedTodos) {
+    if (!item.completedAtIso) continue
+    const row = taskTodoRow(item, input.chatStatus, now, input.chatTitle)
+    const timing = input.repeats?.get(item.id)
+    if (timing) ranked.push(resting(item, row, timing))
+    else resolved.push(row)
+  }
   for (const card of shownInboxCards(scopedCards, now, input.answeringCardIds)) {
     ranked.push({ rank: card.kind === 'decision' ? 'needs_you' : 'ready', channelId: cardChannel(card), row: openCardRow(card), updatedAt: timeOrZero(card.updatedAtIso) })
   }
@@ -317,7 +367,9 @@ export function buildTasks(input: TasksInput): TasksView {
     hiddenToday += rows.length - kept.length
     return kept
   }
-  const open = keepToday(ranked, (entry) => entry.rank !== 'todo' || (entry.row.todo?.due?.inDays ?? 0) <= 0)
+  const open = keepToday(ranked, (entry) => (
+    entry.rank === 'todo' ? (entry.row.todo?.due?.inDays ?? 0) <= 0 : entry.rank === 'repeating' ? entry.today === true : true
+  ))
   const shownResolved = keepToday(resolved, (row) => localDay(timeOrZero(row.resolvedAt)) >= today)
 
   const ordered = TASK_RANKS.flatMap((rank) => {

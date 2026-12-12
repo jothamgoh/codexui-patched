@@ -1,5 +1,5 @@
 <template>
-  <div class="todo-row" :class="{ 'is-swiping': offset !== 0, 'is-arriving': arriving, 'is-completed': completed }">
+  <div class="todo-row" :class="{ 'is-swiping': offset !== 0, 'is-arriving': arriving, 'is-completed': completed && !resting }" :data-repeat="todo.repeat ? (resting ? 'resting' : 'live') : undefined">
     <div class="todo-row-swipe is-left" :class="{ 'is-shown': offset < 0 }" aria-hidden="true">
       <X v-if="idea" />
       <Trash2 v-else />
@@ -18,7 +18,10 @@
       @touchend="gestures.onTouchEnd"
       @touchcancel="gestures.reset"
     >
-      <span v-if="idea" class="todo-row-idea" aria-hidden="true">
+      <span v-if="resting" class="todo-row-idea" aria-hidden="true">
+        <Repeat />
+      </span>
+      <span v-else-if="idea" class="todo-row-idea" aria-hidden="true">
         <Lightbulb />
       </span>
       <span v-else-if="queued" class="todo-row-idea" aria-hidden="true">
@@ -50,10 +53,12 @@
       >
         <span class="todo-row-top">
           <span class="todo-row-title">{{ row.title }}</span>
-          <span v-if="(todo.started && !completed) || (completed && time)" class="todo-row-when">
+          <span v-if="(todo.started && !completed) || (completed && time) || (resting && time)" class="todo-row-when">
             <kbd v-if="shortcut" class="todo-row-shortcut" :aria-label="`Command ${shortcut}`">⌘{{ shortcut }}</kbd>
             <span v-if="row.unread" class="todo-row-dot" />
             <span v-if="row.unread" class="sr-only">Unread,</span>
+            <Repeat v-if="todo.repeat && !resting" class="todo-row-repeat-mark" aria-hidden="true" />
+            <span v-if="todo.repeat && !resting" class="sr-only">Repeats {{ todo.repeat.when }},</span>
             <span>{{ time }}</span>
           </span>
         </span>
@@ -63,7 +68,7 @@
             <span :class="part.tone ? `is-${part.tone}` : undefined">{{ part.text }}</span>
           </template>
         </span>
-        <span v-if="idea && why" class="todo-row-why">{{ why }}</span>
+        <span v-if="idea && why && !resting" class="todo-row-why">{{ why }}</span>
       </button>
       <button
         v-if="todo.startable"
@@ -81,7 +86,7 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
-import { Check, Hourglass, Lightbulb, RotateCcw, Trash2, X } from '@lucide/vue'
+import { Check, Hourglass, Lightbulb, Repeat, RotateCcw, Trash2, X } from '@lucide/vue'
 import { INBOX_STATE_TONES, type InboxTone } from '../../../utils/notificationActivity'
 import type { TaskRow, TaskTodo } from '../../../utils/tasksView'
 import InboxGlyph from '../inbox/InboxGlyph.vue'
@@ -93,8 +98,10 @@ import { useRowGestures } from '../inbox/useRowGestures'
  * for you to start" and why it matters instead; one a chat queued, an hourglass and which chat
  * starts it. Once started, it leads with its chat's status glyph and the line is its chat's state
  * ("Working · in Everything" for a task a chat works on itself); once done, who ticked it off and
- * when. Only Jo's own to-dos offer Start. A tap or a long press opens the task; a swipe to the left
- * deletes it (dismisses a suggestion), a swipe to the right ticks it off.
+ * when. A task that repeats shows a repeat glyph between runs, and when it runs next ("Repeats
+ * daily at 8:45 AM · next tomorrow"); while a run is live, its chat's line with a small
+ * repeat mark. Only Jo's own to-dos offer Start. A tap or a long press opens the task; a swipe to the
+ * left deletes it (dismisses a suggestion), a swipe to the right ticks it off.
  */
 const props = withDefaults(defineProps<{
   row: Pick<TaskRow, 'title' | 'state' | 'stateLabel' | 'update' | 'unread'>
@@ -123,11 +130,15 @@ const idea = computed(() => todo.value.stage === 'suggested')
 /** Queued: the chat that queued it starts it itself, so an hourglass rather than a lightbulb or Start. */
 const queued = computed(() => todo.value.stage === 'queued')
 const why = computed(() => todo.value.item.note?.replace(/\s+/gu, ' ').trim() ?? '')
+/** A repeating task between runs: its glyph and line say when it runs next, done or not. */
+const resting = computed(() => todo.value.repeat?.resting === true)
 /** A started task still open shows its chat's glyph: working, waiting on Jo, ready for review. */
 const live = computed(() => todo.value.started && !completed.value)
 
 type LinePart = { text: string; tone?: InboxTone | 'overdue' }
 const lineParts = computed<LinePart[]>(() => {
+  // "Repeats daily at 8:45 AM · next tomorrow".
+  if (resting.value) return [{ text: props.row.stateLabel }, { text: props.row.update }]
   // Who ticked it off: "Done by the task's chat".
   if (completed.value) return props.row.update ? [{ text: props.row.update }] : []
   const due = todo.value.due
@@ -141,11 +152,12 @@ const lineParts = computed<LinePart[]>(() => {
   return [...dueParts, ...(note ? [{ text: note }] : [])]
 })
 
-const mainLabel = computed(() => `${idea.value ? 'Suggested task' : queued.value ? 'Queued task' : 'Task'}: ${props.row.title}`)
+const mainLabel = computed(() => `${resting.value ? 'Repeating task' : idea.value ? 'Suggested task' : queued.value ? 'Queued task' : 'Task'}: ${props.row.title}`)
 
 const gestures = useRowGestures({
   canLongPress: () => !props.saving,
-  canSwipe: () => !props.saving,
+  // Between runs a repeating task has nothing to tick off: its runs reopen it and its chat finishes it.
+  canSwipe: (direction) => !props.saving && !(resting.value && direction === 'right'),
   onLongPress: () => emit('details'),
   onSwipe: (direction) => direction === 'left' ? emit('delete') : emit('toggle'),
 })
@@ -357,6 +369,12 @@ function onClick(): void {
   color: var(--text-tertiary);
   font-size: var(--inbox-line-size, 15px);
   font-variant-numeric: tabular-nums;
+}
+
+.todo-row-repeat-mark {
+  width: 14px;
+  height: 14px;
+  stroke-width: 2;
 }
 
 .todo-row-dot {

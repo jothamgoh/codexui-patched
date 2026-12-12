@@ -107,7 +107,7 @@ export const TODO_DYNAMIC_TOOL_SPEC = {
  * Joins the tool's description while the user lets chats offer to repeat work (the schedules'
  * chatOffers setting, off until they turn it on). A repeat the user asks for needs no offer.
  */
-export const REPEAT_OFFER = 'When the user asks for work they will likely want again, such as a daily list, you may end your reply by offering once to repeat it, with times to pick: "Should I send you a list like this every morning? If yes, pick 8 AM or 9 AM." Set the repeat only after they say yes.'
+export const REPEAT_OFFER = "When the user asks for work they'll likely want again, such as a daily list, you may end your reply by offering once to repeat it, with times to pick: \"Should I send you a list like this every morning? If yes, pick 8 AM or 9 AM.\" Set the repeat only after they say yes."
 
 /** The tool's description, with the repeat offer while chats may offer one. */
 export function todoToolDescription(chatOffers: boolean): string {

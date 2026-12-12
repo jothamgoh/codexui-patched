@@ -6,7 +6,14 @@ import IconTablerMicrophone from '../icons/IconTablerMicrophone.vue'
 import { useDictation } from '../../composables/useDictation'
 
 defineOptions({ inheritAttrs: false })
-const props = defineProps<{ multiline?: boolean; label?: string; dictationDisabled?: boolean }>()
+const props = defineProps<{
+  /** Text with line breaks, in a textarea. */
+  multiline?: boolean
+  /** One line of text that wraps, as a title does: a textarea whose words never gain line breaks. */
+  wrap?: boolean
+  label?: string
+  dictationDisabled?: boolean
+}>()
 const model = defineModel<string>({ default: '' })
 const emit = defineEmits<{ 'busy-change': [busy: boolean] }>()
 const attrs = useAttrs()
@@ -82,12 +89,18 @@ function cancel() {
 }
 
 onBeforeUnmount(() => emit('busy-change', false))
+
+defineExpose({
+  /** The input or textarea itself. */
+  field,
+  focus: (options?: FocusOptions) => field()?.focus(options),
+})
 </script>
 
 <template>
   <div ref="root" class="dictation-field" :data-dictation-busy="busy || undefined">
     <div class="dictation-field-input">
-      <component :is="multiline ? Textarea : Input" v-model="model" :aria-label="label" v-bind="$attrs" data-dictation-target @focus="markFocused" />
+      <component :is="multiline || wrap ? Textarea : Input" v-model="model" :aria-label="label" v-bind="$attrs" data-dictation-target @focus="markFocused" />
       <button
         v-if="isSupported"
         type="button"

@@ -111,47 +111,49 @@
               <span v-if="option.recommended" class="card-sheet-option-tag">Recommended</span>
             </button>
           </div>
-          <textarea
-            v-if="item.kind === 'decision'"
-            ref="noteRef"
-            v-model="note"
-            class="card-sheet-note"
-            rows="2"
-            maxlength="8000"
-            :aria-label="notePlaceholder"
-            :placeholder="notePlaceholder"
-            :disabled="busy"
-            @input="fit"
-            @keydown.enter.meta.prevent="void submitPrimary()"
-            @keydown.enter.ctrl.prevent="void submitPrimary()"
-          />
+          <div v-if="item.kind === 'decision'" class="card-sheet-note">
+            <DictationField
+              ref="noteField"
+              v-model="note"
+              multiline
+              :label="notePlaceholder"
+              rows="2"
+              maxlength="8000"
+              :placeholder="notePlaceholder"
+              :disabled="busy"
+              @busy-change="dictating = $event"
+              @keydown.enter.meta.prevent="void submitPrimary()"
+              @keydown.enter.ctrl.prevent="void submitPrimary()"
+            />
+          </div>
         </template>
 
         <footer v-if="item.status === 'open'" class="card-sheet-footer">
           <!-- What should change (or a reply to an FYI) sits by its button, in reach while the card above scrolls. -->
-          <textarea
-            v-if="(item.kind === 'review' || item.kind === 'fyi') && noteOpen"
-            ref="noteRef"
-            v-model="note"
-            class="card-sheet-note is-in-footer"
-            rows="2"
-            maxlength="8000"
-            :aria-label="notePlaceholder"
-            :placeholder="notePlaceholder"
-            :disabled="busy"
-            @input="fit"
-            @keydown.enter.meta.prevent="void submitPrimary()"
-            @keydown.enter.ctrl.prevent="void submitPrimary()"
-          />
+          <div v-if="(item.kind === 'review' || item.kind === 'fyi') && noteOpen" class="card-sheet-note is-in-footer">
+            <DictationField
+              ref="noteField"
+              v-model="note"
+              multiline
+              :label="notePlaceholder"
+              rows="2"
+              maxlength="8000"
+              :placeholder="notePlaceholder"
+              :disabled="busy"
+              @busy-change="dictating = $event"
+              @keydown.enter.meta.prevent="void submitPrimary()"
+              @keydown.enter.ctrl.prevent="void submitPrimary()"
+            />
+          </div>
           <p v-if="error" class="card-sheet-error" role="alert">{{ error }}</p>
           <div class="card-sheet-actions">
             <template v-if="item.kind === 'decision'">
-              <button type="button" class="card-sheet-primary" :disabled="busy || !canSendDecision" @click="void sendDecision()">{{ busy ? 'Sending…' : 'Send' }}</button>
-              <button v-if="options.length > 0" type="button" class="card-sheet-secondary" :disabled="busy" @click="void send({ verdict: 'reject', comment: note })">None of these</button>
+              <button type="button" class="card-sheet-primary" :disabled="busy || dictating || !canSendDecision" @click="void sendDecision()">{{ busy ? 'Sending…' : 'Send' }}</button>
+              <button v-if="options.length > 0" type="button" class="card-sheet-secondary" :disabled="busy || dictating" @click="void send({ verdict: 'reject', comment: note })">None of these</button>
             </template>
             <template v-else-if="item.kind === 'review'">
               <template v-if="noteOpen">
-                <button type="button" class="card-sheet-primary" :disabled="busy" @click="void send({ verdict: 'changes', comment: note })">{{ busy ? 'Sending…' : 'Send' }}</button>
+                <button type="button" class="card-sheet-primary" :disabled="busy || dictating" @click="void send({ verdict: 'changes', comment: note })">{{ busy ? 'Sending…' : 'Send' }}</button>
                 <button type="button" class="card-sheet-secondary" :disabled="busy" @click="noteOpen = false; error = ''">Cancel</button>
               </template>
               <template v-else>
@@ -159,7 +161,7 @@
                 <button type="button" class="card-sheet-secondary" :disabled="busy" @click="openNote">Request changes</button>
               </template>
             </template>
-            <button v-else type="button" class="card-sheet-primary" :disabled="busy" @click="void send({ verdict: 'ack', comment: note })">{{ note.trim() ? 'Send' : 'Got it' }}</button>
+            <button v-else type="button" class="card-sheet-primary" :disabled="busy || dictating" @click="void send({ verdict: 'ack', comment: note })">{{ note.trim() ? 'Send' : 'Got it' }}</button>
           </div>
           <div class="card-sheet-quiet">
             <button v-if="item.kind === 'review' && !noteOpen" type="button" class="card-sheet-quiet-button is-danger" :disabled="busy" @click="void send({ verdict: 'reject' })">Reject</button>
@@ -225,6 +227,7 @@ import { formatCompactRelativeTime } from '../../../utils/relativeTime'
 import { renderChatMarkdown } from '../chat/chatMarkdown'
 import { copyText } from '../chat/clipboard'
 import { handleCodeBlockClick } from '../chat/markdownBlocks'
+import DictationField from '../DictationField.vue'
 import InboxImageViewer from './InboxImageViewer.vue'
 
 /**
@@ -250,7 +253,11 @@ const busy = ref(false)
 const error = ref('')
 const copiedPath = ref('')
 const viewing = ref<{ src: string; label: string } | null>(null)
-const noteRef = ref<HTMLTextAreaElement | null>(null)
+const noteField = ref<InstanceType<typeof DictationField> | null>(null)
+/** The note's mic is recording or transcribing: sending now would leave its words behind. */
+const dictating = ref(false)
+
+watch(note, () => void nextTick(fit), { flush: 'post' })
 
 watch(cardId, () => {
   choice.value = ''
@@ -330,8 +337,9 @@ function openChat(): void {
   emit('openChat', card.threadId)
 }
 
+/** The note grows with its text, typed or dictated, up to 240 px. */
 function fit(): void {
-  const field = noteRef.value
+  const field = noteField.value?.field()
   if (!field) return
   field.style.height = 'auto'
   field.style.height = `${Math.min(field.scrollHeight, 240).toString()}px`
@@ -354,7 +362,7 @@ async function run(action: () => Promise<void>): Promise<boolean> {
 
 async function send(answer: InboxAnswer): Promise<void> {
   const card = item.value
-  if (!card) return
+  if (!card || dictating.value) return
   const comment = answer.comment?.trim()
   await run(() => inbox.answer(card.id, { ...answer, ...(comment ? { comment } : { comment: '' }) }))
 }
@@ -379,7 +387,7 @@ async function openNote(): Promise<void> {
   noteOpen.value = true
   error.value = ''
   await nextTick()
-  noteRef.value?.focus()
+  noteField.value?.focus()
 }
 
 async function snoozeUntil(untilIso: string): Promise<void> {
@@ -889,10 +897,15 @@ function onSummaryClick(event: MouseEvent): void {
   line-height: 18px;
 }
 
+/* The note: a rounded field with CodexUI's mic at its top right, as in the composer. */
 .card-sheet-note {
   width: 100%;
+}
+
+.card-sheet-note :deep([data-dictation-target]) {
+  width: 100%;
   min-height: 52px;
-  padding: 14px 16px;
+  padding: 14px 52px 14px 16px;
   border: 0;
   border-radius: 16px;
   background: var(--surface-card);
@@ -907,13 +920,33 @@ function onSummaryClick(event: MouseEvent): void {
   margin-bottom: 8px;
 }
 
-.card-sheet-note::placeholder {
+.card-sheet-note :deep([data-dictation-target]::placeholder) {
   color: var(--text-faint);
 }
 
-.card-sheet-note:focus {
+.card-sheet-note :deep([data-dictation-target]:focus),
+.card-sheet-note :deep([data-dictation-target]:focus-visible) {
   outline: none;
   box-shadow: inset 0 0 0 1.5px var(--text-tertiary);
+}
+
+.card-sheet-note :deep(.dictation-field-mic) {
+  top: 4px;
+  right: 4px;
+  width: 44px;
+  height: 44px;
+  border-radius: var(--radius-pill);
+  color: var(--text-secondary);
+}
+
+.card-sheet-note :deep(.dictation-field-mic svg) {
+  width: 21px;
+  height: 21px;
+}
+
+.card-sheet-note :deep(.dictation-field-status) {
+  padding: 0 6px;
+  font-size: 13px;
 }
 
 /* The answers stay in reach at the foot of the sheet while the card above scrolls. */

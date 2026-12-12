@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { nextTick, ref } from 'vue'
 import { Check, Copy, FileDiff, Globe, MoreVertical, Pencil, RotateCcw, SquareTerminal, X } from '@lucide/vue'
 import { DropdownMenuContent, DropdownMenuItem, DropdownMenuPortal, DropdownMenuRoot, DropdownMenuTrigger } from 'reka-ui'
+import DictationField from '../DictationField.vue'
 import type { ChangedFile, Decision, WorkSummary } from './chatDetails'
 import type { ChatPlanStep } from './plan'
 import { copyText } from './clipboard'
@@ -37,10 +38,22 @@ const emit = defineEmits<{
 const renaming = ref(false)
 const draftTitle = ref('')
 const copied = ref(false)
+const titleField = ref<InstanceType<typeof DictationField> | null>(null)
+/** The name's mic is recording or transcribing: leaving the field doesn't save until it is done. */
+const titleDictating = ref(false)
 
-function startRename(): void {
+async function startRename(): Promise<void> {
   draftTitle.value = props.view.title
   renaming.value = true
+  await nextTick()
+  titleField.value?.focus()
+  ;(titleField.value?.field() as HTMLInputElement | null | undefined)?.select()
+}
+
+/** Words dictated after the field lost focus save once the mic is done. */
+function onTitleDictation(busy: boolean): void {
+  titleDictating.value = busy
+  if (!busy && document.activeElement !== titleField.value?.field()) finishRename(true)
 }
 
 function finishRename(save: boolean): void {
@@ -69,16 +82,19 @@ function folderOf(path: string): string {
 <template>
   <div class="details" data-chat-details-body>
     <header class="details-header">
-      <input
-        v-if="renaming"
-        v-model="draftTitle"
-        class="details-title-input"
-        aria-label="Chat name"
-        autofocus
-        @keydown.enter.prevent="finishRename(true)"
-        @keydown.esc.stop.prevent="finishRename(false)"
-        @blur="finishRename(true)"
-      >
+      <div v-if="renaming" class="details-title-input">
+        <DictationField
+          ref="titleField"
+          v-model="draftTitle"
+          label="Chat name"
+          autocomplete="off"
+          enterkeyhint="done"
+          @keydown.enter.prevent="finishRename(true)"
+          @keydown.esc.stop.prevent="finishRename(false)"
+          @blur="titleDictating || finishRename(true)"
+          @busy-change="onTitleDictation"
+        />
+      </div>
       <h2 v-else class="details-title">{{ view.title }}</h2>
       <div class="details-header-actions">
         <DropdownMenuRoot :modal="false">
@@ -249,13 +265,31 @@ function folderOf(path: string): string {
 .details-title-input {
   flex: 1;
   min-width: 0;
-  padding: 4px 8px;
+}
+
+.details-title-input :deep([data-dictation-target]) {
+  height: auto;
+  min-height: 44px;
+  padding: 4px 48px 4px 8px;
   border: 1px solid var(--border-strong);
   border-radius: 10px;
   background: var(--surface-card);
   color: var(--text-primary);
   font-size: 1.25rem;
   line-height: 1.3;
+}
+
+.details-title-input :deep(.dictation-field-mic) {
+  top: 0;
+  right: 0;
+  width: 44px;
+  height: 44px;
+  border-radius: 10px;
+}
+
+.details-title-input :deep(.dictation-field-mic svg) {
+  width: 20px;
+  height: 20px;
 }
 
 .details-header-actions {

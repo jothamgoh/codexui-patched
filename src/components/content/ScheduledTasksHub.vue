@@ -194,11 +194,11 @@
         <form class="scheduled-form" @submit.prevent="void saveTask()">
           <label>
             <span>Name</span>
-            <Input v-model="draft.name" required placeholder="Daily project check" />
+            <DictationField v-model="draft.name" label="Name" required placeholder="Daily project check" @busy-change="nameDictating = $event" />
           </label>
           <label>
             <span>Instructions</span>
-            <Textarea v-model="draft.prompt" required rows="4" placeholder="What should Codex do?" />
+            <DictationField v-model="draft.prompt" multiline label="Instructions" required rows="4" placeholder="What should Codex do?" @busy-change="promptDictating = $event" />
           </label>
 
           <fieldset>
@@ -372,7 +372,7 @@
 
           <footer>
             <Button type="button" variant="ghost" @click="closeEditor">Cancel</Button>
-            <Button type="submit" :disabled="isSaving || !isDraftScheduleValid">
+            <Button type="submit" :disabled="isSaving || nameDictating || promptDictating || !isDraftScheduleValid">
               {{ isSaving ? 'Saving…' : editingTask ? 'Save changes' : 'Create task' }}
             </Button>
           </footer>
@@ -416,7 +416,7 @@ import {
 } from '@lucide/vue'
 import { Button } from '../ui/button'
 import { Input } from '../ui/input'
-import { Textarea } from '../ui/textarea'
+import DictationField from './DictationField.vue'
 import type {
   AutomationDraft,
   AutomationRun,
@@ -463,6 +463,9 @@ const editingTask = ref<AutomationTask | null>(null)
 const confirmDeleteTask = ref<AutomationTask | null>(null)
 const busyTaskId = ref('')
 const isSaving = ref(false)
+/** A mic in the form is recording or transcribing; saving now would leave its words behind. */
+const nameDictating = ref(false)
+const promptDictating = ref(false)
 const schedulePreset = ref<SchedulePreset>('daily')
 const scheduleTime = ref('09:00')
 const onceDate = ref('')

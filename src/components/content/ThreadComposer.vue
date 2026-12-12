@@ -201,20 +201,24 @@
         </div>
 
         <template v-if="isGoalEditorOpen">
-          <textarea
-            ref="goalInputRef"
-            v-model="goalDraft"
-            class="thread-composer-goal-input"
-            rows="3"
-            placeholder="Set a goal this chat should keep working on..."
-            :disabled="isInteractionDisabled"
-            @keydown="onGoalInputKeydown"
-          />
+          <div class="thread-composer-goal-input">
+            <DictationField
+              ref="goalInputRef"
+              v-model="goalDraft"
+              multiline
+              label="Goal"
+              rows="3"
+              placeholder="Set a goal this chat should keep working on..."
+              :disabled="isInteractionDisabled"
+              @keydown="onGoalInputKeydown"
+              @busy-change="goalDictating = $event"
+            />
+          </div>
           <div class="thread-composer-goal-editor-actions">
             <button
               class="thread-composer-goal-save"
               type="button"
-              :disabled="isInteractionDisabled || goalDraft.trim().length === 0"
+              :disabled="isInteractionDisabled || goalDictating || goalDraft.trim().length === 0"
               @click="saveGoal"
             >
               Save
@@ -741,7 +745,9 @@ const photoLibraryInputRef = ref<HTMLInputElement | null>(null)
 const cameraCaptureInputRef = ref<HTMLInputElement | null>(null)
 const photoPickerInputRef = ref<HTMLInputElement | null>(null)
 const inputRef = ref<HTMLTextAreaElement | null>(null)
-const goalInputRef = ref<HTMLTextAreaElement | null>(null)
+const goalInputRef = ref<InstanceType<typeof DictationField> | null>(null)
+/** The goal's mic is recording or transcribing; saving now would leave its words behind. */
+const goalDictating = ref(false)
 const isAttachMenuOpen = ref(false)
 const isAddSheetOpen = ref(false)
 const isSkillsSheetOpen = ref(false)
@@ -1142,7 +1148,7 @@ function closeGoalEditor(): void {
 
 function saveGoal(): void {
   const objective = goalDraft.value.trim()
-  if (!objective) return
+  if (!objective || goalDictating.value) return
   applyGoalObjective(objective)
   closeGoalEditor()
 }
@@ -2216,14 +2222,19 @@ watch(
 }
 
 .thread-composer-goal-input {
-  @apply mt-2 w-full min-h-[5.5rem] rounded-lg border px-3 py-2 text-base sm:text-sm outline-none resize-y;
+  @apply mt-2 w-full;
+}
+
+.thread-composer-goal-input :deep([data-dictation-target]) {
+  @apply w-full min-h-[5.5rem] rounded-lg border py-2 pl-3 pr-12 text-base sm:text-sm outline-none resize-y;
   background: var(--surface-elevated);
   border-color: var(--border-soft);
   color: var(--text-primary);
 }
 
-.thread-composer-goal-input:focus {
+.thread-composer-goal-input :deep([data-dictation-target]:focus-visible) {
   border-color: var(--border-strong);
+  box-shadow: none;
 }
 
 .thread-composer-goal-editor-actions {

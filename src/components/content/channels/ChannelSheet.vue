@@ -42,27 +42,29 @@
 
       <label class="channel-form-field">
         <span class="channel-form-label">Name</span>
-        <input
-          ref="nameRef"
+        <DictationField
+          ref="nameField"
           v-model="name"
-          class="channel-form-input"
-          type="text"
+          label="Name"
           maxlength="40"
           autocomplete="off"
           enterkeyhint="next"
           placeholder="Q4 planning"
           :disabled="busy"
-        >
+          @busy-change="nameDictating = $event"
+        />
       </label>
-      <label class="channel-form-field">
+      <label class="channel-form-field is-purpose">
         <span class="channel-form-label">Purpose</span>
-        <textarea
+        <DictationField
           v-model="purpose"
-          class="channel-form-input is-purpose"
+          multiline
+          label="Purpose"
           rows="3"
           maxlength="2000"
           placeholder="What should Claude know about this channel?"
           :disabled="busy"
+          @busy-change="purposeDictating = $event"
         />
       </label>
       <div class="channel-form-field">
@@ -108,6 +110,7 @@ import BottomSheet from '@/components/ui/sheet/BottomSheet.vue'
 import { useChannels } from '../../../composables/useChannels'
 import { useMobile } from '../../../composables/useMobile'
 import { CHANNEL_COLORS, CHANNEL_ICONS, EVERYTHING_CHANNEL_ID, type Channel, type ChannelColor, type ChannelIcon as ChannelIconName } from '../../../types/channels'
+import DictationField from '../DictationField.vue'
 import FolderField from '../chrome/FolderField.vue'
 import ChannelIcon from './ChannelIcon.vue'
 
@@ -151,10 +154,13 @@ const busy = ref(false)
 const error = ref('')
 const pickerOpen = ref(false)
 const confirmingDelete = ref(false)
-const nameRef = ref<HTMLInputElement | null>(null)
+const nameField = ref<InstanceType<typeof DictationField> | null>(null)
+/** A mic is recording or transcribing; saving now would leave its words behind. */
+const nameDictating = ref(false)
+const purposeDictating = ref(false)
 
 const editing = computed(() => props.channel !== null)
-const canSave = computed(() => !busy.value && name.value.trim() !== '')
+const canSave = computed(() => !busy.value && !nameDictating.value && !purposeDictating.value && name.value.trim() !== '')
 
 /** A new channel gets the next icon and colour along, so two in a row do not look the same. */
 function freshLook(): { icon: ChannelIconName; color: ChannelColor } {
@@ -178,7 +184,7 @@ watch(() => [props.open, props.channel?.id] as const, async ([open]) => {
   // A wide screen types straight away; a phone would cover the sheet with its keyboard.
   if (!channel && !isMobile.value) {
     await nextTick()
-    nameRef.value?.focus()
+    nameField.value?.focus()
   }
 }, { immediate: true })
 
@@ -325,10 +331,12 @@ async function remove(): Promise<void> {
   font-weight: 500;
 }
 
-.channel-form-input {
+/* Each field has CodexUI's mic at its right, as the composer does. */
+.channel-form-field :deep([data-dictation-target]) {
   width: 100%;
+  height: auto;
   min-height: 52px;
-  padding: 12px 16px;
+  padding: 12px 52px 12px 16px;
   border: 0;
   border-radius: 16px;
   background: var(--surface-card);
@@ -339,17 +347,32 @@ async function remove(): Promise<void> {
   outline: none;
 }
 
-.channel-form-input:focus {
+.channel-form-field :deep([data-dictation-target]:focus),
+.channel-form-field :deep([data-dictation-target]:focus-visible) {
   box-shadow: inset 0 0 0 2px var(--status-working);
 }
 
-.channel-form-input::placeholder {
+.channel-form-field :deep([data-dictation-target]::placeholder) {
   color: var(--text-tertiary);
 }
 
-.channel-form-input.is-purpose {
+.channel-form-field.is-purpose :deep([data-dictation-target]) {
   min-height: 96px;
   resize: none;
+}
+
+.channel-form-field :deep(.dictation-field-mic) {
+  top: 4px;
+  right: 4px;
+  width: 44px;
+  height: 44px;
+  border-radius: var(--radius-pill);
+  color: var(--text-secondary);
+}
+
+.channel-form-field :deep(.dictation-field-mic svg) {
+  width: 21px;
+  height: 21px;
 }
 
 .channel-form-error {

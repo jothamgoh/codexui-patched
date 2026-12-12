@@ -27,17 +27,19 @@
                 </button>
               </span>
             </template>
-            <input
-              v-if="renamingThreadId === thread.id"
-              v-model="threadRenameDraft"
-              class="thread-rename-input"
-              :data-thread-rename-input="thread.id"
-              type="text"
-              aria-label="Chat name"
-              @blur="commitThreadRename(thread)"
-              @keydown.enter.prevent="commitThreadRename(thread)"
-              @keydown.escape.prevent="cancelThreadRename"
-            />
+            <div v-if="renamingThreadId === thread.id" class="thread-rename-input">
+              <DictationField
+                v-model="threadRenameDraft"
+                label="Chat name"
+                :data-thread-rename-input="thread.id"
+                autocomplete="off"
+                enterkeyhint="done"
+                @blur="renameDictating || commitThreadRename(thread)"
+                @keydown.enter.prevent="commitThreadRename(thread)"
+                @keydown.escape.prevent="cancelThreadRename"
+                @busy-change="onRenameDictation(thread, $event)"
+              />
+            </div>
             <button v-else class="thread-main-button" type="button" :title="getThreadTitleTooltip(thread)" @click="onSelect(thread.id)" @keydown="onThreadKeyDown($event, thread.id, 'pinned', '')">
               <span class="thread-row-title-wrap">
                 <span class="thread-row-title">{{ getThreadDisplayTitle(thread) }}</span>
@@ -167,17 +169,19 @@
               </button>
             </span>
           </template>
-          <input
-            v-if="renamingThreadId === thread.id"
-            v-model="threadRenameDraft"
-            class="thread-rename-input"
-            :data-thread-rename-input="thread.id"
-            type="text"
-            aria-label="Chat name"
-            @blur="commitThreadRename(thread)"
-            @keydown.enter.prevent="commitThreadRename(thread)"
-            @keydown.escape.prevent="cancelThreadRename"
-          />
+          <div v-if="renamingThreadId === thread.id" class="thread-rename-input">
+            <DictationField
+              v-model="threadRenameDraft"
+              label="Chat name"
+              :data-thread-rename-input="thread.id"
+              autocomplete="off"
+              enterkeyhint="done"
+              @blur="renameDictating || commitThreadRename(thread)"
+              @keydown.enter.prevent="commitThreadRename(thread)"
+              @keydown.escape.prevent="cancelThreadRename"
+              @busy-change="onRenameDictation(thread, $event)"
+            />
+          </div>
           <button v-else class="thread-main-button" type="button" :title="getThreadTitleTooltip(thread)" @click="onSelect(thread.id)" @keydown="onThreadKeyDown($event, thread.id, 'global', '')">
             <span class="thread-row-title-wrap">
               <span class="thread-row-title">{{ getThreadDisplayTitle(thread) }}</span>
@@ -286,12 +290,15 @@
                     </template>
                     <template v-else>
                       <label class="project-menu-label">Project name</label>
-                      <input
-                        v-model="projectRenameDraft"
-                        class="project-menu-input"
-                        type="text"
-                        @input="onProjectNameInput(group.projectName)"
-                      />
+                      <div class="project-menu-input">
+                        <DictationField
+                          v-model="projectRenameDraft"
+                          label="Project name"
+                          autocomplete="off"
+                          @input="onProjectNameInput(group.projectName)"
+                          @busy-change="$event || onProjectNameInput(group.projectName)"
+                        />
+                      </div>
                     </template>
                   </div>
                 </div>
@@ -334,17 +341,19 @@
                     </button>
                   </span>
                 </template>
-                <input
-                  v-if="renamingThreadId === thread.id"
-                  v-model="threadRenameDraft"
-                  class="thread-rename-input"
-                  :data-thread-rename-input="thread.id"
-                  type="text"
-                  aria-label="Chat name"
-                  @blur="commitThreadRename(thread)"
-                  @keydown.enter.prevent="commitThreadRename(thread)"
-                  @keydown.escape.prevent="cancelThreadRename"
-                />
+                <div v-if="renamingThreadId === thread.id" class="thread-rename-input">
+                  <DictationField
+                    v-model="threadRenameDraft"
+                    label="Chat name"
+                    :data-thread-rename-input="thread.id"
+                    autocomplete="off"
+                    enterkeyhint="done"
+                    @blur="renameDictating || commitThreadRename(thread)"
+                    @keydown.enter.prevent="commitThreadRename(thread)"
+                    @keydown.escape.prevent="cancelThreadRename"
+                    @busy-change="onRenameDictation(thread, $event)"
+                  />
+                </div>
                 <button v-else class="thread-main-button" type="button" :title="getThreadTitleTooltip(thread)" @click="onSelect(thread.id)" @keydown="onThreadKeyDown($event, thread.id, 'project', group.projectName)">
                   <span class="thread-row-title-wrap">
                     <span class="thread-row-title">{{ getThreadDisplayTitle(thread) }}</span>
@@ -451,6 +460,7 @@ import IconTablerFolder from '../icons/IconTablerFolder.vue'
 import IconTablerFolderOpen from '../icons/IconTablerFolderOpen.vue'
 import IconTablerGitFork from '../icons/IconTablerGitFork.vue'
 import IconTablerPin from '../icons/IconTablerPin.vue'
+import DictationField from '../content/DictationField.vue'
 import SidebarMenuRow from './SidebarMenuRow.vue'
 import BottomSheet from '../ui/sheet/BottomSheet.vue'
 import SidebarStatusGlyph, { type SidebarThreadGlyph } from './SidebarStatusGlyph.vue'
@@ -959,6 +969,17 @@ function beginThreadRename(thread: UiThread): void {
 function cancelThreadRename(): void {
   renamingThreadId.value = ''
   threadRenameDraft.value = ''
+}
+
+/** The new name's mic is recording or transcribing: leaving the field doesn't save until it is done. */
+const renameDictating = ref(false)
+
+/** Words dictated after the field lost focus save once the mic is done. */
+function onRenameDictation(thread: UiThread, busy: boolean): void {
+  renameDictating.value = busy
+  if (busy) return
+  const input = document.querySelector(`[data-thread-rename-input="${CSS.escape(thread.id)}"]`)
+  if (document.activeElement !== input) commitThreadRename(thread)
 }
 
 function commitThreadRename(thread: UiThread): void {
@@ -1886,13 +1907,23 @@ onBeforeUnmount(() => {
 }
 
 .project-menu-input {
-  @apply mx-1 mb-1 rounded-[10px] border-0 px-2.5 py-1.5 text-sm leading-6 outline-none;
+  @apply mx-1 mb-1;
+}
+
+.project-menu-input :deep([data-dictation-target]) {
+  @apply h-auto rounded-[10px] border-0 py-1.5 pl-2.5 pr-9 text-sm leading-6 outline-none;
   background: var(--surface-muted);
   color: var(--text-primary);
 }
 
-.project-menu-input:focus {
+.project-menu-input :deep([data-dictation-target]:focus-visible) {
   box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.project-menu-input :deep(.dictation-field-mic) {
+  top: 50%;
+  right: 4px;
+  transform: translateY(-50%);
 }
 
 .thread-tree-loading,
@@ -2044,11 +2075,35 @@ onBeforeUnmount(() => {
 }
 
 .thread-rename-input {
-  @apply min-w-0 w-full rounded-lg border px-2 py-0.5 text-sm leading-5 outline-none;
+  @apply min-w-0 w-full;
+}
+
+.thread-rename-input :deep([data-dictation-target]) {
+  @apply h-auto min-w-0 w-full rounded-lg border py-0.5 pl-2 pr-8 text-sm leading-5 outline-none;
   background: var(--surface-card);
   border-color: var(--accent);
   color: var(--text-primary);
   box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+/* The mic sits at the field's right, centred on its one line. */
+.thread-rename-input :deep(.dictation-field-mic) {
+  top: 50%;
+  right: 2px;
+  width: 26px;
+  height: 26px;
+  transform: translateY(-50%);
+}
+
+@media (pointer: coarse) {
+  .thread-rename-input :deep([data-dictation-target]) {
+    @apply pr-12;
+  }
+
+  .thread-rename-input :deep(.dictation-field-mic) {
+    width: 44px;
+    height: 44px;
+  }
 }
 
 .thread-row-title-wrap {

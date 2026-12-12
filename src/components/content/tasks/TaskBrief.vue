@@ -1,30 +1,33 @@
 <template>
   <div class="task-brief">
-    <textarea
-      v-if="showTitle"
-      ref="titleRef"
-      v-model="title"
-      class="task-title"
-      rows="1"
-      aria-label="Task"
-      placeholder="Task"
-      maxlength="500"
-      enterkeyhint="done"
-      @input="fit($event.target as HTMLTextAreaElement)"
-      @keydown.enter.exact.prevent="($event.target as HTMLTextAreaElement).blur()"
-      @blur="saveText"
-    />
-    <textarea
-      ref="noteRef"
-      v-model="note"
-      class="task-note"
-      rows="1"
-      aria-label="Description"
-      :placeholder="suggested ? 'Why it matters' : 'Add a note'"
-      maxlength="1000"
-      @input="fit($event.target as HTMLTextAreaElement)"
-      @blur="saveText"
-    />
+    <div v-if="showTitle" class="task-title">
+      <DictationField
+        ref="titleField"
+        v-model="title"
+        wrap
+        label="Task"
+        rows="1"
+        placeholder="Task"
+        maxlength="500"
+        enterkeyhint="done"
+        @keydown.enter.exact.prevent="($event.target as HTMLTextAreaElement).blur()"
+        @blur="saveText"
+        @busy-change="onDictation"
+      />
+    </div>
+    <div class="task-note">
+      <DictationField
+        ref="noteField"
+        v-model="note"
+        multiline
+        label="Description"
+        rows="1"
+        :placeholder="suggested ? 'Why it matters' : 'Add a note'"
+        maxlength="1000"
+        @blur="saveText"
+        @busy-change="onDictation"
+      />
+    </div>
     <div class="task-meta">
       <span v-if="noticed">{{ suggested ? 'Noticed' : 'Added' }} {{ noticed }}</span>
       <span v-if="followedBy" class="task-followed">
@@ -127,6 +130,7 @@ import type { TodoItem, TodoLink, TodoPatch } from '../../../api/chatTasks'
 import { isSuggestedTodo, taskTimeLabel, todoDue } from '../../../utils/inboxTasks'
 import type { InboxTone } from '../../../utils/notificationActivity'
 import { planProgress, type ChatPlan } from '../chat/plan'
+import DictationField from '../DictationField.vue'
 import DueChips from './DueChips.vue'
 
 export type TaskChatState = { label: string; tone: InboxTone; update: string; agent: 'Claude' | 'Codex' }
@@ -177,8 +181,10 @@ const title = ref('')
 const note = ref('')
 const dueOpen = ref(false)
 const copiedKey = ref('')
-const titleRef = ref<HTMLTextAreaElement | null>(null)
-const noteRef = ref<HTMLTextAreaElement | null>(null)
+const titleField = ref<InstanceType<typeof DictationField> | null>(null)
+const noteField = ref<InstanceType<typeof DictationField> | null>(null)
+const titleBox = () => titleField.value?.field() as HTMLTextAreaElement | null | undefined
+const noteBox = () => noteField.value?.field() as HTMLTextAreaElement | null | undefined
 let copiedTimer: ReturnType<typeof setTimeout> | null = null
 
 const started = computed(() => Boolean(props.todo.threadId))
@@ -207,7 +213,7 @@ const stepViews = computed<Array<{ key: string; text: string; state: StepState }
   return props.todo.steps.map((text, index) => ({ key: `step:${index.toString()}`, text, state: 'todo' }))
 })
 
-function fit(field: HTMLTextAreaElement | null): void {
+function fit(field: HTMLTextAreaElement | null | undefined): void {
   if (!field) return
   field.style.height = 'auto'
   field.style.height = `${field.scrollHeight.toString()}px`
@@ -220,25 +226,27 @@ async function reset(): Promise<void> {
   dueOpen.value = false
   copiedKey.value = ''
   await nextTick()
-  fit(titleRef.value)
-  fit(noteRef.value)
+  fit(titleBox())
+  fit(noteBox())
 }
 
 watch(() => props.todo.id, () => void reset(), { immediate: true })
 
 // A chat or another device may change the text while it shows; take it unless it is being edited.
 watch(() => props.todo.text, (text) => {
-  if (document.activeElement !== titleRef.value) {
-    title.value = text
-    void nextTick(() => fit(titleRef.value))
-  }
+  if (document.activeElement !== titleBox()) title.value = text
 })
 watch(() => props.todo.note, (value) => {
-  if (document.activeElement !== noteRef.value) {
-    note.value = value ?? ''
-    void nextTick(() => fit(noteRef.value))
-  }
+  if (document.activeElement !== noteBox()) note.value = value ?? ''
 })
+// Each grows with its text, typed, dictated or changed elsewhere.
+watch(title, () => void nextTick(() => fit(titleBox())))
+watch(note, () => void nextTick(() => fit(noteBox())))
+
+/** Words dictated with the field unfocused never blur it, so they save when the mic is done. */
+function onDictation(busy: boolean): void {
+  if (!busy) saveText()
+}
 
 /** Text and description save when they lose focus, and when the page closes. */
 function saveText(): void {
@@ -299,20 +307,26 @@ defineExpose({ saveText, reset, typedTitle })
   flex-direction: column;
 }
 
-.task-title,
-.task-note {
+/* Text edited in place, with CodexUI's mic at the right of each. */
+.task-title :deep([data-dictation-target]),
+.task-note :deep([data-dictation-target]) {
   width: 100%;
   min-width: 0;
-  padding: 0;
+  min-height: 0;
+  padding: 0 48px 0 0;
   border: 0;
   border-radius: 6px;
   background: transparent;
+  box-shadow: none;
   color: var(--text-primary);
   resize: none;
   overflow: hidden;
 }
 
-.task-title {
+.task-title :deep([data-dictation-target]) {
+  min-height: 44px;
+  padding-top: 7px;
+  padding-bottom: 7px;
   font-size: 23px;
   font-weight: 500;
   line-height: 1.25;
@@ -320,7 +334,13 @@ defineExpose({ saveText, reset, typedTitle })
 }
 
 .task-note {
-  margin-top: 12px;
+  margin-top: 6px;
+}
+
+.task-note :deep([data-dictation-target]) {
+  min-height: 44px;
+  padding-top: 10px;
+  padding-bottom: 10px;
   font-size: 16px;
   line-height: 1.42;
 }
@@ -329,15 +349,31 @@ defineExpose({ saveText, reset, typedTitle })
   margin-top: 0;
 }
 
-.task-title::placeholder,
-.task-note::placeholder {
+.task-title :deep([data-dictation-target]::placeholder),
+.task-note :deep([data-dictation-target]::placeholder) {
   color: var(--text-faint);
 }
 
-.task-title:focus-visible,
-.task-note:focus-visible {
+.task-title :deep([data-dictation-target]:focus-visible),
+.task-note :deep([data-dictation-target]:focus-visible) {
   outline: none;
   box-shadow: 0 2px 0 var(--border-strong);
+}
+
+.task-title :deep(.dictation-field-mic),
+.task-note :deep(.dictation-field-mic) {
+  top: 0;
+  right: -6px;
+  width: 44px;
+  height: 44px;
+  border-radius: var(--radius-pill);
+  color: var(--text-tertiary);
+}
+
+.task-title :deep(.dictation-field-mic svg),
+.task-note :deep(.dictation-field-mic svg) {
+  width: 20px;
+  height: 20px;
 }
 
 .task-meta {
@@ -691,7 +727,7 @@ defineExpose({ saveText, reset, typedTitle })
 }
 
 @media (min-width: 768px) {
-  .task-title {
+  .task-title :deep([data-dictation-target]) {
     font-size: 24px;
   }
 }

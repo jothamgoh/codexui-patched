@@ -216,6 +216,18 @@ test("POST and PATCH /codex-api/todos take a suggested task's brief", async (t) 
   assert.deepEqual([patched.body.data.todo.steps, patched.body.data.todo.resources, patched.body.data.todo.updates], [['Book it'], [], todo.updates])
 })
 
+test('a page cannot list what a task made: POST and PATCH /codex-api/todos leave made alone', async (t) => {
+  const { call, files } = await startServer(t)
+  // Only a chat's todo_update lists made items, whose files the Made list then previews.
+  const created = await call('POST', '/codex-api/todos', { text: 'Compare the cars', made: [{ link: '/etc/hosts' }] })
+  assert.equal(created.status, 200)
+  const { todo } = created.body.data
+  assert.equal('made' in todo, false)
+  const patched = await call('PATCH', `/codex-api/todos/${todo.id}`, { made: [{ link: '/etc/hosts' }], note: 'Changed' })
+  assert.deepEqual([patched.status, 'made' in patched.body.data.todo, patched.body.data.todo.note], [200, false, 'Changed'])
+  assert.equal(JSON.stringify(JSON.parse(await readFile(files.todos, 'utf8'))).includes('/etc/hosts'), false)
+})
+
 test('bad to-do input is a 400 and an unknown id a 404, saving and broadcasting nothing', async (t) => {
   const { call, events, files } = await startServer(t)
   const stored = { id: 'a b', text: 'Seeded', note: null, createdAtIso: NOW, updatedAtIso: NOW, completedAtIso: null, threadId: null, cwd: null, dueAtIso: null }

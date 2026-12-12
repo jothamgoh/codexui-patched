@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { basename } from 'node:path'
-import type { TodoCompletedBy, TodoItem, TodoLink, TodoPatch, TodoQueue, TodoResource, TodoUpdate, TodoUpdateDraft } from '../api/chatTasks'
+import type { TodoCompletedBy, TodoItem, TodoLink, TodoMade, TodoMadeDraft, TodoPatch, TodoQueue, TodoResource, TodoUpdate, TodoUpdateDraft } from '../api/chatTasks'
 import { clipAtWord, type Shortening } from '../utils/clipText'
 import { classifyTodoLink } from '../utils/taskLinks'
 
@@ -27,6 +27,8 @@ export const MAX_TODO_SOURCE_LENGTH = 80
 export const MAX_TODO_RESOURCES = 12
 export const MAX_TODO_LABEL_LENGTH = 200
 export const MAX_TODO_DETAIL_LENGTH = 120
+/** Past this, listing what a task made drops the oldest. */
+export const MAX_TODO_MADE = 24
 /** A link can't be cut short, so a longer one is refused; this only stops a runaway. */
 export const MAX_TODO_LINK_LENGTH = 8192
 /** Lists longer than this in one call are refused, before any entry is read. */
@@ -43,6 +45,8 @@ export type NewTodo = Pick<TodoItem, 'text' | 'note' | 'cwd' | 'dueAtIso'> & {
   steps?: string[]
   updates?: TodoUpdateDraft[]
   resources?: TodoResource[]
+  /** What it made, from a chat's todo_update only: pages never send paths. */
+  made?: TodoMadeDraft[]
 }
 export type TodoChange = { todo: TodoItem; todos: TodoItem[] }
 /** One saved change, as subscribers hear it, whoever made it: a chat, the user, the server. */
@@ -58,13 +62,15 @@ export type TodoStoreChange = {
 /**
  * A patch as the server applies it. Besides what a page may change, the server moves a task to
  * another channel, makes the chat that starts or messages a task the one that follows it, queues
- * a task for the chat that will start it, and marks a task worked on here (with its threadId).
+ * a task for the chat that will start it, marks a task worked on here (with its threadId), and
+ * keeps what chats list as made for it (the whole list, which replaces the to-do's own).
  */
 export type TodoStorePatch = TodoPatch & {
   channelId?: string | null
   suggestedByThreadId?: string | null
   queued?: TodoQueue | null
   runHere?: boolean
+  made?: TodoMadeDraft[]
 }
 /** A patch, or one worked out from the to-do as it is now: how additions append without a race. */
 export type TodoPatchInput = TodoStorePatch | ((current: TodoItem) => TodoStorePatch)
@@ -151,16 +157,23 @@ export function parseSteps(value: unknown, shortened: Shortening[] = []): string
   return keepAtMost(steps, 'steps', MAX_TODO_STEPS, 'first', shortened)
 }
 
-/** A link as a chat gives it (a URL, an absolute file path or a chat id), or as the store keeps it. */
-function readLink(value: unknown, name: string): TodoLink | null {
+/** What a link may be, as an error names it: any of the three, or a file or a page for a made item. */
+const ANY_LINK = 'an http(s) URL, an absolute file path or a chat id'
+const MADE_LINK = 'an absolute file path or an http(s) URL'
+
+/**
+ * A link as a chat gives it (a URL, an absolute file path or a chat id), or as the store keeps it.
+ * `chats: false` refuses a chat, for what a task made.
+ */
+function readLink(value: unknown, name: string, chats = true): TodoLink | null {
   if (value === undefined || value === null || value === '') return null
   const record = asRecord(value)
   const text = typeof value === 'string' ? value : typeof record?.target === 'string' ? record.target : null
-  if (text === null) throw new TodoInputError(`${name} must be a URL, an absolute file path or a chat id.`)
+  if (text === null) throw new TodoInputError(`${name} must be ${chats ? 'a URL, an absolute file path or a chat id' : MADE_LINK}.`)
   if (text.trim().length > MAX_TODO_LINK_LENGTH) throw new TodoInputError(`${name} is longer than ${MAX_TODO_LINK_LENGTH.toString()} characters.`)
   const link = record?.kind === 'chat' ? classifyTodoLink(`#/thread/${encodeURIComponent(text.trim())}`) : classifyTodoLink(text)
-  if (!link || (record && record.kind !== link.kind)) {
-    throw new TodoInputError(`${name} must be an http(s) URL, an absolute file path or a chat id, not "${text.trim().slice(0, 80)}".`)
+  if (!link || (record && record.kind !== link.kind) || (!chats && link.kind === 'chat')) {
+    throw new TodoInputError(`${name} must be ${chats ? ANY_LINK : MADE_LINK}, not "${text.trim().slice(0, 80)}".`)
   }
   return link
 }
@@ -210,6 +223,37 @@ export function parseResources(value: unknown, shortened: Shortening[] = []): To
     }]
   })
   return keepAtMost(resources, 'resources', MAX_TODO_RESOURCES, 'first', shortened)
+}
+
+/**
+ * What a task made, as `byThreadId` lists it: each { link, label?, detail? }, a file or a page
+ * online, once per link, the first MAX_TODO_MADE kept; the time it was listed is stamped on save.
+ */
+export function parseMade(value: unknown, byThreadId: string | null, shortened: Shortening[] = []): TodoMadeDraft[] {
+  const seen = new Set<string>()
+  const made = readList(value, 'made').flatMap((entry, index) => {
+    const name = `made[${index.toString()}]`
+    const record = typeof entry === 'string' ? { link: entry } : asRecord(entry)
+    if (!record) throw new TodoInputError(`${name} must be an object with a link.`)
+    const link = readLink(record.link, `${name}.link`, false)
+    if (!link) throw new TodoInputError(`${name}.link is required: ${MADE_LINK}.`)
+    const key = `${link.kind}:${link.target}`
+    if (seen.has(key)) return []
+    seen.add(key)
+    return [{
+      label: readOptionalString(record.label, `${name}.label`, MAX_TODO_LABEL_LENGTH, shortened),
+      detail: readOptionalString(record.detail, `${name}.detail`, MAX_TODO_DETAIL_LENGTH, shortened),
+      link,
+      atIso: readOptionalTime(record.atIso, `${name}.atIso`),
+      byThreadId,
+    }]
+  })
+  return keepAtMost(made, 'made', MAX_TODO_MADE, 'first', shortened)
+}
+
+/** Whether two made items name the same file or page. */
+export function sameMadeLink(left: Pick<TodoMade, 'link'>, right: Pick<TodoMade, 'link'>): boolean {
+  return left.link.kind === right.link.kind && left.link.target === right.link.target
 }
 
 /** A new to-do's fields, from a request body or a chat's tool call; what was shortened goes in `shortened`. */
@@ -270,6 +314,18 @@ function storedUpdate(entry: unknown): TodoUpdate[] {
   return update && atIso ? [{ ...update, atIso }] : []
 }
 
+function storedMade(entry: unknown): TodoMade[] {
+  const [made] = parseMade([entry], storedString(asRecord(entry)?.byThreadId))
+  const atIso = made?.atIso ?? null
+  return made && atIso ? [{ ...made, atIso }] : []
+}
+
+/** A to-do with what it made, oldest first and the newest MAX_TODO_MADE kept; with none, left out. */
+function withMade(todo: TodoItem, made: TodoMade[]): TodoItem {
+  const { made: _previous, ...rest } = todo
+  return made.length > 0 ? { ...rest, made: made.slice(-MAX_TODO_MADE) } : rest
+}
+
 /** Who ticked a stored to-do off, when it says and it is done. */
 function storedCompletedBy(value: unknown): TodoCompletedBy | null {
   const record = asRecord(value)
@@ -328,6 +384,7 @@ function normalizeTodo(value: unknown): TodoItem | null {
   const completedBy = completedAtIso ? storedCompletedBy(record.completedBy) : null
   const threadId = storedString(record.threadId)
   const queued = !threadId && !completedAtIso ? storedQueue(record.queued) : null
+  const made = storedEntries(record.made, storedMade).slice(-MAX_TODO_MADE)
   return {
     id,
     text,
@@ -352,12 +409,19 @@ function normalizeTodo(value: unknown): TodoItem | null {
     resources: storedEntries(record.resources, (entry) => parseResources([entry])).slice(-MAX_TODO_RESOURCES),
     // Left out for Everything, as on to-dos saved before channels.
     ...(channelId ? { channelId } : {}),
+    // Left out when it made nothing, as on to-dos saved before the Made list.
+    ...(made.length > 0 ? { made } : {}),
   }
 }
 
 /** Updates without a time were noted now. */
 function stampUpdates(updates: TodoUpdateDraft[], nowIso: string): TodoUpdate[] {
   return updates.map((update) => ({ ...update, atIso: update.atIso ?? nowIso }))
+}
+
+/** Made items without a time were listed now. */
+function stampMade(made: TodoMadeDraft[], nowIso: string): TodoMade[] {
+  return made.map((entry) => ({ ...entry, atIso: entry.atIso ?? nowIso }))
 }
 
 /** Lists and records compare by content, so a patch that repeats them saves nothing. */
@@ -453,7 +517,7 @@ export class TodoStore {
 
   private async insert(current: TodoItem[], input: NewTodo, actorThreadId: string | null): Promise<TodoChange> {
     const nowIso = this.now().toISOString()
-    const todo: TodoItem = {
+    const todo = withMade({
       id: randomUUID(),
       text: input.text,
       note: input.note,
@@ -470,7 +534,7 @@ export class TodoStore {
       resources: input.resources ?? [],
       ...(input.channelId ? { channelId: input.channelId } : {}),
       ...(input.queued ? { queued: input.queued } : {}),
-    }
+    }, stampMade(input.made ?? [], nowIso))
     const todos = capTodos([todo, ...current])
     await this.write(todos)
     this.notify({ before: null, after: todo, todos, actorThreadId })
@@ -504,7 +568,8 @@ export class TodoStore {
         ...(patch.resources === undefined ? {} : { resources: patch.resources.slice(-MAX_TODO_RESOURCES) }),
       }
       const doneBy: TodoCompletedBy = actorThreadId ? { kind: 'chat', threadId: actorThreadId } : { kind: 'user' }
-      const fields = applyRun(applyCompleted(edited, patch.completed, nowIso, doneBy), patch)
+      const done = applyRun(applyCompleted(edited, patch.completed, nowIso, doneBy), patch)
+      const fields = patch.made === undefined ? done : withMade(done, stampMade(patch.made, nowIso))
       const patched = patch.channelId === undefined ? fields : inChannel(fields, patch.channelId)
       const keys = new Set([...Object.keys(patched), ...Object.keys(existing)]) as Set<keyof TodoItem>
       if ([...keys].every((key) => sameValue(patched[key], existing[key]))) {

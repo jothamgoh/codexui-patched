@@ -22,6 +22,7 @@ const {
   MAX_TODOS,
   MAX_TODO_LINK_LENGTH,
   MAX_TODO_LIST_INPUT,
+  MAX_TODO_MADE,
   MAX_TODO_NOTE_LENGTH,
   MAX_TODO_RESOURCES,
   MAX_TODO_STEPS,
@@ -30,6 +31,7 @@ const {
   MAX_TODO_UPDATES,
   TodoInputError,
   TodoStore,
+  parseMade,
   parseNewTodo,
   parseTodoPatch,
 } = await loadModule('../src/server/todoStore.ts')
@@ -330,6 +332,76 @@ test('stored briefs drop entries that no longer parse, one by one', async (t) =>
   assert.deepEqual(todo.steps, ['Good step'])
   assert.deepEqual(todo.updates, [{ text: 'Good', source: 'mail', atIso: at(3), link: { kind: 'chat', target: 'chat-2' } }])
   assert.deepEqual(todo.resources, [{ label: 'Good', detail: null, link: { kind: 'url', target: 'https://example.com/' } }])
+})
+
+test('what a chat lists as made: files and pages, once each, stamped when saved, kept across a reload and never from a page', async (t) => {
+  const { stateFilePath } = await scratchFile(t)
+  const store = new TodoStore({ stateFilePath, now: tickingClock() })
+  const made = parseMade([
+    { link: '/work/trip/cars.pdf', label: 'Nagano car comparison', detail: 'PDF, 3 pages' },
+    'https://trip.example.com/plan',
+    { link: 'file:///work/trip/shot%201.png' },
+    { link: '~/trip/notes.md' },
+    { link: '/work/trip/cars.pdf', label: 'The same file again' },
+  ], 'chat-task')
+  assert.deepEqual(made, [
+    { label: 'Nagano car comparison', detail: 'PDF, 3 pages', link: { kind: 'file', target: '/work/trip/cars.pdf' }, atIso: null, byThreadId: 'chat-task' },
+    { label: null, detail: null, link: { kind: 'url', target: 'https://trip.example.com/plan' }, atIso: null, byThreadId: 'chat-task' },
+    { label: null, detail: null, link: { kind: 'file', target: '/work/trip/shot 1.png' }, atIso: null, byThreadId: 'chat-task' },
+    { label: null, detail: null, link: { kind: 'file', target: '~/trip/notes.md' }, atIso: null, byThreadId: 'chat-task' },
+  ], 'each link once, the first kept')
+
+  for (const [entry, message] of [
+    [{ link: 'claude-0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0' }, /made\[0\]\.link must be an absolute file path or an http\(s\) URL/u],
+    [{ link: 'out/report.pdf' }, /made\[0\]\.link must be/u],
+    [{ label: 'No link' }, /made\[0\]\.link is required: an absolute file path or an http\(s\) URL/u],
+    [7, /made\[0\] must be an object with a link/u],
+  ]) {
+    assert.throws(() => parseMade([entry], 'chat-task'), (error) => error instanceof TodoInputError && message.test(error.message), JSON.stringify(entry))
+  }
+  const shortened = []
+  const many = parseMade(Array.from({ length: MAX_TODO_MADE + 2 }, (_, index) => `/work/out/${String(index)}.png`), 'chat-task', shortened)
+  assert.equal(many.length, MAX_TODO_MADE)
+  assert.deepEqual(shortened, [{ field: 'made', limit: MAX_TODO_MADE, kept: 'first' }])
+
+  // A page's request carries no paths: the brief's parsers leave made out.
+  assert.equal('made' in parseNewTodo({ text: 'x', made: ['/etc/hosts'] }), false)
+  assert.equal('made' in parseTodoPatch({ made: ['/etc/hosts'] }), false)
+
+  const { todo } = await store.create({ ...draft('Compare the cars'), made: made.slice(0, 2) }, 'chat-task')
+  assert.deepEqual(todo.made.map((entry) => [entry.link.target, entry.atIso, entry.byThreadId]), [
+    ['/work/trip/cars.pdf', at(0), 'chat-task'],
+    ['https://trip.example.com/plan', at(0), 'chat-task'],
+  ])
+  const { todo: plain } = await store.create(draft('Nothing made'))
+  assert.equal('made' in plain, false, 'a task that made nothing has no list')
+
+  const updated = (await store.update(todo.id, (current) => ({ made: [...current.made.slice(1), ...made.slice(2, 3)] }))).todo
+  assert.deepEqual(updated.made.map((entry) => [entry.link.target, entry.atIso]), [['https://trip.example.com/plan', at(0)], ['/work/trip/shot 1.png', at(2)]], 'a new item is stamped when saved; the rest keep their times')
+  assert.deepEqual((await new TodoStore({ stateFilePath }).list()).find((entry) => entry.id === todo.id), updated, 'kept as saved across a reload')
+  const cleared = (await store.update(todo.id, { made: [] })).todo
+  assert.equal('made' in cleared, false)
+
+  const capped = (await store.update(todo.id, { made: many })).todo
+  assert.equal(capped.made.length, MAX_TODO_MADE)
+  const more = (await store.update(todo.id, (current) => ({ made: [...current.made, ...parseMade(['/work/out/newest.png'], null)] }))).todo
+  assert.deepEqual([more.made.length, more.made[0].link.target, more.made.at(-1).link.target], [MAX_TODO_MADE, '/work/out/1.png', '/work/out/newest.png'], 'the oldest goes first')
+})
+
+test('stored made items drop entries that no longer parse, one by one', async (t) => {
+  const { stateFilePath } = await scratchFile(t)
+  await writeFile(stateFilePath, JSON.stringify({ todos: [storedTodo('kept', {
+    made: [
+      { label: 'Good', detail: null, link: { kind: 'file', target: '/work/out.png' }, atIso: at(3), byThreadId: 'chat-1' },
+      { label: 'No time', detail: null, link: { kind: 'file', target: '/work/a.png' } },
+      { label: 'A chat', detail: null, link: { kind: 'chat', target: 'chat-2' }, atIso: at(3), byThreadId: null },
+      'bare',
+    ],
+  }), storedTodo('none', { made: 'not a list' })] }))
+
+  const todos = await new TodoStore({ stateFilePath }).list()
+  assert.deepEqual(todos.find((todo) => todo.id === 'kept').made, [{ label: 'Good', detail: null, link: { kind: 'file', target: '/work/out.png' }, atIso: at(3), byThreadId: 'chat-1' }])
+  assert.equal('made' in todos.find((todo) => todo.id === 'none'), false)
 })
 
 test(`past ${MAX_TODOS}, drops the to-dos completed longest ago first, then the oldest open ones`, async (t) => {

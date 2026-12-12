@@ -11,7 +11,7 @@ import { taskNoteTitle } from '../utils/taskNotes'
 import type { StartedChat } from './claudeChats'
 import type { TaskProgress } from './taskFollower'
 import { REPEAT_INPUT_SCHEMA, type RepeatSummary, type TaskRepeats } from './taskSchedules'
-import { parseNewTodo, parseResources, parseTodoPatch, parseUpdates, type NewTodo, type TodoChange, type TodoStore, type TodoStorePatch } from './todoStore'
+import { parseMade, parseNewTodo, parseResources, parseTodoPatch, parseUpdates, sameMadeLink, type NewTodo, type TodoChange, type TodoStore, type TodoStorePatch } from './todoStore'
 
 export const TODO_ACTIONS = ['add', 'list', 'complete', 'reopen', 'update', 'delete', 'start', 'message', 'repeat'] as const
 
@@ -26,7 +26,7 @@ const LINK_DESCRIPTION = 'An http(s) URL, an absolute file path, or a chat id.'
 export const TODO_DYNAMIC_TOOL_SPEC = {
   name: TODO_TOOL_NAME,
   description:
-    "Manage the tasks on the user's Tasks list in CodexUI: add, list, update, complete, reopen, delete, start, message or repeat one. Each opens as a task page the user can start as a chat, so add is how you propose work nobody asked for: a suggested task, not work done unasked and not an inbox card. Write it in plain words with the real numbers, dates and deadlines: text is one action (\"Book the Nagano rental car\"); the note says why it matters now, then what you'll do once the user starts it and what stays theirs (\"…Once you start, I'll compare winter cars and pickup points, and leave the booking to you.\"); 2 to 5 short steps; updates for the facts and decisions behind it, each with its source and date; resources for the chats, files and links it came from. Then link the task in your reply with the markdown link the result gives, and lead with the outcome: what you found, what you suggest and why, and \"Once you start this task, I'll … and report back.\" start runs a task now, in a new Claude chat whose first message is the task's brief: give todoId, or the fields add takes. message sends text to a started task's chat once that chat is not replying, reopening the task first if it was done. repeat runs a task again on a schedule the user asks for, such as every weekday at 9 AM: each run reopens it, in its own chat or a new chat each time, and that chat marks it done again; repeat: null stops it. You follow the tasks you suggest or start: this chat gets a [Task] note each time the task's chat finishes a reply, with the start of that reply, and when someone else marks it done or deletes it; notes can share a message with [Inbox] answers. On a note, check the outcome, then do one thing: record a decision or update with update, post a review card with inbox_post when the user should sign off, or end your turn with one line that leads with the outcome. Don't repeat the outcome at length: the task's chat already alerted the user. list shows each task's state, channel and repeat; follow: false stops the notes.",
+    "Manage the tasks on the user's Tasks list in CodexUI: add, list, update, complete, reopen, delete, start, message or repeat one. Each opens as a task page the user can start as a chat, so add is how you propose work nobody asked for: a suggested task, not work done unasked and not an inbox card. Write it in plain words with the real numbers, dates and deadlines: text is one action (\"Book the Nagano rental car\"); the note says why it matters now, then what you'll do once the user starts it and what stays theirs (\"…Once you start, I'll compare winter cars and pickup points, and leave the booking to you.\"); 2 to 5 short steps; updates for the facts and decisions behind it, each with its source and date; resources for the chats, files and links it came from. Then link the task in your reply with the markdown link the result gives, and lead with the outcome: what you found, what you suggest and why, and \"Once you start this task, I'll … and report back.\" start runs a task now, in a new Claude chat whose first message is the task's brief: give todoId, or the fields add takes. message sends text to a started task's chat once that chat is not replying, reopening the task first if it was done. repeat runs a task again on a schedule the user asks for, such as every weekday at 9 AM: each run reopens it, in its own chat or a new chat each time, and that chat marks it done again; repeat: null stops it. List what a task's work made with made when your file edits don't show it, such as renders, screenshots and pages you put online: its task page shows them with previews. You follow the tasks you suggest or start: this chat gets a [Task] note each time the task's chat finishes a reply, with the start of that reply, and when someone else marks it done or deletes it; notes can share a message with [Inbox] answers. On a note, check the outcome, then do one thing: record a decision or update with update, post a review card with inbox_post when the user should sign off, or end your turn with one line that leads with the outcome. Don't repeat the outcome at length: the task's chat already alerted the user. list shows each task's state, channel and repeat; follow: false stops the notes.",
   inputSchema: {
     type: 'object',
     additionalProperties: false,
@@ -77,6 +77,20 @@ export const TODO_DYNAMIC_TOOL_SPEC = {
             link: { type: 'string', description: LINK_DESCRIPTION },
             label: { type: 'string', description: "Its name, such as the chat's title or the document's." },
             detail: { type: 'string', description: 'A short second line, such as "Claude Code, 11 Dec".' },
+          },
+        },
+      },
+      made: {
+        type: 'array',
+        description: "What the task's work made that your file edits don't show: files a command wrote (renders, screenshots, PDFs) and pages you put online. Save files in the task's folder so the user can open them on its page. update adds these to its list.",
+        items: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['link'],
+          properties: {
+            link: { type: 'string', description: 'An absolute file path or an http(s) URL.' },
+            label: { type: 'string', description: 'Its name, such as "Nagano car comparison".' },
+            detail: { type: 'string', description: 'A short second line, such as "PDF, 3 pages" or "Live on Vercel".' },
           },
         },
       },
@@ -272,6 +286,7 @@ function describeTodos(todos: TodoItem[], progress: Map<string, TaskProgress>, t
         cwd: todo.cwd,
         steps: todo.steps.length,
         updates: todo.updates.length,
+        ...(todo.made ? { made: todo.made.length } : {}),
       }
     }),
   })
@@ -543,10 +558,11 @@ export function createTodoTool(options: TodoToolOptions) {
     if (action === 'add') {
       const shortened: Shortening[] = []
       const input = parseNewTodo(args, shortened)
+      const made = args.made === undefined ? [] : parseMade(args.made, threadId || null, shortened)
       const queued = readQueue(args, threadId) ?? undefined
       const cwd = input.cwd ?? (threadId ? await readThreadCwd(threadId).catch(() => null) : null)
       const channelId = taskChannelId(channelOf(await channelsNow(), threadId))
-      const { todo, todos, duplicate } = await store.createUnlessDuplicate({ ...input, cwd, suggestedByThreadId: threadId || null, channelId, ...(queued ? { queued } : {}) }, threadId || null)
+      const { todo, todos, duplicate } = await store.createUnlessDuplicate({ ...input, cwd, suggestedByThreadId: threadId || null, channelId, made, ...(queued ? { queued } : {}) }, threadId || null)
       const link = `Its task page is ${todoPageHref(todo.id)}; link it in your reply as ${todoMarkdownLink(todo.text, todo.id)}`
       if (duplicate) {
         return `"${todo.text}" is on the user's Tasks list already (to-do id ${todo.id}), so nothing was added: change that one with update instead of adding another. ${link}`
@@ -571,21 +587,24 @@ export function createTodoTool(options: TodoToolOptions) {
     const patch = parseTodoPatch({ text: args.text, note: args.note, dueAtIso: args.dueAtIso, cwd: args.cwd, steps: args.steps, follow: args.follow }, shortened)
     const updates = args.updates === undefined ? [] : parseUpdates(args.updates, shortened)
     const resources = args.resources === undefined ? [] : parseResources(args.resources, shortened)
+    const made = args.made === undefined ? [] : parseMade(args.made, threadId || null, shortened)
     const queued = readQueue(args, threadId)
-    if (Object.keys(patch).length === 0 && updates.length === 0 && resources.length === 0 && queued === undefined) {
-      throw new Error('Give text, note, dueAtIso, cwd, steps, updates, resources, follow or queue to update.')
+    if (Object.keys(patch).length === 0 && updates.length === 0 && resources.length === 0 && made.length === 0 && queued === undefined) {
+      throw new Error('Give text, note, dueAtIso, cwd, steps, updates, resources, made, follow or queue to update.')
     }
     if (queued) {
       const current = await findTodo(todoId)
       if (current.completedAtIso) throw new Error(`"${current.text}" is done, so it can't be queued. Reopen it first.`)
       if (current.threadId) throw new Error(`"${current.text}" has started already, so it can't be queued.`)
     }
-    // Updates and resources add to the lists; the store works them out from the to-do as it is then.
+    // Updates, resources and made items add to the lists; the store works them out from the to-do as it is then.
+    // An item listed again replaces the one before, as made anew.
     const withAdditions = (current: TodoItem): TodoStorePatch => ({
       ...patch,
       ...(queued === undefined ? {} : { queued }),
       ...(updates.length > 0 ? { updates: [...current.updates, ...updates] } : {}),
       ...(resources.length > 0 ? { resources: [...current.resources, ...resources.filter((resource) => !current.resources.some((known) => known.link.kind === resource.link.kind && known.link.target === resource.link.target))] } : {}),
+      ...(made.length > 0 ? { made: [...(current.made ?? []).filter((known) => !made.some((entry) => sameMadeLink(known, entry))), ...made] } : {}),
     })
     const todo = settle(await store.update(todoId, withAdditions, threadId || null), todoId)
     return `Updated: "${todo.text}"${dueSuffix(todo)}.${shortenedNote(shortened)}`

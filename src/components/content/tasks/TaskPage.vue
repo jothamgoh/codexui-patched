@@ -541,6 +541,23 @@ onBeforeUnmount(() => {
   line-height: 18px;
 }
 
+/* The state word in Duet's colours: blue while working, green when ready, amber when it needs Jo. */
+.task-pill-state .is-working {
+  color: var(--status-working);
+}
+
+.task-pill-state .is-ready {
+  color: var(--status-ready);
+}
+
+.task-pill-state .is-attention {
+  color: var(--status-attention);
+}
+
+.task-pill-state .is-danger {
+  color: var(--status-danger);
+}
+
 .task-page-scroll {
   position: relative;
   min-height: 0;

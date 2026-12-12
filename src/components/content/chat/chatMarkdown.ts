@@ -1,11 +1,14 @@
 import markdownit from 'markdown-it'
+import { installAppLinks } from './appLinks'
+import './appLinks.css'
 import { installCodeBlockHeaders, installTableCards } from './markdownBlocks'
 
 /**
  * The chat's markdown renderer, shared by replies, work-log narration and inbox cards: raw HTML
- * is escaped, links open in a new tab, local image paths load through the bridge, and code
- * blocks and tables get Duet's headers and cards. Rendered text is cached, since a long chat
- * renders the same replies again and again.
+ * is escaped, links open in a new tab (in-app task and chat links open in place, see
+ * appLinks.ts), local image paths load through the bridge, and code blocks and tables get Duet's
+ * headers and cards. Rendered text is cached, since a long chat renders the same replies again
+ * and again.
  */
 
 const md = markdownit({
@@ -66,6 +69,7 @@ md.renderer.rules.link_open = (tokens, idx, options, env, self) => {
 
 installCodeBlockHeaders(md)
 installTableCards(md)
+installAppLinks(md)
 
 const markdownCache = new Map<string, string>()
 let markdownCacheSize = 0

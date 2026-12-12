@@ -128,18 +128,26 @@ function readResultTodo(resultText: string): Record<string, unknown> | null {
 }
 
 /** A call of the to-do tool, or undefined for any other item. */
+/** The to-do an add answered with: its page link (`#/?todo=<id>`), or "To-do id: <id>" from older servers. */
+function readAddedTodoId(resultText: string): string {
+  const linked = /#\/\?todo=([\w.:-]+)/u.exec(resultText)?.[1]
+  return linked ?? /\bTo-do id: ([\w.:-]+)/u.exec(resultText)?.[1] ?? ''
+}
+
 export function readTodoToolCall(item: Record<string, unknown>): UiTodoToolCall | undefined {
   if (!isTodoTool(item)) return undefined
   const args = readArguments(item)
   const resultText = readResultText(item)
   const todo = readResultTodo(resultText)
   const action = readText(args.action).toLowerCase() || 'list'
+  const status = readStatus(item)
   return {
     action,
     text: readText(args.text) || readText(todo?.text),
+    note: readText(args.note) || readText(todo?.note),
     dueAtIso: readText(args.dueAtIso) || readText(todo?.dueAtIso) || null,
-    todoId: readText(args.todoId) || readText(todo?.id),
-    status: readStatus(item),
+    todoId: readText(args.todoId) || readText(todo?.id) || (action === 'add' && status === 'completed' ? readAddedTodoId(resultText) : ''),
+    status,
     count: action === 'list' ? readTodoCount(resultText) : null,
     resultText,
   }

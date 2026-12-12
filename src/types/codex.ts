@@ -337,6 +337,8 @@ export type UiTodoToolCall = {
   /** add, list, complete, reopen, update or delete. */
   action: string
   text: string
+  /** The note the call gave: for a suggested task, why it matters and what the chat will do. */
+  note: string
   dueAtIso: string | null
   todoId: string
   status: 'inProgress' | 'completed' | 'failed'

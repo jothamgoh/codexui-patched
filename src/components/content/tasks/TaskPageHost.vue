@@ -30,7 +30,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import type { TodoItem, TodoPatch } from '../../../api/chatTasks'
 import { readThreadSummaryOnce } from '../../../api/threadSummaryCache'
@@ -42,6 +42,7 @@ import { chatResourceDetail, todoResources } from '../../../utils/inboxTasks'
 import type { InboxTone } from '../../../utils/notificationActivity'
 import { displayFolderPath } from '../../../utils/phoneChrome'
 import { linkFallbackLabel } from '../../../utils/taskLinks'
+import { appLinkFromClick } from '../chat/appLinks'
 import { copyText } from '../chat/clipboard'
 import StartTodoSheet from './StartTodoSheet.vue'
 import TaskPage, { type TaskChatState, type TaskResourceView } from './TaskPage.vue'
@@ -53,7 +54,8 @@ type FolderOption = { value: string; label: string }
  * The task page and its Start sheet, for the whole app: a to-do row, a link in a reply, the
  * to-do tool's row in a chat or a `/#/?todo=<id>` link (a push, a Telegram message) opens the
  * page through useTaskPage. It finds the to-do, its chat's state and plan, and the names of the
- * chats it links to, and carries out what the page asks.
+ * chats it links to, and carries out what the page asks. It also follows in-app task and chat
+ * links wherever they render.
  */
 const props = defineProps<{
   threads: UiThread[]
@@ -150,6 +152,18 @@ watch(() => route.query.todo, (value) => {
   delete query.todo
   void router.replace({ query })
 }, { immediate: true })
+
+/** A task or chat link anywhere markdown renders (replies, work logs, inbox cards) opens here, in place. */
+function onDocumentClick(event: MouseEvent): void {
+  const link = appLinkFromClick(event)
+  if (!link) return
+  event.preventDefault()
+  if (link.kind === 'todo') openTaskPage(link.todoId)
+  else openThread(link.threadId)
+}
+
+onMounted(() => document.addEventListener('click', onDocumentClick))
+onBeforeUnmount(() => document.removeEventListener('click', onDocumentClick))
 
 function failed(cause: unknown, fallback: string): void {
   error.value = cause instanceof Error ? cause.message : fallback

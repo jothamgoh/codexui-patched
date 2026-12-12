@@ -106,6 +106,8 @@ test('to-do tool calls from Codex and Claude carry what they did', () => {
     { type: 'mcpToolCall', id: 'm1', server: 'codexui', tool: 'todo_update', arguments: { action: 'list' }, status: 'completed', result: { content: [{ type: 'text', text: 'You have 3 open to-dos.' }] }, error: null },
     { type: 'mcpToolCall', id: 'm2', server: 'codexui', tool: 'todo_update', arguments: { action: 'complete', todoId: 'td-1' }, status: 'failed', result: null, error: { message: 'No such to-do' } },
     { type: 'mcpToolCall', id: 'm3', server: 'other', tool: 'todo_update', arguments: {}, status: 'completed', result: null, error: null },
+    { type: 'mcpToolCall', id: 'm4', server: 'codexui', tool: 'todo_update', arguments: { action: 'add', text: 'Book the rental car', note: 'Your stay starts 23 Jan.' }, status: 'completed', result: { content: [{ type: 'text', text: 'Added to the user\'s to-dos: "Book the rental car". To-do id: td-9. Its task page is #/?todo=td-9; link it in your reply as [Book the rental car](#/?todo=td-9)' }] }, error: null },
+    { type: 'dynamicToolCall', id: 'd2', tool: 'todo_update', arguments: { action: 'add', text: 'Older server' }, status: 'completed', contentItems: [{ type: 'inputText', text: 'Added to the user\'s to-dos: "Older server". To-do id: td-8' }], success: true },
   ] }]))
   const byId = Object.fromEntries(messages.map((m) => [m.id, m]))
   assert.deepEqual(
@@ -115,6 +117,9 @@ test('to-do tool calls from Codex and Claude carry what they did', () => {
   assert.equal(byId.m1.todoTool.count, 3)
   assert.deepEqual([byId.m2.todoTool.status, byId.m2.todoTool.todoId, byId.m2.todoTool.resultText], ['failed', 'td-1', 'No such to-do'])
   assert.equal(byId.m3.todoTool, undefined)
+  assert.deepEqual([byId.m4.todoTool.todoId, byId.m4.todoTool.note], ['td-9', 'Your stay starts 23 Jan.'], 'an add names its to-do by the link it answers with')
+  assert.equal(byId.d2.todoTool.todoId, 'td-8', 'or by the id older servers gave')
+  assert.equal(byId.d1.todoTool.todoId, '', 'an answer without either names none')
 })
 
 test('inbox_post calls from Codex and Claude name the card they posted', () => {

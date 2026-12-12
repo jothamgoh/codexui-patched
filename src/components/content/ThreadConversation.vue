@@ -25,7 +25,7 @@
       </li>
 
       <li v-if="chatTodo" class="conversation-item todo-origin-item">
-        <button type="button" class="todo-origin" data-todo-origin @click="openTodoList">
+        <button type="button" class="todo-origin" data-todo-origin @click="openTaskPage(chatTodo.id)">
           <CircleCheck v-if="chatTodo.completedAtIso" class="todo-origin-icon" aria-hidden="true" />
           <Circle v-else class="todo-origin-icon" aria-hidden="true" />
           <span class="todo-origin-text">From your to-do: {{ chatTodo.text }}</span>
@@ -74,7 +74,7 @@
               :run="workRunFor(message)!"
               :expanded-keys="expandedWorkKeys"
               :parent-thread-id="activeThreadId"
-              :render-markdown="renderMarkdown"
+              :render-markdown="renderReply"
               @toggle="toggleWorkSegment"
               @open-steps="workSheetView = { kind: 'steps', title: $event.title, steps: $event.steps }"
               @open-step="workSheetView = { kind: 'step', step: $event }"
@@ -84,8 +84,8 @@
           <div v-else-if="message.todoTool" class="message-stack" data-role="system">
             <TodoToolRow
               :call="message.todoTool"
-              :known-text="todoById.get(message.todoTool.todoId)?.text ?? ''"
-              @open="openTodoList"
+              :todo="todoById.get(message.todoTool.todoId) ?? null"
+              @open="openTodoFromRow(message.todoTool.todoId)"
             />
           </div>
           <div v-else-if="message.inboxPost" class="message-stack" data-role="system">
@@ -240,7 +240,7 @@
                     class="message-markdown-content prose prose-slate prose-sm max-w-none"
                     data-response-selection-surface
                     :data-response-message-id="message.id"
-                    v-html="renderMarkdown(message.text)"
+                    v-html="renderReply(message.text)"
                     @pointerdown="onResponseSelectionPointerDown($event)"
                     @pointerup="onResponseSelectionPointerUp($event, message)"
                     @keyup="onResponseSelectionKeyUp($event, message)"
@@ -253,7 +253,7 @@
                   <div
                     v-else-if="message.text.length > 0"
                     class="message-markdown-content prose prose-slate prose-sm max-w-none"
-                    v-html="renderMarkdown(message.text)"
+                    v-html="renderReply(message.text)"
                   />
                   <details v-if="shouldRenderDetailsPayload(message)" class="message-raw-details">
                     <summary class="message-raw-summary">{{ detailsSummaryLabel(message) }}</summary>
@@ -350,7 +350,7 @@
             :run="unplacedApprovalRun"
             :expanded-keys="expandedWorkKeys"
             :parent-thread-id="activeThreadId"
-            :render-markdown="renderMarkdown"
+            :render-markdown="renderReply"
           />
         </div></div>
       </li>
@@ -905,6 +905,9 @@ import InboxReplyNote from './chat/InboxReplyNote.vue'
 import { useInboxCards } from '../../composables/useInboxCards'
 import { parseInboxReplies, type InboxReply } from '../../utils/inbox'
 import { useChatTodos } from './chat/useChatTodos'
+import { withTaskLinkStates } from './chat/appLinks'
+import { useTaskPage } from '../../composables/useTaskPage'
+import { todoLinkState } from '../../utils/inboxTasks'
 import type { ChangedFile } from './chat/chatDetails'
 import { firstNewRowId, timeLabelsByRowId, turnTimesFrom } from './chat/streamMarks'
 import { claudePlanFromMessages, codexPlan, isPlanCurrent, planPillLabel, planProgress } from './chat/plan'
@@ -1396,9 +1399,21 @@ const { detailsThreadId, openChatDetails, closeChatDetails } = useChatDetailsShe
 const { chatTodo, todoById } = useChatTodos(toRef(props, 'activeThreadId'))
 const router = useRouter()
 const route = useRoute()
+const { openTaskPage } = useTaskPage()
 /** Opens the inbox on its To do group, through the same ?activity= link voice results use. */
 function openTodoList(): void {
   void router.replace({ query: { ...route.query, activity: 'todos' } })
+}
+
+/** A to-do tool row opens its task page; one that names no to-do, the inbox's To do group. */
+function openTodoFromRow(todoId: string): void {
+  if (todoId) openTaskPage(todoId)
+  else openTodoList()
+}
+
+/** Replies render as markdown, their task links marked with each task's state for its glyph. */
+function renderReply(text: string): string {
+  return withTaskLinkStates(renderMarkdown(text), (todoId) => todoLinkState(todoById.value.get(todoId)))
 }
 const detailsOpen = computed(() => Boolean(props.activeThreadId) && detailsThreadId.value === props.activeThreadId)
 

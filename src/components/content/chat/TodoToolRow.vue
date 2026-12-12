@@ -1,35 +1,44 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { ChevronRight, Circle, CircleCheck, CircleAlert, ListTodo, Trash2 } from '@lucide/vue'
+import { ChevronRight, Circle, CircleAlert, CircleCheck, CircleDashed, Lightbulb, ListTodo, Trash2 } from '@lucide/vue'
+import type { TodoItem } from '../../../api/chatTasks'
 import type { UiTodoToolCall } from '../../../types/codex'
+import { todoLinkState } from '../../../utils/inboxTasks'
+import { firstSentences } from './chatDetails'
 import { formatDue } from './useChatTodos'
 
 /**
- * What a chat did with Jo's to-dos, as in Duet: "◯ Added to your to-dos: Review
- * the ideas doc · Sun 13 Dec", "✓ Completed: …" or "Your to-dos (3) ›". It
- * opens the inbox's To do group.
+ * What a chat did with Jo's to-dos. A to-do it added reads as Duet's suggestion: a lightbulb,
+ * the task's title underlined in the link colour, and the first line of why it matters under
+ * it; the glyph follows the task (a dashed ring once started, a tick once done) and a tap opens
+ * its task page. Other calls stay one line: "✓ Completed: …" or "Your to-dos (3) ›".
  */
 const props = defineProps<{
   call: UiTodoToolCall
-  /** The to-do's words when the call only names it by id. */
-  knownText: string
+  /** The to-do the call names, as it is now, when the list has it. */
+  todo: TodoItem | null
 }>()
 
 defineEmits<{ open: [] }>()
 
-const text = computed(() => props.call.text || props.knownText || 'a to-do')
+const text = computed(() => props.todo?.text || props.call.text || 'a to-do')
+const suggestion = computed(() => props.call.action === 'add' && props.call.status === 'completed')
+const state = computed(() => props.todo ? todoLinkState(props.todo) : 'open')
+const why = computed(() => {
+  const note = props.todo ? props.todo.note : props.call.note
+  return note ? firstSentences(note, 1, 180) : ''
+})
+const due = computed(() => formatDue(props.todo ? props.todo.dueAtIso : props.call.dueAtIso))
 
 const presentation = computed(() => {
   const call = props.call
-  const due = formatDue(call.dueAtIso)
-  const withDue = (words: string) => due ? `${words} · ${due}` : words
+  const withDue = (words: string) => due.value ? `${words} · ${due.value}` : words
   if (call.status === 'failed') return { icon: CircleAlert, tone: 'failed', label: `Couldn't update your to-dos${call.resultText ? `: ${call.resultText}` : ''}` }
   if (call.status === 'inProgress') {
     const running: Record<string, string> = { add: 'Adding to your to-dos…', complete: 'Ticking off a to-do…', list: 'Checking your to-dos…' }
     return { icon: Circle, tone: 'running', label: running[call.action] ?? 'Updating your to-dos…' }
   }
   switch (call.action) {
-    case 'add': return { icon: Circle, tone: 'open', label: withDue(`Added to your to-dos: ${text.value}`) }
     case 'complete': return { icon: CircleCheck, tone: 'done', label: `Completed: ${text.value}` }
     case 'reopen': return { icon: Circle, tone: 'open', label: withDue(`Reopened: ${text.value}`) }
     case 'update': return { icon: Circle, tone: 'open', label: withDue(`Updated: ${text.value}`) }
@@ -40,7 +49,19 @@ const presentation = computed(() => {
 </script>
 
 <template>
-  <button type="button" class="todo-row" :data-tone="presentation.tone" data-todo-row @click="$emit('open')">
+  <button v-if="suggestion" type="button" class="todo-suggestion" :data-state="state" data-todo-row @click="$emit('open')">
+    <span class="todo-suggestion-glyph" aria-hidden="true">
+      <CircleCheck v-if="state === 'done'" />
+      <CircleDashed v-else-if="state === 'started'" />
+      <Lightbulb v-else />
+    </span>
+    <span class="todo-suggestion-text">
+      <span class="sr-only">Added to your to-dos: </span>
+      <span class="todo-suggestion-title">{{ text }}</span>
+      <span v-if="why || due" class="todo-suggestion-why"><template v-if="due">{{ due }}<template v-if="why"> · </template></template>{{ why }}</span>
+    </span>
+  </button>
+  <button v-else type="button" class="todo-row" :data-tone="presentation.tone" data-todo-row @click="$emit('open')">
     <component :is="presentation.icon" class="todo-row-icon" aria-hidden="true" />
     <span class="todo-row-label">{{ presentation.label }}</span>
     <ChevronRight class="todo-row-chevron" aria-hidden="true" />
@@ -48,6 +69,78 @@ const presentation = computed(() => {
 </template>
 
 <style scoped>
+/* Laid out like a list item of the reply above it: a glyph in the margin, then the link. */
+.todo-suggestion {
+  display: flex;
+  align-self: stretch;
+  align-items: flex-start;
+  gap: 10px;
+  max-width: 100%;
+  min-height: 44px;
+  margin: 0 -8px;
+  padding: 6px 8px;
+  border-radius: 14px;
+  color: var(--text-primary);
+  text-align: left;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.todo-suggestion:active {
+  background: var(--surface-hover);
+}
+
+.todo-suggestion:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.todo-suggestion-glyph {
+  display: inline-flex;
+  width: 22px;
+  height: 24px;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  color: var(--status-working);
+}
+
+.todo-suggestion-glyph svg {
+  width: 19px;
+  height: 19px;
+}
+
+.todo-suggestion[data-state='done'] .todo-suggestion-glyph {
+  color: var(--status-ready);
+}
+
+.todo-suggestion-text {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.todo-suggestion-title {
+  color: var(--status-working);
+  font-size: 1rem;
+  line-height: 1.5;
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-decoration-color: color-mix(in srgb, currentColor 55%, transparent);
+  text-underline-offset: 3px;
+  overflow-wrap: anywhere;
+}
+
+.todo-suggestion-why {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  color: var(--text-secondary);
+  font-size: 0.9375rem;
+  line-height: 1.45;
+}
+
 .todo-row {
   display: inline-flex;
   align-self: flex-start;
@@ -106,5 +199,24 @@ const presentation = computed(() => {
   width: 16px;
   height: 16px;
   color: var(--text-tertiary);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .todo-suggestion:hover {
+    background: var(--surface-hover);
+  }
+
+  .todo-suggestion:hover .todo-suggestion-title {
+    text-decoration-color: currentColor;
+  }
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
 }
 </style>

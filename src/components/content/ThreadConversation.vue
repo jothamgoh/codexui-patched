@@ -938,7 +938,7 @@ import { greetingsByRowId } from './chat/dayGreeting'
 import { useChannels } from '../../composables/useChannels'
 import FilePreviewSheet, { type FilePreview } from './chat/FilePreviewSheet.vue'
 import InboxImageViewer from './inbox/InboxImageViewer.vue'
-import { madeCardsByMessage, madeItemForPath } from './chat/madeFiles'
+import { changesShownAsMade, madeCardsByMessage, madeItemForPath } from './chat/madeFiles'
 import { fileLinkFromClick } from './chat/appLinks'
 import { fetchChatMade } from '../../api/madeFiles'
 import type { MadeItem } from '../../types/made'
@@ -971,7 +971,7 @@ import { claudePlanFromMessages, codexPlan, isPlanCurrent, planPillLabel, planPr
 import { useChatDetailsSheet } from '../../composables/useChatDetailsSheet'
 import WorkLogSheet, { type WorkLogSheetView } from './chat/WorkLogSheet.vue'
 import {
-  WORK_LOG_MESSAGE_TYPE, buildFoldedConversation, liveActivityLabel,
+  WORK_LOG_MESSAGE_TYPE, buildFoldedConversation, foldChangesIntoWorkLog, liveActivityLabel,
   type AnsweredApproval, type ApprovalDecision, type WorkRun,
 } from './chat/workLog'
 import { useMobile } from '../../composables/useMobile'
@@ -1456,8 +1456,15 @@ const unplacedApprovalRun = computed<WorkRun | null>(() => {
     parts: approvals.map((approval) => ({ kind: 'pill' as const, pill: { kind: 'approval' as const, key: `approval:${approval.key}`, approval } })),
   }
 })
-/** What the list renders: Duet's conversation, with each turn's work folded into work logs. */
-const streamMessages = computed(() => foldedConversation.value.rows)
+/**
+ * What the list renders: Duet's conversation, with each turn's work folded into work logs. In a
+ * task's own chat, a changes card whose files all show as Made cards under its reply folds into
+ * its turn's work log as one step, since it would only repeat them.
+ */
+const conversation = computed(() => (ownTask.value
+  ? foldChangesIntoWorkLog(foldedConversation.value, changesShownAsMade(foldedConversation.value.rows, madeCards.value))
+  : foldedConversation.value))
+const streamMessages = computed(() => conversation.value.rows)
 
 /**
  * The answers the chat's last reply offers, as chips under it, when it ends by asking Jo to pick
@@ -1495,8 +1502,8 @@ const openChatContext = inject(OPEN_CHAT_CONTEXT_KEY, null)
 const openChat = computed(() => openChatContext?.value.thread?.id === props.activeThreadId ? openChatContext.value : null)
 const { detailsThreadId, openChatDetails, closeChatDetails } = useChatDetailsSheet()
 
-/** The to-do this chat was started from, and to-dos by id for the to-do tool's rows. */
-const { chatTodo, todoById } = useChatTodos(toRef(props, 'activeThreadId'))
+/** The to-do this chat was started from, the task whose own chat it is, and to-dos by id for the to-do tool's rows. */
+const { chatTodo, ownTask, todoById } = useChatTodos(toRef(props, 'activeThreadId'))
 const router = useRouter()
 const { openTask } = useTaskPage()
 const taskStates = useTaskStates()
@@ -1531,6 +1538,12 @@ function registerReviewCard(messageId: string, card: unknown): void {
 
 async function openReviewForFile(file: ChangedFile): Promise<void> {
   closeChatDetails()
+  // A changes card folded into a work log (a task's file, shown as its Made card) opens the file.
+  const folded = !streamMessages.value.some((row) => row.id === file.messageId) && madeItemForPath(madeItems.value, file.path)
+  if (folded) {
+    filePreview.value = { threadId: props.activeThreadId, item: folded }
+    return
+  }
   reviewTargetId.value = file.messageId
   await nextTick()
   await nextTick()
@@ -1683,7 +1696,7 @@ const statusChipLabel = computed(() => (props.liveOverlay && !props.liveOverlay.
 
 function workRunFor(message: UiMessage): WorkRun | null {
   if (message.messageType !== WORK_LOG_MESSAGE_TYPE) return null
-  return foldedConversation.value.runs.get(message.id) ?? null
+  return conversation.value.runs.get(message.id) ?? null
 }
 
 /** Opens or closes a work log segment, keeping its line where the user tapped it. */
@@ -1778,7 +1791,7 @@ const madeItems = ref<MadeItem[]>([])
 const filePreview = ref<FilePreview | null>(null)
 const replyImage = ref<{ src: string; label: string } | null>(null)
 /** Changes cards so far: a new one means a turn wrote files, and the list is read again. */
-const changedTurns = computed(() => streamMessages.value.filter((message) => message.messageType === 'turnDiff').length)
+const changedTurns = computed(() => foldedConversation.value.rows.filter((message) => message.messageType === 'turnDiff').length)
 watch([() => props.activeThreadId, changedTurns], async ([threadId, turns]) => {
   if (!threadId || turns === 0) {
     madeItems.value = []
@@ -1787,7 +1800,7 @@ watch([() => props.activeThreadId, changedTurns], async ([threadId, turns]) => {
   const items = await fetchChatMade(threadId).catch(() => [] as MadeItem[])
   if (threadId === props.activeThreadId) madeItems.value = items
 }, { immediate: true })
-const madeCards = computed(() => madeCardsByMessage(streamMessages.value, madeItems.value))
+const madeCards = computed(() => madeCardsByMessage(foldedConversation.value.rows, madeItems.value))
 
 function isMessagePinned(message: UiMessage): boolean {
   return Boolean(message.mcpApp)

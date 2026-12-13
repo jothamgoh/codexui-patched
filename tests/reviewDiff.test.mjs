@@ -625,3 +625,12 @@ test('caps rendered files and lines while keeping complete aggregate statistics 
   assert.ok(review.files.some((file) => file.isTruncated))
   assert.match(review.patchBatches[0].patch, /generated\/file-204\.txt/u)
 })
+
+test('the changes card never tells the user why undo is unavailable: where undo cannot work it offers none', async () => {
+  const card = await readFile(new URL('../src/components/content/ReviewChangesCard.vue', import.meta.url), 'utf8')
+  const template = card.slice(0, card.indexOf('<script'))
+  assert.doesNotMatch(template, /actionUnavailableReason|Undo is unavailable|Undo isn’t available|worktree permissions/u, 'the reason is only a flag')
+  const undoButtons = template.split('<button').filter((button) => button.includes('@click="onPatchAction"'))
+  assert.equal(undoButtons.length, 2, "the card's undo and the review panel's")
+  for (const button of undoButtons) assert.match(button, /v-if="showUndo"/u, 'each shows only while undo works')
+})

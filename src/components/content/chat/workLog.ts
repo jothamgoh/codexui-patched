@@ -1,4 +1,4 @@
-import type { ToolCallData, UiMessage, UiTodoToolCall } from '../../../types/codex'
+import type { ReviewChangesData, ToolCallData, UiMessage, UiTodoToolCall } from '../../../types/codex'
 import { describeFinishedCommand, summarizeShellCommand } from '../../../api/toolCallPresentation'
 import { browserStep, spanLabel } from './browserSteps'
 
@@ -9,7 +9,7 @@ import { browserStep, spanLabel } from './browserSteps'
  * is collapsed: failures, declined commands, questions and answered approvals.
  */
 
-export type WorkStepCategory = 'command' | 'read' | 'search' | 'web' | 'browser' | 'computer' | 'plan' | 'task' | 'tool' | 'other'
+export type WorkStepCategory = 'command' | 'read' | 'search' | 'web' | 'browser' | 'computer' | 'plan' | 'task' | 'tool' | 'edit' | 'other'
 export type WorkStepStatus = 'running' | 'done' | 'failed' | 'declined' | 'interrupted'
 
 export type WorkStep = {
@@ -455,6 +455,7 @@ const GROUP_TITLES: Record<WorkStepCategory, (count: number) => string> = {
   plan: (count) => `Updated the plan${count > 1 ? ` ${count} times` : ''}`,
   task: (count) => `Updated your tasks ${count} times`,
   tool: (count) => `Used ${plural(count, 'tool')}`,
+  edit: (count) => `Changed files ${count} times`,
   other: (count) => plural(count, 'other step'),
 }
 
@@ -680,4 +681,63 @@ export function liveActivityLabel(turnMessages: UiMessage[], overlayLabel: strin
   }
   const trimmed = overlayLabel.trim()
   return OVERLAY_LABELS[trimmed] ?? (trimmed || 'Thinking it through')
+}
+
+/** "Created heat-pump.md", "Created 2 files", "Edited notes.md": what a turn's file changes did, as a step says it. */
+export function fileChangesLabel(changes: Pick<ReviewChangesData, 'files' | 'fileCount'>): string {
+  const verb = changes.files.length > 0 && changes.files.every((file) => file.kind === 'add') ? 'Created' : 'Edited'
+  const [only] = changes.files
+  return changes.fileCount === 1 && only ? `${verb} ${baseName(only.path)}` : `${verb} ${plural(changes.fileCount, 'file')}`
+}
+
+/** A changes card as a work log step: its label, and its files with their lines in the step's sheet. */
+function fileChangesStep(row: UiMessage, changes: ReviewChangesData): WorkStep {
+  const what = { add: 'added', delete: 'deleted', update: 'changed' } as const
+  const lines = changes.files.map((file) => `${file.path}: ${what[file.kind]}, +${String(file.additions)} −${String(file.deletions)}`)
+  return { id: row.id, category: 'edit', label: fileChangesLabel(changes), code: false, status: 'done', message: { ...row, text: lines.join('\n') } }
+}
+
+/** A run with `step` added at its end: in its last segment, or a new one after a closing pill. */
+function withStepAtEnd(run: WorkRun, step: WorkStep): WorkRun {
+  const parts = [...run.parts]
+  const last = parts.at(-1)
+  if (last?.kind === 'segment') {
+    const { segment } = last
+    const entries = [...segment.entries]
+    const lastEntry = entries.at(-1)
+    if (lastEntry?.kind === 'steps' && lastEntry.category === step.category) entries[entries.length - 1] = { ...lastEntry, steps: [...lastEntry.steps, step] }
+    else entries.push({ kind: 'steps', key: step.id, category: step.category, steps: [step] })
+    parts[parts.length - 1] = { kind: 'segment', segment: { ...segment, entries, steps: segment.steps + 1 } }
+  } else {
+    parts.push({ kind: 'segment', segment: toSegment(`${run.key}:${step.id}`, [{ kind: 'step', step }], '') })
+  }
+  return { ...run, parts }
+}
+
+/**
+ * The conversation with the changes cards `changeIds` folded into their turns' work logs, each as
+ * one step ("Created heat-pump.md") at the end of its turn's last log, or in a log of its own before
+ * the turn's reply when the turn has none. A task's chat folds the cards whose files all show as
+ * Made cards under the same reply (madeFiles.ts changesShownAsMade), which would only repeat them.
+ */
+export function foldChangesIntoWorkLog(folded: FoldedConversation, changeIds: ReadonlySet<string>): FoldedConversation {
+  if (changeIds.size === 0) return folded
+  const runs = new Map(folded.runs)
+  let rows = [...folded.rows]
+  for (const row of folded.rows) {
+    if (!changeIds.has(row.id) || row.messageType !== 'turnDiff' || !row.reviewChanges) continue
+    const step = fileChangesStep(row, row.reviewChanges)
+    rows = rows.filter((entry) => entry.id !== row.id)
+    const turnRun = [...runs.values()].filter((run) => run.turnId !== null && run.turnId === row.turnId).at(-1)
+    if (turnRun) {
+      runs.set(turnRun.key, withStepAtEnd(turnRun, step))
+      continue
+    }
+    const key = `work:${row.id}`
+    runs.set(key, { key, turnId: row.turnId ?? null, turnIndex: row.turnIndex, live: false, parts: [{ kind: 'segment', segment: toSegment(`${key}:${step.id}`, [{ kind: 'step', step }], '') }] })
+    const answerIndex = rows.findIndex((entry) => entry.turnId === row.turnId && entry.role === 'assistant')
+    const at = answerIndex >= 0 ? answerIndex : rows.length
+    rows.splice(at, 0, { id: key, role: 'system', text: '', messageType: WORK_LOG_MESSAGE_TYPE, turnId: row.turnId, turnIndex: row.turnIndex })
+  }
+  return { ...folded, rows, runs }
 }

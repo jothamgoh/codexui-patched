@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import {
-  AppWindow, ArrowLeft, Check, Copy, FileText, Globe, ListChecks, ListTodo, ListTree, Monitor, Search, SquareTerminal, TriangleAlert, Wrench, X,
+  AppWindow, ArrowLeft, Check, Copy, FilePen, FileText, Globe, ListChecks, ListTodo, ListTree, Monitor, Search, SquareTerminal, TriangleAlert, Wrench, X,
 } from '@lucide/vue'
 import BottomSheet from '@/components/ui/sheet/BottomSheet.vue'
 import type { UiMessage } from '../../../types/codex'
@@ -28,6 +28,7 @@ const CATEGORY_ICONS: Record<WorkStepCategory, unknown> = {
   plan: ListChecks,
   task: ListTodo,
   tool: Wrench,
+  edit: FilePen,
   other: ListTree,
 }
 const MAX_SHOWN_CHARS = 20_000

@@ -284,7 +284,10 @@ message as is. Every change publishes `codexui/channels/updated` with
 `{ snapshot }` to open pages.
 
 The shared types and client are `src/types/channels.ts` and
-`src/api/channels.ts`. The server side is `src/server/channelService.ts` with
-its store and routes, `src/server/claudeChats.ts` for the chats CodexUI makes,
-and `start` and `message` in `src/server/todoTool.ts`. The message format is
-`src/utils/taskMessages.ts`. `npm run test:channels` covers it.
+`src/api/channels.ts`; the tree (`isRootChannel`, `subChannels`, where each
+task and card lives) is `src/utils/channelTree.ts`. The server side is
+`src/server/channelService.ts` with its store and routes,
+`src/server/claudeChats.ts` for the chats CodexUI makes, `start`, `message` and
+`channel` in `src/server/todoTool.ts`, and Everything's `channels` tool in
+`src/server/channelsTool.ts` with `claudeChannelsTool.ts`. The message format
+is `src/utils/taskMessages.ts`. `npm run test:channels` covers it.

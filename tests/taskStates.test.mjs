@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import test from 'node:test'
 import { build } from 'esbuild'
@@ -210,4 +211,13 @@ test('chats read the same words, with when a put-off task comes back; rows say "
   assert.equal(notYetBackLine('2026-12-21T01:00:00.000Z', NOW, 'Asia/Singapore'), 'Back Mon 21 Dec, 9:00 AM')
   assert.equal(notYetBackLine('2026-12-14T10:00:00.000Z', NOW, 'Asia/Singapore'), 'Back today 6:00 PM')
   assert.equal(notYetBackLine('2026-12-15T01:00:00.000Z', NOW, 'Asia/Singapore'), 'Back tomorrow 9:00 AM')
+})
+
+test("the server tells chats the app's state words: todo_update list, the channels tool, the check-ins and the follower all read taskStates.ts, and keep no state list of their own", () => {
+  const root = fileURLToPath(new URL('..', import.meta.url))
+  for (const file of ['src/server/todoTool.ts', 'src/server/channelsTool.ts', 'src/server/checkIns.ts', 'src/server/taskFollower.ts']) {
+    const source = readFileSync(`${root}${file}`, 'utf8')
+    assert.match(source, /from '\.\.\/utils\/taskStates'/u, `${file} reads the states from taskStates.ts`)
+    assert.doesNotMatch(source, /'waiting on the user'|'working here'|'not started'|'finished, nothing waiting/u, `${file} keeps no words of its own for a task's state`)
+  }
 })

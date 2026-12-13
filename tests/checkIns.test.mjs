@@ -54,8 +54,10 @@ const {
   InboxService, InboxStore, INBOX_ALERT_METHOD, ChannelStore, ChannelService, createChannelRoutes,
   createTurnNotificationRouter, createWebPushTurnNotifier, RUN_TURN_TAG, turnAlerts, SCHEDULES_UPDATED_METHOD,
   CHECK_IN_GRACE_MS, taskNoteText, inboxReplyText, FINDINGS_RULE, LEGWORK_RULE, DRAFT_RULE, CALENDAR_RULE, checkInMessage, CHECK_IN_EFFORT,
+  plainTaskProgress,
 } = await loadModules(
   '../src/server/checkIns.ts',
+  '../src/server/taskFollower.ts',
   '../src/server/checkInRoutes.ts',
   '../src/utils/checkIns.ts',
   '../src/utils/chatMail.ts',
@@ -108,9 +110,9 @@ async function eventually(check) {
 }
 
 /** How a task is going when the test's follower is told nothing about it, as todo_update list says without one. */
+/** How a task stands when the follower can't say, as the server works it out: its one state from what is stored. */
 function plainProgress(todo) {
-  const state = todo.completedAtIso ? 'done' : todo.queued ? 'queued' : todo.runHere ? 'working here' : todo.threadId ? 'started' : todo.suggestedByThreadId ? 'suggested' : 'not started'
-  return { state, atIso: todo.completedAtIso, outcome: '' }
+  return plainTaskProgress(todo, Date.parse('2026-12-14T00:00:00.000Z'))
 }
 
 /** A card as a chat posts it. */
@@ -284,7 +286,7 @@ async function seed(env) {
     const { todo } = await env.todos.create({ text, note: null, cwd: null, dueAtIso: null, ...fields })
     return patch ? (await env.todos.update(todo.id, patch)).todo : todo
   }
-  const finishedAt = (wall, outcome) => ({ state: 'finished', atIso: sgtIso(wall), outcome })
+  const finishedAt = (wall, outcome) => ({ state: 'idle', atIso: sgtIso(wall), outcome })
   const ids = {
     waiting: await task('Fix the upload test', { channelId: work.id }, { threadId: 'claude-task-upload' }),
     flights: await task('Book flights to Tokyo', { channelId: work.id }, { threadId: 'claude-task-flights' }),
@@ -302,11 +304,11 @@ async function seed(env) {
   ids.errand = await task('Post the old parcel', { channelId: work.id }, { completed: true })
   env.clock.now = sgt('2026-12-13T20:00:00')
   ids.deposit = await task('Pay the deposit', { channelId: work.id }, { completed: true })
-  env.follower.states.set(ids.waiting.id, { state: 'waiting on the user', atIso: null, outcome: '' })
+  env.follower.states.set(ids.waiting.id, { state: 'needs_input', atIso: null, outcome: '' })
   env.follower.states.set(ids.flights.id, finishedAt('2026-12-13T21:14:00', 'Found three options under S$900.'))
   env.follower.states.set(ids.report.id, finishedAt('2026-12-13T17:30:00', 'The report is in the shared folder.'))
   env.follower.states.set(ids.newsletter.id, { state: 'working', atIso: null, outcome: '' })
-  env.follower.states.set(ids.kyoto.id, { state: 'waiting on the user', atIso: null, outcome: '' })
+  env.follower.states.set(ids.kyoto.id, { state: 'needs_input', atIso: null, outcome: '' })
 
   env.clock.now = sgt('2026-12-13T10:00:00')
   await env.inboxStore.post(card({ kind: 'decision', title: 'Ryokan or hotel?', options: ['Ryokan', 'Hotel'], threadId: travel.threadId, threadTitle: 'Travel' }))
@@ -351,7 +353,7 @@ ${MAIL_RULES}`
 
 // ── The digest ──────────────────────────────────────────────────────────────
 
-test("a check-in sends its channel's chat what the channel has now: its tasks by state, its open cards, what finished since the last check-in, what's due later", async (t) => {
+test("a check-in sends its channel's chat what the channel has now, in the Tasks list's groups: what needs input and what's ready (cards with them), what's due, what finished since the last check-in, what's in progress, suggested and due later", async (t) => {
   const env = await setUp(t)
   const { work, ids } = await seed(env)
   // Sunday's check-in, run by hand at 6 PM, is the last one that finished.
@@ -371,29 +373,29 @@ This is the scheduled check-in for “Work”, sent by CodexUI, not typed by the
 
 What the channel has now:
 
-Waiting on the user (1):
-- ${link(ids.waiting)}: its chat waits for the user's answer or OK.
+Needs input (2):
+- “Which hotel?” needs the user's answer, from “Work”, posted at 7:40 AM, urgent. Options: Hilton; Marriott. Recommended: The Hilton, by the venue.
+- ${link(ids.waiting)}: its chat needs the user's input: an answer, an OK or a decision.
+
+Ready for review (1):
+- “Flight options” is ready for the user's review, from “Book flights to Tokyo”, posted on Sun 13 Dec at 9:15 PM.
 
 Due today or overdue (1):
-- ${link(ids.passport)}: overdue since Sun 13 Dec; not started.
-
-Open cards (2):
-- “Which hotel?” needs the user's answer, from “Work”, posted at 7:40 AM, urgent. Options: Hilton; Marriott. Recommended: The Hilton, by the venue.
-- “Flight options” is ready for the user's review, from “Book flights to Tokyo”, posted on Sun 13 Dec at 9:15 PM.
+- ${link(ids.passport)}: overdue since Sun 13 Dec; their own to-do.
 
 Finished or failed since the last check-in (2):
 - ${link(ids.flights)}: finished on Sun 13 Dec at 9:14 PM. Its last reply: “Found three options under S$900.”
 - ${link(ids.deposit)}: marked done on Sun 13 Dec at 8:00 PM.
 
-Working or queued (1):
+In progress (1):
 - ${link(ids.newsletter)}: its chat is working on it.
 
-Ideas, not started (1):
+Suggested (1):
 - ${link(ids.tyres)}: an idea, waiting for the user to start it.
 
-Due later (2):
+Later (2):
 - ${link(ids.insurance)}: due Thu 17 Dec; an idea, waiting for the user to start it.
-- ${link(ids.lessons)}: due Sun 20 Dec; not started.
+- ${link(ids.lessons)}: due Sun 20 Dec; their own to-do.
 
 ${REPLY_RULES}`)
   // The page reads it back as one check-in, however many blank lines it holds.
@@ -417,19 +419,17 @@ This is the scheduled check-in for “Everything”, sent by CodexUI, not typed 
 
 Channel “Everything”, the main channel, this chat:
 
-Due today or overdue (1):
-- ${link(ids.bill)}: due today; not started.
-
-Open cards (1):
+Ready for review (1):
 - “Dark mode” is ready for the user's review, from “Dark mode”, posted on Sun 13 Dec at 11:00 AM.
+
+Due today or overdue (1):
+- ${link(ids.bill)}: due today; their own to-do.
 
 Channel “Travel”, linked as [Travel](#/thread/claude-travel-chat):
 
-Waiting on the user (1):
-- ${link(ids.kyoto)}: its chat waits for the user's answer or OK.
-
-Open cards (1):
+Needs input (2):
 - “Ryokan or hotel?” needs the user's answer, from “Travel”, posted on Sun 13 Dec at 10:00 AM. Options: Ryokan; Hotel.
+- ${link(ids.kyoto)}: its chat needs the user's input: an answer, an OK or a decision.
 
 “Work” checks in by itself daily at 8:00 AM, so what it has isn't listed here.
 
@@ -460,8 +460,8 @@ test('a card its chat closed is no longer in the morning brief, and its channel 
   await eventually(() => assert.equal(env.sent().length, 1))
   const text = env.sent()[0].text
   assert.equal(text.includes('Ryokan or hotel?'), false, text)
-  assert.ok(text.includes(`Channel “Travel”, linked as [Travel](#/thread/claude-travel-chat):\n\nWaiting on the user (1):\n- ${link(ids.kyoto)}: its chat waits for the user's answer or OK.\n\n`), text)
-  assert.ok(text.includes('Open cards (1):\n- “Dark mode” is ready for the user\'s review'), 'the cards still open stay')
+  assert.ok(text.includes(`Channel “Travel”, linked as [Travel](#/thread/claude-travel-chat):\n\nNeeds input (1):\n- ${link(ids.kyoto)}: its chat needs the user's input: an answer, an OK or a decision.\n\n`), text)
+  assert.ok(text.includes('Ready for review (1):\n- “Dark mode” is ready for the user\'s review'), 'the cards still open stay')
 })
 
 test("Everything's brief names the channels with nothing open in one line, links only a channel with a chat, and says so when nothing is open anywhere", async (t) => {
@@ -494,12 +494,14 @@ test("a check-in whose digest can't read the cards or how tasks are going says s
   await env.todos.update(todo.id, { threadId: 'claude-task-newsletter' })
   env.follower.progress = async () => { throw new Error('the follower is restarting') }
   env.cards.read = async () => { throw new Error('codexui-inbox.json is not valid inbox state; fix it or move it aside.') }
+  // Started a while ago, so not "just started": with no word from its chat, it shows only as started.
+  env.clock.now += 10 * 60_000
 
   await env.checkIns.runNow(work.id)
   await eventually(() => assert.equal(env.sent().length, 1))
   const { text } = env.sent()[0]
   assert.ok(text.includes("No check-in has run before, so this covers the last 24 hours. CodexUI couldn't read how the tasks' chats are going (the follower is restarting), so a started task shows only as started. CodexUI couldn't read the cards (codexui-inbox.json is not valid inbox state; fix it or move it aside.), so none are listed.\n"), text)
-  assert.ok(text.includes(`Working or queued (1):\n- ${link({ ...todo, text: 'Draft the newsletter' })}: started; its chat hasn't reported back yet.`))
+  assert.ok(text.includes(`In progress (1):\n- ${link({ ...todo, text: 'Draft the newsletter' })}: started; its chat hasn't reported back yet.`), text)
 })
 
 test('a waiting check-in builds its digest once a minute, however often the mailbox asks', async (t) => {
@@ -1105,13 +1107,13 @@ test("the brief brings up the user's checklist when its next item comes due, nam
   const todo = (id, text, steps) => ({ id, text, note: null, createdAtIso: '2026-12-13T14:33:00.000Z', updatedAtIso: '2026-12-13T14:33:00.000Z', completedAtIso: null, threadId: null, cwd: null, dueAtIso: null, suggestedByThreadId: 'claude-everything-chat', userDoes: true, follow: true, steps, updates: [], resources: [] })
   const japan = todo('japan', 'Get ready for Japan', [item('Check the flight time', '2026-12-20T12:00:00.000Z', 'done'), item('Book the Nagano rental car', '2026-12-20T12:00:00.000Z'), item('Pay at check-in', '2027-01-23T06:00:00.000Z')])
   const party = todo('party', "Plan Mum's dinner", [item('Book the room', '2027-01-24T04:00:00.000Z'), item('Order the cake')])
-  const progress = { state: 'not started', atIso: null, outcome: '' }
+  const progress = { state: 'todo', atIso: null, outcome: '' }
   const text = checkInMessage({
     channel: { id: 'everything', name: 'Everything' }, chatThreadId: 'claude-everything-chat', subChannels: [], atMs: at, nowMs: at, timeZone: 'Asia/Singapore',
     lastCheckInMs: at - 24 * 3600_000, tasks: [{ todo: japan, progress }, { todo: party, progress }], cards: [], gaps: [], wishes: '', away: '',
   })
-  assert.match(text, /\nDue today or overdue \(1\):\n- \[Get ready for Japan\]\(#\/\?todo=japan\): due today; not started; their checklist, 1 of 3 done, next “Book the Nagano rental car” \(due Sun 20 Dec\)\.\n/u)
-  assert.match(text, /\nDue later \(1\):\n- \[Plan Mum's dinner\]\(#\/\?todo=party\): due Sun 24 Jan; not started; their checklist, 0 of 2 done, next “Book the room” \(due Sun 24 Jan\)\.\n/u)
+  assert.match(text, /\nDue today or overdue \(1\):\n- \[Get ready for Japan\]\(#\/\?todo=japan\): due today; their own to-do; their checklist, 1 of 3 done, next “Book the Nagano rental car” \(due Sun 20 Dec\)\.\n/u)
+  assert.match(text, /\nLater \(1\):\n- \[Plan Mum's dinner\]\(#\/\?todo=party\): due Sun 24 Jan; their own to-do; their checklist, 0 of 2 done, next “Book the room” \(due Sun 24 Jan\)\.\n/u)
 })
 
 test('every check-in, not only the morning brief, uses the judgment rule for what it finds, with no number capping its ideas', async (t) => {
@@ -1149,4 +1151,18 @@ test("every check-in does the legwork a channel's chat does before it brings the
   for (const message of env.sent()) {
     assert.ok(message.text.includes(`you can't start tasks during a check-in.${legwork}`), `${message.threadId}: the words a channel's instructions use, right after the judgment for what it finds`)
   }
+})
+
+test('the brief leaves out what the user put off until later, and lists what is back today under its own name', () => {
+  const at = Date.parse('2026-12-14T00:00:00.000Z')
+  const todo = (id, text, fields = {}) => ({ id, text, note: null, createdAtIso: '2026-12-10T01:00:00.000Z', updatedAtIso: '2026-12-10T01:00:00.000Z', completedAtIso: null, threadId: null, cwd: null, dueAtIso: null, suggestedByThreadId: 'claude-everything-chat', follow: true, steps: [], updates: [], resources: [], ...fields })
+  const later = todo('later', 'Find newsletters you no longer read', { snoozedUntilIso: '2026-12-21T01:00:00.000Z' })
+  const back = todo('back', 'Compare ski passes', { snoozedUntilIso: '2026-12-13T23:00:00.000Z' })
+  const text = checkInMessage({
+    channel: { id: 'everything', name: 'Everything' }, chatThreadId: 'claude-everything-chat', subChannels: [], atMs: at, nowMs: at, timeZone: 'Asia/Singapore',
+    lastCheckInMs: at - 24 * 3600_000, cards: [], gaps: [], wishes: '', away: '',
+    tasks: [{ todo: later, progress: { state: 'not_yet', atIso: null, outcome: '' } }, { todo: back, progress: { state: 'suggested', atIso: null, outcome: '' } }],
+  })
+  assert.doesNotMatch(text, /Find newsletters you no longer read/u, 'put off until later: left out')
+  assert.match(text, /\nBack today \(1\):\n- \[Compare ski passes\]\(#\/\?todo=back\): back today, put off until 7:00 AM; an idea, waiting for the user to start it\.\n/u)
 })

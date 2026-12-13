@@ -7,7 +7,7 @@ import type { Schedule, ScheduleRule, ScheduleRun, SchedulesSnapshot } from '../
 import { CHECK_IN_NOTHING_REPLY, checkInDay, checkInPushBody, checkInTitle, checkInWhen, isNothingReply } from '../utils/checkIns'
 import { ruleWords } from '../utils/scheduleParts'
 import { waitingInboxItems } from '../utils/inbox'
-import { checklistProgress, effectiveDueAtIso, isSuggestedTodo, stepsAreChecklist } from '../utils/inboxTasks'
+import { checklistProgress, effectiveDueAtIso, stepsAreChecklist } from '../utils/inboxTasks'
 import { BRIEF_DEFAULT_NAME, greetingForHour, hourIn, quietHoursEnd, ruleAtTime, type QuietHours } from '../utils/morningBrief'
 import { cardHome, homesByChat, isRootChannel, subChannels, taskHome } from '../utils/channelTree'
 import { chatPageHref, todoMarkdownLink } from '../utils/taskLinks'
@@ -19,7 +19,8 @@ import type { InboxService } from './inboxService'
 import { CHECK_IN_GRACE_MS } from './scheduleRules'
 import type { Scheduler, ScheduleOwnerAdapter } from './scheduler'
 import { ScheduleRequestError } from './schedules'
-import type { TaskProgress } from './taskFollower'
+import { putOffUntil, TASK_GROUP_LABELS } from '../utils/taskStates'
+import { plainTaskProgress, type TaskProgress } from './taskFollower'
 import type { TodoStore } from './todoStore'
 import type { CustomNotification } from './webPushTurnNotifier'
 
@@ -190,14 +191,12 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
-/** How a task is going when the follower can't say: done, queued, started or not. */
-function plainProgress(todo: TodoItem): TaskProgress {
-  if (todo.readyAtIso && !todo.completedAtIso) return { state: 'ready for review', atIso: todo.readyAtIso, outcome: todo.headline?.text ?? '' }
-  const state = todo.completedAtIso ? 'done' : todo.queued ? 'queued' : todo.runHere ? 'working here' : todo.threadId ? 'started' : isSuggestedTodo(todo) ? 'suggested' : 'not started'
-  return { state, atIso: todo.completedAtIso, outcome: '' }
-}
-
-type GroupKey = 'waiting' | 'due' | 'cards' | 'ready' | 'since' | 'working' | 'suggested' | 'later'
+/**
+ * The digest's groups, by the names the Tasks list uses (taskStates.ts): Needs input, Ready for
+ * review, Due today or overdue, Back today (put off until today), what finished or failed since the
+ * last check-in, In progress, Suggested, and Later (due later).
+ */
+type GroupKey = 'needs' | 'ready' | 'due' | 'back' | 'since' | 'progress' | 'suggested' | 'later'
 
 /** A row of the digest and where it sorts in its group: by each number in turn, smallest first. */
 type Row = { sortBy: number[]; line: string }
@@ -244,6 +243,11 @@ export function checkInMessage(digest: CheckInDigest): string {
     const dueMs = dueMsOf(todo)
     return todo.completedAtIso || !Number.isFinite(dueMs) || dayKey(dueMs, timeZone) <= today ? '' : `due ${checkInDay(dueMs, timeZone)}`
   }
+  /** "back today" for a task the user put off until a time today that has come; '' for any other. */
+  const backNote = (todo: TodoItem): string => {
+    const backMs = Date.parse(todo.snoozedUntilIso ?? '')
+    return Number.isFinite(backMs) && backMs <= nowMs && dayKey(backMs, timeZone) === today ? `back today, put off until ${checkInWhen(backMs, timeZone, false)}` : ''
+  }
   /**
    * The user's own checklist: how far it has got and its next item, which is what comes due:
    * "their checklist, 1 of 8 done, next “Book the rental car” (due Sun 20 Dec)"; '' for any other task.
@@ -255,19 +259,24 @@ export function checkInMessage(digest: CheckInDigest): string {
     const nextDue = Date.parse(next.dueAtIso ?? '')
     return `their checklist, ${String(done)} of ${String(total)} done, next “${oneLine(next.text, 120)}”${Number.isFinite(nextDue) ? ` (due ${checkInDay(nextDue, timeZone)})` : ''}`
   }
+  /** What a task's state means, in a few words for the chat (it tells the user the result, never the state). */
   const state = (todo: TodoItem, progress: TaskProgress): string => {
     switch (progress.state) {
       case 'suggested': return 'an idea, waiting for the user to start it'
-      case 'not started': return 'not started'
+      case 'todo': return 'their own to-do'
       case 'queued': return todo.queued?.reason ? `queued: ${oneLine(todo.queued.reason, 120)}` : 'queued, its chat starts it once it can'
-      case 'working': return 'its chat is working on it'
-      case 'working here': return todo.threadId === digest.chatThreadId ? 'you work on it in this chat' : 'a chat works on it itself'
-      case 'waiting on the user': return "its chat waits for the user's answer or OK"
-      case 'started': return "started; its chat hasn't reported back yet"
+      case 'working':
+        if (todo.runHere) return todo.threadId === digest.chatThreadId ? 'you work on it in this chat' : 'a chat works on it itself'
+        return 'its chat is working on it'
+      case 'paused': return 'its chat stopped at a usage limit and goes on once usage is back'
+      case 'needs_input': return "its chat needs the user's input: an answer, an OK or a decision"
       // Tasks that ended show apart, with when (sinceLine), or not at all.
-      case 'finished': return 'its chat finished'
-      case 'ready for review': return progress.outcome ? `ready for the user to review: “${oneLine(progress.outcome, REPLY_EXCERPT_LENGTH)}”` : 'ready for the user to review'
+      case 'idle': return progress.atIso ? 'its chat finished' : "started; its chat hasn't reported back yet"
+      case 'ready': return progress.outcome ? `ready for the user to review: “${oneLine(progress.outcome, REPLY_EXCERPT_LENGTH)}”` : 'ready for the user to review'
       case 'failed': return 'its chat stopped with an error'
+      case 'not_yet': return 'put off by the user'
+      case 'repeating': return 'it repeats, between runs'
+      case 'note': return 'a note'
       case 'done': return 'done'
     }
   }
@@ -281,38 +290,47 @@ export function checkInMessage(digest: CheckInDigest): string {
 
   const since = digest.lastCheckInMs === null ? 'in the last 24 hours' : 'since the last check-in'
   const titles: Record<GroupKey, string> = {
-    waiting: 'Waiting on the user',
+    needs: TASK_GROUP_LABELS.needs_input,
+    ready: TASK_GROUP_LABELS.ready,
     due: 'Due today or overdue',
-    cards: 'Open cards',
-    ready: 'Ready for the user to review',
+    back: 'Back today',
     since: `Finished or failed ${since}`,
-    working: 'Working or queued',
-    suggested: 'Ideas, not started',
-    later: 'Due later',
+    progress: TASK_GROUP_LABELS.in_progress,
+    suggested: TASK_GROUP_LABELS.suggested,
+    later: TASK_GROUP_LABELS.later,
   }
 
-  /** One channel's tasks and cards in groups by what each needs from the user; [] when nothing is open. */
+  /**
+   * One channel's tasks and cards in groups by what each needs from the user, named as the Tasks
+   * list names them; [] when nothing is open. A task the user put off until later is left out; one
+   * back today is listed as such.
+   */
   const sectionsFor = (tasks: CheckInDigest['tasks'], cards: OpenInboxItem[]): string[] => {
     // Each task shows once, in the first group that fits it; most recent first, soonest due first.
-    const groups: Record<GroupKey, Row[]> = { waiting: [], due: [], cards: [], ready: [], since: [], working: [], suggested: [], later: [] }
+    const groups: Record<GroupKey, Row[]> = { needs: [], ready: [], due: [], back: [], since: [], progress: [], suggested: [], later: [] }
     for (const { todo, progress } of tasks) {
+      if (putOffUntil(todo.snoozedUntilIso, nowMs) !== null && !todo.completedAtIso) continue
       const link = todoMarkdownLink(taskNoteTitle(todo.text), todo.id)
       const due = dueNote(todo)
       const dueLater = dueLaterNote(todo)
+      const back = backNote(todo)
       const list = checklistNote(todo)
       const row = (text: string, sortBy: number[]): Row => ({ sortBy, line: `- ${link}: ${sentence([text, due, list].filter(Boolean).join('; '))}` })
       const recent = [-Date.parse(todo.updatedAtIso)]
-      const ended = (progress.state === 'finished' || progress.state === 'failed' || progress.state === 'done') && atOf(progress) >= sinceMs
-      if (progress.state === 'waiting on the user') groups.waiting.push(row(state(todo, progress), recent))
-      else if (progress.state === 'ready for review') groups.ready.push(row(state(todo, progress), [-atOf(progress)]))
+      const ended = (progress.state === 'idle' || progress.state === 'done') && Number.isFinite(atOf(progress)) && atOf(progress) >= sinceMs
+      // Sorted as cards are, so urgent cards lead: [urgent?, a note?, newest].
+      if (progress.state === 'needs_input') groups.needs.push(row(state(todo, progress), [1, 0, ...recent]))
+      else if (progress.state === 'failed') groups.needs.push(row(sinceLine(progress), [1, 0, -atOf(progress) || 0]))
+      else if (progress.state === 'ready') groups.ready.push(row(state(todo, progress), [1, 0, -atOf(progress)]))
       else if (ended) groups.since.push(row(sinceLine(progress), [-atOf(progress)]))
-      else if (progress.state === 'done' || progress.state === 'finished' || progress.state === 'failed') continue
+      else if (progress.state === 'done' || (progress.state === 'idle' && progress.atIso)) continue
+      else if (back) groups.back.push({ sortBy: [Date.parse(todo.snoozedUntilIso ?? '')], line: `- ${link}: ${sentence([back, state(todo, progress), due, list].filter(Boolean).join('; '))}` })
       else if (due) groups.due.push({ sortBy: [dueMsOf(todo)], line: `- ${link}: ${sentence([due, state(todo, progress), list].filter(Boolean).join('; '))}` })
       else if (dueLater) groups.later.push({ sortBy: [dueMsOf(todo)], line: `- ${link}: ${sentence([dueLater, state(todo, progress), list].filter(Boolean).join('; '))}` })
       else if (progress.state === 'suggested') groups.suggested.push(row(state(todo, progress), recent))
-      else if (progress.state !== 'not started') groups.working.push(row(state(todo, progress), recent))
+      else if (progress.state !== 'todo') groups.progress.push(row(state(todo, progress), recent))
     }
-    // Urgent and high-priority cards first, then the newest.
+    // Decisions with what needs input, reviews and notes with what's ready; urgent and high first, then the newest.
     const pressing = (card: OpenInboxItem) => card.priority === 'urgent' || card.priority === 'high'
     for (const card of cards) {
       const need = card.kind === 'decision' ? "needs the user's answer" : card.kind === 'review' ? "is ready for the user's review" : 'is a note, no reply needed'
@@ -321,7 +339,7 @@ export function checkInMessage(digest: CheckInDigest): string {
         ...(card.kind === 'decision' && card.options.length > 0 ? [`Options: ${card.options.map((option) => oneLine(option, 80)).join('; ')}.`] : []),
         ...(card.recommendation.trim() ? [sentence(`Recommended: ${oneLine(card.recommendation, 160)}`)] : []),
       ]
-      groups.cards.push({ sortBy: [pressing(card) ? 0 : 1, -Date.parse(card.createdAtIso)], line: parts.join(' ') })
+      groups[card.kind === 'decision' ? 'needs' : 'ready'].push({ sortBy: [pressing(card) ? 0 : 1, card.kind === 'fyi' ? 1 : 0, -Date.parse(card.createdAtIso)], line: parts.join(' ') })
     }
 
     return (Object.keys(titles) as GroupKey[]).flatMap((key) => {
@@ -518,7 +536,7 @@ export function createCheckIns(options: CheckInsOptions) {
     const homes = homesByChat(all, todos)
     const waiting = waitingInboxItems(items, nowMs)
     const partOf = (id: string) => ({
-      tasks: shown.filter((todo) => taskHome(todo, all) === id).map((todo) => ({ todo, progress: progress.get(todo.id) ?? plainProgress(todo) })),
+      tasks: shown.filter((todo) => taskHome(todo, all) === id).map((todo) => ({ todo, progress: progress.get(todo.id) ?? plainTaskProgress(todo, nowMs) })),
       cards: waiting.filter((card) => cardHome(card, homes) === id),
     })
     // A channel that checks in by itself is named in Everything's, with when, in place of what it has.

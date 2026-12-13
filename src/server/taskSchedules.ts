@@ -55,6 +55,8 @@ export type RepeatSummary = {
   next: string | null
   /** Switched off. */
   off?: true
+  /** Its newest run failed, or couldn't start. */
+  failed?: true
 }
 
 /**
@@ -360,11 +362,13 @@ export function createTaskSchedules(options: TaskSchedulesOptions): { owner: Sch
       for (const schedule of snapshot.schedules) {
         if (schedule.owner.kind !== 'task') continue
         const next = snapshot.nextRuns[schedule.id]
+        const latest = snapshot.runs.filter((run) => run.scheduleId === schedule.id).sort((left, right) => left.createdAtIso.localeCompare(right.createdAtIso)).at(-1)
         summaries.set(schedule.owner.todoId, {
           when: ruleWords(schedule.rule, snapshot.timeZone),
           chat: schedule.chat,
           next: next ? dayTimeWords(next, snapshot.timeZone) : null,
           ...(schedule.enabled ? {} : { off: true as const }),
+          ...(latest?.status === 'failed' ? { failed: true as const } : {}),
         })
       }
       return summaries

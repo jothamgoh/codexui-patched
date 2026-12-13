@@ -93,11 +93,11 @@ async function setUp(t) {
     todo('plants', 'Water the plants', { suggestedByThreadId: EVERYTHING_CHAT }),
   ]
   const progress = new Map([
-    ['car', { state: 'waiting on the user', atIso: null, outcome: '' }],
-    ['xmas', { state: 'ready for review', atIso: '2026-12-13T05:00:00.000Z', outcome: 'Your outing shortlist is ready' }],
+    ['car', { state: 'needs_input', atIso: null, outcome: '' }],
+    ['xmas', { state: 'ready', atIso: '2026-12-13T05:00:00.000Z', outcome: 'Your outing shortlist is ready' }],
     ['school', { state: 'suggested', atIso: null, outcome: '' }],
-    ['haiku', { state: 'finished', atIso: '2026-12-13T04:00:00.000Z', outcome: 'Your snow haiku is ready.' }],
-    ['cv', { state: 'not started', atIso: null, outcome: '' }],
+    ['haiku', { state: 'idle', atIso: '2026-12-13T04:00:00.000Z', outcome: 'Your snow haiku is ready.' }],
+    ['cv', { state: 'todo', atIso: null, outcome: '' }],
   ])
   const cards = [
     card('ibx_1', 'decision', 'claude-task-car'),
@@ -159,9 +159,9 @@ test('Everything lists each channel under it: its purpose, open tasks and cards 
       name: 'holiday plans',
       id: HOLIDAY,
       purpose: 'Our December and January trips.',
-      // A task whose chat finished reads as finished: "idle" was read as not started yet.
-      tasks: { 'waiting on the user': 1, 'ready for review': 1, ideas: 1, 'finished, nothing waiting on the user': 1 },
-      cards: { 'waiting for an answer': 1, notes: 1 },
+      // The app's words (taskStates.ts), each explained once in `states`: a bare "idle" reads as not started.
+      tasks: { 'needs input': 1, 'ready for review': 1, suggested: 1, idle: 1 },
+      cards: { 'needs input': 1, 'no reply needed': 1 },
       // The newest of its chat's last reply (9:14 AM) and its tasks' results (1:00 PM), on the home clock.
       lastActivity: 'Sun 13 Dec, 1:00 PM, the task “Ideas for the Christmas period”: Your outing shortlist is ready',
     },
@@ -169,14 +169,16 @@ test('Everything lists each channel under it: its purpose, open tasks and cards 
       name: 'work',
       id: WORK,
       purpose: 'Job search and the CV.',
-      tasks: { "the user's own to-dos": 1 },
+      tasks: { 'to do': 1 },
       cards: {},
       lastActivity: 'Nothing yet.',
       checksIn: 'daily at 9:00 AM',
     },
   ], "Everything's own tasks and cards, done tasks and resolved cards are left out")
   const words = listed.channels.flatMap((entry) => Object.keys(entry.tasks))
-  assert.deepEqual(words.filter((word) => /\bidle\b|not started|hasn't started|\bdone\b/u.test(word)), [], 'no state word says or suggests a task that ran has not started, or that an open one is done')
+  assert.deepEqual(words.filter((word) => /not started|hasn't started|\bdone\b/u.test(word)), [], 'no state word says a task that ran has not started, or that an open one is done')
+  assert.deepEqual(Object.keys(listed.states).sort(), ['idle', 'needs input', 'ready for review', 'suggested', 'to do'], 'each word counted is explained once')
+  assert.equal(listed.states.idle, 'started; its chat finished a reply with nothing new for the user', 'so idle never reads as not started')
 })
 
 test('a card its chat closed no longer counts as waiting for an answer', async (t) => {
@@ -196,10 +198,10 @@ test('a card its chat closed no longer counts as waiting for an answer', async (
   }
   const holidayCards = async () => JSON.parse(await tool.run(EVERYTHING_CHAT, { action: 'list' })).channels[0].cards
   await sync()
-  assert.deepEqual(await holidayCards(), { 'waiting for an answer': 2, notes: 1 })
+  assert.deepEqual(await holidayCards(), { 'needs input': 2, 'no reply needed': 1 })
   assert.equal((await store.close(item.id, HOLIDAY_CHAT, 'You answered in chat')).closed, true)
   await sync()
-  assert.deepEqual(await holidayCards(), { 'waiting for an answer': 1, notes: 1 })
+  assert.deepEqual(await holidayCards(), { 'needs input': 1, 'no reply needed': 1 })
 })
 
 test("Everything reads a channel's recent replies as text, newest first, saying what each answered, capped", async (t) => {

@@ -564,7 +564,7 @@ test('a chat works on a task here: Working in that chat until it marks it done, 
   assert.deepEqual([here.threadId, here.runHere, here.suggestedByThreadId, 'queued' in here, here.channelId, started.length], [TRAVEL_CHAT, true, TRAVEL_CHAT, false, TRAVEL, 0], 'no chat started; this chat runs it')
   assert.deepEqual(here.resources, [{ label: null, detail: null, link: { kind: 'chat', target: 'chat-old' } }], 'the chat that suggested it stays linked')
   assert.match(await tool.run(TRAVEL_CHAT, { action: 'start', todoId: idea.id, here: true }, 'turn-1'), /^You work on "Compare ski passes" here already\./u)
-  assert.equal(JSON.parse(await tool.run(MAIN_CHAT, { action: 'list' })).todos[0].state, 'working here')
+  assert.equal(JSON.parse(await tool.run(MAIN_CHAT, { action: 'list' })).todos[0].state, 'working', "worked on here, it is Working, as its row says")
 
   // Each is something else the user asked for, so the chat says so (separate) as it works on one already.
   for (const text of ['One', 'Two', 'Three']) await tool.run(TRAVEL_CHAT, { action: 'start', text, here: true, separate: true }, 'turn-2')

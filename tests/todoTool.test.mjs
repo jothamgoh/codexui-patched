@@ -129,7 +129,8 @@ test('update adds updates and resources, replaces steps, and finds the to-do its
   assert.deepEqual(todo.resources.map((resource) => resource.link.target), ['https://example.com/a', '/work/trip/cars.md'], 'a resource already listed is not added twice')
 
   const listed = JSON.parse(await call({ action: 'list' }))
-  assert.deepEqual(listed.todos.map(({ state, chatId, steps, updates }) => ({ state, chatId, steps, updates })), [{ state: 'started', chatId: 'chat-work', steps: 2, updates: 2 }])
+  assert.deepEqual(listed.todos.map(({ state, chatId, steps, updates }) => ({ state, chatId, steps, updates })), [{ state: 'idle', chatId: 'chat-work', steps: 2, updates: 2 }], "a started task whose chat nobody has heard from reads as the app's row does")
+  assert.equal(listed.states.idle, 'started; its chat finished a reply with nothing new for the user', 'what the word means, said once')
 })
 
 test("a task's chat ticks its steps with update: one alone, with a short result the user reads as written", async (t) => {
@@ -187,7 +188,7 @@ test('list shows open to-dos first, with dates in Singapore time', async (t) => 
   ])
 })
 
-test("list tells each task's state, when and how its chat's last reply ended, its chat and page, and which the caller follows", async (t) => {
+test("list tells each task's state in the words the app's rows use, when and how its chat's last reply ended, its chat and page, and which the caller follows", async (t) => {
   const directory = await mkdtemp(join(tmpdir(), 'codexui-todo-tool-'))
   t.after(() => rm(directory, { recursive: true, force: true }))
   const store = new TodoStore({ stateFilePath: join(directory, 'codexui-todos.json'), now: () => new Date('2026-12-12T09:00:00.000Z') })
@@ -199,9 +200,9 @@ test("list tells each task's state, when and how its chat's last reply ended, it
     readProgress: async (todos) => {
       asked.push(todos.map((todo) => todo.text))
       return new Map(todos.map((todo) => [todo.id, {
-        'Book the car': { state: 'finished', atIso: '2026-12-12T06:05:00.000Z', outcome: 'Booked a 4WD at Iiyama station.' },
+        'Book the car': { state: 'idle', atIso: '2026-12-12T06:05:00.000Z', outcome: 'Booked a 4WD at Iiyama station.' },
         'Fix the build': { state: 'failed', atIso: '2026-12-12T06:10:00.000Z', outcome: 'Usage limit reached.' },
-        'Plan the route': { state: 'waiting on the user', atIso: null, outcome: '' },
+        'Plan the route': { state: 'needs_input', atIso: null, outcome: '' },
       }[todo.text] ?? { state: 'working', atIso: null, outcome: '' }]))
     },
   })
@@ -219,13 +220,14 @@ test("list tells each task's state, when and how its chat's last reply ended, it
     text: todo.text,
     ...{
       'Renew the passport': { state: 'working', when: undefined, outcome: undefined, youFollow: false },
-      'Book the car': { state: 'finished', when: 'Sat 12 Dec, 2:05 PM', outcome: 'Booked a 4WD at Iiyama station.', youFollow: false },
+      'Book the car': { state: 'idle', when: 'Sat 12 Dec, 2:05 PM', outcome: 'Booked a 4WD at Iiyama station.', youFollow: false },
       'Fix the build': { state: 'failed', when: 'Sat 12 Dec, 2:10 PM', outcome: 'Usage limit reached.', youFollow: true },
-      'Plan the route': { state: 'waiting on the user', when: undefined, outcome: undefined, youFollow: true },
+      'Plan the route': { state: 'needs input', when: undefined, outcome: undefined, youFollow: true },
     }[todo.text],
     chatId: `chat-${String(index)}`,
     link: `#/?todo=${todo.id}`,
   })))
+  assert.deepEqual(Object.keys(listed.states).sort(), ['failed', 'idle', 'needs input', 'working'], 'the meaning of each word listed, once')
 })
 
 test('a call with text past its limits is kept, cut at a word, and its answer says what was shortened', async (t) => {
@@ -530,7 +532,7 @@ test("add with userDoes puts the user's own to-do on their list, and list tells 
   const own = todos.find((todo) => todo.text === 'Pay the MyRepublic bill')
   assert.deepEqual([own.userDoes, own.suggestedByThreadId], [true, 'chat-1'], 'the chat that wrote it down stays linked')
   const listed = new Map(JSON.parse(await tool.run('chat-1', { action: 'list' })).todos.map((todo) => [todo.text, todo]))
-  assert.deepEqual([listed.get('Pay the MyRepublic bill').state, listed.get('Pay the MyRepublic bill').userDoes], ['not started', true])
+  assert.deepEqual([listed.get('Pay the MyRepublic bill').state, listed.get('Pay the MyRepublic bill').userDoes], ['to do', true])
   assert.deepEqual([listed.get('Buy travel insurance for the Japan ski trip').state, listed.get('Buy travel insurance for the Japan ski trip').userDoes], ['suggested', undefined])
   assert.deepEqual([listed.get('Daily todo').state, listed.get('Daily todo').outcome, listed.get('Daily todo').line], ['ready for review', 'Your six-item list for Saturday is ready', 'Your six-item list for Saturday is ready'])
 

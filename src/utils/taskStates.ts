@@ -202,12 +202,25 @@ export function liveTaskState(todo: TaskStateTodo, chat: TaskChatPhase | null, c
  * state (liveTaskState). A task worked on here has no chat of its own: pass null for `chat`.
  */
 export function taskState(todo: TaskStateTodo, chat: TaskChatPhase | null, context: TaskStateContext): TaskState {
-  const resting: TaskState = context.repeat?.failed ? 'failed' : 'repeating'
-  if (todo.completedAtIso) return context.repeat ? resting : 'done'
-  const live = liveTaskState(todo, chat, context)
-  if (context.repeat && (live === 'todo' || live === 'suggested' || live === 'idle')) return resting
-  if (putOffUntil(todo.snoozedUntilIso, context.now) !== null && canPutOff(live)) return 'not_yet'
-  return live
+  const live = todo.completedAtIso ? 'done' : liveTaskState(todo, chat, context)
+  const state = repeatingState(live, context.repeat ?? null)
+  if (state === live && live !== 'done' && putOffUntil(todo.snoozedUntilIso, context.now) !== null && canPutOff(live)) return 'not_yet'
+  return state
+}
+
+/**
+ * A task that repeats, between runs: Repeating (Failed when its last run failed) while it is done,
+ * not started or Idle; a run at work, waiting on Jo or with a result for review keeps its own state.
+ * Without a repeat, the state as it is. The server applies it to a state its follower worked out.
+ */
+export function repeatingState(state: TaskState, repeat: { failed: boolean } | null): TaskState {
+  if (!repeat || !(state === 'done' || state === 'todo' || state === 'suggested' || state === 'idle')) return state
+  return repeat.failed ? 'failed' : 'repeating'
+}
+
+/** What the words of these states mean, by the words, for a chat reading them once (TASK_STATE_MEANINGS). */
+export function chatStateLegend(states: Iterable<TaskState>): Record<string, string> {
+  return Object.fromEntries([...new Set(states)].map((state) => [TASK_STATE_WORDS[state], TASK_STATE_MEANINGS[state]]))
 }
 
 /**

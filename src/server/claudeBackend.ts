@@ -2029,6 +2029,11 @@ export class ClaudeBackend {
    * Claude process when that server went away. Its last transcript writes are
    * ours, so the external-activity guard must not refuse the continue message.
    */
+  /** Whether a chat stopped at a usage limit, and goes on by itself once usage is back: a task's Paused. */
+  needsLimitContinuation(threadId: string): boolean {
+    return this.limitContinuationNeeded.has(toSessionId(threadId))
+  }
+
   /** A chat CodexUI started or continued, and the user has not archived. */
   async isListedChat(threadId: string): Promise<boolean> {
     const stored = await this.store.get(toSessionId(threadId))

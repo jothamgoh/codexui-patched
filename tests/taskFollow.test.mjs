@@ -205,7 +205,7 @@ test("a task chat's reply that said only NO_REPLY sends no note, even with news,
   await delay(SETTLE_MS * 3)
   assert.equal(chats.sent('chat-c').length, 1, 'NO_REPLY told nobody anything')
   const [progress] = (await follower.progress([(await todos.list()).find((entry) => entry.id === todo.id)])).values()
-  assert.deepEqual([progress.state, progress.outcome], ['finished', 'Booked a 4WD at Iiyama station.'])
+  assert.deepEqual([progress.state, progress.outcome], ['idle', 'Booked a 4WD at Iiyama station.'])
 })
 
 test('a failed reply says it stopped with an error', async (t) => {
@@ -559,7 +559,7 @@ test("a chat's reply to [Task] notes is not news to the chat that follows it, so
   assert.match(shown(chats.sent('chat-t')[0]), /Planned the route over the pass\.$/u, 'its own work still is')
 })
 
-test('progress tells how each task is going, from its chat when the follower saw it, else from its transcript', async (t) => {
+test("progress tells how each task is going in its one state, the app's, from its chat when the follower saw it, else from its transcript", async (t) => {
   const { follower, todos, reply, replying, waitingOnUser, outcomes, startTask } = await setUp(t)
   const suggested = (await todos.create({ text: 'Suggested', note: null, cwd: null, dueAtIso: null, suggestedByThreadId: 'chat-c' })).todo
   const own = (await todos.create({ text: 'Own', note: null, cwd: null, dueAtIso: null })).todo
@@ -585,14 +585,37 @@ test('progress tells how each task is going, from its chat when the follower saw
     return { state, at: Boolean(atIso), outcome }
   }
   assert.deepEqual(view(suggested), { state: 'suggested', at: false, outcome: '' })
-  assert.deepEqual(view(own), { state: 'not started', at: false, outcome: '' })
+  assert.deepEqual(view(own), { state: 'todo', at: false, outcome: '' })
   assert.deepEqual(view(working), { state: 'working', at: false, outcome: '' })
-  assert.deepEqual(view(waiting), { state: 'waiting on the user', at: false, outcome: '' })
-  assert.deepEqual(view(finished), { state: 'finished', at: true, outcome: 'Booked a 4WD at Iiyama station. Pickup is at 10:00 on 23 Jan.' })
+  assert.deepEqual(view(waiting), { state: 'needs_input', at: false, outcome: '' })
+  assert.deepEqual(view(finished), { state: 'idle', at: true, outcome: 'Booked a 4WD at Iiyama station. Pickup is at 10:00 on 23 Jan.' })
   assert.deepEqual(view(failed), { state: 'failed', at: true, outcome: 'Claude hit its usage limit. Try again at 18:00.' })
   assert.deepEqual(view(done), { state: 'done', at: true, outcome: '' })
-  assert.deepEqual(progress.get(earlier.id), { state: 'finished', atIso: '2026-12-11T01:00:00.000Z', outcome: 'Compared three cars.' })
-  assert.deepEqual(view(unknown), { state: 'started', at: false, outcome: '' })
+  assert.deepEqual(progress.get(earlier.id), { state: 'idle', atIso: '2026-12-11T01:00:00.000Z', outcome: 'Compared three cars.' })
+  assert.deepEqual(view(unknown), { state: 'working', at: false, outcome: '' }, 'started a moment ago, its chat not heard from yet: "Working · Just started", as its row says')
+})
+
+test('progress reads a chat stopped at a usage limit as Paused, an open decision card as Needs input, a review card as no question, and a task put off as Not yet', async (t) => {
+  const { todos, startTask } = await setUp(t)
+  const paused = await startTask('Paused', { threadId: 'chat-limit' })
+  const asked = await startTask('Asked', { threadId: 'chat-decision' })
+  const reviewed = await startTask('Reviewed', { threadId: 'chat-review' })
+  const later = (await todos.create({ text: 'Later', note: null, cwd: null, dueAtIso: null, suggestedByThreadId: 'chat-c' })).todo
+  await todos.update(later.id, { snoozedUntilIso: '2099-01-04T01:00:00.000Z' })
+  const list = await todos.list()
+  for (const todo of list) await todos.update(todo.id, { headline: 'A line from before' })
+  const follower = new TaskFollower({
+    todos,
+    notes: new TaskNoteStore({ stateFilePath: join(await mkdtemp(join(tmpdir(), 'codexui-follow-')), 'notes.json') }),
+    mailbox: { addSource() {}, wake() {} },
+    isWorking: () => false,
+    chatsWaitingOnUser: async () => new Set(['chat-decision', 'chat-review']),
+    chatsAsking: async () => ({ requests: new Set(), questions: new Set(['chat-decision']) }),
+    isPaused: (threadId) => threadId === 'chat-limit',
+    publishTodos() {},
+  })
+  const progress = await follower.progress(await todos.list())
+  assert.deepEqual([paused, asked, reviewed, later].map((todo) => progress.get(todo.id).state), ['paused', 'needs_input', 'idle', 'not_yet'])
 })
 
 test('a done note its chat holds waits while that chat runs background work, and goes out when the work ends', async (t) => {

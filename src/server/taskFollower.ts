@@ -1,6 +1,6 @@
 import { isFollowedTodo, type TodoItem } from '../api/chatTasks'
 import type { ThreadOutcome } from '../api/threadOutcomes'
-import { isSuggestedTodo } from '../utils/inboxTasks'
+import { taskState, type TaskChatPhase, type TaskState } from '../utils/taskStates'
 import { compactNotificationText, replySummary } from '../utils/notificationText'
 import { isSilentTurn } from '../utils/silentReplies'
 import { taskNoteExcerpt, taskNoteText, taskNoteTitle } from '../utils/taskNotes'
@@ -21,6 +21,14 @@ type TaskFollowerOptions = {
   isWorking: (threadId: string) => boolean
   /** Chats that wait on the user: for an approval, a question, or an open decision or review card. */
   chatsWaitingOnUser: () => Promise<Set<string>>
+  /**
+   * What a task's state reads of those (taskStates.ts): chats waiting for an approval or an answer
+   * (`requests`), and chats with an open decision card (`questions`). Without it, every chat
+   * waiting on the user reads as asking.
+   */
+  chatsAsking?: () => Promise<{ requests: ReadonlySet<string>; questions: ReadonlySet<string> }>
+  /** Whether a chat stopped at a usage limit, and goes on by itself once usage is back. */
+  isPaused?: (threadId: string) => boolean
   /** The last reply of chats the follower has not seen finish since the server started. */
   readOutcomes?: (threadIds: string[]) => Promise<Record<string, ThreadOutcome>>
   /** Tells open pages the to-dos changed when the follower stops following one. */
@@ -51,15 +59,26 @@ type ChatRun = {
   asked: Set<string>
 }
 
-/** How a task is going, as todo_update list reports it to a chat. */
-export type TaskState = 'suggested' | 'queued' | 'not started' | 'working' | 'working here' | 'waiting on the user' | 'started' | 'finished' | 'ready for review' | 'failed' | 'done'
-
+/**
+ * How a task is going, as todo_update list, the channels tool and the check-ins tell chats: its one
+ * state (taskStates.ts), the same the app shows, when it got there, and what came of it.
+ */
 export type TaskProgress = {
   state: TaskState
-  /** When it finished, failed or was done. */
+  /** When its chat's last reply ended (Idle, Failed), its result came (Ready for review), or it was done. */
   atIso: string | null
-  /** For finished and failed: the reply's first sentence or two, or the error; for ready for review, the task's line. */
+  /** For Idle and Failed: the reply's first sentence or two, or the error; for Ready for review, the task's line. */
   outcome: string
+}
+
+/**
+ * How a task is going from what is stored alone, when no follower can say how its chat is doing:
+ * a started task's chat reads as not known yet.
+ */
+export function plainTaskProgress(todo: TodoItem, now = Date.now()): TaskProgress {
+  const state = taskState(todo, todo.threadId && !todo.runHere ? 'unknown' : null, { now })
+  if (state === 'ready') return { state, atIso: todo.readyAtIso ?? null, outcome: todo.headline?.text ?? '' }
+  return { state, atIso: state === 'done' ? todo.completedAtIso : null, outcome: '' }
 }
 
 const DEFAULT_SETTLE_MS = 20_000
@@ -148,6 +167,8 @@ export class TaskFollower {
   private readonly mailbox: Pick<ChatMailbox, 'wake'>
   private readonly isWorking: (threadId: string) => boolean
   private readonly chatsWaitingOnUser: () => Promise<Set<string>>
+  private readonly chatsAsking: TaskFollowerOptions['chatsAsking']
+  private readonly isPaused: (threadId: string) => boolean
   private readonly readOutcomes: TaskFollowerOptions['readOutcomes']
   private readonly publishTodos: (todos: TodoItem[]) => void
   private readonly settleMs: number
@@ -170,6 +191,8 @@ export class TaskFollower {
     this.mailbox = options.mailbox
     this.isWorking = options.isWorking
     this.chatsWaitingOnUser = options.chatsWaitingOnUser
+    this.chatsAsking = options.chatsAsking
+    this.isPaused = options.isPaused ?? (() => false)
     this.readOutcomes = options.readOutcomes
     this.publishTodos = options.publishTodos
     this.settleMs = options.settleMs ?? DEFAULT_SETTLE_MS
@@ -372,37 +395,44 @@ export class TaskFollower {
   }
 
   /**
-   * How each to-do is going: not started yet, its chat working or waiting on the user, how its
-   * chat's last reply ended, or done. A chat not seen finishing since the server started is read
-   * from its transcript.
+   * How each to-do is going, in its one state (taskStates.ts taskState), as the app shows it: from
+   * what is stored and what its own chat is doing: waiting on the user's OK or answer, at work,
+   * stopped at a usage limit, or how its last reply ended. A chat not seen finishing since the
+   * server started is read from its transcript. A task worked on here is its chat's business among
+   * others, so that chat's replies say nothing about it.
    */
   async progress(todos: readonly TodoItem[]): Promise<Map<string, TaskProgress>> {
-    const waiting = await this.chatsWaitingOnUser()
+    const asking = this.chatsAsking ? await this.chatsAsking() : { requests: await this.chatsWaitingOnUser(), questions: new Set<string>() }
+    const now = this.now().getTime()
     const progress = new Map<string, TaskProgress>()
-    const unseen: Array<{ todoId: string; chatId: string }> = []
+    const unseen: TodoItem[] = []
+    /** Its own chat, as taskState reads it, and what that chat's last reply said. */
+    const set = (todo: TodoItem, phase: TaskChatPhase | null, finish: { atIso: string | null; outcome: string } | null = null) => {
+      const state = taskState(todo, phase, { question: Boolean(todo.threadId && asking.questions.has(todo.threadId)), now })
+      const atIso = state === 'done' ? todo.completedAtIso : state === 'ready' ? todo.readyAtIso ?? null : state === 'idle' || state === 'failed' ? finish?.atIso ?? null : null
+      const outcome = state === 'ready' ? todo.headline?.text ?? '' : state === 'idle' || state === 'failed' ? finish?.outcome ?? '' : ''
+      progress.set(todo.id, { state, atIso, outcome })
+    }
     for (const todo of todos) {
       const chatId = todo.threadId
-      const set = (state: TaskState, atIso: string | null = null, outcome = '') => progress.set(todo.id, { state, atIso, outcome })
-      const finish = chatId ? this.lastFinishes.get(chatId) : undefined
-      if (todo.completedAtIso) set('done', todo.completedAtIso)
-      else if (todo.queued) set('queued')
-      else if (!chatId) set(isSuggestedTodo(todo) ? 'suggested' : 'not started')
-      // Its chat works on it among other things: how that chat's replies go says nothing about it.
-      else if (todo.runHere) set('working here')
-      else if (this.isWorking(chatId)) set('working')
-      else if (waiting.has(chatId)) set('waiting on the user')
-      // Its chat finished the work: what is ready waits for the user, whatever that reply said.
-      else if (todo.readyAtIso) set('ready for review', todo.readyAtIso, todo.headline?.text ?? '')
-      else if (finish?.status === 'failed') set('failed', finish.atIso, compactNotificationText(finish.text, 'It stopped with an error.', 200))
-      else if (finish) set('finished', finish.atIso, replySummary(finish.text))
-      else unseen.push({ todoId: todo.id, chatId })
+      if (!chatId || todo.runHere || todo.completedAtIso || todo.queued) {
+        set(todo, null)
+        continue
+      }
+      const finish = this.lastFinishes.get(chatId)
+      if (asking.requests.has(chatId)) set(todo, 'asking')
+      else if (this.isWorking(chatId)) set(todo, 'working')
+      else if (this.isPaused(chatId)) set(todo, 'paused')
+      else if (finish?.status === 'failed') set(todo, 'failed', { atIso: finish.atIso, outcome: compactNotificationText(finish.text, 'It stopped with an error.', 200) })
+      else if (finish) set(todo, 'resting', { atIso: finish.atIso, outcome: replySummary(finish.text) })
+      else unseen.push(todo)
     }
     const outcomes = unseen.length > 0 && this.readOutcomes
-      ? await this.readOutcomes(unseen.map((entry) => entry.chatId)).catch(() => ({}) as Record<string, ThreadOutcome>)
+      ? await this.readOutcomes(unseen.flatMap((todo) => todo.threadId ? [todo.threadId] : [])).catch(() => ({}) as Record<string, ThreadOutcome>)
       : {}
-    for (const { todoId, chatId } of unseen) {
-      const outcome = outcomes[chatId]
-      progress.set(todoId, outcome ? { state: 'finished', atIso: outcome.completedAt || null, outcome: outcome.body } : { state: 'started', atIso: null, outcome: '' })
+    for (const todo of unseen) {
+      const outcome = todo.threadId ? outcomes[todo.threadId] : undefined
+      set(todo, outcome ? 'resting' : 'unknown', outcome ? { atIso: outcome.completedAt || null, outcome: outcome.body } : null)
     }
     return progress
   }

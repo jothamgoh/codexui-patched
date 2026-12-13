@@ -5,14 +5,15 @@ import type { ReasoningEffort } from '../types/codex'
 import { DEFAULT_HOME_TIME_ZONE } from '../types/schedules'
 import { CHAT_MAIL_SEPARATOR } from '../utils/chatMail'
 import { shortenedNote, type Shortening } from '../utils/clipText'
-import { CURATE_RULE, isSuggestedTodo, stepsAreChecklist, todoChatMessage } from '../utils/inboxTasks'
+import { CURATE_RULE, stepsAreChecklist, todoChatMessage } from '../utils/inboxTasks'
 import { formatClock, formatDay, formatDayTime } from '../utils/relativeTime'
 import { SILENT_REPLY } from '../utils/silentReplies'
 import { todoMarkdownLink } from '../utils/taskLinks'
 import { taskMessageText, type TaskMessageSender } from '../utils/taskMessages'
 import { taskNoteTitle } from '../utils/taskNotes'
 import type { StartedChat } from './claudeChats'
-import type { TaskProgress } from './taskFollower'
+import { chatStateLegend, chatStateWords, repeatingState, type TaskState } from '../utils/taskStates'
+import { plainTaskProgress, type TaskProgress } from './taskFollower'
 import { REPEAT_INPUT_SCHEMA, type RepeatSummary, type TaskRepeats } from './taskSchedules'
 import { voiceRefusal } from './taskVoice'
 import { parseHeadline, parseInstructions, parseMade, parseNewTodo, parseResources, parseTodoPatch, parseUpdates, sameMadeLink, type NewTodo, type TodoChange, type TodoStore, type TodoStorePatch } from './todoStore'
@@ -399,16 +400,6 @@ function checklistSuffix(todo: TodoItem): string {
   return `, with a checklist of ${String(todo.steps.length)} ${todo.steps.length === 1 ? 'item' : 'items'}`
 }
 
-/** What list says without the follower: done, ready for review, started, or not yet. */
-function plainProgress(todo: TodoItem): TaskProgress {
-  if (todo.completedAtIso) return { state: 'done', atIso: todo.completedAtIso, outcome: '' }
-  if (todo.readyAtIso) return { state: 'ready for review', atIso: todo.readyAtIso, outcome: todo.headline?.text ?? '' }
-  if (todo.queued) return { state: 'queued', atIso: null, outcome: '' }
-  if (todo.runHere) return { state: 'working here', atIso: null, outcome: '' }
-  if (todo.threadId) return { state: 'started', atIso: null, outcome: '' }
-  return { state: isSuggestedTodo(todo) ? 'suggested' : 'not started', atIso: null, outcome: '' }
-}
-
 /** The to-dos list shows: open ones first. */
 function listedTodos(todos: TodoItem[]): TodoItem[] {
   return [...todos.filter((todo) => !todo.completedAtIso), ...todos.filter((todo) => todo.completedAtIso)].slice(0, LIST_LIMIT)
@@ -445,21 +436,25 @@ function channelName(channels: Channel[], channelId: string | null | undefined):
   return (channelId && named(channelId)) || named(EVERYTHING_CHANNEL_ID) || 'Everything'
 }
 
-/** Each listed to-do with how it is going, and its repeat, for the chat `threadId`. */
+/**
+ * Each listed to-do with how it is going, in the words the app's rows use (taskStates.ts), and its
+ * repeat, for the chat `threadId`; what the state words listed mean, once.
+ */
 function describeTodos(todos: TodoItem[], progress: Map<string, TaskProgress>, threadId: string, channels: Channel[] | null, repeats: Map<string, RepeatSummary>): string {
   if (todos.length === 0) return 'The user has no tasks.'
   const done = todos.filter((todo) => todo.completedAtIso).length
-  return JSON.stringify({
-    open: todos.length - done,
-    done,
-    todos: listedTodos(todos).map((todo) => {
-      const { state, atIso, outcome } = progress.get(todo.id) ?? plainProgress(todo)
+  const states: TaskState[] = []
+  const listed = listedTodos(todos).map((todo) => {
+      const { state: live, atIso, outcome } = progress.get(todo.id) ?? plainTaskProgress(todo)
+      const repeat = repeats.get(todo.id)
+      const state = repeatingState(live, repeat && !repeat.off && repeat.next ? { failed: repeat.failed === true } : null)
+      states.push(state)
       return {
         id: todo.id,
         text: todo.text,
         note: todo.note,
         ...(todo.instructions ? { instructions: todo.instructions } : {}),
-        state,
+        state: chatStateWords(state, { snoozedUntilIso: todo.snoozedUntilIso, timeZone: DEFAULT_HOME_TIME_ZONE }),
         ...(todo.headline ? { line: todo.headline.text } : {}),
         ...(todo.userDoes ? { userDoes: true } : {}),
         ...(atIso ? { when: formatDayTime(atIso, HOME_CLOCK) } : {}),
@@ -481,8 +476,8 @@ function describeTodos(todos: TodoItem[], progress: Map<string, TaskProgress>, t
         ...(todo.comments?.length ? { comments: todo.comments.slice(-3).map((comment) => ({ text: comment.text, when: formatDayTime(comment.atIso, HOME_CLOCK) })) } : {}),
         ...(todo.made ? { made: todo.made.length } : {}),
       }
-    }),
-  })
+    })
+  return JSON.stringify({ open: todos.length - done, done, states: chatStateLegend(states), todos: listed })
 }
 
 /**

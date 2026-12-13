@@ -6,10 +6,10 @@ import { findChannel, homesByChat, isRootChannel, subChannels, taskHome } from '
 import { parseChatMail } from '../utils/chatMail'
 import { checkInWhen } from '../utils/checkIns'
 import { clipAtWord } from '../utils/clipText'
-import { isSuggestedTodo } from '../utils/inboxTasks'
 import { isSilentReply } from '../utils/silentReplies'
 import { taskMessageText } from '../utils/taskMessages'
-import type { TaskProgress, TaskState } from './taskFollower'
+import { cardState, chatStateLegend, TASK_STATE_WORDS, type TaskState } from '../utils/taskStates'
+import { plainTaskProgress, type TaskProgress } from './taskFollower'
 import { MAX_TASK_MESSAGE_LENGTH } from './todoTool'
 
 /**
@@ -55,24 +55,11 @@ const ACTIVITY_LENGTH = 240
 const ASKED_LENGTH = 160
 
 /**
- * How a task stands, as list counts open ones: plain words for each of the follower's states, which
- * a model can't misread; done ones aren't counted. A task whose chat finished says so: "idle" read
- * as not started yet, and "done" would read as marked done.
+ * How a channel's open tasks and cards stand, as list counts them: in the state words the app's rows
+ * use (taskStates.ts), with what each word means said once, since a model reads a bare "idle" as
+ * not started. Done ones aren't counted.
  */
-const STATE_WORDS: Readonly<Record<Exclude<TaskState, 'done'>, string>> = {
-  'waiting on the user': 'waiting on the user',
-  failed: 'failed',
-  working: 'working',
-  'working here': 'working',
-  started: 'working',
-  queued: 'queued',
-  'ready for review': 'ready for review',
-  finished: 'finished, nothing waiting on the user',
-  suggested: 'ideas',
-  'not started': 'the user\'s own to-dos',
-}
-
-const CARD_WORDS: Readonly<Record<InboxItem['kind'], string>> = { decision: 'waiting for an answer', review: 'ready for review', fyi: 'notes' }
+const cardWords = (kind: InboxItem['kind']): string => TASK_STATE_WORDS[cardState({ kind, status: 'open' }, 0)]
 
 export type ChannelsToolOptions = {
   channels: () => Promise<Channel[]>
@@ -119,14 +106,6 @@ function listed(words: readonly string[]): string {
 
 function isAction(value: string): value is ChannelsAction {
   return (CHANNELS_ACTIONS as readonly string[]).includes(value)
-}
-
-/** How an open task stands when the follower can't say. */
-function plainState(todo: TodoItem): TaskState {
-  if (todo.readyAtIso) return 'ready for review'
-  if (todo.queued) return 'queued'
-  if (todo.threadId) return todo.runHere ? 'working here' : 'started'
-  return isSuggestedTodo(todo) ? 'suggested' : 'not started'
 }
 
 /** Counts by word, without the ones at zero. */
@@ -223,13 +202,14 @@ export function createChannelsTool(options: ChannelsToolOptions) {
     const replies = await options.lastReplies(subs.flatMap((channel) => (channel.threadId ? [channel.threadId] : []))).catch(() => ({} as Record<string, ThreadOutcome>))
     const homes = homesByChat(channels, todos)
     const zone = options.timeZone()
-    return JSON.stringify({
-      channels: subs.map((channel) => {
+    const seen: TaskState[] = []
+    const listed = subs.map((channel) => {
         const tasks = inSubs.filter((todo) => taskHome(todo, channels) === channel.id)
         const states = tasks.flatMap((todo) => {
-          const state = progress.get(todo.id)?.state ?? plainState(todo)
-          return state === 'done' ? [] : [STATE_WORDS[state]]
+          const state = progress.get(todo.id)?.state ?? plainTaskProgress(todo).state
+          return state === 'done' ? [] : [state]
         })
+        seen.push(...states)
         const openCards = cards.filter((card) => card.status === 'open' && homes.get(card.threadId) === channel.id)
         // The newest of its chat's last reply and its tasks' last results.
         const events = [
@@ -244,13 +224,13 @@ export function createChannelsTool(options: ChannelsToolOptions) {
           name: channel.name,
           id: channel.id,
           ...(channel.purpose ? { purpose: oneLine(channel.purpose, PURPOSE_LENGTH) } : {}),
-          tasks: counted(states),
-          cards: counted(openCards.map((card) => CARD_WORDS[card.kind])),
+          tasks: counted(states.map((state) => TASK_STATE_WORDS[state])),
+          cards: counted(openCards.map((card) => cardWords(card.kind))),
           lastActivity: latest ? `${checkInWhen(latest.atMs, zone)}, ${latest.where}: ${oneLine(latest.said, ACTIVITY_LENGTH)}` : 'Nothing yet.',
           ...(checkIns.has(channel.id) ? { checksIn: checkIns.get(channel.id) } : {}),
         }
-      }),
-    })
+      })
+    return JSON.stringify({ states: chatStateLegend(seen), channels: listed })
   }
 
   const read = async (channels: Channel[], args: Record<string, unknown>): Promise<string> => {

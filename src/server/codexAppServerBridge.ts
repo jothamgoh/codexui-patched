@@ -53,6 +53,7 @@ import { createTodoTool, type TodoTool } from './todoTool'
 import { createTaskSchedules, type TaskRepeatPage } from './taskSchedules'
 import { TODO_TOOL_NAME, TODOS_UPDATED_METHOD, type TodoComment, type TodoItem } from '../api/chatTasks'
 import { taskMessageText } from '../utils/taskMessages'
+import { waitingInboxItems } from '../utils/inbox'
 import { ChatMailbox } from './chatMailbox'
 import { createUserMessageSender, type SendUserMessage } from './userMessage'
 import { SilentReplyMarker } from './silentReplyMarker'
@@ -1838,6 +1839,11 @@ function getSharedBridgeState(): SharedBridgeState {
       ...chatBackends.listPendingServerRequests().map((request) => readNestedString(request.params, 'threadId')),
       ...(await inbox.read()).items.filter((item) => item.status === 'open' && item.kind !== 'fyi').map((item) => item.threadId),
     ]),
+    chatsAsking: async () => ({
+      requests: new Set(chatBackends.listPendingServerRequests().map((request) => readNestedString(request.params, 'threadId'))),
+      questions: new Set(waitingInboxItems((await inbox.read()).items, Date.now()).filter((item) => item.kind === 'decision').map((item) => item.threadId)),
+    }),
+    isPaused: (threadId) => claude.needsLimitContinuation(threadId),
     readOutcomes: (threadIds) => threadOutcomes.read(threadIds),
     publishTodos: (todos) => appServer.publishLocalNotification(TODOS_UPDATED_METHOD, { todos }),
   })

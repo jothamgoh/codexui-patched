@@ -1,14 +1,14 @@
 <template>
   <form class="thread-composer" ref="composerRootRef" :class="{ 'is-duet': isPhone, 'is-card': !isPhone }" @submit.prevent>
     <ComposerSettingsChips
-      v-if="isPhone && (modelChoiceOptions.length > 0 || effortChoiceOptions.length > 0 || contextUsageChip)"
+      v-if="isPhone && settingsLayout.chips && (modelChoiceOptions.length > 0 || effortChoiceOptions.length > 0 || contextUsageChip)"
       :model-options="modelChoiceOptions"
       :selected-model="selectedModel"
-      :model-disabled="disabled || !activeThreadId || models.length === 0 || isTurnInProgress"
+      :model-disabled="modelPickerDisabled"
       :effort-options="effortChoiceOptions"
       :selected-effort="selectedReasoningEffort"
       :effort-title="reasoningPlaceholder"
-      :effort-disabled="disabled || !activeThreadId || isTurnInProgress"
+      :effort-disabled="effortPickerDisabled"
       :context="contextUsageChip"
       @update:model="onModelSelect"
       @update:effort="onReasoningEffortSelect"
@@ -396,18 +396,33 @@
               >
                 Take photo
               </button>
+              <div v-if="settingsEntry" class="thread-composer-attach-settings">
+                <button
+                  class="thread-composer-attach-item thread-composer-attach-item--settings"
+                  type="button"
+                  :disabled="settingsEntry.disabled"
+                  :aria-label="`Model and effort: ${settingsEntry.summary}`"
+                  @click="openModelSheet"
+                >
+                  <span>Model and effort</span>
+                  <span class="thread-composer-attach-item-detail">{{ settingsEntry.summary }}</span>
+                </button>
+                <p v-if="settingsEntry.note" class="thread-composer-attach-note" :class="`is-${settingsEntry.tone}`">
+                  {{ settingsEntry.note }}
+                </p>
+              </div>
             </div>
           </div>
 
           <ComposerDropdown
-            v-if="!isPhone"
+            v-if="!isPhone && settingsLayout.chips"
             class="thread-composer-control thread-composer-control--model"
             :model-value="selectedModel"
             :options="modelChoiceOptions"
             :trigger-label="selectedModelChipLabel"
             placeholder="Model"
             open-direction="up"
-            :disabled="disabled || !activeThreadId || models.length === 0 || isTurnInProgress"
+            :disabled="modelPickerDisabled"
             @update:model-value="onModelSelect"
           />
 
@@ -424,19 +439,19 @@
           />
 
           <ComposerDropdown
-            v-if="reasoningOptions.length > 0 && !isPhone"
+            v-if="reasoningOptions.length > 0 && !isPhone && settingsLayout.chips"
             class="thread-composer-control thread-composer-control--reasoning"
             :model-value="selectedReasoningEffort"
             :options="effortChoiceOptions"
             :placeholder="reasoningPlaceholder"
             open-direction="up"
-            :disabled="disabled || !activeThreadId || isTurnInProgress"
+            :disabled="effortPickerDisabled"
             @update:model-value="onReasoningEffortSelect"
           />
         </div>
 
         <div
-          v-if="contextUsageChip && !isPhone"
+          v-if="contextUsageChip && !isPhone && settingsLayout.chips"
           class="thread-composer-context-usage"
           role="img"
           :aria-label="contextUsageAriaLabel"
@@ -541,12 +556,14 @@
         :skill-count="skills?.length ?? 0"
         :selected-skill-count="selectedSkills.length"
         :new-chat="newChatAvailable"
+        :settings="settingsEntry"
         @camera="pickFromSheet(cameraCaptureInputRef)"
         @photos="pickFromSheet(photoPickerInputRef)"
         @files="pickFromSheet(photoLibraryInputRef)"
         @skills="openSkillsSheet"
         @mention="void startMentionFromSheet()"
         @new-chat="isAddSheetOpen = false; emit('new-chat')"
+        @model-and-effort="openModelSheet"
       />
       <ComposerSkillsSheet
         v-model:open="isSkillsSheetOpen"
@@ -555,6 +572,19 @@
         @toggle="onSheetSkillToggle"
       />
     </template>
+    <ComposerModelSheet
+      v-if="!settingsLayout.chips"
+      v-model:open="isModelSheetOpen"
+      :model-options="modelChoiceOptions"
+      :selected-model="selectedModel"
+      :model-disabled="modelPickerDisabled"
+      :effort-options="effortChoiceOptions"
+      :selected-effort="selectedReasoningEffort"
+      :effort-title="reasoningPlaceholder"
+      :effort-disabled="effortPickerDisabled"
+      @update:model="onModelSelect"
+      @update:effort="onReasoningEffortSelect"
+    />
     <Teleport to="body">
       <div
         v-if="pendingGoalReplacementObjective.length > 0"
@@ -595,7 +625,7 @@ import type {
 } from '../../types/codex'
 import { useDictation } from '../../composables/useDictation'
 import { useComposerDraftStore } from '../../stores/composerDrafts'
-import { composerActions, composerPlaceholder, shortModelLabel } from '../../utils/phoneChrome'
+import { composerActions, composerPlaceholder, composerSettingsLayout, contextNote, shortModelLabel } from '../../utils/phoneChrome'
 import { shouldSubmitComposerWithCommandEnter } from '../../utils/composerKeyboard'
 import { settleComposerFocusAfterSubmit } from '../../utils/mobileComposerFocus'
 import { createVisibilityAwareInterval } from '../../utils/visibilityAwareInterval'
@@ -624,7 +654,8 @@ import ComposerDropdown from './ComposerDropdown.vue'
 import ComposerSearchDropdown from './ComposerSearchDropdown.vue'
 import ComposerSkillPicker from './ComposerSkillPicker.vue'
 import DictationField from './DictationField.vue'
-import ComposerAddSheet from './chrome/ComposerAddSheet.vue'
+import ComposerAddSheet, { type ComposerSettingsEntry } from './chrome/ComposerAddSheet.vue'
+import ComposerModelSheet from './chrome/ComposerModelSheet.vue'
 import ComposerSettingsChips, { type ComposerContextUsage } from './chrome/ComposerSettingsChips.vue'
 import ComposerSkillsSheet from './chrome/ComposerSkillsSheet.vue'
 
@@ -659,6 +690,11 @@ const props = defineProps<{
   phone?: boolean
   /** Phones: offer "New chat" in the "+" sheet. */
   newChatAvailable?: boolean
+  /**
+   * A channel's chat, as the channels snapshot names it: Claude Duet's calm composer, with the
+   * model and effort in the "+" sheet instead of chips.
+   */
+  channelChat?: boolean
   /** What the empty field says instead of naming the agent: "Add a reply" on a task's page. */
   placeholder?: string
 }>()
@@ -751,6 +787,7 @@ const goalDictating = ref(false)
 const isAttachMenuOpen = ref(false)
 const isAddSheetOpen = ref(false)
 const isSkillsSheetOpen = ref(false)
+const isModelSheetOpen = ref(false)
 const isLoadingPlugins = ref(false)
 const pluginLoadError = ref('')
 const isSlashMenuOpen = ref(false)
@@ -814,6 +851,9 @@ const effortChoiceOptions = computed(() => reasoningOptions.value.map((option) =
   ...option,
   description: REASONING_DESCRIPTIONS[option.value],
 })))
+// The model and effort stay put while Claude replies, wherever they are offered.
+const modelPickerDisabled = computed(() => Boolean(props.disabled || !props.activeThreadId || props.models.length === 0 || props.isTurnInProgress))
+const effortPickerDisabled = computed(() => Boolean(props.disabled || !props.activeThreadId || props.isTurnInProgress))
 
 const goalSlashCommand = computed<SkillItem>(() => ({
   name: 'Goal',
@@ -1075,6 +1115,26 @@ const contextUsageChip = computed<ComposerContextUsage | null>(() => {
   }
 })
 
+const settingsLayout = computed(() => composerSettingsLayout({
+  isChannel: props.channelChat === true,
+  contextPercent: contextUsageChip.value ? contextUsage.value?.roundedPercent ?? null : null,
+}))
+/** A channel's "Model and effort" entry in the "+" sheet or menu, when the chat has a model or effort to pick. */
+const settingsEntry = computed<ComposerSettingsEntry | null>(() => {
+  if (settingsLayout.value.chips) return null
+  if (modelChoiceOptions.value.length === 0 && effortChoiceOptions.value.length === 0) return null
+  const modelLabel = modelChoiceOptions.value.find((option) => option.value === props.selectedModel)?.label ?? ''
+  const effortLabel = effortChoiceOptions.value.find((option) => option.value === props.selectedReasoningEffort)?.label ?? ''
+  const usage = contextUsage.value
+  const tone = contextUsageChip.value?.tone
+  return {
+    summary: [modelLabel ? shortModelLabel(modelLabel) : '', effortLabel].filter(Boolean).join(' · ') || 'Default',
+    disabled: effortPickerDisabled.value,
+    note: settingsLayout.value.contextNote && usage ? contextNote(usage.roundedPercent) : '',
+    tone: tone === 'warning' || tone === 'critical' ? tone : 'normal',
+  }
+})
+
 async function onSubmit(mode: 'steer' | 'queue' = 'steer'): Promise<void> {
   if (!canSend.value) return
   if (dictationState.value !== 'idle') {
@@ -1315,6 +1375,13 @@ function pickFromSheet(input: HTMLInputElement | null): void {
 function openSkillsSheet(): void {
   isAddSheetOpen.value = false
   isSkillsSheetOpen.value = true
+}
+
+/** A channel's "Model and effort", from the "+" sheet or a wide composer's "+" menu. */
+function openModelSheet(): void {
+  isAddSheetOpen.value = false
+  isAttachMenuOpen.value = false
+  isModelSheetOpen.value = true
 }
 
 function onSheetSkillToggle(skill: SkillItem): void {
@@ -1807,6 +1874,7 @@ watch(
     isAttachMenuOpen.value = false
     isAddSheetOpen.value = false
     isSkillsSheetOpen.value = false
+    isModelSheetOpen.value = false
     isSlashMenuOpen.value = false
     closeFileMention()
     nextTick(() => {
@@ -2504,6 +2572,36 @@ watch(
 
 .thread-composer-attach-item:disabled {
   color: var(--text-faint);
+}
+
+/* A channel's model and effort, under the attachments. */
+.thread-composer-attach-settings {
+  @apply mt-1.5 border-t pt-1.5;
+  border-color: var(--border-soft);
+}
+
+.thread-composer-attach-item--settings {
+  @apply flex flex-col items-start gap-0.5;
+}
+
+.thread-composer-attach-item-detail {
+  @apply text-xs;
+  color: var(--text-tertiary);
+}
+
+/* Wide enough to keep the note to two lines; the menu grows to fit it. */
+.thread-composer-attach-note {
+  @apply m-0 px-3 pb-1.5 pt-0.5 text-xs leading-snug;
+  width: 16rem;
+  color: var(--text-tertiary);
+}
+
+.thread-composer-attach-note.is-warning {
+  color: var(--status-attention);
+}
+
+.thread-composer-attach-note.is-critical {
+  color: var(--status-danger);
 }
 
 .thread-composer-attach-item--plugins {

@@ -617,7 +617,8 @@ import { useTodos } from './composables/useTodos'
 import { EVERYTHING_CHANNEL_ID, type Channel } from './types/channels'
 import { backAction, chatRoute, phoneTabFor, returnOverlayFrom, type PhoneTab } from './utils/appRoutes'
 import { headName, type TaskMessageSender } from './utils/taskMessages'
-import { buildTasks, EVERYTHING_SCOPE, taskDoneByLabel, tasksNeedingYou } from './utils/tasksView'
+import { buildTasks, EVERYTHING_SCOPE, restingRepeatLine, taskDoneByLabel, tasksNeedingYou } from './utils/tasksView'
+import { useSchedules } from './composables/useSchedules'
 import { useThreadDone } from './composables/useThreadDone'
 import { useInboxCards } from './composables/useInboxCards'
 import { useRelativeTimeClock } from './composables/useRelativeTimeClock'
@@ -1090,6 +1091,15 @@ const chatStatus = computed(() => {
   // A channel's chat is never done: its header says only when it works or needs Jo.
   return route.name === 'channel' && status.tone !== 'working' && status.tone !== 'attention' ? null : status
 })
+const taskSchedules = useSchedules()
+/** A repeating task between runs says its schedule, as its page does: "Repeats daily at 9:00 PM · next today". */
+const routeTaskResting = computed(() => {
+  const todo = routeTodo.value
+  const row = todo ? taskStates.rowsById.value.get(todo.id) : undefined
+  const timing = todo ? taskSchedules.repeatTimings.value.get(todo.id) : undefined
+  if (!todo || !row || !timing) return null
+  return restingRepeatLine(todo, row, timing, clockNow.value, taskSchedules.snapshot.value?.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone)
+})
 /**
  * A started task's state, as its row in Tasks says it: its chat's open decision, pinned above the
  * reply bar (TaskOpenQuestion), makes it need Jo. Done, it says who ticked it off.
@@ -1097,6 +1107,7 @@ const chatStatus = computed(() => {
 const taskHeaderState = computed(() => {
   const todo = routeTodo.value
   if (!todo) return null
+  if (routeTaskResting.value) return { label: routeTaskResting.value.label, tone: 'quiet' as const }
   if (todo.completedAtIso) return { label: taskDoneByLabel(todo, chatTitleFor), tone: 'quiet' as const }
   const row = taskStates.rowsById.value.get(todo.id)
   return row ? { label: row.stateLabel, tone: INBOX_STATE_TONES[row.state] } : null
@@ -1104,6 +1115,7 @@ const taskHeaderState = computed(() => {
 /** The task's line for Jo, as its row says it; else "3 updates" once it has some. */
 const taskHeaderDetail = computed(() => {
   const todo = routeTodo.value
+  if (routeTaskResting.value) return routeTaskResting.value.update
   const line = todo && !todo.completedAtIso ? taskStates.rowsById.value.get(todo.id)?.update ?? '' : ''
   if (line) return line
   const count = todo?.updates.length ?? 0

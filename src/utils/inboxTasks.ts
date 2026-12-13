@@ -1,4 +1,5 @@
 import type { TodoItem, TodoLink, TodoResource } from '../api/chatTasks'
+import { daysFromNow, formatDay, formatWhen } from './relativeTime'
 import { chatPageHref } from './taskLinks'
 
 /**
@@ -8,7 +9,6 @@ import { chatPageHref } from './taskLinks'
 
 // --- Due dates -----------------------------------------------------------------
 
-const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 const DAY_MS = 24 * 60 * 60 * 1000
 
@@ -38,8 +38,7 @@ export function todoDue(dueAtIso: string | null | undefined, now: Date): TodoDue
 
 /** "Sun 13 Dec", with the year when it is not this year's. */
 export function dueDateLabel(due: Date, now: Date): string {
-  const label = `${DAY_NAMES[due.getDay()]} ${due.getDate().toString()} ${MONTH_NAMES[due.getMonth()]}`
-  return due.getFullYear() === now.getFullYear() ? label : `${label} ${due.getFullYear().toString()}`
+  return formatDay(due, { nowMs: now.getTime() })
 }
 
 /** The quick dates offered when adding or editing a to-do; "Pick a date" uses the date field. */
@@ -250,26 +249,15 @@ export function todoResources(todo: Partial<Pick<TodoItem, 'suggestedByThreadId'
   return [{ label: null, detail: null, link: { kind: 'chat', target: suggestedBy } }, ...own]
 }
 
-function clockTime(date: Date): string {
-  const hours = date.getHours()
-  return `${(hours % 12 || 12).toString()}:${date.getMinutes().toString().padStart(2, '0')} ${hours < 12 ? 'am' : 'pm'}`
-}
-
 /**
  * When something on a task page happened, as a phrase that follows "Noticed" or "Added":
- * "8:24 am" today, "yesterday, 8:24 am", "Tue, 8:24 am" this week, else "8 Dec" (with
- * the year when it is not this year's). '' for no time.
+ * "8:24 AM" today, "yesterday 8:24 AM", "Tue 8:24 AM" within the week, else its day, "Tue 8 Dec"
+ * (with the year when it is not this year's). '' for no time.
  */
 export function taskTimeLabel(iso: string | null | undefined, now: Date): string {
-  const time = Date.parse(iso ?? '')
-  if (!Number.isFinite(time)) return ''
-  const date = new Date(time)
-  const days = localDay(now) - localDay(date)
-  if (days <= 0) return clockTime(date)
-  if (days === 1) return `yesterday, ${clockTime(date)}`
-  if (days < 7) return `${DAY_NAMES[date.getDay()]}, ${clockTime(date)}`
-  const day = `${date.getDate().toString()} ${MONTH_NAMES[date.getMonth()]}`
-  return date.getFullYear() === now.getFullYear() ? day : `${day} ${date.getFullYear().toString()}`
+  const days = daysFromNow(iso ?? '', now.getTime())
+  if (days === null) return ''
+  return Math.abs(days) < 7 ? formatWhen(iso ?? '', now.getTime()) : formatDay(iso ?? '', { nowMs: now.getTime() })
 }
 
 /** A chat as Resources names it under its title: "Claude Code, 11 Dec" or "Codex, 11 Dec". */

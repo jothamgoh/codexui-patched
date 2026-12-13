@@ -5,10 +5,10 @@
       <div class="settings-group">
         <SettingsRow kind="switch" :icon="Moon" title="Quiet hours" :checked="quietOn" :disabled="!schedule" @toggle="void saveSchedule({ quietHours: { enabled: !quietOn } })" />
         <SettingsRow title="From">
-          <input class="settings-field" type="time" required aria-label="Quiet hours start" :value="quiet?.from ?? '23:00'" :disabled="!schedule || !quietOn" @change="changeTime($event, 'from')">
+          <ClockField class="settings-field" label="Quiet hours start" :value="quiet?.from ?? '23:00'" :disabled="!schedule || !quietOn" @change="changeTime($event, 'from')" />
         </SettingsRow>
         <SettingsRow title="Until">
-          <input class="settings-field" type="time" required aria-label="Quiet hours end" :value="quiet?.to ?? '08:00'" :disabled="!schedule || !quietOn" @change="changeTime($event, 'to')">
+          <ClockField class="settings-field" label="Quiet hours end" :value="quiet?.to ?? '08:00'" :disabled="!schedule || !quietOn" @change="changeTime($event, 'to')" />
         </SettingsRow>
       </div>
       <p class="settings-caption">{{ caption }}</p>
@@ -28,6 +28,7 @@ import { useCheckIn } from '../../../composables/useCheckIn'
 import { useNotificationSettings } from '../../../composables/useNotificationSettings'
 import { EVERYTHING_CHANNEL_ID } from '../../../types/channels'
 import { clockLabel, isQuietTime, quietHoursEnd, ruleTime } from '../../../utils/morningBrief'
+import ClockField from './ClockField.vue'
 import DayTimeline from './DayTimeline.vue'
 import SettingsRow from './SettingsRow.vue'
 import './settings.css'
@@ -57,10 +58,8 @@ const caption = computed(() => {
   return `${held} Your morning brief comes at ${clockLabel(time)}${isQuietTime(time, quiet.value) ? ', and its alert waits until they end' : ''}.`
 })
 
-function changeTime(event: Event, field: 'from' | 'to'): void {
-  const time = (event.target as HTMLInputElement).value
-  // A cleared field keeps the saved time.
-  if (time) void saveSchedule({ quietHours: field === 'from' ? { from: time } : { to: time } })
+function changeTime(time: string, field: 'from' | 'to'): void {
+  void saveSchedule({ quietHours: field === 'from' ? { from: time } : { to: time } })
 }
 
 /** "Singapore" for Asia/Singapore, "New York" for America/New_York. */

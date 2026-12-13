@@ -1,11 +1,17 @@
 import assert from 'node:assert/strict'
-import { readFile } from 'node:fs/promises'
+import { fileURLToPath } from 'node:url'
 import test from 'node:test'
-import ts from 'typescript'
+import { build } from 'esbuild'
 
-const source = await readFile(new URL('../src/api/requestUserInput.ts', import.meta.url), 'utf8')
-const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ES2022, target: ts.ScriptTarget.ES2022 } }).outputText
-const moduleUnderTest = await import(`data:text/javascript;base64,${Buffer.from(compiled).toString('base64')}`)
+const { outputFiles } = await build({
+  entryPoints: [fileURLToPath(new URL('../src/api/requestUserInput.ts', import.meta.url))],
+  bundle: true,
+  write: false,
+  format: 'esm',
+  platform: 'node',
+  logLevel: 'silent',
+})
+const moduleUnderTest = await import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].contents).toString('base64')}`)
 const { readRequestQuestions, requestQuestionAnswerValues, normalizeAsyncQuestions, encodeAsyncQuestionReply, readAsyncQuestionReplies, normalizeAskedQuestions } = moduleUnderTest
 
 test('native async questions preserve source indices and support legacy free-text messages', () => {
@@ -72,6 +78,11 @@ test('reads when an agent carries on without an answer, and nothing when it wait
   assert.equal(readRequestDeadline({ expiresAtIso: '2026-10-12T12:52:00.000Z' })?.toISOString(), '2026-10-12T12:52:00.000Z')
   assert.equal(readRequestDeadline({ questions: [] }), null)
   assert.equal(readRequestDeadline({ expiresAtIso: 'soon' }), null)
+  const { requestWaitNote } = moduleUnderTest
+  const now = new Date(2026, 9, 12, 20, 0).getTime()
+  assert.equal(requestWaitNote({ expiresAtIso: new Date(2026, 9, 12, 20, 52).toISOString() }, 'Claude', now), 'No answer by 8:52 PM? Claude carries on with its best guess.')
+  assert.equal(requestWaitNote({ expiresAtIso: new Date(2026, 9, 13, 8, 5).toISOString() }, 'Codex', now), 'No answer by tomorrow 8:05 AM? Codex carries on with its best guess.')
+  assert.equal(requestWaitNote({ questions: [] }, 'Claude', now), 'Claude will continue after you answer.')
 })
 
 test('shows a Claude question with the answer it got, and drops malformed rows', () => {

@@ -1,5 +1,6 @@
 import { RUN_PART_HEADS } from '../types/schedules'
 import { compactNotificationText, markdownToNotificationText, removeWritingBlockMarkers } from './notificationText'
+import { formatClock, formatDay, formatDayTime } from './relativeTime'
 
 /**
  * Check-ins, as in Claude Duet: at a set time CodexUI sends a channel's chat a [Check-in] message,
@@ -20,30 +21,14 @@ export function checkInTitle(channelName: string): string {
   return name ? `Check-in · ${name}` : 'Check-in'
 }
 
-const formats = new Map<string, { day: Intl.DateTimeFormat; clock: Intl.DateTimeFormat }>()
-
-function formatsFor(timeZone: string): { day: Intl.DateTimeFormat; clock: Intl.DateTimeFormat } {
-  let found = formats.get(timeZone)
-  if (!found) {
-    found = {
-      day: new Intl.DateTimeFormat('en-GB', { timeZone, weekday: 'short', day: 'numeric', month: 'short' }),
-      clock: new Intl.DateTimeFormat('en-US', { timeZone, hour: 'numeric', minute: '2-digit', hour12: true }),
-    }
-    formats.set(timeZone, found)
-  }
-  return found
-}
-
 /** "Sat 12 Dec" on the calendar of `timeZone`. */
 export function checkInDay(instantMs: number, timeZone: string): string {
-  return formatsFor(timeZone).day.format(instantMs)
+  return formatDay(instantMs, { timeZone })
 }
 
-/** "Sat 12 Dec, 8:00 AM" on the clock of `timeZone`, or "8:00 AM" without the day. */
+/** "Sat 12 Dec, 8:00 AM" on the clock of `timeZone`, or "8:00 AM" without the day: what parseCheckIn reads back. */
 export function checkInWhen(instantMs: number, timeZone: string, withDay = true): string {
-  // Some ICU versions put a narrow no-break space before AM.
-  const time = formatsFor(timeZone).clock.format(instantMs).replace(/\s/gu, ' ')
-  return withDay ? `${checkInDay(instantMs, timeZone)}, ${time}` : time
+  return withDay ? formatDayTime(instantMs, { timeZone }) : formatClock(instantMs, timeZone)
 }
 
 /** A check-in as its message's first part reads: when it was due, the time alone, and the digest after. */

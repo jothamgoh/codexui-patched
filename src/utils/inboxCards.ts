@@ -8,6 +8,7 @@ import type {
 } from '../types/inbox'
 import { INBOX_KIND_NOUNS, INBOX_NEED_LABELS } from './inbox'
 import { compactNotificationText } from './notificationText'
+import { formatWhen } from './relativeTime'
 
 export { INBOX_NEED_LABELS }
 
@@ -142,21 +143,6 @@ export function inboxCardThumbnail(item: Pick<InboxItem, 'kind' | 'evidence'>): 
 
 // --- Outcome -------------------------------------------------------------------------
 
-const TIME_FORMAT: Intl.DateTimeFormatOptions = { hour: 'numeric', minute: '2-digit' }
-
-/** "6:00 PM", "tomorrow 9:00 AM", or "Sat 9:00 AM" for a time in the next week; a date beyond. */
-export function formatInboxTime(iso: string, now: Date): string {
-  const time = new Date(iso)
-  if (!Number.isFinite(time.getTime())) return ''
-  const clock = time.toLocaleTimeString([], TIME_FORMAT)
-  const day = (date: Date) => Math.round(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) / 86_400_000)
-  const days = day(time) - day(now)
-  if (days === 0) return clock
-  if (days === 1) return `tomorrow ${clock}`
-  if (days > 1 && days < 7) return `${time.toLocaleDateString([], { weekday: 'short' })} ${clock}`
-  return `${time.toLocaleDateString([], { day: 'numeric', month: 'short' })} ${clock}`
-}
-
 /** What the answer was, in a few words: "You chose: Postgres", "Approved", "Changes requested". */
 export function inboxAnswerSummary(item: Pick<ResolvedInboxItem, 'kind' | 'resolution'>): string {
   const { verdict, choice } = item.resolution
@@ -175,7 +161,7 @@ export function inboxCardStatus(item: InboxItem | undefined, nowMs: number): str
   if (item.status === 'withdrawn') return 'Replaced'
   if (item.status === 'resolved') return inboxAnswerSummary(item)
   const until = Date.parse(item.snoozedUntilIso)
-  if (Number.isFinite(until) && until > nowMs) return `Snoozed until ${formatInboxTime(item.snoozedUntilIso, new Date(nowMs))}`
+  if (Number.isFinite(until) && until > nowMs) return `Snoozed until ${formatWhen(item.snoozedUntilIso, nowMs)}`
   return INBOX_NEED_LABELS[item.kind]
 }
 

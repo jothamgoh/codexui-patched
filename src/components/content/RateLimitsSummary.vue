@@ -65,6 +65,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import type { AccountRateLimitsState } from '../../api/codexGateway'
+import { formatWhen } from '../../utils/relativeTime'
 import IconTablerRefresh from '../icons/IconTablerRefresh.vue'
 
 type LimitRow = {
@@ -101,7 +102,7 @@ const nextResetCreditExpiryLabel = computed(() => {
     .sort((a, b) => Date.parse(a.expiresAt ?? '') - Date.parse(b.expiresAt ?? ''))[0]
   if (!nextCredit?.expiresAt) return ''
 
-  return `Next expires ${formatResetDate(new Date(nextCredit.expiresAt))}`
+  return `Next expires ${formatWhen(nextCredit.expiresAt, Date.now())}`
 })
 
 const resetButtonLabel = computed(() => {
@@ -214,29 +215,10 @@ function usageWindowLabel(windowDurationMins: number | null): string {
   return `${windowDurationMins}m limit`
 }
 
+/** "Resets 4:10 PM", "Resets tomorrow 8:00 AM", "Resets Thu 17 Dec, 10:58 AM". */
 function resetLabel(resetsAt: number | null): string {
   if (!resetsAt || !Number.isFinite(resetsAt)) return ''
-  return `Resets ${formatResetDate(new Date(resetsAt * 1000))}`
-}
-
-function formatResetDate(resetDate: Date): string {
-  const now = new Date()
-  const sameDay =
-    resetDate.getFullYear() === now.getFullYear() &&
-    resetDate.getMonth() === now.getMonth() &&
-    resetDate.getDate() === now.getDate()
-  const formatted = sameDay
-    ? resetDate.toLocaleTimeString([], {
-      hour: 'numeric',
-      minute: '2-digit',
-    })
-    : resetDate.toLocaleString([], {
-      month: 'short',
-      day: 'numeric',
-      hour: 'numeric',
-      minute: '2-digit',
-    })
-  return formatted
+  return `Resets ${formatWhen(resetsAt * 1000, Date.now())}`
 }
 </script>
 

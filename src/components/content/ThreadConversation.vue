@@ -421,7 +421,7 @@
             :allow-other="requestQuickReplies(request)!.allowOther"
             :sending="request.replyState === 'sending'"
             :error="request.replyError ?? ''"
-            :note="requestWaitNote(request)"
+            :note="waitNoteFor(request)"
             @answer="answerRequestQuickly(request, $event)"
           />
           <RequestUserInputCard v-else :request="request" :draft="questionDraftFor(request)" @respond="emit('respondServerRequest', $event)" />
@@ -486,7 +486,7 @@
               :allow-other="requestQuickReplies(request)!.allowOther"
               :sending="request.replyState === 'sending'"
               :error="request.replyError ?? ''"
-              :note="requestWaitNote(request)"
+              :note="waitNoteFor(request)"
               @answer="answerRequestQuickly(request, $event)"
             />
           </section>
@@ -882,7 +882,7 @@ import RequestUserInputCard from './RequestUserInputCard.vue'
 import AskedQuestionsCard from './AskedQuestionsCard.vue'
 import AsyncQuestionCard from './AsyncQuestionCard.vue'
 import {
-  encodeAsyncQuestionReply, readAsyncQuestionReplies, readRequestDeadline, readRequestQuestions,
+  encodeAsyncQuestionReply, readAsyncQuestionReplies, readRequestQuestions, requestWaitNote,
   type AsyncQuestion, type AsyncQuestionDraft,
 } from '../../api/requestUserInput'
 import type { RequestQuestionDraft } from '../../api/requestUserInput'
@@ -972,6 +972,7 @@ import InboxPostRow from './chat/InboxPostRow.vue'
 import InboxReplyNote from './chat/InboxReplyNote.vue'
 import { useInboxCards } from '../../composables/useInboxCards'
 import { parseChatMail, type ChatMailPart } from '../../utils/chatMail'
+import { formatWhen } from '../../utils/relativeTime'
 import type { InboxReply } from '../../utils/inbox'
 import { useChatTodos } from './chat/useChatTodos'
 import { withTaskLinkStates } from './chat/appLinks'
@@ -1414,11 +1415,8 @@ function requestQuickReplies(request: UiServerRequest) {
   return quickRepliesForRequest(readRequestQuestions(request.params))
 }
 
-function requestWaitNote(request: UiServerRequest): string {
-  const agent = isClaudeThreadId(request.threadId) ? 'Claude' : 'Codex'
-  const deadline = readRequestDeadline(request.params)
-  if (!deadline) return `${agent} will continue after you answer.`
-  return `No answer by ${deadline.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}? ${agent} carries on with its best guess.`
+function waitNoteFor(request: UiServerRequest): string {
+  return requestWaitNote(request.params, isClaudeThreadId(request.threadId) ? 'Claude' : 'Codex')
 }
 
 function answerRequestQuickly(request: UiServerRequest, answer: string): void {
@@ -2390,9 +2388,7 @@ function asRecord(value: unknown): Record<string, unknown> | null {
 }
 
 function formatIsoTime(value: string): string {
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return value
-  return date.toLocaleTimeString()
+  return formatWhen(value, Date.now()) || value
 }
 
 function readRequestReason(request: UiServerRequest): string {

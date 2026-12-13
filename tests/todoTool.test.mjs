@@ -53,7 +53,7 @@ test("add puts a to-do in the chat's folder and broadcasts the whole list", asyn
 
   const reply = await call({ action: 'add', text: ' Sign in on the Mac mini ', note: 'Claude is signed out there.', dueAtIso: '2026-12-13T09:00:00+08:00' })
   const [todo] = await store.list()
-  assert.equal(reply, `Added "Sign in on the Mac mini" (due Sun 13 Dec, 09:00) as an idea for the user to start. To-do id: ${todo.id}. `
+  assert.equal(reply, `Added "Sign in on the Mac mini" (due Sun 13 Dec, 9:00 AM) as an idea for the user to start. To-do id: ${todo.id}. `
     + `Its task page is #/?todo=${todo.id}; link it in your reply as [Sign in on the Mac mini](#/?todo=${todo.id})`)
   assert.deepEqual({ text: todo.text, note: todo.note, cwd: todo.cwd, dueAtIso: todo.dueAtIso, threadId: todo.threadId, suggestedByThreadId: todo.suggestedByThreadId }, {
     text: 'Sign in on the Mac mini', note: 'Claude is signed out there.', cwd: '/work/app', dueAtIso: '2026-12-13T01:00:00.000Z', threadId: null, suggestedByThreadId: 'chat-1',
@@ -78,7 +78,7 @@ test('complete, reopen, update and delete find the to-do by id and say what chan
   assert.notEqual((await store.list())[0].completedAtIso, null)
   assert.equal(await call({ action: 'reopen', todoId: ` ${id} ` }), 'Reopened: "Renew the domain".')
   assert.equal((await store.list())[0].completedAtIso, null)
-  assert.equal(await call({ action: 'update', todoId: id, text: 'Renew both domains', note: 'They expire together.' }), 'Updated: "Renew both domains" (due Sun 20 Dec, 10:30).')
+  assert.equal(await call({ action: 'update', todoId: id, text: 'Renew both domains', note: 'They expire together.' }), 'Updated: "Renew both domains" (due Sun 20 Dec, 10:30 AM).')
   assert.equal(await call({ action: 'update', todoId: id, dueAtIso: '' }), 'Updated: "Renew both domains".')
   assert.equal((await store.list())[0].note, 'They expire together.')
   assert.equal(await call({ action: 'delete', todoId: id }), 'Deleted: "Renew both domains".')
@@ -182,7 +182,7 @@ test('list shows open to-dos first, with dates in Singapore time', async (t) => 
   assert.deepEqual({ open: listed.open, done: listed.done }, { open: 1, done: 1 })
   assert.deepEqual(listed.todos.map(({ text, due, state, when, cwd }) => ({ text, due, state, when, cwd })), [
     { text: 'Older and open', due: 'Mon 14 Dec', state: 'suggested', when: undefined, cwd: '/work/app' },
-    { text: 'Newer and done', due: null, state: 'done', when: 'Sat 12 Dec, 17:00', cwd: '/work/app' },
+    { text: 'Newer and done', due: null, state: 'done', when: 'Sat 12 Dec, 5:00 PM', cwd: '/work/app' },
   ])
 })
 
@@ -218,8 +218,8 @@ test("list tells each task's state, when and how its chat's last reply ended, it
     text: todo.text,
     ...{
       'Renew the passport': { state: 'working', when: undefined, outcome: undefined, youFollow: false },
-      'Book the car': { state: 'finished', when: 'Sat 12 Dec, 14:05', outcome: 'Booked a 4WD at Iiyama station.', youFollow: false },
-      'Fix the build': { state: 'failed', when: 'Sat 12 Dec, 14:10', outcome: 'Usage limit reached.', youFollow: true },
+      'Book the car': { state: 'finished', when: 'Sat 12 Dec, 2:05 PM', outcome: 'Booked a 4WD at Iiyama station.', youFollow: false },
+      'Fix the build': { state: 'failed', when: 'Sat 12 Dec, 2:10 PM', outcome: 'Usage limit reached.', youFollow: true },
       'Plan the route': { state: 'waiting on the user', when: undefined, outcome: undefined, youFollow: true },
     }[todo.text],
     chatId: `chat-${String(index)}`,

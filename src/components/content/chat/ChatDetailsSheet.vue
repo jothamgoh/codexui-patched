@@ -7,11 +7,12 @@ import type { OpenChatContext } from '../../../utils/conversationMessages'
 import { setThreadName, type AvailableModel } from '../../../api/codexGateway'
 import { useCloseOnLeave } from '../../../composables/useCloseOnLeave'
 import { shortModelLabel } from '../../../utils/phoneChrome'
+import { capitalized, formatDayTime, formatWhen } from '../../../utils/relativeTime'
 import ChatDetailsBody, { type ChatDetailsView } from './ChatDetailsBody.vue'
 import {
   changesFrom, decisionsFrom, goalFrom, modelLabel, outcomeFrom, workSummaryFor, type ChangedFile,
 } from './chatDetails'
-import { formatStreamTime, type TurnTimes } from './streamMarks'
+import type { TurnTimes } from './streamMarks'
 import type { ChatPlan } from './plan'
 
 /**
@@ -49,9 +50,9 @@ function displayModel(model: string): string {
 const renamed = ref<{ threadId: string; title: string } | null>(null)
 const renamedTitle = computed(() => renamed.value?.threadId === props.threadId ? renamed.value.title : '')
 
-function clock(ms: number | null): string {
-  if (!ms) return ''
-  return formatStreamTime(ms).replace(/^Today /u, '')
+/** "2:35 PM" today, "yesterday 2:35 PM", "Mon 9:05 AM" this week, else the day and time. */
+function when(ms: number | null): string {
+  return ms ? formatWhen(ms, Date.now()) : ''
 }
 
 const view = computed<ChatDetailsView>(() => {
@@ -76,18 +77,18 @@ const view = computed<ChatDetailsView>(() => {
     ...(context?.model ? [{ label: 'Model', value: displayModel(context.model) }] : []),
     ...(context?.reasoningEffort ? [{ label: 'Effort', value: context.reasoningEffort.charAt(0).toUpperCase() + context.reasoningEffort.slice(1) }] : []),
     ...(thread?.cwd ? [{ label: 'Folder', value: thread.cwd }] : []),
-    ...(Number.isFinite(createdMs) ? [{ label: 'Started', value: new Date(createdMs).toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit', hour12: true }).replace(/\b(am|pm)\b/giu, (part) => part.toLowerCase()) }] : []),
+    ...(Number.isFinite(createdMs) ? [{ label: 'Started', value: formatDayTime(createdMs, { nowMs: Date.now() }) }] : []),
   ]
   return {
     threadId: props.threadId,
     title: renamedTitle.value || thread?.title || 'Chat',
     summary: outcome || goal,
-    lastUpdated: Number.isFinite(updatedMs) ? `Last updated ${clock(updatedMs)}` : '',
+    lastUpdated: Number.isFinite(updatedMs) ? `Last updated ${when(updatedMs)}` : '',
     heading: props.running || !outcome ? `What ${props.agentName} is doing` : `What ${props.agentName} did`,
     steps: props.plan?.steps ?? [],
     planNote: props.plan?.explanation ?? '',
     workSummary: workSummaryFor(lastTurnMessages, lastTurnId ? props.turnTimes.get(lastTurnId) : undefined),
-    decisions: decisionsFrom(messages, props.turnTimes, props.liveTurnId).map((decision) => ({ ...decision, time: clock(decision.atMs) })),
+    decisions: decisionsFrom(messages, props.turnTimes, props.liveTurnId).map((decision) => ({ ...decision, time: capitalized(when(decision.atMs)) })),
     changes: changesFrom(messages),
     session,
     helpers: [...helpers.values()],

@@ -1,4 +1,7 @@
 import { RUN_PART_HEADS, type ScheduleRule } from '../types/schedules'
+import { clockWords } from './relativeTime'
+
+export { clockWords }
 
 /**
  * [Repeat] parts: what a task's scheduled run tells the chat that runs it. The scheduler sends one
@@ -50,11 +53,6 @@ const WEEKDAYS = ['MO', 'TU', 'WE', 'TH', 'FR']
 
 function twoDigits(value: number): string {
   return value.toString().padStart(2, '0')
-}
-
-/** A wall-clock time as people write it: "8:45 AM", "12:00 PM". */
-export function clockWords(hour: number, minute: number): string {
-  return `${(hour % 12 || 12).toString()}:${twoDigits(minute)} ${hour < 12 ? 'AM' : 'PM'}`
 }
 
 type WallFormats = { day: Intl.DateTimeFormat; date: Intl.DateTimeFormat; clock: Intl.DateTimeFormat }

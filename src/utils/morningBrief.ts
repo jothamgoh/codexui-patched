@@ -1,6 +1,6 @@
 import type { NotificationSchedule } from '../api/notificationSettings'
 import type { ScheduleRule } from '../types/schedules'
-import { clockWords } from './scheduleParts'
+import { clockWords } from './relativeTime'
 import { checkInFormOf, checkInRuleOf, WEEK_DAYS, type WeekDay } from './schedulesView'
 
 /**

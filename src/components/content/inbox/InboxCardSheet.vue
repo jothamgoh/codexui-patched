@@ -31,7 +31,7 @@
           <span>from</span>
           <button type="button" class="card-sheet-chat" @click="openChat">{{ chatTitle }}</button>
           <span aria-hidden="true">·</span>
-          <time :datetime="item.createdAtIso" :title="new Date(item.createdAtIso).toLocaleString()">{{ ago(item.createdAtIso) }}</time>
+          <time :datetime="item.createdAtIso" :title="formatDayTime(item.createdAtIso, { nowMs: now })">{{ ago(item.createdAtIso) }}</time>
         </p>
 
         <p v-if="snoozedUntil" class="card-sheet-notice">
@@ -214,7 +214,6 @@ import type { InboxAnswer } from '../../../types/inbox'
 import type { UiThread } from '../../../types/codex'
 import { inboxSnoozeChoices } from '../../../utils/inbox'
 import {
-  formatInboxTime,
   inboxAnswerSummary,
   inboxDeliveryView,
   inboxEvidenceViews,
@@ -224,7 +223,7 @@ import {
   orderedInboxOptions,
 } from '../../../utils/inboxCards'
 import { activityThreadTitle } from '../../../utils/notificationActivity'
-import { formatCompactRelativeTime } from '../../../utils/relativeTime'
+import { formatClock, formatDayTime, formatTimeAgo, formatWhen } from '../../../utils/relativeTime'
 import { renderChatMarkdown } from '../chat/chatMarkdown'
 import { copyText } from '../chat/clipboard'
 import { handleCodeBlockClick } from '../chat/markdownBlocks'
@@ -293,7 +292,7 @@ const snoozedUntil = computed(() => {
   const card = item.value
   if (card?.status !== 'open') return ''
   const until = Date.parse(card.snoozedUntilIso)
-  return Number.isFinite(until) && until > now.value ? formatInboxTime(card.snoozedUntilIso, new Date(now.value)) : ''
+  return Number.isFinite(until) && until > now.value ? formatWhen(card.snoozedUntilIso, now.value) : ''
 })
 const replacementId = computed(() => {
   const card = item.value
@@ -309,15 +308,14 @@ const notePlaceholder = computed(() => {
 })
 const canSendDecision = computed(() => options.value.length > 0 ? choice.value !== '' : note.value.trim() !== '')
 
+/** "12 min ago", as Chats rows say it. */
 function ago(iso: string): string {
-  const compact = formatCompactRelativeTime(iso, now.value)
-  if (compact === 'n/a') return ''
-  return compact === 'now' ? 'just now' : `${compact} ago`
+  return formatTimeAgo(iso, now.value)
 }
 
 /** A snooze choice's time; its label already names the day. */
 function clockTime(iso: string): string {
-  return new Date(iso).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })
+  return formatClock(iso)
 }
 
 function folderOf(path: string): string {

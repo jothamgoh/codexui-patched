@@ -158,12 +158,13 @@ test('time labels mark the first turn, a new day and a pause of over an hour', (
   assert.equal(labels.get('u-b'), formatStreamTime(at('2026-12-11T10:14:00+08:00'), now))
 })
 
-test('stream times read like Duet', () => {
+test("stream times read like Duet, in WRITING.md's day and time", () => {
   const now = new Date(2026, 11, 11, 20, 0).getTime()
-  assert.equal(formatStreamTime(new Date(2026, 11, 11, 18, 48).getTime(), now), 'Today 6:48 pm')
-  assert.equal(formatStreamTime(new Date(2026, 11, 10, 10, 14).getTime(), now), 'Yesterday 10:14 am')
-  assert.equal(formatStreamTime(new Date(2026, 11, 8, 0, 5).getTime(), now), 'Tue 8 Dec 12:05 am')
-  assert.equal(formatStreamTime(new Date(2025, 11, 8, 9, 5).getTime(), now), '8 Dec 2025 9:05 am')
+  assert.equal(formatStreamTime(new Date(2026, 11, 11, 18, 48).getTime(), now), 'Today 6:48 PM')
+  assert.equal(formatStreamTime(new Date(2026, 11, 10, 10, 14).getTime(), now), 'Yesterday 10:14 AM')
+  assert.equal(formatStreamTime(new Date(2026, 11, 8, 0, 5).getTime(), now), 'Tue 12:05 AM')
+  assert.equal(formatStreamTime(new Date(2026, 11, 1, 9, 5).getTime(), now), 'Tue 1 Dec, 9:05 AM')
+  assert.equal(formatStreamTime(new Date(2025, 11, 8, 9, 5).getTime(), now), 'Mon 8 Dec 2025, 9:05 AM')
 })
 
 test('the New line goes above the first reply that came after the last read', () => {
@@ -254,7 +255,7 @@ test('to-do due dates read like Duet', async () => {
   assert.equal(formatDue(new Date(2026, 11, 12, 9, 0).toISOString(), now), 'Today')
   assert.equal(formatDue(new Date(2026, 11, 13, 9, 0).toISOString(), now), 'Tomorrow')
   assert.equal(formatDue(new Date(2026, 11, 14, 9, 0).toISOString(), now), 'Mon 14 Dec')
-  assert.equal(formatDue(new Date(2027, 0, 4, 9, 0).toISOString(), now), '4 Jan 2027')
+  assert.equal(formatDue(new Date(2027, 0, 4, 9, 0).toISOString(), now), 'Mon 4 Jan 2027')
   assert.equal(formatDue(null, now), '')
 })
 

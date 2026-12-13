@@ -579,6 +579,34 @@ test('a reply to [Task] notes that wrote nothing leaves the feed with its notes;
   assert.equal(withoutSilentNoteReplies(conversation([user('u1', 't1'), say('a1', 't1', 'Done.', 'final_answer')]), null).rows.length, 2, 'any other turn is left as it was')
 })
 
+test('a reply to [Task] notes that says only NO_REPLY, however wrapped, leaves the feed as an empty one does; one that also posted a card keeps the card alone', () => {
+  const note = (id, turnId) => user(id, turnId, `[Task] “Write a birthday toast” finished a reply (task td1, chat claude-t1):\nYour toast is ready.\n(The user sees this note as a card. If you have nothing to add, reply with only NO_REPLY.)`)
+  const folded = conversation([
+    user('u0', 'asked', 'Write me a toast'), say('a0', 'asked', 'Started it.', 'final_answer'),
+    note('n1', 'plain'), say('a1', 'plain', 'NO_REPLY', 'final_answer'),
+    note('n2', 'wrapped'), say('a2', 'wrapped', '**`no_reply`.**'),
+    note('n3', 'checked'), say('c3', 'checked', 'Let me look at the task.', 'commentary'), todoCall('l3', 'checked', 'list', 'completed'), say('a3', 'checked', 'NO_REPLY', 'final_answer'),
+    note('n4', 'carded'), cardCall('p4', 'carded', 'completed'), say('a4', 'carded', 'NO_REPLY', 'final_answer'),
+    note('n5', 'said'), say('a5', 'said', 'I suggest sending it tonight, since the party is tomorrow.', 'final_answer'),
+  ])
+  assert.deepEqual(rowIds(withoutSilentNoteReplies(folded, null)), ['u0', 'a0', 'n4', 'p4', 'n5', 'a5'])
+})
+
+test('NO_REPLY never shows in any reply: not as the answer, not along the way, not while a live reply may still become it', () => {
+  const done = conversation([
+    user('u1', 't1', 'Anything to add?'), say('c1', 't1', '`NO_REPLY`', 'commentary'), command('x1', 't1'), say('a1', 't1', 'NO_REPLY.', 'final_answer'),
+  ])
+  assert.deepEqual(rowIds(withoutSilentNoteReplies(done, null)), ['u1', 'work'], 'the asking stays; the reply renders nothing')
+  const narrated = [...done.runs.values()].flatMap((run) => run.parts).flatMap((part) => part.kind === 'segment' ? part.segment.entries : [])
+  assert.deepEqual(narrated.filter((entry) => entry.kind === 'narration'), [], 'nor in the work log')
+
+  const live = (text) => conversation([user('u2', 't2', 'Anything to add?'), command('x2', 't2'), say('s2', 't2', text)], { isTurnInProgress: true })
+  const livePieces = (text) => [...live(text).runs.values()].flatMap((run) => run.parts)
+    .flatMap((part) => part.kind === 'segment' ? part.segment.entries : []).filter((entry) => entry.kind === 'narration').map((entry) => entry.message.text)
+  for (const streaming of ['N', 'NO_', 'NO_REP', '`NO_REPLY`']) assert.deepEqual(livePieces(streaming), [], streaming)
+  assert.deepEqual(livePieces('No, the toast is fine.'), ['No, the toast is fine.'], 'a real reply shows once it can no longer be NO_REPLY')
+})
+
 /** One reply in a channel's chat, as its history comes back, with the time it took. */
 const replyWith = (items, took = 'Worked for 6s') => [
   ...normalizeThreadMessagesV2({ thread: { cwd: '/w', turns: [{ id: 't1', status: 'completed', items: [

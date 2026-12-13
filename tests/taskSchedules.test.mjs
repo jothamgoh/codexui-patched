@@ -397,10 +397,10 @@ test("a run that can't start leaves its task as it was, and the task's Repeating
   const [row] = view.sections[0].rows
   assert.deepEqual([row.title, row.stateLabel, row.update, row.todo.repeat.failed], [
     'Job radar daily summary',
-    '',
-    '',
+    'Last run failed',
+    `Its chat could not start: ${env.control.startFailure}`,
     `its chat could not start: ${env.control.startFailure}`,
-  ], 'quiet, with why its last run failed where its next run would be, and not its schedule')
+  ], 'quiet, saying in plain words that its last run failed and why, and not its schedule')
   assert.deepEqual(view.resolved, [], 'it waits in Repeating, not in Resolved')
 
   // Signed in again: the next run starts, and only then does the task open again.

@@ -74,9 +74,6 @@
           </span>
           <TaskChannelTag v-if="channel" :channel="channel" />
         </span>
-        <span v-if="resting && todo.repeat" class="todo-row-next" :class="{ 'is-danger': todo.repeat.failed }" data-todo-next-run>
-          {{ todo.repeat.failed ? `Last run failed: ${todo.repeat.failed}` : todo.repeat.nextRun }}
-        </span>
       </button>
       <button
         v-if="todo.startable"
@@ -129,9 +126,9 @@ import TaskChannelTag from './TaskChannelTag.vue'
  *   reply to Citibank is ready to send").
  * - Done: a quiet grey check circle and who ticked it off when it was Jo ("Done by you"), else
  *   "Done", then the line it ended with; the title stays as it was, never struck through.
- * - Repeating, between runs: a repeat glyph, its last run's line, and when it runs next under it
- *   (only that, before its first result); while a run is live or its result waits for review, its
- *   state's row with a small repeat mark.
+ * - Repeating, between runs: a repeat glyph and one line, its latest result with when it came as
+ *   the time, or "Last run failed" and why, or before any run has finished, when it runs next;
+ *   while a run is live or its result waits for review, its state's row with a small repeat mark.
  * On Everything's list a row from another channel ends its line with that channel ("#holiday-plans",
  * in its icon and colour); an idea from mail has a mail glyph in place of the lightbulb; an idea and
  * Jo's own jotted to-do have a Start pill that starts it at once; and the newest thing a task made
@@ -169,7 +166,7 @@ const emit = defineEmits<{
 
 const todo = computed(() => props.todo)
 const completed = computed(() => todo.value.stage === 'done')
-/** A repeating task between runs: its glyph, its last run's line, and when it runs next, done or not. */
+/** A repeating task between runs: its glyph and one line, done or not (tasksView's restingRowLine). */
 const resting = computed(() => todo.value.repeat?.resting === true)
 /** A chat's idea nobody started: Duet's lightbulb and why it matters, which is the row's line. */
 const idea = computed(() => todo.value.stage === 'suggested' && !resting.value)
@@ -181,8 +178,11 @@ const live = computed(() => todo.value.started && !completed.value)
 
 type LinePart = { text: string; tone?: InboxTone | 'overdue' }
 const lineParts = computed<LinePart[]>(() => {
-  // Its last run's line, if one has run with a result; when it runs next goes under it.
-  if (resting.value) return props.row.update ? [{ text: props.row.update }] : []
+  // Its latest result, or "Last run failed · Claude isn't signed in…", or when it runs next.
+  if (resting.value) {
+    const failed: LinePart[] = props.row.stateLabel ? [{ text: props.row.stateLabel, tone: 'danger' }] : []
+    return [...failed, ...(props.row.update ? [{ text: props.row.update }] : [])]
+  }
   // "Done by you · Your unsubscribe reply to Citibank is ready to send", or "Done", quiet.
   if (completed.value) return [{ text: props.row.stateLabel }, ...(props.row.update ? [{ text: props.row.update }] : [])].filter((part) => part.text)
   const due = todo.value.due
@@ -566,18 +566,6 @@ function onClick(): void {
 .todo-row-made:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
-}
-
-/* A resting repeat's next run, under its last run's line. */
-.todo-row-next {
-  display: block;
-  margin-top: 2px;
-  overflow: hidden;
-  color: var(--text-faint);
-  font-size: var(--inbox-meta-size, 13px);
-  line-height: 18px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .todo-row-why {

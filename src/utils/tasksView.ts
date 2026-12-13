@@ -75,9 +75,10 @@ export type TaskTodo = {
   source: TaskSource | null
   /**
    * The task's repeat, switched on with a run to come. `resting` between runs: the row waits,
-   * quiet, in Repeating with its last run's line and when it runs next (`nextRun`: "Next run
-   * tomorrow 8:45 AM"), or why its last run failed (`failed`). Otherwise a run is live or its result
-   * waits for review, and the row is the task's, in its state's group, with a small repeat mark.
+   * quiet, in Repeating with one line (restingRowLine): its latest result, why its last run failed
+   * (`failed`), or before any run has finished, when it runs next (`nextRun`: "Next run tomorrow
+   * 8:45 AM"). Otherwise a run is live or its result waits for review, and the row is the task's,
+   * in its state's group, with a small repeat mark.
    */
   repeat?: { when: string; next: string; nextRun: string; resting: boolean; failed: string | null }
 }
@@ -391,9 +392,23 @@ function repeatWords(timing: RepeatTiming, now: number, zone: string, resting: b
 }
 
 /**
+ * A repeating task's row between runs says one thing, as Duet's repeats do: its latest result, with
+ * when it came as the row's time ("Your six-item list for Saturday is ready", 1d). A last run that
+ * failed says so in its place, as a state word before why ("Last run failed · Claude isn't signed
+ * in…"); before any run has finished, the row says when it runs next, with no time. The schedule
+ * and the next run stay on the task's page (restingRepeatLine).
+ */
+function restingRowLine(item: Pick<TodoItem, 'headline'>, timing: RepeatTiming, repeat: NonNullable<TaskTodo['repeat']>): Pick<TaskRow, 'stateLabel' | 'update' | 'at'> {
+  if (repeat.failed) return { stateLabel: 'Last run failed', update: sentenceCase(repeat.failed), at: timing.lastRunAtIso ?? '' }
+  const result = item.headline?.text ?? ''
+  if (result && timing.lastResultAtIso) return { stateLabel: '', update: result, at: timing.lastResultAtIso }
+  return { stateLabel: '', update: repeat.nextRun, at: '' }
+}
+
+/**
  * What a repeating task's page says under its title between runs: its schedule, "Repeats daily at
  * 8:45 AM · next tomorrow", or why its last run failed; null while a run is live or its result
- * waits for review. Its row says the last run's line instead (buildTasks).
+ * waits for review. Its row says its latest result instead (restingRowLine).
  */
 export function restingRepeatLine(todo: TodoItem, row: TaskRow, timing: RepeatTiming, now: number, timeZone: string): { label: string; update: string } | null {
   if (!restsBetweenRuns(todo, row)) return null
@@ -486,9 +501,9 @@ export function buildTasks(input: TasksInput): TasksView {
   const resolved: TaskRow[] = []
   const zone = input.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone
   /**
-   * A repeating task between runs: quiet in Repeating, with its last run's line, and when it runs
-   * next, or why its last run failed: a run that couldn't start leaves its task as it was. Before its
-   * first result it says only when it runs next, once. Its schedule's details stay on its page.
+   * A repeating task between runs: quiet in Repeating, with one line (restingRowLine): its latest
+   * result, why its last run failed (a run that couldn't start leaves its task as it was), or before
+   * any run has finished, when it runs next. Its schedule's details stay on its page.
    */
   const resting = (item: TodoItem, row: TaskRow & { todo: TaskTodo }, timing: RepeatTiming): Ranked => {
     const { lookupThreadId: _lookup, resolvedAt: _resolved, ...kept } = row
@@ -497,7 +512,7 @@ export function buildTasks(input: TasksInput): TasksView {
     return {
       rank: 'repeating',
       channelId: todoChannelId(item),
-      row: { ...kept, stateLabel: '', update: item.headline?.text ?? '', at: timing.lastRunAtIso ?? '', todo: { ...row.todo, due: null, startable: false, repeat } },
+      row: { ...kept, ...restingRowLine(item, timing, repeat), todo: { ...row.todo, due: null, startable: false, repeat } },
       updatedAt: timeOrZero(item.updatedAtIso),
       nextAt: timeOrZero(timing.nextAtIso),
       today: ranToday || daysFromToday(timing.nextAtIso, now, zone) <= 0,

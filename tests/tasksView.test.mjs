@@ -569,7 +569,7 @@ test("a task a chat works on here stays Working whatever that chat's replies do,
 
 /** An instant from a wall-clock time in Singapore, such as '2026-12-14T09:00:00'; NOW is noon on Sat 12 Dec there. */
 const sgtIso = (wall) => new Date(`${wall}+08:00`).toISOString()
-const timing = (when, nextWall, lastWall = null, failure = null) => ({ when, nextAtIso: sgtIso(nextWall), lastRunAtIso: lastWall ? sgtIso(lastWall) : null, failure })
+const timing = (when, nextWall, lastWall = null, failure = null, resultWall = null) => ({ when, nextAtIso: sgtIso(nextWall), lastRunAtIso: lastWall ? sgtIso(lastWall) : null, lastResultAtIso: resultWall ? sgtIso(resultWall) : null, failure })
 
 test('a repeating task rests in Repeating between runs, after Ready for review and before To do; a live run keeps it in its chat\'s group, never in both', () => {
   const threads = [
@@ -608,12 +608,12 @@ test('a repeating task rests in Repeating between runs, after Ready for review a
   assert.equal(new Set(all).size, all.length, 'no task has two rows')
 
   const line = (title) => { const row = rowFor(view, title); return [row.stateLabel, row.update, row.todo.repeat] }
-  assert.deepEqual(line('Tidy the inbox'), ['', '', { when: 'daily at 8:45 AM', next: 'tomorrow', nextRun: 'Next run tomorrow 8:45 AM', resting: true, failed: null }], 'never ran with a line: only when it runs next, once, not its schedule as well')
-  assert.deepEqual(line('Weekly report'), ['', '', { when: 'every Monday at 9:00 AM', next: 'Mon', nextRun: 'Next run Mon 9:00 AM', resting: true, failed: null }], 'an idea that repeats is started by its first run')
+  assert.deepEqual(line('Tidy the inbox'), ['', 'Next run tomorrow 8:45 AM', { when: 'daily at 8:45 AM', next: 'tomorrow', nextRun: 'Next run tomorrow 8:45 AM', resting: true, failed: null }], 'never ran with a result: only when it runs next, once, not its schedule as well')
+  assert.deepEqual(line('Weekly report'), ['', 'Next run Mon 9:00 AM', { when: 'every Monday at 9:00 AM', next: 'Mon', nextRun: 'Next run Mon 9:00 AM', resting: true, failed: null }], 'an idea that repeats is started by its first run')
   assert.deepEqual(line('Job radar'), ['Working', 'Reading 3 job boards', { when: 'daily at 8:45 AM', next: 'tomorrow', nextRun: 'Next run tomorrow 8:45 AM', resting: false, failed: null }], 'a live run is its chat\'s row, marked as a repeat')
   assert.deepEqual([rowFor(view, 'Water the plants').stateLabel, rowFor(view, 'Water the plants').todo.repeat.resting], ['', true], 'a run that ended flagging nothing new is Idle: it rests in Repeating, not in Ready for review')
   const inbox = rowFor(view, 'Tidy the inbox')
-  assert.deepEqual([inbox.at, inbox.resolvedAt, inbox.todo.startable, inbox.todo.due], [sgtIso('2026-12-12T08:45:00'), undefined, false, null], 'its time is its last run')
+  assert.deepEqual([inbox.at, inbox.resolvedAt, inbox.todo.startable, inbox.todo.due], ['', undefined, false, null], 'no time: nothing has come back yet')
   assert.equal(rowFor(view, 'Weekly report').todo.startable, false, 'its runs start it')
   assert.equal(rowFor(view, 'Renew the domain').todo.repeat, undefined)
   assert.equal(searchTasks(view, 'repeats every monday').sections[0].rows[0].title, 'Weekly report', 'search finds a repeat that never ran by when it runs')
@@ -632,11 +632,12 @@ test('a repeating task whose last run failed rests in Repeating saying why, in p
     ]),
   })
   const radar = rowFor(view, 'Job radar daily summary')
-  assert.deepEqual([radar.stateLabel, radar.update, radar.todo.repeat.failed], [
-    '',
-    '',
+  assert.deepEqual([radar.stateLabel, radar.update, radar.at, radar.todo.repeat.failed], [
+    'Last run failed',
     "Claude isn't signed in on this computer. Sign in under Accounts, then try again.",
-  ], 'the row says why, where its next run would be, and not its schedule')
+    sgtIso('2026-12-12T08:45:00'),
+    "Claude isn't signed in on this computer. Sign in under Accounts, then try again.",
+  ], 'the row says, in plain words, that its last run failed and why, when it failed, and not its schedule')
   assert.deepEqual(openTitles(view), ['Water the plants', 'Job radar daily summary'], 'still in Repeating, by its next run')
   assert.deepEqual(resolvedTitles(view), [], 'not resolved: done by its last good run, it waits for its next')
   assert.equal(rowFor(view, 'Water the plants').todo.repeat.nextRun, 'Next run today 6:00 PM', 'a repeat whose runs went fine says when it runs next')
@@ -690,7 +691,7 @@ test("a repeating task's page says its schedule under its title between runs, wh
   const page = (id) => restingRepeatLine(input.todos.find((entry) => entry.id === id), rows.get(id), input.repeats.get(id), NOW, SINGAPORE)
   assert.deepEqual(page('report'), { label: 'Repeats every Monday at 9:00 AM', update: 'next Mon' }, 'not "Not started": its runs start it')
   assert.deepEqual(page('inbox'), { label: 'Repeats daily at 8:45 AM', update: 'last run failed: it stopped with an error.' })
-  assert.equal(rowFor(view, 'Tidy the inbox').update, 'Archived 41 newsletters', 'its row: the last run\'s line, not its schedule')
+  assert.deepEqual([rowFor(view, 'Tidy the inbox').stateLabel, rowFor(view, 'Tidy the inbox').update], ['Last run failed', 'It stopped with an error.'], 'its row: that its last run failed, in place of its older line, and not its schedule')
   assert.equal(page('radar'), null, 'a live run: the page says its chat\'s state')
 })
 
@@ -772,8 +773,8 @@ test('finished work with a result waits on the list as Ready for review until th
   assert.deepEqual([rowFor(cleared, 'Find newsletters you no longer read').stateLabel, rowFor(cleared, 'Find newsletters you no longer read').update], ['Done by you', 'Your unsubscribe reply to Citibank is ready to send'])
 })
 
-test("a repeating task's row shows its latest run's result: Ready for review while new, then quiet with its line and next run", () => {
-  const radarTiming = new Map([['radar', timing('daily at 8:45 AM', '2026-12-13T08:45:00', '2026-12-12T08:45:00')]])
+test("a repeating task's row shows its latest run's result: Ready for review while new, then quiet with its line and when it came", () => {
+  const radarTiming = new Map([['radar', timing('daily at 8:45 AM', '2026-12-13T08:45:00', '2026-12-12T08:45:00', null, '2026-12-12T08:47:00')]])
   const base = todo('radar', { text: 'Job radar daily summary', threadId: 'radar-chat', suggestedByThreadId: 'c', headline: { text: 'Your job list for Sat 12 Dec: 2 roles worth applying to', atIso: minutesAgo(180) } })
   const threads = [thread('radar-chat', { updatedAtIso: minutesAgo(180) })]
 
@@ -784,11 +785,31 @@ test("a repeating task's row shows its latest run's result: Ready for review whi
 
   const quiet = tasksFor({ threads, todos: [{ ...base, completedAtIso: minutesAgo(60), completedBy: { kind: 'user' } }], repeats: radarTiming })
   const resting = rowFor(quiet, 'Job radar daily summary')
-  assert.deepEqual([resting.stateLabel, resting.update, resting.todo.repeat.resting, resting.todo.repeat.nextRun], ['', 'Your job list for Sat 12 Dec: 2 roles worth applying to', true, 'Next run tomorrow 8:45 AM'], 'cleared: quiet, its line, and when it runs next')
+  assert.deepEqual([resting.stateLabel, resting.update, resting.at, resting.todo.repeat.resting], ['', 'Your job list for Sat 12 Dec: 2 roles worth applying to', sgtIso('2026-12-12T08:47:00'), true], 'cleared: quiet, one line with its result, and its time is when the result came')
   assert.deepEqual(resolvedTitles(quiet), [], 'it rests in Repeating rather than resolving')
 
   const nothingNew = tasksFor({ threads, todos: [{ ...base, headline: { text: 'No new roles today', atIso: minutesAgo(170) }, completedAtIso: minutesAgo(170), completedBy: { kind: 'chat', threadId: 'radar-chat' } }], repeats: radarTiming })
   assert.equal(rowFor(nothingNew, 'Job radar daily summary').update, 'No new roles today', 'a run with nothing new rests with a line saying so')
+})
+
+test("between runs a repeating task's row says one thing: its latest result, that its last run failed, or before any result, when it runs next", () => {
+  const radar = (fields = {}) => todo('radar', { text: 'Job radar daily summary', threadId: 'radar-chat', suggestedByThreadId: 'c', completedAtIso: minutesAgo(30), completedBy: { kind: 'user' }, ...fields })
+  const shown = (todoFields, repeatTiming) => {
+    const row = rowFor(tasksFor({ threads: [thread('radar-chat', { updatedAtIso: minutesAgo(60) })], todos: [radar(todoFields)], repeats: new Map([['radar', repeatTiming]]) }), 'Job radar daily summary')
+    return [row.stateLabel, row.update, row.at]
+  }
+  const line = { text: 'Three new roles match your list, led by a staff designer job at Grab', atIso: minutesAgo(40) }
+
+  assert.deepEqual(shown({ headline: line }, timing('daily at 8:45 AM', '2026-12-13T08:45:00', '2026-12-12T08:45:00', null, '2026-12-12T08:47:00')),
+    ['', line.text, sgtIso('2026-12-12T08:47:00')], 'its latest result, and when it came')
+  assert.deepEqual(shown({ headline: line }, timing('daily at 8:45 AM', '2026-12-13T08:45:00', '2026-12-12T08:45:00', 'it stopped with an error.', '2026-12-11T08:47:00')),
+    ['Last run failed', 'It stopped with an error.', sgtIso('2026-12-12T08:45:00')], 'a failed last run says so, in place of the result before it')
+  assert.deepEqual(shown({ headline: { text: 'Repeats daily at 8:45 AM', atIso: minutesAgo(60) } }, timing('daily at 8:45 AM', '2026-12-13T08:45:00')),
+    ['', 'Next run tomorrow 8:45 AM', ''], 'no run has finished: when it runs next, never a line from before its first run, and no time')
+  assert.deepEqual(shown({ headline: line }, timing('daily at 8:45 AM', '2026-12-13T08:45:00', '2026-12-12T08:45:00')),
+    ['', 'Next run tomorrow 8:45 AM', ''], 'its last run was missed or skipped and none ever finished: still when it runs next')
+  assert.deepEqual(shown({}, timing('daily at 8:45 AM', '2026-12-13T08:45:00', '2026-12-12T08:45:00', null, '2026-12-12T08:47:00')),
+    ['', 'Next run tomorrow 8:45 AM', ''], 'a run that left no line: when it runs next')
 })
 
 test("a started task's open question is its row's: its chat's newest decision card, folded in, never a second row", () => {

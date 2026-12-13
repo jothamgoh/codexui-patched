@@ -214,6 +214,8 @@ export type RepeatTiming = {
   nextAtIso: string
   /** When its newest run ran, or was due; null before its first. */
   lastRunAtIso: string | null
+  /** When its newest run that finished came back with its result; null before one has. */
+  lastResultAtIso: string | null
   /** Why its newest run failed, in plain words, such as a chat that couldn't start; null unless it failed. */
   failure: string | null
 }
@@ -235,10 +237,12 @@ export function repeatTimings(snapshot: SchedulesSnapshot | null): Map<string, R
     const nextAtIso = snapshot?.nextRuns[schedule.id]
     if (schedule.owner.kind !== 'task' || !schedule.enabled || !nextAtIso) continue
     const latest = latestRun(snapshot.runs, schedule.id)
+    const result = latestRun(snapshot.runs.filter((run) => run.status === 'finished'), schedule.id)
     timings.set(schedule.owner.todoId, {
       when: ruleWords(schedule.rule, snapshot.timeZone),
       nextAtIso,
       lastRunAtIso: latest ? latest.startedAtIso ?? latest.occurrenceIso : null,
+      lastResultAtIso: result ? result.finishedAtIso ?? result.startedAtIso ?? result.occurrenceIso : null,
       failure: latest?.status === 'failed' ? plainErrorText(latest.reason) || 'it stopped with an error.' : null,
     })
   }

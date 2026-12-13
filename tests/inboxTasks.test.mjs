@@ -26,6 +26,7 @@ const {
   isSuggestedTodo,
   sortOpenTodos,
   TASK_BRIEF_LIFECYCLE,
+  taskDueLine,
   taskTimeLabel,
   todoBriefParts,
   todoChatMessage,
@@ -65,6 +66,17 @@ test('a due date reads Today, Tomorrow, a short date, or Overdue', () => {
   assert.deepEqual(todoDue(localNoon(11, 11), now), { label: 'Overdue', overdue: true, inDays: -1 })
   assert.equal(todoDue(null, now), null)
   assert.equal(todoDue('soon', now), null)
+})
+
+test("a task's page says its due date in a line only once one is set, and never once it is done", () => {
+  const now = new Date(NOW)
+  const line = (dueAtIso, completedAtIso = null) => taskDueLine({ dueAtIso, completedAtIso }, now)
+  assert.deepEqual(line(new Date(2026, 11, 12, 8).toISOString()), { text: 'Due today', overdue: false })
+  assert.deepEqual(line(localNoon(11, 13)), { text: 'Due tomorrow', overdue: false })
+  assert.deepEqual(line(localNoon(11, 17)), { text: 'Due Thu 17 Dec', overdue: false })
+  assert.deepEqual(line(localNoon(11, 10)), { text: 'Was due Thu 10 Dec', overdue: true }, 'past: the date it was due, never "Due Overdue"')
+  assert.equal(line(null), null, 'no line, and no "Due date" chip, until one is set')
+  assert.equal(line(localNoon(11, 17), minutesAgo(5)), null, 'a done task is past caring')
 })
 
 test('quick dates land at local noon on the right day', () => {

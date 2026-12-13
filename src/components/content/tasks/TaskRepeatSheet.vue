@@ -1,18 +1,5 @@
 <template>
-  <button
-    type="button"
-    class="task-repeat-chip"
-    :class="{ 'is-set': schedule !== null, 'is-off': schedule !== null && !schedule.enabled }"
-    :aria-expanded="open"
-    aria-haspopup="dialog"
-    data-task-repeat
-    @click="openSheet"
-  >
-    <Repeat aria-hidden="true" />
-    <span>{{ chipLabel }}</span>
-  </button>
-
-  <BottomSheet v-model:open="open" title="Repeat" max-height="92dvh" width="520px">
+  <BottomSheet :open="open && todo !== null" title="Repeat" max-height="92dvh" width="520px" @update:open="emit('update:open', $event)">
     <div class="repeat-sheet">
       <section v-if="schedule" class="repeat-summary" aria-label="How it repeats">
         <p class="repeat-summary-when">Repeats {{ when }}, {{ schedule.chat === 'fresh' ? 'in a new chat each time' : 'in its own chat' }}.</p>
@@ -143,8 +130,8 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue'
-import { ChevronRight, Play, Repeat } from '@lucide/vue'
+import { computed, ref, watch } from 'vue'
+import { ChevronRight, Play } from '@lucide/vue'
 import BottomSheet from '@/components/ui/sheet/BottomSheet.vue'
 import type { TodoItem } from '../../../api/chatTasks'
 import { setTaskRepeat } from '../../../api/schedules'
@@ -166,17 +153,20 @@ import { chatPageHref } from '../../../utils/taskLinks'
 import DictationField from '../DictationField.vue'
 
 /**
- * A task's repeat on its page: a chip beside the due date ("Repeats daily at 8:45 AM", or "Repeat"
- * for a task that doesn't), opening a sheet with when it runs next and Run now, its last runs (each
- * with its number, time, state and chat), and the choices: every day, weekday, week (on which days)
- * or hour, at what time, in its own chat or a new chat each time, and what each run does. Saving
- * sets it as todo_update repeat does; Stop repeating takes it off, with a second tap.
+ * A task's repeat, as a sheet its ⋯ or its page's repeat line opens (TaskPageHost): when it runs
+ * next and Run now, its last runs (each with its number, time, state and chat), and the choices:
+ * every day, weekday, week (on which days) or hour, at what time, in its own chat or a new chat each
+ * time, and what each run does. Saving sets it as todo_update repeat does; Stop repeating takes it
+ * off, with a second tap.
  */
 const props = defineProps<{
-  todo: TodoItem
+  open: boolean
+  todo: TodoItem | null
   /** The time now, in ms. */
   now: number
 }>()
+
+const emit = defineEmits<{ 'update:open': [open: boolean] }>()
 
 const EVERY_CHOICES: Array<{ id: RepeatEvery; label: string }> = [
   { id: 'day', label: 'Daily' },
@@ -190,7 +180,6 @@ const CHAT_CHOICES: Array<{ id: ScheduleChatMode; label: string; note: string }>
 ]
 
 const schedules = useSchedules()
-const open = ref(false)
 const form = ref<RepeatForm>({ every: 'day', days: ['MO'], time: '09:00', minute: 0 })
 const chat = ref<ScheduleChatMode>('same')
 const prompt = ref('')
@@ -200,18 +189,13 @@ const dictating = ref(false)
 const confirmingStop = ref(false)
 const error = ref('')
 
-const schedule = computed(() => schedules.taskSchedule(props.todo.id))
+const schedule = computed(() => props.todo ? schedules.taskSchedule(props.todo.id) : null)
 const timeZone = computed(() => schedules.snapshot.value?.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone)
 const when = computed(() => schedule.value ? ruleWords(schedule.value.rule, timeZone.value) : '')
 const nextIso = computed(() => schedule.value ? schedules.snapshot.value?.nextRuns[schedule.value.id] ?? null : null)
 const runs = computed(() => schedule.value ? runViews(schedules.snapshot.value?.runs ?? [], schedule.value.id, props.now, timeZone.value) : [])
 const runOpen = computed(() => runs.value.some((run) => run.open))
 const busy = computed(() => saving.value || starting.value)
-
-const chipLabel = computed(() => {
-  if (!schedule.value) return 'Repeat'
-  return schedule.value.enabled ? `Repeats ${when.value}` : 'Repeat is off'
-})
 
 /** "Next run: tomorrow 8:45 AM", or why there is none, in plain words. */
 const nextLine = computed(() => {
@@ -259,10 +243,8 @@ function resetForm(): void {
   error.value = ''
 }
 
-function openSheet(): void {
-  resetForm()
-  open.value = true
-}
+// Each opening starts from the task's repeat as it is.
+watch(() => props.open && props.todo?.id, (opened) => { if (opened) resetForm() }, { immediate: true })
 
 function toggleDay(day: WeekDay): void {
   const days = form.value.days.includes(day) ? form.value.days.filter((entry) => entry !== day) : [...form.value.days, day]
@@ -275,11 +257,12 @@ function failed(cause: unknown, fallback: string): void {
 
 async function save(): Promise<void> {
   const body = request.value
-  if (!body || !canSave.value) return
+  const todo = props.todo
+  if (!body || !canSave.value || !todo) return
   saving.value = true
   error.value = ''
   try {
-    await setTaskRepeat(props.todo.id, body)
+    await setTaskRepeat(todo.id, body)
     await schedules.refresh()
     resetForm()
   } catch (cause) {
@@ -290,6 +273,8 @@ async function save(): Promise<void> {
 }
 
 async function stop(): Promise<void> {
+  const todo = props.todo
+  if (!todo) return
   if (!confirmingStop.value) {
     confirmingStop.value = true
     return
@@ -297,7 +282,7 @@ async function stop(): Promise<void> {
   saving.value = true
   error.value = ''
   try {
-    await setTaskRepeat(props.todo.id, null)
+    await setTaskRepeat(todo.id, null)
     await schedules.refresh()
     resetForm()
   } catch (cause) {
@@ -309,10 +294,12 @@ async function stop(): Promise<void> {
 }
 
 async function runNow(): Promise<void> {
+  const todo = props.todo
+  if (!todo) return
   starting.value = true
   error.value = ''
   try {
-    await schedules.runTaskNow(props.todo.id)
+    await schedules.runTaskNow(todo.id)
   } catch (cause) {
     failed(cause, 'Couldn’t start the run.')
   } finally {
@@ -322,54 +309,6 @@ async function runNow(): Promise<void> {
 </script>
 
 <style scoped>
-/* As the due date's chip beside it: quiet, a 44 px target on phones without looking it. */
-.task-repeat-chip {
-  position: relative;
-  display: inline-flex;
-  max-width: 100%;
-  height: 26px;
-  align-items: center;
-  gap: 5px;
-  padding: 0 9px;
-  border-radius: var(--radius-pill);
-  box-shadow: inset 0 0 0 1px var(--border-soft);
-  color: var(--text-tertiary);
-  font-size: 13px;
-  -webkit-tap-highlight-color: transparent;
-}
-
-.task-repeat-chip::before {
-  content: '';
-  position: absolute;
-  inset: -9px -4px;
-}
-
-.task-repeat-chip svg {
-  width: 14px;
-  height: 14px;
-  flex: none;
-}
-
-.task-repeat-chip span {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.task-repeat-chip.is-set {
-  color: var(--text-secondary);
-}
-
-.task-repeat-chip.is-off {
-  color: var(--text-tertiary);
-}
-
-.task-repeat-chip:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
-
 .repeat-sheet {
   display: flex;
   flex-direction: column;
@@ -762,11 +701,6 @@ async function runNow(): Promise<void> {
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .task-repeat-chip:hover {
-    background: var(--surface-hover);
-    color: var(--text-primary);
-  }
-
   .repeat-run.is-link:hover,
   .repeat-button:hover:not(:disabled) {
     background: var(--surface-hover);

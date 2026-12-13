@@ -9,6 +9,7 @@
       :resources="view.resources.value"
       :followed-by="view.followedBy.value"
       :by-chat="view.byChat.value"
+      :repeat-line="view.repeatLine.value"
       @save="emit('save', $event)"
       @open-thread="emit('openThread', $event)"
       @copy-path="emit('copyPath', $event)"

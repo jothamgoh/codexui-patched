@@ -44,7 +44,7 @@
         </header>
 
         <div ref="scrollRef" class="task-page-scroll" tabindex="-1">
-          <div v-if="todo" class="task-page-body" :class="{ 'has-next-run': repeatLine }">
+          <div v-if="todo" class="task-page-body" :class="{ 'has-next-run': nextRun }">
             <TaskBrief
               ref="briefRef"
               :todo="todo"
@@ -54,6 +54,7 @@
               :resources="resources"
               :followed-by="followedBy"
               :by-chat="byChat"
+              :repeat-line="repeatLine"
               @save="emit('save', $event)"
               @open-thread="emit('openThread', $event)"
               @copy-path="emit('copyPath', $event)"
@@ -83,9 +84,9 @@
             </button>
             <div class="task-primary-place">
               <!-- A repeating task says when it runs next, by the button that runs it now. -->
-              <p v-if="repeatLine" class="task-next-run" data-task-next-run>
+              <p v-if="nextRun" class="task-next-run" data-task-next-run>
                 <Repeat aria-hidden="true" />
-                <span>{{ repeatLine }}</span>
+                <span>{{ nextRun }}</span>
               </p>
               <button v-if="action === 'openChat'" type="button" class="task-primary" title="Open chat (⌘↩)" @click="emit('openChat')">Open chat</button>
               <button v-else-if="action === 'runNow' || action === 'runStarting'" type="button" class="task-primary" :disabled="runBusy" title="Run it now, as its repeat does (⌘↩)" data-task-run-now @click="runNow">
@@ -147,12 +148,14 @@ const props = withDefaults(defineProps<{
   byChat?: { words: string; threadId: string; title: string } | null
   /** What the wide button does. */
   action?: TaskPageAction
-  /** For a task that repeats: "Next run tomorrow 8:45 AM", by its Run now. */
+  /** How it repeats, under "Noticed": "Repeats daily at 8:45 AM". */
   repeatLine?: string
+  /** For a task that repeats: "Next run tomorrow 8:45 AM", by its Run now. */
+  nextRun?: string
   /** Run now was tapped and its run is on its way. */
   running?: boolean
   error?: string
-}>(), { missing: false, chat: null, state: null, plan: null, resources: () => [], followedBy: null, byChat: null, action: 'start', repeatLine: '', running: false, error: '' })
+}>(), { missing: false, chat: null, state: null, plan: null, resources: () => [], followedBy: null, byChat: null, action: 'start', repeatLine: '', nextRun: '', running: false, error: '' })
 
 const emit = defineEmits<{
   (event: 'close'): void

@@ -1,9 +1,10 @@
 import { readonly, ref } from 'vue'
 
 /**
- * A sheet for one task that its ⋯ or its page opens, wherever the task shows: the channel it moves to.
+ * A sheet for one task that its ⋯ or its page opens, wherever the task shows: its due date, its
+ * repeat, or the channel it moves to.
  */
-export type TaskSheet = { kind: 'move'; todoId: string }
+export type TaskSheet = { kind: 'due' | 'repeat' | 'move'; todoId: string }
 
 /**
  * Which to-do's task page is open, which one's "Start as a chat" sheet, and which task sheet: one of

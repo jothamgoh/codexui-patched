@@ -23,16 +23,36 @@ const root = fileURLToPath(new URL('..', import.meta.url))
 const template = (file) => parse(readFileSync(`${root}${file}`, 'utf8')).descriptor.template?.content ?? ''
 const ids = (rows) => rows.map((row) => row.id)
 
-test("a task's ⋯ has Rename and its note, then Move while there is another channel, then the page's own rows", () => {
-  assert.deepEqual(ids(taskMenuRows({ channelCount: 3, hasNote: true })), ['rename', 'note', 'move'])
-  assert.deepEqual(ids(taskMenuRows({ channelCount: 1, hasNote: true })), ['rename', 'note'], 'nowhere to move it with Everything alone')
+/** A task's rows as an open task with a note, no due date and no repeat has them, with these changes. */
+const rows = (fields = {}) => taskMenuRows({ channelCount: 3, hasNote: true, done: false, due: '', repeat: '', ...fields })
+
+test("a task's ⋯ has Rename, its note, its due date and repeat, then Move while there is another channel, then the page's own rows", () => {
+  assert.deepEqual(ids(rows()), ['rename', 'note', 'due', 'repeat', 'move'])
+  assert.deepEqual(ids(rows({ channelCount: 1 })), ['rename', 'note', 'due', 'repeat'], 'nowhere to move it with Everything alone')
   const own = [{ id: 'details', label: 'Details' }, { id: 'delete', label: 'Delete task', danger: true }]
-  assert.deepEqual(ids(taskMenuRows({ channelCount: 2, hasNote: true, extra: own })), ['rename', 'note', 'move', 'details', 'delete'])
-  assert.equal(taskMenuRows({ channelCount: 1, hasNote: true })[0].renames, true, 'Rename asks for the name in the sheet, with the mic')
+  assert.deepEqual(ids(rows({ extra: own })), ['rename', 'note', 'due', 'repeat', 'move', 'details', 'delete'])
+  assert.equal(rows()[0].renames, true, 'Rename asks for the name in the sheet, with the mic')
+})
+
+test('adding a due date or a repeat is in the ⋯, which says the ones set; a done task has no due date to add', () => {
+  const row = (id, fields) => rows(fields).find((entry) => entry.id === id)
+  const say = (entry) => entry && [entry.label, entry.note ?? '', entry.opens === true]
+  assert.deepEqual(say(row('due')), ['Add a due date', '', true])
+  assert.deepEqual(say(row('due', { due: 'Due Thu 17 Dec' })), ['Due Thu 17 Dec', 'Change or remove it', true])
+  assert.equal(row('due', { done: true, due: 'Due Thu 17 Dec' }), undefined, 'done: nothing to be due')
+  assert.deepEqual(say(row('repeat')), ['Repeat', 'Run it again on a schedule', true])
+  assert.deepEqual(say(row('repeat', { repeat: 'Repeats daily at 8:45 AM', done: true })), ['Repeats daily at 8:45 AM', 'Change or stop it', true], 'a repeat rests done between runs, and stays changeable')
+})
+
+test('a task page shows no Due date or Repeat chips: its due date and repeat are lines, each only once set', () => {
+  const brief = template('src/components/content/tasks/TaskBrief.vue')
+  assert.doesNotMatch(brief, /<DueChips\b|<TaskRepeat|Due date|'Repeat'/u, 'no chips to add them on the page')
+  assert.match(brief, /<button\s+v-if="due"[^>]*data-task-due/u, 'the due date line, once set')
+  assert.match(brief, /<button v-if="repeatLine"[^>]*data-task-repeat/u, 'the repeat line, once set')
 })
 
 test('the title and note read as text: Rename and the note are in the ⋯, not a pencil or an "Add a note" on the page', () => {
-  const note = (hasNote) => taskMenuRows({ channelCount: 1, hasNote }).find((row) => row.id === 'note')
+  const note = (hasNote) => rows({ hasNote }).find((row) => row.id === 'note')
   assert.equal(note(true).label, 'Edit note')
   assert.equal(note(false).label, 'Add a note')
   assert.equal(note(true).focuses, true, 'the note becomes a field on the page, and keeps the focus there as the sheet closes')

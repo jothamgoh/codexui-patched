@@ -545,6 +545,7 @@
   <TaskMenu
     v-model:open="taskMenuOpen"
     :todo="routeTodo"
+    :now="clockNow"
     :extra="routeTaskMenuRows"
     :error="shownTaskError"
     @select="onTaskMenuAction"

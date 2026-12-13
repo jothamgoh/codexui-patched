@@ -286,6 +286,21 @@ export function taskPageAction(
   return todo.queued ? 'startNow' : 'start'
 }
 
+/** How a task repeats, in one line: "Repeats every Monday at 9:00 AM", "Repeat is off", or '' for a task that doesn't. */
+export function taskRepeatWords(schedule: Pick<Schedule, 'enabled' | 'rule'> | null, timeZone: string): string {
+  if (!schedule) return ''
+  return schedule.enabled ? `Repeats ${ruleWords(schedule.rule, timeZone)}` : 'Repeat is off'
+}
+
+/**
+ * The repeat's line on a task's page, under "Noticed", once it has one: never on a done task, and
+ * not while the page's header already says how it repeats, as it does between runs ("Repeats daily
+ * at 8:45 AM · next tomorrow", restingRepeatLine).
+ */
+export function taskRepeatLine(input: { schedule: Pick<Schedule, 'enabled' | 'rule'> | null; timeZone: string; done: boolean; headerSaysIt: boolean }): string {
+  return input.done || input.headerSaysIt ? '' : taskRepeatWords(input.schedule, input.timeZone)
+}
+
 /** The line by a repeating task's Run now: "Next run tomorrow 8:45 AM", or why none is coming. */
 export function nextRunLine(schedule: Pick<Schedule, 'enabled'>, nextIso: string | null, nowMs: number, timeZone: string): string {
   if (!schedule.enabled) return 'Repeat is off'

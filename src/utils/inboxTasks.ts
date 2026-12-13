@@ -42,6 +42,19 @@ export function dueDateLabel(due: Date, now: Date): string {
   return formatDay(due, { nowMs: now.getTime() })
 }
 
+/**
+ * A task's due date as its page says it, under "Noticed": "Due today", "Due tomorrow", "Due Thu 17
+ * Dec", or "Was due Mon 14 Dec" once it has passed. Null when none is set, and on a done task, which
+ * is past caring.
+ */
+export function taskDueLine(todo: Pick<TodoItem, 'dueAtIso' | 'completedAtIso'>, now: Date): { text: string; overdue: boolean } | null {
+  const due = todo.completedAtIso ? null : todoDue(todo.dueAtIso, now)
+  if (!due) return null
+  if (due.overdue) return { text: `Was due ${dueDateLabel(new Date(Date.parse(todo.dueAtIso ?? '')), now)}`, overdue: true }
+  if (due.inDays <= 1) return { text: `Due ${due.label.toLocaleLowerCase()}`, overdue: false }
+  return { text: `Due ${due.label}`, overdue: false }
+}
+
 /** The quick dates offered when adding or editing a to-do; "Pick a date" uses the date field. */
 export type DueChoice = 'today' | 'tomorrow' | 'weekend' | 'none'
 

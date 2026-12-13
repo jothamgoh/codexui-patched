@@ -21,7 +21,7 @@ async function loadModules(...paths) {
 
 const {
   repeatFormOf, repeatRequestOf, checkInFormOf, checkInRuleOf, runViews, latestRun, repeatTimings, weekDayAt, dayClockWords, daysFromToday, nextRunWords,
-  taskPageAction, taskRunGoing, nextRunLine,
+  taskPageAction, taskRunGoing, nextRunLine, taskRepeatWords, taskRepeatLine,
 } = await loadModules('../src/utils/schedulesView.ts', '../src/utils/scheduleParts.ts')
 
 const SINGAPORE = 'Asia/Singapore'
@@ -183,4 +183,17 @@ test('a repeating task says by its Run now when it runs next, or why it does not
   assert.equal(nextRunLine({ enabled: true }, sgtIso('2026-12-15T08:45:00'), NOW, SINGAPORE), 'Next run Tue 8:45 AM')
   assert.equal(nextRunLine({ enabled: false }, sgtIso('2026-12-13T08:45:00'), NOW, SINGAPORE), 'Repeat is off')
   assert.equal(nextRunLine({ enabled: true }, null, NOW, SINGAPORE), 'No more runs to come')
+})
+
+test("a task's page says how it repeats in a line only once it does, never once done, and not while its header says it", () => {
+  const daily = { enabled: true, rule: repeat('FREQ=DAILY;BYHOUR=8;BYMINUTE=45') }
+  const mondays = { enabled: true, rule: repeat('FREQ=WEEKLY;BYDAY=MO;BYHOUR=9;BYMINUTE=0') }
+  assert.equal(taskRepeatWords(daily, SINGAPORE), 'Repeats daily at 8:45 AM')
+  assert.equal(taskRepeatWords(mondays, SINGAPORE), 'Repeats every Monday at 9:00 AM')
+  assert.equal(taskRepeatWords({ ...daily, enabled: false }, SINGAPORE), 'Repeat is off')
+  assert.equal(taskRepeatWords(null, SINGAPORE), '', 'no line, and no "Repeat" chip, for a task that does not repeat')
+  const line = (fields) => taskRepeatLine({ schedule: daily, timeZone: SINGAPORE, done: false, headerSaysIt: false, ...fields })
+  assert.equal(line({}), 'Repeats daily at 8:45 AM', 'a run at work, or its result waiting for review')
+  assert.equal(line({ done: true }), '', 'never on a done task')
+  assert.equal(line({ headerSaysIt: true }), '', 'between runs its header already says "Repeats daily at 8:45 AM · next tomorrow"')
 })

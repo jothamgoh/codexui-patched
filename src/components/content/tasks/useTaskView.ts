@@ -10,6 +10,7 @@ import { chatResourceDetail, todoResources } from '../../../utils/inboxTasks'
 import type { InboxTone } from '../../../utils/notificationActivity'
 import { displayFolderPath } from '../../../utils/phoneChrome'
 import { linkFallbackLabel } from '../../../utils/taskLinks'
+import { taskRepeatLine } from '../../../utils/schedulesView'
 import { restingRepeatLine, TASK_STATE_TONES, taskDoneByLabel, taskStage } from '../../../utils/tasksView'
 import type { TaskChatState, TaskResourceView } from './TaskBrief.vue'
 import { useTaskChatPlan } from './useTaskChatPlan'
@@ -54,6 +55,16 @@ export function useTaskView(todoId: Readonly<Ref<string | null>>, options: { thr
     return { ...state, agent: item.threadId.startsWith('claude-') ? 'Claude' : 'Codex' }
   })
 
+  const timeZone = computed(() => schedules.snapshot.value?.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone)
+
+  /** A task that repeats, between runs: its schedule, which the header then says (restingRepeatLine). */
+  const resting = computed(() => {
+    const item = todo.value
+    const row = item ? taskStates?.rowsById.value.get(item.id) : undefined
+    const timing = item ? schedules.repeatTimings.value.get(item.id) : undefined
+    return item && row && timing ? restingRepeatLine(item, row, timing, options.now.value, timeZone.value) : null
+  })
+
   /**
    * Where the task is, as its row in Tasks says it, with what rows leave to the page: "Not started"
    * for an idea (its why is right below), who ticked it off by name ("Done by Everything"), and for
@@ -63,9 +74,7 @@ export function useTaskView(todoId: Readonly<Ref<string | null>>, options: { thr
     const item = todo.value
     const row = item ? taskStates?.rowsById.value.get(item.id) : undefined
     if (!item || !row) return null
-    const timing = schedules.repeatTimings.value.get(item.id)
-    const resting = timing ? restingRepeatLine(item, row, timing, options.now.value, schedules.snapshot.value?.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone) : null
-    if (resting) return { label: resting.label, tone: 'quiet', detail: resting.update }
+    if (resting.value) return { label: resting.value.label, tone: 'quiet', detail: resting.value.update }
     if (row.state === 'done' && item.completedAtIso) return { label: taskDoneByLabel(item, chatTitle), tone: 'quiet', detail: '' }
     if (taskStage(item) === 'suggested') return { label: 'Not started', tone: 'quiet', detail: '' }
     return { label: row.stateLabel, tone: TASK_STATE_TONES[row.state], detail: row.update }
@@ -80,6 +89,13 @@ export function useTaskView(todoId: Readonly<Ref<string | null>>, options: { thr
     if (item?.queued) return { words: 'Queued by', threadId: item.queued.byThreadId, title: chatTitle(item.queued.byThreadId) || 'a chat' }
     if (item?.runHere && item.threadId && !item.completedAtIso) return { words: 'Worked on in', threadId: item.threadId, title: chatTitle(item.threadId) || 'a chat' }
     return null
+  })
+
+  /** How it repeats, as the page's line under "Noticed": "Repeats daily at 8:45 AM" (taskRepeatLine). */
+  const repeatLine = computed(() => {
+    const item = todo.value
+    if (!item) return ''
+    return taskRepeatLine({ schedule: schedules.taskSchedule(item.id), timeZone: timeZone.value, done: Boolean(item.completedAtIso), headerSaysIt: resting.value !== null })
   })
 
   /** A started task the chat that suggested it follows: that chat, by name ("Followed by Everything"). */
@@ -130,5 +146,5 @@ export function useTaskView(todoId: Readonly<Ref<string | null>>, options: { thr
     fetchedThreads.value = next
   }, { immediate: true })
 
-  return { todo, missing, chat, state, plan, followedBy, byChat, resources, chatTitle }
+  return { todo, missing, chat, state, plan, followedBy, byChat, resources, repeatLine, chatTitle }
 }

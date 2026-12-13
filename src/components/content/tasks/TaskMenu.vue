@@ -17,16 +17,20 @@
 import { computed } from 'vue'
 import type { TodoItem } from '../../../api/chatTasks'
 import { useChannels } from '../../../composables/useChannels'
+import { useSchedules } from '../../../composables/useSchedules'
 import { useTaskPage } from '../../../composables/useTaskPage'
 import { useTodos } from '../../../composables/useTodos'
 import { taskHome } from '../../../utils/channelTree'
+import { taskDueLine } from '../../../utils/inboxTasks'
+import { taskRepeatWords } from '../../../utils/schedulesView'
 import MoreSheet, { type MoreAction } from '../chrome/MoreSheet.vue'
 import { taskMenuRows } from './taskMenu'
 
 /**
  * A task's ⋯, the same on every task page, as Duet's: what the task is and where it lives at the
- * top, then Rename (in the sheet, with the mic), its note and Move to another channel (TaskPageHost's
- * sheet). The note row comes back as `select('note')`, for the page to make its note a field. A page
+ * top, then Rename (in the sheet, with the mic), its note, its due date, its repeat and Move to
+ * another channel (taskMenu.ts); the due date, repeat and move open TaskPageHost's sheets. The note
+ * row comes back as `select('note')`, for the page to make its note a field. A page
  * adds its own rows after these (`extra`), which come back as `select` too: a started task's
  * conversation adds Details, its chat on its own and Delete. Why a change couldn't save comes back
  * as `failed`, for the page to say.
@@ -34,6 +38,8 @@ import { taskMenuRows } from './taskMenu'
 const props = withDefaults(defineProps<{
   open: boolean
   todo: TodoItem | null
+  /** The time now, in ms, for the due date's words. */
+  now: number
   /** The page's own rows, after the task's. */
   extra?: MoreAction[]
   /** Why the last change to this task failed. */
@@ -49,15 +55,27 @@ const emit = defineEmits<{
 const { channels, channelById } = useChannels()
 const { updateTodo } = useTodos()
 const { openTaskSheet } = useTaskPage()
+const schedules = useSchedules()
 
 const heading = computed(() => props.todo ? { title: props.todo.text, detail: channelById(taskHome(props.todo, channels.value))?.name ?? '' } : null)
 
-const actions = computed(() => taskMenuRows({ channelCount: channels.value.length, hasNote: Boolean(props.todo?.note?.trim()), extra: props.extra }))
+const actions = computed(() => {
+  const todo = props.todo
+  const timeZone = schedules.snapshot.value?.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone
+  return taskMenuRows({
+    channelCount: channels.value.length,
+    hasNote: Boolean(todo?.note?.trim()),
+    done: Boolean(todo?.completedAtIso),
+    due: todo ? taskDueLine(todo, new Date(props.now))?.text ?? '' : '',
+    repeat: todo ? taskRepeatWords(schedules.taskSchedule(todo.id), timeZone) : '',
+    extra: props.extra,
+  })
+})
 
 function choose(id: string): void {
   const todo = props.todo
   if (!todo) return
-  if (id === 'move') openTaskSheet('move', todo.id)
+  if (id === 'move' || id === 'due' || id === 'repeat') openTaskSheet(id, todo.id)
   else emit('select', id)
 }
 

@@ -39,26 +39,22 @@
         Followed by
         <button type="button" class="task-followed-chat" :title="`Open ${followedBy.title}`" @click="emit('openThread', followedBy.threadId)">{{ followedBy.title }}</button>
       </span>
+      <!-- Once set, and never on a done task: a tap changes it, as the ⋯ does. -->
       <button
+        v-if="due"
         type="button"
-        class="task-due"
-        :class="{ 'is-set': due, 'is-overdue': due?.overdue }"
-        :aria-expanded="dueOpen"
-        @click="dueOpen = !dueOpen"
+        class="task-meta-line"
+        :class="{ 'is-overdue': due.overdue }"
+        title="Change the due date"
+        data-task-due
+        @click="openTaskSheet('due', todo.id)"
       >
-        <CalendarDays aria-hidden="true" />
-        <span>{{ due ? `Due ${due.label}` : 'Due date' }}</span>
+        {{ due.text }}
       </button>
-      <TaskRepeatControl :todo="todo" :now="now" />
+      <button v-if="repeatLine" type="button" class="task-meta-line" title="Change the repeat" data-task-repeat @click="openTaskSheet('repeat', todo.id)">
+        {{ repeatLine }}
+      </button>
     </div>
-    <DueChips
-      v-if="dueOpen"
-      class="task-due-chips"
-      :model-value="todo.dueAtIso"
-      :now="now"
-      label="Due date"
-      @update:model-value="emit('save', { todoId: todo.id, patch: { dueAtIso: $event } })"
-    />
 
     <section v-if="steps.length > 0" class="task-section" :aria-label="stepsTitle" data-task-steps :data-steps-phase="phase">
       <h2 class="task-section-title">{{ stepsTitle }}</h2>
@@ -137,9 +133,10 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
-import { ArrowUpRight, CalendarDays, FileText, Globe, MessageCircle } from '@lucide/vue'
+import { ArrowUpRight, FileText, Globe, MessageCircle } from '@lucide/vue'
 import type { TodoItem, TodoLink } from '../../../api/chatTasks'
-import { isSuggestedTodo, taskTimeLabel, todoDue } from '../../../utils/inboxTasks'
+import { useTaskPage } from '../../../composables/useTaskPage'
+import { isSuggestedTodo, taskDueLine, taskTimeLabel } from '../../../utils/inboxTasks'
 import { capitalized } from '../../../utils/relativeTime'
 import type { InboxTone } from '../../../utils/notificationActivity'
 import type { TaskState } from '../../../utils/tasksView'
@@ -147,8 +144,6 @@ import type { ChatPlan } from '../chat/plan'
 import DictationField from '../DictationField.vue'
 import { createBriefEditor, type TaskEdit as BriefEdit } from './taskBriefEditor'
 import { stepsHeading, stepsPhase, stepViews, type StepState } from './taskSteps'
-import TaskRepeatControl from './TaskRepeatControl.vue'
-import DueChips from './DueChips.vue'
 import TaskMadeSection from './TaskMadeSection.vue'
 
 export type TaskChatState = { label: string; state: TaskState; tone: InboxTone; update: string; agent: 'Claude' | 'Codex' }
@@ -167,7 +162,8 @@ const STEP_STATE_WORDS: Record<Exclude<StepState, 'todo'>, string> = {
 /**
  * A task's brief, as Duet's task page lists it: the title and description, read as text (the ⋯'s
  * Rename renames it, and its note row makes the note a field: editNote, taskBriefEditor.ts), when
- * it was noticed, who follows it and when it is due, its steps (taskSteps.ts:
+ * it was noticed, who follows it, and once set its due date and repeat (each a line that opens its
+ * sheet, as the ⋯ does; never on a done task), its steps (taskSteps.ts:
  * suggested, then what Claude is doing and did, ticked as its chat goes), a wavy line, the
  * decisions and updates behind it, and the chats, files and links it came from. The task page shows it for a task not
  * started; a started task's conversation shows it under "Details".
@@ -184,7 +180,9 @@ const props = withDefaults(defineProps<{
   followedBy?: { threadId: string; title: string } | null
   /** The chat a task waits on or runs in, which its row doesn't name: "Queued by Everything". */
   byChat?: { words: string; threadId: string; title: string } | null
-}>(), { chat: null, plan: null, resources: () => [], followedBy: null, byChat: null })
+  /** How it repeats, once it does: "Repeats daily at 8:45 AM" (useTaskView). */
+  repeatLine?: string
+}>(), { chat: null, plan: null, resources: () => [], followedBy: null, byChat: null, repeatLine: '' })
 
 const emit = defineEmits<{
   (event: 'save', edit: TaskEdit): void
@@ -193,7 +191,7 @@ const emit = defineEmits<{
 }>()
 
 const editor = createBriefEditor({ todo: () => props.todo, save: (edit) => emit('save', edit) })
-const dueOpen = ref(false)
+const { openTaskSheet } = useTaskPage()
 const copiedKey = ref('')
 const noteField = ref<InstanceType<typeof DictationField> | null>(null)
 const noteBox = () => noteField.value?.field() as HTMLTextAreaElement | null | undefined
@@ -202,7 +200,7 @@ let copiedTimer: ReturnType<typeof setTimeout> | null = null
 const started = computed(() => Boolean(props.todo.threadId))
 const suggested = computed(() => isSuggestedTodo(props.todo))
 const nowDate = computed(() => new Date(props.now))
-const due = computed(() => todoDue(props.todo.dueAtIso, nowDate.value))
+const due = computed(() => taskDueLine(props.todo, nowDate.value))
 const noticed = computed(() => taskTimeLabel(props.todo.createdAtIso, nowDate.value))
 const phase = computed(() => stepsPhase({ started: started.value, done: Boolean(props.todo.completedAtIso), state: props.chat?.state ?? null }))
 const stepsTitle = computed(() => stepsHeading(phase.value, props.chat?.agent ?? 'Claude'))
@@ -217,7 +215,6 @@ function fit(field: HTMLTextAreaElement | null | undefined): void {
 /** Reads the task afresh, as when the page opens on it: text, not fields. */
 async function reset(): Promise<void> {
   editor.reset()
-  dueOpen.value = false
   copiedKey.value = ''
 }
 
@@ -450,42 +447,32 @@ defineExpose({ saveText, reset, editNote })
   }
 }
 
-/* A quiet chip; a 44 px target on phones without looking it. */
-.task-due {
+/* The due date and repeat: text, as "Noticed" is, each a 44 px tall target around its line. */
+.task-meta-line {
   position: relative;
-  display: inline-flex;
-  height: 26px;
-  align-items: center;
-  gap: 5px;
-  padding: 0 9px;
-  border-radius: var(--radius-pill);
-  box-shadow: inset 0 0 0 1px var(--border-soft);
-  color: var(--text-tertiary);
-  font-size: 13px;
+  max-width: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
   -webkit-tap-highlight-color: transparent;
 }
 
-.task-due::before {
+.task-meta-line::before {
   content: '';
   position: absolute;
-  inset: -9px -4px;
+  inset: -12px 0;
 }
 
-.task-due svg {
-  width: 14px;
-  height: 14px;
-}
-
-.task-due.is-set {
-  color: var(--text-secondary);
-}
-
-.task-due.is-overdue {
+.task-meta-line.is-overdue {
   color: var(--status-attention);
-}
-
-.task-due-chips {
-  margin-top: 12px;
 }
 
 .task-section {
@@ -766,7 +753,7 @@ defineExpose({ saveText, reset, editNote })
 
 .task-update:focus-visible,
 .task-resource:focus-visible,
-.task-due:focus-visible {
+.task-meta-line:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
@@ -777,9 +764,8 @@ defineExpose({ saveText, reset, editNote })
     background: var(--surface-hover);
   }
 
-  .task-due:hover {
-    background: var(--surface-hover);
-    color: var(--text-primary);
+  .task-meta-line:hover {
+    color: var(--text-secondary);
   }
 }
 

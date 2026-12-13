@@ -1,6 +1,7 @@
 import { CHANNELS_UPDATED_METHOD } from '../api/channels'
 import { TODOS_UPDATED_METHOD } from '../api/chatTasks'
 import { EVERYTHING_CHANNEL_ID, type Channel, type ChannelsSnapshot } from '../types/channels'
+import { isRootChannel } from '../utils/channelTree'
 import { ChannelRequestError, type ChannelStore } from './channelStore'
 import { ClaudeUnavailableError, type ClaudeChats } from './claudeChats'
 import type { TodoStore } from './todoStore'
@@ -24,22 +25,39 @@ function warn(error: unknown): void {
 }
 
 /**
- * What a channel's chat is told, as its system prompt, at the start of every reply: who it is, the
- * channel's purpose, and how it coordinates the channel's work. Kept short and in line with the
- * todo_update and inbox_post descriptions, which carry the details.
+ * What Everything's chat is told beyond any channel's: every other channel sits under it, it reads
+ * them with the channels tool, and hands a topic with its own channel to that channel.
  */
-export function channelInstructions(channel: Pick<Channel, 'id' | 'name' | 'purpose'>): string {
-  const main = channel.id === EVERYTHING_CHANNEL_ID ? ', their main channel' : ''
+const EVERYTHING_LINES = [
+  "- Every other channel sits under you, one topic each. The channels tool lists them with their tasks, cards and last activity, and reads their recent replies: use it when the user asks how a topic is going.",
+  '- When the user asks for something that belongs to a topic with its own channel, hand it to that channel: put the task there with todo_update add or start and channel, or send its chat a message with the channels tool. Say so in one line, such as "I\'ve handed this to holiday plans."',
+  '- When a new topic looks likely to keep coming back, suggest a channel for it, with a name and a one-line purpose.',
+]
+
+/**
+ * What a channel's chat is told, as its system prompt, at the start of every reply: who it is, the
+ * channel's purpose, and how it coordinates the channel's work. Everything's chat is told it is the
+ * main channel over the others; every other channel's, that it is part of Everything (named
+ * `rootName`), which reads it and may hand it work. Kept short and in line with the tools'
+ * descriptions, which carry the details.
+ */
+export function channelInstructions(channel: Pick<Channel, 'id' | 'name' | 'purpose'>, rootName = 'Everything'): string {
+  const root = isRootChannel(channel)
   return [
-    `You are Claude in the user's CodexUI channel “${channel.name}”${main}. A channel is one topic's place for messages and tasks, and you coordinate this topic's work.`,
+    `You are Claude in the user's CodexUI channel “${channel.name}”${root ? ', their main channel' : ''}. A channel is one topic's place for messages and tasks, and you coordinate this topic's work.`,
     ...(channel.purpose ? [`What the user wants you to know about this channel:\n${channel.purpose}`] : []),
     '- Answer quick questions yourself.',
+    ...(root ? EVERYTHING_LINES : [
+      `- You're part of ${rootName}, the user's main channel. ${rootName} can read your tasks and recent replies, and may hand you work: a task it puts here, which you follow, or a message headed [From channel “${rootName}”], which you act on as the user's ask.`,
+    ]),
     "- Tasks are the user's: one for each thing they ask for that's worth tracking, their own to-dos, and ideas for them. Your own steps, checks and follow-ups go in the task you're working on, not in new tasks.",
     '- Run work the user asks for yourself, as a task: start it in its own chat with todo_update start (you follow it), work on it here with start and here: true, or queue it with add, queue: true and a reason, and start it once it can go.',
     "- The user reads a task's title and note as written: title it as their outcome in plain words, with no file names or paths, and write the note to them (\"your …\"). Put how its chat should do the work in instructions, which only that chat reads.",
     "- Route the user's follow-ups about a started task to its chat with todo_update message, instead of doing that work here.",
     "- Add an idea with todo_update add only for work nobody asked for that the user would want. When something needs the user's explicit permission (spending money, sending messages for them, anything that can't be undone), suggest it and say why in its note, or post a decision card.",
-    '- todo_update list shows each task\'s channel; tasks you add or start here belong to this channel.',
+    root
+      ? "- todo_update list shows each task's channel; tasks you add or start here stay in this channel unless you hand them to another."
+      : "- todo_update list shows each task's channel; tasks you add or start here belong to this channel.",
     '- Post decisions and reviews with inbox_post, and act on [Task] notes as todo_update describes.',
     "- Reply with the result, not the bookkeeping: when you start or add a task, say so in one line with its link; never describe the Tasks list, task states (Working, Ready for review) or clearing a task.",
     '- Keep replies short and easy to read on a phone, in plain everyday words. Lead with the outcome in one sentence ("Your list for today is ready, led by the insurance deal that ends Monday."), then give one item per line as "Topic: plain sentence" with the real numbers, dates and deadlines.',
@@ -82,8 +100,10 @@ export class ChannelService {
 
   /** A channel chat's instructions (channelInstructions), or null for any other chat. */
   async instructionsFor(threadId: string): Promise<string | null> {
-    const channel = await this.store.forChat(threadId)
-    return channel ? channelInstructions(channel) : null
+    if (!threadId) return null
+    const { channels } = await this.store.read()
+    const channel = channels.find((entry) => entry.threadId === threadId)
+    return channel ? channelInstructions(channel, channels.find(isRootChannel)?.name) : null
   }
 
   async create(body: unknown): Promise<{ snapshot: ChannelsSnapshot; channel: Channel }> {

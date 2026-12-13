@@ -61,7 +61,15 @@ make one chat.
 
 The chat's instructions are its system prompt: who it is, the channel's name
 and purpose, how it coordinates the work, and how it writes for a phone, in
-the voice [WRITING.md](WRITING.md) sets out. The Claude backend reads them at
+the voice [WRITING.md](WRITING.md) sets out. Everything's chat is also told
+that every other channel sits under it: it answers quick things itself, hands
+a topic that has its own channel to that channel and says so in one line ("I've
+handed this to holiday plans."), and suggests a channel for a new topic that
+keeps coming back. Every other channel's chat is told: "You're part of
+Everything, the user's main channel. Everything can read your tasks and recent
+replies, and may hand you work", a task it then follows, or a `[From channel
+“Everything”]` message it acts on as the user's ask (by Everything's name, if
+it was renamed). The Claude backend reads them at
 the start of every reply. When the name or purpose changes, the next reply
 starts a new Claude Code process with the new prompt. No chat's prompt is
 recorded in its session (`snapshot: false`), so the change applies to a resumed

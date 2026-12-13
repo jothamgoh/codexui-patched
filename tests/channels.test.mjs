@@ -374,6 +374,7 @@ test("a channel's instructions name it, carry its purpose, and say how it coordi
     "You are Claude in the user's CodexUI channel “Japan trip”. A channel is one topic's place for messages and tasks, and you coordinate this topic's work.",
     'What the user wants you to know about this channel:\nPlan the Nagano ski week, 23 to 30 Jan.',
     '- Answer quick questions yourself.',
+    "- You're part of Everything, the user's main channel. Everything can read your tasks and recent replies, and may hand you work: a task it puts here, which you follow, or a message headed [From channel “Everything”], which you act on as the user's ask.",
     "- Tasks are the user's: one for each thing they ask for that's worth tracking, their own to-dos, and ideas for them. Your own steps, checks and follow-ups go in the task you're working on, not in new tasks.",
     '- Run work the user asks for yourself, as a task: start it in its own chat with todo_update start (you follow it), work on it here with start and here: true, or queue it with add, queue: true and a reason, and start it once it can go.',
     "- The user reads a task's title and note as written: title it as their outcome in plain words, with no file names or paths, and write the note to them (\"your …\"). Put how its chat should do the work in instructions, which only that chat reads.",
@@ -389,6 +390,25 @@ test("a channel's instructions name it, carry its purpose, and say how it coordi
   const main = channelInstructions({ id: 'everything', name: 'Everything', purpose: '' })
   assert.match(main, /^You are Claude in the user's CodexUI channel “Everything”, their main channel\./u)
   assert.doesNotMatch(main, /wants you to know/u, 'no purpose, no purpose section')
+  assert.match(main, /\n- Every other channel sits under you, one topic each\. The channels tool lists them with their tasks, cards and last activity, and reads their recent replies/u)
+  assert.match(main, /\n- When the user asks for something that belongs to a topic with its own channel, hand it to that channel: put the task there with todo_update add or start and channel, or send its chat a message with the channels tool\. Say so in one line, such as "I've handed this to holiday plans\."/u)
+  assert.match(main, /\n- When a new topic looks likely to keep coming back, suggest a channel for it, with a name and a one-line purpose\./u)
+  assert.match(main, /tasks you add or start here stay in this channel unless you hand them to another\./u)
+  assert.doesNotMatch(main, /You're part of/u)
+  assert.match(channelInstructions({ id: 'ch_0123456789ab', name: 'Japan trip', purpose: '' }, 'Main'), /- You're part of Main, the user's main channel\. Main can read your tasks and recent replies, and may hand you work: .+\[From channel “Main”\]/u, 'Everything by the name it has')
+  assert.doesNotMatch(channelInstructions({ id: 'ch_0123456789ab', name: 'Japan trip', purpose: '' }), /channels tool/u, 'a channel under Everything reads only itself')
+})
+
+test("a channel's chat is told its place in the tree: Everything's over the others, each other one part of Everything by the name it has", async (t) => {
+  const { service } = await setUp(t)
+  const travel = (await service.create({ name: 'Travel', icon: 'plane', color: 'blue', purpose: 'Trips.' })).channel
+  await service.update('everything', { name: 'Main' })
+  const { threadId: travelChat } = await service.ensureChat(travel.id)
+  const { threadId: mainChat } = await service.ensureChat('everything')
+  assert.match(await service.instructionsFor(travelChat), /You're part of Main, the user's main channel\./u)
+  assert.match(await service.instructionsFor(mainChat), /^You are Claude in the user's CodexUI channel “Main”, their main channel\.[\s\S]+Every other channel sits under you/u)
+  assert.equal(await service.instructionsFor('claude-ordinary'), null)
+  assert.equal(await service.instructionsFor(''), null)
 })
 
 test('a damaged channels file is reported and never overwritten', async (t) => {

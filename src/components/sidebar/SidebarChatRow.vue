@@ -173,7 +173,7 @@ const props = defineProps<{
   /** Where the chat lives, after its line: its folder, or a helper's parent chat. '' in its own folder. */
   where: string
   active: boolean
-  /** "⌘3" while ⌘ is held. */
+  /** "⌘3" while ⌘ is held; "Ctrl+3" while Ctrl is, off a Mac. */
   shortcut: string
   /** Rename, pin and archive; a helper has none here. */
   actions: boolean

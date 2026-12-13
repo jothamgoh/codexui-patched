@@ -88,13 +88,13 @@
                 <Repeat aria-hidden="true" />
                 <span>{{ nextRun }}</span>
               </p>
-              <button v-if="action === 'openChat'" type="button" class="task-primary" title="Open chat (⌘↩)" @click="emit('openChat')">Open chat</button>
-              <button v-else-if="action === 'runNow' || action === 'runStarting'" type="button" class="task-primary" :disabled="runBusy" title="Run it now, as its repeat does (⌘↩)" data-task-run-now @click="runNow">
+              <button v-if="action === 'openChat'" type="button" class="task-primary" :title="`Open chat (${shortcutLabel('Enter', SHORTCUT_PLATFORM)})`" @click="emit('openChat')">Open chat</button>
+              <button v-else-if="action === 'runNow' || action === 'runStarting'" type="button" class="task-primary" :disabled="runBusy" :title="`Run it now, as its repeat does (${shortcutLabel('Enter', SHORTCUT_PLATFORM)})`" data-task-run-now @click="runNow">
                 <Play v-if="!runBusy" aria-hidden="true" />
                 {{ runBusy ? 'Starting…' : 'Run now' }}
               </button>
-              <button v-else-if="action === 'startNow'" type="button" class="task-primary is-secondary" title="Start now, before the chat that queued it does (⌘↩)" @click="startTask">Start now</button>
-              <button v-else type="button" class="task-primary" title="Start task (⌘↩)" @click="startTask">Start task</button>
+              <button v-else-if="action === 'startNow'" type="button" class="task-primary is-secondary" :title="`Start now, before the chat that queued it does (${shortcutLabel('Enter', SHORTCUT_PLATFORM)})`" @click="startTask">Start now</button>
+              <button v-else type="button" class="task-primary" :title="`Start task (${shortcutLabel('Enter', SHORTCUT_PLATFORM)})`" @click="startTask">Start task</button>
             </div>
           </div>
         </footer>
@@ -113,6 +113,7 @@ import { useMobile } from '../../../composables/useMobile'
 import { useSheetDrag } from '../../../composables/useSheetDrag'
 import { appScreen, recedeScreen } from '../../../utils/presentingScreen'
 import type { TaskPageAction } from '../../../utils/schedulesView'
+import { SHORTCUT_PLATFORM, shortcutLabel } from '../../../utils/shortcutKeys'
 import type { ChatPlan } from '../chat/plan'
 import TaskBrief, { type TaskChatState, type TaskEdit, type TaskResourceView } from './TaskBrief.vue'
 import type { TaskStateLine } from './useTaskView'

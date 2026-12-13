@@ -1,13 +1,15 @@
+import { hasPrimaryModifier, type ShortcutPlatform } from './shortcutKeys'
+
 export type ComposerKeyEvent = Pick<
   KeyboardEvent,
   'altKey' | 'ctrlKey' | 'isComposing' | 'key' | 'metaKey' | 'shiftKey'
 >
 
-export function shouldSubmitComposerWithCommandEnter(event: ComposerKeyEvent): boolean {
+/** ⌘↩ sends on a Mac, Ctrl+Enter on Linux and Windows; a plain Enter starts a new line. */
+export function shouldSubmitComposerWithCommandEnter(event: ComposerKeyEvent, platform: ShortcutPlatform): boolean {
   return event.key === 'Enter'
-    && event.metaKey
+    && hasPrimaryModifier(event, platform)
     && !event.altKey
-    && !event.ctrlKey
     && !event.shiftKey
     && !event.isComposing
 }

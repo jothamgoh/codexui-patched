@@ -627,6 +627,7 @@ import { useDictation } from '../../composables/useDictation'
 import { useComposerDraftStore } from '../../stores/composerDrafts'
 import { composerActions, composerPlaceholder, composerSettingsLayout, contextNote, REASONING_EFFORT_LABELS, shortModelLabel } from '../../utils/phoneChrome'
 import { shouldSubmitComposerWithCommandEnter } from '../../utils/composerKeyboard'
+import { SHORTCUT_PLATFORM } from '../../utils/shortcutKeys'
 import { settleComposerFocusAfterSubmit } from '../../utils/mobileComposerFocus'
 import { createVisibilityAwareInterval } from '../../utils/visibilityAwareInterval'
 import type {
@@ -1554,7 +1555,7 @@ function onInputChange(event: Event): void {
 }
 
 function onInputKeydown(event: KeyboardEvent): void {
-  if (shouldSubmitComposerWithCommandEnter(event)) {
+  if (shouldSubmitComposerWithCommandEnter(event, SHORTCUT_PLATFORM)) {
     event.preventDefault()
     onSubmit('steer')
     return

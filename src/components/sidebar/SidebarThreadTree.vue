@@ -52,7 +52,7 @@
               <IconTablerDots class="thread-icon" />
             </button>
             <div v-if="isOrganizeMenuOpen" class="organize-menu-panel" @click.stop>
-              <p class="organize-menu-title" title="⌘⌥[ / ⌘⌥] cycles them">Show</p>
+              <p class="organize-menu-title" :title="filterShortcutHint">Show</p>
               <button v-for="option in threadStatusFilterOptions" :key="option.value" class="organize-menu-item" :data-active="threadStatusFilter === option.value" type="button" @click="setThreadStatusFilter(option.value)">
                 <span>{{ option.label }} <span class="organize-menu-count">{{ option.count }}</span></span>
                 <span v-if="threadStatusFilter === option.value">✓</span>
@@ -287,6 +287,7 @@ import { readThreadSummaryOnce } from '../../api/threadSummaryCache'
 import { togglePinIntent, type SetThreadPinnedIntent } from '../../utils/pinnedThreads'
 import type { UiProjectGroup, UiThread } from '../../types/codex'
 import type { DeleteRefusal } from '../../utils/chatDelete'
+import { hasPrimaryModifier, SHORTCUT_PLATFORM, shortcutLabel } from '../../utils/shortcutKeys'
 import type { ChatActivityInput } from '../../utils/notificationActivity'
 import {
   buildChatsView,
@@ -647,8 +648,11 @@ const filteredRows = computed<ChatRow[]>(() => threadStatusFilter.value === 'all
 
 const isThreadFilterActive = computed(() => threadStatusFilter.value !== 'all')
 
+/** ⌘⌥[ and ⌘⌥] on a Mac, Ctrl+Alt+[ and Ctrl+Alt+] elsewhere, cycle the filters. */
+const filterShortcutHint = `${shortcutLabel('[', SHORTCUT_PLATFORM, { alt: true })} / ${shortcutLabel(']', SHORTCUT_PLATFORM, { alt: true })} cycles them`
+
 function onStatusFilterShortcut(event: KeyboardEvent): void {
-  if (!event.metaKey || !event.altKey || event.ctrlKey || event.shiftKey) return
+  if (!hasPrimaryModifier(event, SHORTCUT_PLATFORM) || !event.altKey || event.shiftKey) return
   if (event.code !== 'BracketLeft' && event.code !== 'BracketRight') return
 
   event.preventDefault()
@@ -673,7 +677,7 @@ const filterLabel = computed(() => threadStatusFilter.value === 'running' ? 'Onl
 
 const noMatchingThreadsLabel = computed(() => threadStatusFilter.value === 'running' ? 'No chats are running' : 'No unread chats')
 
-/** ⌘1–9, top to bottom as the list shows them. */
+/** ⌘1–9 (Ctrl+1–9 off a Mac), top to bottom as the list shows them. */
 const activeShortcutThreadIds = computed<string[]>(() => {
   const rows = props.compact
     ? compactRows.value.map((entry) => entry.row)
@@ -743,7 +747,7 @@ function isPinned(threadId: string): boolean {
 
 function getShortcutLabel(threadId: string): string {
   const index = activeShortcutThreadIds.value.indexOf(threadId)
-  return index >= 0 && index < 9 ? `⌘${index + 1}` : ''
+  return index >= 0 && index < 9 ? shortcutLabel(String(index + 1), SHORTCUT_PLATFORM) : ''
 }
 
 function normalizeThreadLabel(value: string): string {

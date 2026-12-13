@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import test from 'node:test'
+import { fileURLToPath } from 'node:url'
 import ts from 'typescript'
 
 const threadComposerSource = await readFile(
@@ -22,7 +23,14 @@ async function loadTypeScriptModule(sourcePath) {
 const mobileFocusModule = await loadTypeScriptModule(
   new URL('../src/utils/mobileComposerFocus.ts', import.meta.url),
 )
-const composerKeyboardModule = await loadTypeScriptModule(
+/** A module that imports others, bundled with them. */
+async function loadBundledModule(sourcePath) {
+  const { build } = await import('esbuild')
+  const { outputFiles } = await build({ entryPoints: [fileURLToPath(sourcePath)], bundle: true, write: false, format: 'esm', platform: 'node', logLevel: 'silent' })
+  return import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].contents).toString('base64')}`)
+}
+
+const composerKeyboardModule = await loadBundledModule(
   new URL('../src/utils/composerKeyboard.ts', import.meta.url),
 )
 const wakeLockModule = await loadTypeScriptModule(
@@ -125,7 +133,7 @@ test('folder paths under the home folder read from ~', () => {
 test('the composer sends with Command+Enter while plain Enter remains a newline', () => {
   assert.match(threadComposerSource, /<form class="thread-composer"[^>]*@submit\.prevent>/)
   assert.match(threadComposerSource, /class="thread-composer-submit"[\s\S]*?@click="onSubmit\('steer'\)"/)
-  assert.match(threadComposerSource, /shouldSubmitComposerWithCommandEnter\(event\)[\s\S]*?onSubmit\('steer'\)/)
+  assert.match(threadComposerSource, /shouldSubmitComposerWithCommandEnter\(event, SHORTCUT_PLATFORM\)[\s\S]*?onSubmit\('steer'\)/)
   assert.doesNotMatch(threadComposerSource, /event\.key === 'Enter' && !event\.shiftKey/)
 
   const keyEvent = (overrides = {}) => ({
@@ -138,11 +146,18 @@ test('the composer sends with Command+Enter while plain Enter remains a newline'
     ...overrides,
   })
 
-  assert.equal(shouldSubmitComposerWithCommandEnter(keyEvent({ metaKey: true })), true)
-  assert.equal(shouldSubmitComposerWithCommandEnter(keyEvent()), false)
-  assert.equal(shouldSubmitComposerWithCommandEnter(keyEvent({ ctrlKey: true })), false)
-  assert.equal(shouldSubmitComposerWithCommandEnter(keyEvent({ metaKey: true, shiftKey: true })), false)
-  assert.equal(shouldSubmitComposerWithCommandEnter(keyEvent({ metaKey: true, isComposing: true })), false)
+  // A Mac: ⌘↩, as it always was.
+  assert.equal(shouldSubmitComposerWithCommandEnter(keyEvent({ metaKey: true }), 'mac'), true)
+  assert.equal(shouldSubmitComposerWithCommandEnter(keyEvent(), 'mac'), false)
+  assert.equal(shouldSubmitComposerWithCommandEnter(keyEvent({ ctrlKey: true }), 'mac'), false)
+  assert.equal(shouldSubmitComposerWithCommandEnter(keyEvent({ metaKey: true, shiftKey: true }), 'mac'), false)
+  assert.equal(shouldSubmitComposerWithCommandEnter(keyEvent({ metaKey: true, isComposing: true }), 'mac'), false)
+  // Linux (Omarchy) and Windows: Ctrl+Enter.
+  assert.equal(shouldSubmitComposerWithCommandEnter(keyEvent({ ctrlKey: true }), 'other'), true)
+  assert.equal(shouldSubmitComposerWithCommandEnter(keyEvent({ metaKey: true }), 'other'), false)
+  assert.equal(shouldSubmitComposerWithCommandEnter(keyEvent(), 'other'), false)
+  assert.equal(shouldSubmitComposerWithCommandEnter(keyEvent({ ctrlKey: true, shiftKey: true }), 'other'), false)
+  assert.equal(shouldSubmitComposerWithCommandEnter(keyEvent({ ctrlKey: true, isComposing: true }), 'other'), false)
 })
 
 class FakeVisibilityDocument extends EventTarget {

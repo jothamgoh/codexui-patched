@@ -600,6 +600,7 @@ import MoreSheet, { type MoreAction } from './components/content/chrome/MoreShee
 import { useChatDetailsSheet } from './composables/useChatDetailsSheet'
 import { chatHeaderStatus, isCalmChat } from './utils/phoneChrome'
 import { deleteRefusal, stopThenDelete, type DeleteRefusal } from './utils/chatDelete'
+import { primaryModifierKey, SHORTCUT_PLATFORM, shortcutLabel } from './utils/shortcutKeys'
 import { taskChatIds, taskOfChat } from './utils/inboxTasks'
 import ThreadConversation from './components/content/ThreadConversation.vue'
 import ThreadComposer from './components/content/ThreadComposer.vue'
@@ -885,7 +886,9 @@ const threadComposerRef = ref<{
   focusComposer: () => void
 } | null>(null)
 let lastAppResumeRefreshAt = 0
-const chatSearchShortcutLabel = /Mac|iPhone|iPad|iPod/u.test(navigator.platform) ? '⌘K' : 'Ctrl K'
+const chatSearchShortcutLabel = shortcutLabel('K', SHORTCUT_PLATFORM)
+/** The key that, held, shows the chats' numbers: ⌘ on a Mac, Ctrl elsewhere (Omarchy keeps Super). */
+const shortcutModifierKey = primaryModifierKey(SHORTCUT_PLATFORM)
 
 const routeThreadId = computed(() => {
   const rawThreadId = route.params.threadId
@@ -2189,10 +2192,11 @@ function setSidebarCollapsed(nextValue: boolean): void {
 }
 
 function onWindowKeyDown(event: KeyboardEvent): void {
-  if (event.key === 'Meta') {
+  if (event.key === shortcutModifierKey) {
     isCommandKeyHeld.value = true
   }
   if (event.defaultPrevented) return
+  // Either key opens these, as it always has on a Mac; on Linux, Hyprland keeps Super, so it's Ctrl.
   if (!event.ctrlKey && !event.metaKey) return
   if (event.shiftKey || event.altKey) return
 
@@ -2231,7 +2235,7 @@ function onWindowKeyDown(event: KeyboardEvent): void {
 }
 
 function onWindowKeyUp(event: KeyboardEvent): void {
-  if (event.key === 'Meta') {
+  if (event.key === shortcutModifierKey) {
     isCommandKeyHeld.value = false
   }
 }

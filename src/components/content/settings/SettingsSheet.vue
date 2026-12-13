@@ -24,6 +24,12 @@
             <ChevronRight class="settings-sheet-chevron" aria-hidden="true" />
           </button>
         </div>
+        <section class="settings-section" aria-labelledby="settings-claude-title">
+          <p id="settings-claude-title" class="settings-label">Claude</p>
+          <div class="settings-group">
+            <SettingsRow kind="link" :icon="ShieldCheck" title="What Claude can do without asking" :value="rulesWords" @open="page = 'standingRules'" />
+          </div>
+        </section>
         <NotificationSettings @open="page = $event" />
         <VoiceSettings />
         <section class="settings-section" aria-labelledby="settings-general-title">
@@ -34,6 +40,7 @@
         </section>
       </div>
       <QuietHoursPage v-else-if="page === 'quietHours'" class="settings-sheet-page" />
+      <StandingRulesPage v-else-if="page === 'standingRules'" class="settings-sheet-page" />
       <MorningBriefSettings v-else class="settings-sheet-page" />
     </div>
   </BottomSheet>
@@ -41,23 +48,26 @@
 
 <script setup lang="ts">
 import { computed, watch } from 'vue'
-import { ArrowLeft, ChevronRight, UserRound } from '@lucide/vue'
+import { ArrowLeft, ChevronRight, ShieldCheck, UserRound } from '@lucide/vue'
 import BottomSheet from '@/components/ui/sheet/BottomSheet.vue'
 import { refreshNotificationSettings } from '../../../composables/useNotificationSettings'
 import { refreshProviderHealth, useAccountIdentity } from '../../../composables/useProviderHealth'
 import { useSettingsSheet, type SettingsPage } from '../../../composables/useSettingsSheet'
+import { useStandingRules } from '../../../composables/useStandingRules'
 import { useWebPushNotifications } from '../../../composables/useWebPushNotifications'
 import MorningBriefSettings from './MorningBriefSettings.vue'
 import NotificationSettings from './NotificationSettings.vue'
 import QuietHoursPage from './QuietHoursPage.vue'
+import SettingsRow from './SettingsRow.vue'
+import StandingRulesPage from './StandingRulesPage.vue'
 import VoiceSettings from './VoiceSettings.vue'
 import './settings.css'
 
 /**
  * Settings, as Claude Duet shows them from the round button with Jo's initial: who is signed in,
- * Notifications (with Quiet hours and the Morning brief on pages of their own), voice commands,
- * and the app's own settings, which App passes in as `general`. A sheet on a phone, a dialog on a
- * wider screen.
+ * what Claude can do without asking (his standing rules, on a page of its own), Notifications (with
+ * Quiet hours and the Morning brief on pages of their own), voice commands, and the app's own
+ * settings, which App passes in as `general`. A sheet on a phone, a dialog on a wider screen.
  */
 const emit = defineEmits<{
   /** "Accounts and usage": the accounts card, where Codex and Claude sign in. */
@@ -67,9 +77,18 @@ const emit = defineEmits<{
 const { open, page } = useSettingsSheet()
 const { email, initial } = useAccountIdentity()
 const { initializeWebPushNotifications } = useWebPushNotifications()
+const { standingRules, refresh: refreshStandingRules } = useStandingRules()
 
-const TITLES: Record<SettingsPage, string> = { main: 'Settings', quietHours: 'Quiet hours', morningBrief: 'Morning brief' }
+const TITLES: Record<SettingsPage, string> = { main: 'Settings', quietHours: 'Quiet hours', morningBrief: 'Morning brief', standingRules: 'Without asking' }
 const title = computed(() => TITLES[page.value])
+
+/** "3 rules", "1 rule" or "None"; nothing while they load. */
+const rulesWords = computed(() => {
+  const count = standingRules.value?.rules.length
+  if (count === undefined) return ''
+  if (count === 0) return 'None'
+  return `${String(count)} ${count === 1 ? 'rule' : 'rules'}`
+})
 
 function setOpen(value: boolean): void {
   open.value = value
@@ -81,6 +100,7 @@ watch(open, (isOpen) => {
   void initializeWebPushNotifications(true)
   void refreshNotificationSettings()
   void refreshProviderHealth()
+  void refreshStandingRules()
 })
 </script>
 

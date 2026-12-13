@@ -19,6 +19,8 @@ type ChannelServiceOptions = {
   publish: (method: string, params: unknown) => void
   /** Hears that a channel was removed, once it is gone, so what it owned goes too, such as its check-in. */
   removed?: (channelId: string) => Promise<void>
+  /** The user's standing rules (standingRulesStore.ts), which every channel's chat follows; none when left out. */
+  standingRules?: () => Promise<string[]>
 }
 
 type ChannelChat = { threadId: string; snapshot: ChannelsSnapshot }
@@ -88,6 +90,15 @@ function mailLine(root: boolean): string {
 }
 
 /**
+ * What heads the user's standing rules (types/standingRules.ts) in a channel's instructions: they win
+ * over the lines before them, except that no rule loosens product principle 10, never to spend, send
+ * or delete without the user's explicit OK. A task's chat gets no channel instructions, so the
+ * channel passes on the rules that apply to a task it starts.
+ */
+export const STANDING_RULES_INTRO =
+  "The user's standing rules, in their own words: what you may do without asking, and what to leave alone. Follow them over the lines above where the two differ, but no rule lets you spend, send or delete anything for the user without their explicit OK. Pass on the ones that apply to a task you start, in its instructions."
+
+/**
  * What Everything's chat is told beyond any channel's: every other channel sits under it, it reads
  * them with the channels tool, and hands a topic with its own channel to that channel.
  */
@@ -101,10 +112,11 @@ const EVERYTHING_LINES = [
  * What a channel's chat is told, as its system prompt, at the start of every reply: who it is, the
  * channel's purpose, how it coordinates the channel's work, and how it checks the user's mail when
  * asked. Everything's chat is told it is the main channel over the others; every other channel's,
- * that it is part of Everything (named `rootName`), which reads it and may hand it work. Kept short
- * and in line with the tools' descriptions, which carry the details.
+ * that it is part of Everything (named `rootName`), which reads it and may hand it work. The user's
+ * standing rules come last, in their words. Kept short and in line with the tools' descriptions,
+ * which carry the details.
  */
-export function channelInstructions(channel: Pick<Channel, 'id' | 'name' | 'purpose'>, rootName = 'Everything'): string {
+export function channelInstructions(channel: Pick<Channel, 'id' | 'name' | 'purpose'>, rootName = 'Everything', standingRules: string[] = []): string {
   const root = isRootChannel(channel)
   return [
     `You are Claude in the user's CodexUI channel “${channel.name}”${root ? ', their main channel' : ''}. A channel is one topic's place for messages and tasks, and you coordinate this topic's work.`,
@@ -136,6 +148,7 @@ export function channelInstructions(channel: Pick<Channel, 'id' | 'name' | 'purp
     `- ${FILE_NAMES_RULE}`,
     '- Say who does what ("buying it is yours to do") and what you didn\'t do or couldn\'t see ("I didn\'t send anything." "Your calendar isn\'t connected, so it\'s not in here."). Suggest as "I suggest X, since Y", and offer more as "I can check whether…".',
     '- When you ask the user to choose, say which you suggest and why, then end the reply with the question and the choices as a short numbered list: each shows as a button the user taps to answer.',
+    ...(standingRules.length > 0 ? [`- ${STANDING_RULES_INTRO}`, ...standingRules.map((rule) => `  - ${rule}`)] : []),
   ].join('\n')
 }
 
@@ -150,6 +163,7 @@ export class ChannelService {
   private readonly checkFolder: (path: string) => Promise<string>
   private readonly publish: (method: string, params: unknown) => void
   private readonly removed: ChannelServiceOptions['removed']
+  private readonly standingRules: () => Promise<string[]>
   /** Chats being made, by channel, so two opens at once make one chat. */
   private readonly ensuring = new Map<string, Promise<ChannelChat>>()
 
@@ -160,6 +174,7 @@ export class ChannelService {
     this.checkFolder = options.checkFolder
     this.publish = options.publish
     this.removed = options.removed
+    this.standingRules = options.standingRules ?? (async () => [])
   }
 
   read(): Promise<ChannelsSnapshot> {
@@ -171,12 +186,20 @@ export class ChannelService {
     return this.store.forChat(threadId)
   }
 
-  /** A channel chat's instructions (channelInstructions), or null for any other chat. */
+  /**
+   * A channel chat's instructions (channelInstructions), with the user's standing rules as they are
+   * now, or null for any other chat. Rules that can't be read leave the chat its other instructions.
+   */
   async instructionsFor(threadId: string): Promise<string | null> {
     if (!threadId) return null
     const { channels } = await this.store.read()
     const channel = channels.find((entry) => entry.threadId === threadId)
-    return channel ? channelInstructions(channel, channels.find(isRootChannel)?.name) : null
+    if (!channel) return null
+    const rules = await this.standingRules().catch((error: unknown) => {
+      warn(error)
+      return []
+    })
+    return channelInstructions(channel, channels.find(isRootChannel)?.name, rules)
   }
 
   async create(body: unknown): Promise<{ snapshot: ChannelsSnapshot; channel: Channel }> {

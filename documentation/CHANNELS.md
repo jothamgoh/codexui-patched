@@ -138,6 +138,21 @@ says they'll do by a time ("I'll send it tomorrow") becomes their own to-do
 due then (`COMMITMENTS_RULE`), and every check-in reminds them when it comes
 due, with a draft ready when one helps.
 
+### Standing rules
+
+As in Duet, the user tells Claude once what it can do without asking, or what
+to leave alone, under Settings › What Claude can do without asking: a list of
+plain sentences, each written or dictated with its mic ("Add bills as to-dos
+without asking", "Never touch my personal Gmail"), saved with Save. Every
+channel's chat gets them at the end of its instructions, in the user's words,
+headed by `STANDING_RULES_INTRO`: they win over the lines before them, but no
+rule lets a chat spend, send or delete anything without the user's explicit
+OK (product principle 10), and the chat passes on the ones that apply to a
+task it starts, in that task's instructions. They are read at the start of
+each reply, so a change reaches every channel's chat at its next reply, which
+starts a new Claude Code process because its instructions changed. Rules that
+can't be read leave the chat its other instructions.
+
 ## Everything and the channels under it
 
 As in Duet, Everything is the root, the user's main channel, and every other
@@ -324,8 +339,9 @@ Channels live in `$CODEX_HOME/codexui-channels.json` (mode 600, written
 atomically). Everything is not saved until it changes; until then it runs in
 the folder new chats default to as far as the server knows: the active
 project, else the first saved one, else the home folder. Messages on their way
-to task chats wait in `$CODEX_HOME/codexui-task-messages.json`. A damaged file
-is reported and never overwritten.
+to task chats wait in `$CODEX_HOME/codexui-task-messages.json`, and the
+standing rules in `$CODEX_HOME/codexui-standing-rules.json`, never in the
+repository. A damaged file is reported and never overwritten.
 
 | Request | Answer |
 |---|---|
@@ -334,6 +350,12 @@ is reported and never overwritten.
 | `PATCH /codex-api/channels/<id>` with any of those fields | `{ data: snapshot }` |
 | `DELETE /codex-api/channels/<id>` | `{ data: snapshot }` |
 | `POST /codex-api/channels/<id>/chat` | `{ data: { threadId, snapshot } }` |
+| `GET /codex-api/standing-rules` | `{ data: { rules, updatedAtIso } }` |
+| `PUT /codex-api/standing-rules` `{ rules }` | `{ data: { rules, updatedAtIso } }` |
+
+A save of the standing rules keeps each as one line, in the order given,
+leaving out empty ones and repeats in any case; it takes at most 20 rules of
+at most 300 characters (`src/types/standingRules.ts`).
 
 A name is required, at most 40 characters, and unique ignoring case. The icon
 and colour come from the lists in `src/types/channels.ts`. A purpose is at

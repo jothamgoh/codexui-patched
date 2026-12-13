@@ -112,7 +112,8 @@
             v-bind="linkAttrs(resource.link)"
             @click="onLinkClick($event, resource.link)"
           >
-            <span class="task-resource-tile" aria-hidden="true">
+            <ChannelIcon v-if="resource.channel" :icon="resource.channel.icon" :color="resource.channel.color" tile />
+            <span v-else class="task-resource-tile" aria-hidden="true">
               <MessageCircle v-if="resource.link.kind === 'chat'" />
               <FileText v-else-if="resource.link.kind === 'file'" />
               <Globe v-else />
@@ -151,12 +152,14 @@
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { ArrowUpRight, ChevronRight, FileText, Globe, MessageCircle } from '@lucide/vue'
 import type { TodoItem, TodoLink } from '../../../api/chatTasks'
+import type { Channel } from '../../../types/channels'
 import { useTaskPage } from '../../../composables/useTaskPage'
 import { useTodos } from '../../../composables/useTodos'
 import { isSuggestedTodo, taskDueLine, taskTimeLabel, todoLinkState } from '../../../utils/inboxTasks'
 import { capitalized } from '../../../utils/relativeTime'
 import type { InboxTone } from '../../../utils/notificationActivity'
 import type { TaskState } from '../../../utils/tasksView'
+import ChannelIcon from '../channels/ChannelIcon.vue'
 import { withTaskLinkStates } from '../chat/appLinks'
 import { renderChatMarkdown } from '../chat/chatMarkdown'
 import type { ChatPlan } from '../chat/plan'
@@ -166,7 +169,8 @@ import { stepsFolded, stepsHeading, stepsPhase, stepViews, type StepState } from
 import TaskMadeSection from './TaskMadeSection.vue'
 
 export type TaskChatState = { label: string; state: TaskState; tone: InboxTone; update: string; agent: 'Claude' | 'Codex' }
-export type TaskResourceView = { key: string; title: string; detail: string; link: TodoLink }
+/** A resource as the page lists it; a channel's chat carries its channel's icon and colour for its tile. */
+export type TaskResourceView = { key: string; title: string; detail: string; link: TodoLink; channel: Pick<Channel, 'icon' | 'color'> | null }
 /** An edit to one task, named by id (taskBriefEditor.ts). */
 export type TaskEdit = BriefEdit
 

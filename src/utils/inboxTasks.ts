@@ -1,4 +1,5 @@
 import type { TodoItem, TodoLink, TodoResource } from '../api/chatTasks'
+import type { Channel } from '../types/channels'
 import type { TaskState } from './tasksView'
 import { daysFromNow, formatDay, formatWhen } from './relativeTime'
 import { chatPageHref } from './taskLinks'
@@ -272,6 +273,30 @@ export function taskTimeLabel(iso: string | null | undefined, now: Date): string
   const days = daysFromNow(iso ?? '', now.getTime())
   if (days === null) return ''
   return Math.abs(days) < 7 ? formatWhen(iso ?? '', now.getTime()) : formatDay(iso ?? '', { nowMs: now.getTime() })
+}
+
+/** Whether a task's Resources list this chat (todoResources), so its page names the chat there alone. */
+export function resourcesListChat(todo: Partial<Pick<TodoItem, 'suggestedByThreadId' | 'resources'>>, threadId: string): boolean {
+  return todoResources(todo).some((resource) => resource.link.kind === 'chat' && resource.link.target === threadId)
+}
+
+/** A chat as a task's Resources show it: its name, its second line, and for a channel's chat that channel's tile. */
+export type ChatResourceView = { title: string; detail: string; channel: Pick<Channel, 'icon' | 'color'> | null }
+
+/**
+ * A chat in a task's Resources. A channel's chat is that channel, as the channels drawer names it:
+ * the channel's name over "Channel", on its icon's tile, whatever its chat is called and whatever
+ * second line the chat that wrote the task gave it. Any other chat: its title over "Claude Code, 11
+ * Dec" (chatResourceDetail). A name the chat that wrote the task gave (`label`) comes first.
+ */
+export function chatResourceView(
+  resource: Pick<TodoResource, 'label' | 'detail'>,
+  chat: { threadId: string; title: string; createdAtIso: string | null | undefined; channel: Pick<Channel, 'name' | 'icon' | 'color'> | null },
+  now: Date,
+): ChatResourceView {
+  const { channel } = chat
+  if (channel) return { title: resource.label ?? channel.name, detail: 'Channel', channel: { icon: channel.icon, color: channel.color } }
+  return { title: resource.label ?? (chat.title || 'A chat'), detail: resource.detail ?? chatResourceDetail(chat.threadId, chat.createdAtIso, now), channel: null }
 }
 
 /** A chat as Resources names it under its title: "Claude Code, 11 Dec" or "Codex, 11 Dec". */

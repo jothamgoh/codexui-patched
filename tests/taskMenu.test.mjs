@@ -51,6 +51,14 @@ test('a task page shows no Due date or Repeat chips: its due date and repeat are
   assert.match(brief, /<button v-if="repeatLine"[^>]*data-task-repeat/u, 'the repeat line, once set')
 })
 
+test("a channel in Resources is drawn on its own icon's tile, and the brief names no chat twice", () => {
+  const brief = template('src/components/content/tasks/TaskBrief.vue')
+  assert.match(brief, /<ChannelIcon v-if="resource\.channel"[^>]*tile/u)
+  const view = readFileSync(`${root}src/components/content/tasks/useTaskView.ts`, 'utf8')
+  const body = (name) => view.slice(view.indexOf(`const ${name} = computed(`), view.indexOf('\n  })', view.indexOf(`const ${name} = computed(`)))
+  for (const line of ['byChat', 'followedBy']) assert.match(body(line), /resourcesListChat\(/u, `${line}: a chat Resources list is not named again above them`)
+})
+
 test('the title and note read as text: Rename and the note are in the ⋯, not a pencil or an "Add a note" on the page', () => {
   const note = (hasNote) => rows({ hasNote }).find((row) => row.id === 'note')
   assert.equal(note(true).label, 'Edit note')

@@ -22,6 +22,8 @@ import { inputRequestSummary, readInputRequestDetail } from '../../utils/inputRe
 import { itemStep } from '../../utils/liveSteps'
 import { activityThreadTitle } from '../../utils/notificationActivity'
 import { compactNotificationText, markdownToNotificationText, removeWritingBlockMarkers } from '../../utils/notificationText'
+import { isTaskNotesOnly } from '../../utils/chatMail'
+import { isSilentTurn, mayBeSilentReply } from '../../utils/silentReplies'
 import { withoutTaskNoteReminders } from '../../utils/taskNotes'
 import { GOAL_CONTINUATION_TAG } from '../claudeTranscript'
 import { continueNote } from '../../utils/continueNotes'
@@ -361,9 +363,22 @@ function replyText(items: RawRecord[], status: TurnStatus): string {
   return readString((messages.filter((item) => item.phase !== 'commentary').at(-1) ?? messages.at(-1))?.text)
 }
 
+/** A finished turn that said nothing to the user (isSilentTurn), which the watch leaves out as the phone does. */
+function isSilentWatchTurn(turn: RawRecord): boolean {
+  if (readTurnStatus(turn.status) !== 'completed') return false
+  const items = itemsOf(turn)
+  const prompt = items.find((item) => item.type === 'userMessage')
+  return isSilentTurn(replyText(items, 'completed'), prompt ? isTaskNotesOnly(readUserMessage(prompt).raw) : false)
+}
+
+/** A chat's turns as the watch shows them: without the replies that said nothing. */
+function shownTurns(thread: RawRecord): RawRecord[] {
+  return turnsOf(thread).filter((turn) => !isSilentWatchTurn(turn))
+}
+
 /** The newest turn with an answer, and the answer: a running turn counts only once its final answer is in. */
 export function latestReply(thread: RawRecord): { turnId: string; text: string } | null {
-  const turns = turnsOf(thread)
+  const turns = shownTurns(thread)
   for (let index = turns.length - 1; index >= 0; index -= 1) {
     const turn = turns[index]
     const text = replyText(itemsOf(turn), readTurnStatus(turn.status)).trim()
@@ -485,8 +500,11 @@ function describeStep(item: RawRecord): string | null {
   switch (item.type) {
     case 'userMessage':
       return 'Thinking'
-    case 'agentMessage':
-      return item.phase === 'final_answer' ? 'Writing the reply' : firstSentence(readString(item.text)) || 'Writing'
+    case 'agentMessage': {
+      // Words that may yet be only NO_REPLY never show (silentReplies.ts).
+      const text = readString(item.text)
+      return item.phase === 'final_answer' || (text.trim() && mayBeSilentReply(text)) ? 'Writing the reply' : firstSentence(text) || 'Writing'
+    }
     case 'askedQuestions':
       return 'Waiting for your answer'
     case 'contextCompaction':
@@ -739,7 +757,7 @@ export function buildChatPage(input: {
   limit?: number
 }): ChatPage | null {
   const { thread, activity } = input
-  const turns = turnsOf(thread)
+  const turns = shownTurns(thread)
   const end = input.before ? turns.findIndex((turn) => readString(turn.id) === input.before) : turns.length
   if (end < 0) return null
   const start = Math.max(0, end - clampTurnLimit(input.limit))

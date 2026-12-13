@@ -156,6 +156,20 @@ test('an interrupted, failed or unfinished last turn gives way to the turn befor
   }
 })
 
+test('a turn whose last words were only NO_REPLY gives way to the reply before it', async (t) => {
+  const directory = await tempDir(t)
+  const chat = transcript()
+  chat.prompt('Write me a birthday toast')
+  chat.reply('Started it. Your toast is on its way.')
+  chat.prompt('[Task] “Write a birthday toast” finished a reply (task td1, chat claude-t1):\nYour toast is ready.\n(The user sees this note as a card. If you have nothing to add, reply with only NO_REPLY.)')
+  const tool = chat.toolCall('Let me look at the task.')
+  chat.toolResult(tool)
+  chat.reply('`NO_REPLY`.')
+  chat.bookkeeping()
+  const { outcome } = await readTranscriptOutcome(await writeTranscript(directory, 'silent', chat))
+  assert.equal(outcome?.body, 'Started it. Your toast is on its way.', "neither NO_REPLY nor the words before it in that reply are the chat's last reply")
+})
+
 test('a transcript without a finished turn has no outcome', async (t) => {
   const directory = await tempDir(t)
   const chat = transcript()
@@ -244,6 +258,7 @@ test("a Codex turn's outcome is its final answer, once it completed", () => {
   assert.equal(codexTurnOutcome(codexTurn('t2', 'interrupted', 'Partial.')), null)
   assert.equal(codexTurnOutcome(codexTurn('t3', 'failed', '')), null)
   assert.equal(codexTurnOutcome(codexTurn('t4', 'completed', '')), null, 'a turn that said nothing')
+  assert.equal(codexTurnOutcome(codexTurn('t5', 'completed', 'NO_REPLY')), null, 'a turn that said only NO_REPLY')
 })
 
 function fakeCodex(turnsByThread) {

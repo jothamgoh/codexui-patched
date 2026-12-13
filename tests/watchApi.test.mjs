@@ -832,6 +832,29 @@ test('GET chat: the chat state comes from its own last turn', async (t) => {
   assert.equal((await read('background')).backgroundTasks, 2)
 })
 
+test('GET chat: a reply that said nothing is left out, as the phone leaves it out; the chat shows the reply before it', async (t) => {
+  const { world, bridge, push } = fakeWorld()
+  const note = '[Task] “Write a birthday toast” finished a reply (task td1, chat claude-t1):\nYour toast is ready.\n(The user sees this note as a card. If you have nothing to add, reply with only NO_REPLY.)'
+  const turn = (id, minutesAgo, text, reply, status = 'completed') => ({
+    id, status, itemsView: 'full', error: null, startedAt: S(minutesAgo), completedAt: status === 'inProgress' ? null : S(minutesAgo) + 5, durationMs: 5_000,
+    items: [userMessage(`${id}-u`, text), ...(reply === null ? [] : [{ type: 'agentMessage', id: `${id}-a`, text: reply, phase: status === 'inProgress' ? null : 'final_answer' }])],
+  })
+  world.add(codexChat('channel', 'Birthday plans', '/work/a', 5, [
+    turn('t1', 40, 'Write me a birthday toast', 'Started it. Your toast is on its way.'),
+    turn('t2', 30, note, 'NO_REPLY'),
+    turn('t3', 20, note, null),
+    turn('t4', 10, 'Anything to add?', '**`no_reply`.**'),
+  ]))
+  world.add(codexChat('streaming', 'Streaming chat', '/work/a', 5, [turn('s1', 1, note, 'NO_REP', 'inProgress')]))
+  const { call } = await startWatch(t, { world, bridge, push })
+  const page = (await call('chat?id=channel')).json
+  assert.deepEqual(page.turns.map((shown) => shown.id), ['t1'])
+  assert.deepEqual([page.chat.state, page.chat.line], ['done', 'Started it. Your toast is on its way.'])
+  assert.deepEqual(mapping.latestReply(world.threads.get('channel')), { turnId: 't1', text: 'Started it. Your toast is on its way.' }, 'what a summary of the chat reads')
+  assert.equal((await call('chat?id=streaming')).json.working.line, 'Writing the reply', 'words that may yet be only NO_REPLY never show')
+})
+
+// --- Actions ----------------------------------------------------------------------
 // --- Actions ----------------------------------------------------------------------
 
 test('POST send steers a running reply through the composer path and plainly sends otherwise', async (t) => {

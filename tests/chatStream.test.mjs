@@ -242,6 +242,12 @@ test('the details sheet reads the outcome, changes and a tool summary from the m
   assert.deepEqual(['xhigh', 'high', 'max', 'turbo'].map(effortLabel), ['Extra high', 'High', 'Max', 'Turbo'], "the composer's effort words")
   assert.equal(displayFolderPath('/Users/you/workspace/repos/gp-ai', '/Users/you'), '~/workspace/repos/gp-ai')
   assert.equal(outcomeFrom(messages, null), 'The new launcher is written and tested. Installing it is yours.')
+  const quiet = [
+    ...messages,
+    { id: 'u3', role: 'user', text: '[Task] “Install the launcher” was marked done (task td1).', turnId: 'c' },
+    { id: 'r3', role: 'assistant', text: '`NO_REPLY`', phase: 'final_answer', turnId: 'c' },
+  ]
+  assert.equal(outcomeFrom(quiet, null), 'The new launcher is written and tested. Installing it is yours.', 'NO_REPLY is no outcome')
   const changes = changesFrom(messages)
   assert.deepEqual(changes.files.map((file) => [file.path, file.additions, file.deletions, file.messageId]), [['x/run.sh', 7, 4, 'b:turn-diff'], ['y.md', 1, 0, 'b:turn-diff']])
   assert.deepEqual([changes.additions, changes.deletions], [8, 4])

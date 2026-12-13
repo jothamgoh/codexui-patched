@@ -2,6 +2,7 @@ import type { TodoUpdate } from '../../../api/chatTasks'
 import type { UiMessage } from '../../../types/codex'
 import { chatPreviewText } from '../../../utils/chatMail'
 import { splitSentences } from '../../../utils/notificationText'
+import { isSilentReply } from '../../../utils/silentReplies'
 import { capitalized, formatWhen } from '../../../utils/relativeTime'
 import type { TurnTimes } from './streamMarks'
 import { workStepFor } from './workLog'
@@ -49,12 +50,15 @@ export function goalFrom(prompt: string): string {
   return firstSentences(withoutAttachments, 3, 320)
 }
 
-/** Each turn's answer: its final answer, or the last thing the agent said once the turn ended. */
+/**
+ * Each turn's answer: its final answer, or the last thing the agent said once the turn ended; never
+ * NO_REPLY, which said nothing (silentReplies.ts).
+ */
 function answersByTurn(messages: readonly UiMessage[], liveTurnId: string | null): Map<string, UiMessage> {
   const answers = new Map<string, UiMessage>()
   const finals = new Set<string>()
   for (const message of messages) {
-    if (message.role !== 'assistant' || !message.turnId || !message.text.trim() || message.asyncQuestions?.length) continue
+    if (message.role !== 'assistant' || !message.turnId || isSilentReply(message.text) || message.asyncQuestions?.length) continue
     if (message.phase === 'final_answer') {
       answers.set(message.turnId, message)
       finals.add(message.turnId)

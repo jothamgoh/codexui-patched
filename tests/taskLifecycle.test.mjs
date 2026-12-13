@@ -312,6 +312,14 @@ test('a reply that wrote the line alerts with it; a task with no line gets its f
   // A chat with no open task of its own is left alone.
   replied('Hello there. All good.', 'chat-x')
   assert.equal(completed({}, 'chat-x').codexuiTaskLine, undefined)
+
+  // NO_REPLY said nothing: it never becomes a task's line.
+  const quiet = await task('Write a birthday toast', { threadId: 'chat-q' })
+  started('chat-q')
+  replied('`NO_REPLY`.', 'chat-q')
+  completed({}, 'chat-q')
+  await new Promise((resolve) => setTimeout(resolve, 30))
+  assert.equal((await find(quiet.id)).headline, undefined)
 })
 
 test("a reply that flags nothing new keeps the task's line from before it, as Duet's Idle rows keep their last result", async (t) => {

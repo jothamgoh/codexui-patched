@@ -193,6 +193,21 @@ test('replies in a row make one note, carrying the last one, even when together 
   assert.match(shown(chats.sent()[0]), /finished a reply \(task [^)]+, chat chat-t\):\nBooked the Tabirai 4WD\.$/u)
 })
 
+test("a task chat's reply that said only NO_REPLY sends no note, even with news, and its last reply stays the one before", async (t) => {
+  const { chats, emit, follower, reply, startTask, todos } = await setUp(t)
+  const todo = await startTask()
+  await reply('chat-t', 'Booked a 4WD at Iiyama station.')
+  await eventually(() => assert.equal(chats.sent('chat-c').length, 1))
+  emit('turn/started', { threadId: 'chat-t', turn: { id: 'quiet' } })
+  await todos.update(todo.id, { steps: [{ text: 'Book the car', status: 'done', result: 'Booked the 4WD' }] }, 'chat-t')
+  emit('item/completed', { threadId: 'chat-t', turnId: 'quiet', item: { type: 'agentMessage', id: 'm-quiet', text: '`NO_REPLY`' } })
+  emit('turn/completed', { threadId: 'chat-t', turn: { id: 'quiet', status: 'completed', items: [], error: null } })
+  await delay(SETTLE_MS * 3)
+  assert.equal(chats.sent('chat-c').length, 1, 'NO_REPLY told nobody anything')
+  const [progress] = (await follower.progress([(await todos.list()).find((entry) => entry.id === todo.id)])).values()
+  assert.deepEqual([progress.state, progress.outcome], ['finished', 'Booked a 4WD at Iiyama station.'])
+})
+
 test('a failed reply says it stopped with an error', async (t) => {
   const { chats, reply, startTask } = await setUp(t)
   const todo = await startTask()

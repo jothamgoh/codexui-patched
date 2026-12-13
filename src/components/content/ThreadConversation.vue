@@ -530,6 +530,7 @@
       :model-options="modelOptions ?? []"
       :agent-name="agentName"
       :todo-text="chatTodo?.text ?? ''"
+      :todo-updates="chatTodo?.updates ?? []"
       :sheet="isMobile"
       @close="closeChatDetails()"
       @open-file="openReviewForFile"

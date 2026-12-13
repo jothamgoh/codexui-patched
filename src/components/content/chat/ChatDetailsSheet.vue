@@ -2,23 +2,25 @@
 import { computed, ref } from 'vue'
 import { DialogContent, DialogDescription, DialogOverlay, DialogPortal, DialogRoot, DialogTitle, VisuallyHidden } from 'reka-ui'
 import BottomSheet from '@/components/ui/sheet/BottomSheet.vue'
+import type { TodoUpdate } from '../../../api/chatTasks'
 import type { UiMessage } from '../../../types/codex'
 import type { OpenChatContext } from '../../../utils/conversationMessages'
 import { setThreadName, type AvailableModel } from '../../../api/codexGateway'
 import { useCloseOnLeave } from '../../../composables/useCloseOnLeave'
-import { shortModelLabel } from '../../../utils/phoneChrome'
-import { capitalized, formatDayTime, formatWhen } from '../../../utils/relativeTime'
+import { useHomeDirectory } from '../../../composables/useHomeDirectory'
+import { displayFolderPath, effortLabel, shortModelLabel } from '../../../utils/phoneChrome'
+import { formatDayTime, formatWhen } from '../../../utils/relativeTime'
 import ChatDetailsBody, { type ChatDetailsView } from './ChatDetailsBody.vue'
 import {
-  changesFrom, decisionsFrom, goalFrom, modelLabel, outcomeFrom, workSummaryFor, type ChangedFile,
+  changesFrom, goalFrom, modelLabel, outcomeFrom, taskUpdatesFrom, workSummaryFor, type ChangedFile,
 } from './chatDetails'
 import type { TurnTimes } from './streamMarks'
 import type { ChatPlan } from './plan'
 
 /**
- * The chat details (Duet's task sheet): the goal or outcome, what the agent is
- * doing or did, decisions, changes and the session. A bottom sheet on phones
- * and a panel on the right on wider screens.
+ * The chat details (Duet's task sheet): the goal or outcome, what the agent is doing or did (its
+ * plan and the tools it used), a task's decisions and updates, changes and the session. A bottom
+ * sheet on phones and a panel on the right on wider screens.
  */
 const props = defineProps<{
   open: boolean
@@ -35,6 +37,8 @@ const props = defineProps<{
   agentName: string
   /** The to-do this chat was started from; its words are the goal. */
   todoText: string
+  /** That to-do's decisions and updates, oldest first; none for a plain chat. */
+  todoUpdates: readonly TodoUpdate[]
   sheet: boolean
 }>()
 
@@ -45,6 +49,8 @@ function displayModel(model: string): string {
   const option = props.modelOptions.find((candidate) => candidate.id === model)
   return option?.label ? shortModelLabel(option.label) : modelLabel(model)
 }
+
+const homeDirectory = useHomeDirectory()
 
 /** A new name, shown at once while the chat list catches up. */
 const renamed = ref<{ threadId: string; title: string } | null>(null)
@@ -75,8 +81,8 @@ const view = computed<ChatDetailsView>(() => {
   const session = [
     { label: 'Runs with', value: props.agentName },
     ...(context?.model ? [{ label: 'Model', value: displayModel(context.model) }] : []),
-    ...(context?.reasoningEffort ? [{ label: 'Effort', value: context.reasoningEffort.charAt(0).toUpperCase() + context.reasoningEffort.slice(1) }] : []),
-    ...(thread?.cwd ? [{ label: 'Folder', value: thread.cwd }] : []),
+    ...(context?.reasoningEffort ? [{ label: 'Effort', value: effortLabel(context.reasoningEffort) }] : []),
+    ...(thread?.cwd ? [{ label: 'Folder', value: displayFolderPath(thread.cwd, homeDirectory.value) }] : []),
     ...(Number.isFinite(createdMs) ? [{ label: 'Started', value: formatDayTime(createdMs, { nowMs: Date.now() }) }] : []),
   ]
   return {
@@ -88,7 +94,7 @@ const view = computed<ChatDetailsView>(() => {
     steps: props.plan?.steps ?? [],
     planNote: props.plan?.explanation ?? '',
     workSummary: workSummaryFor(lastTurnMessages, lastTurnId ? props.turnTimes.get(lastTurnId) : undefined),
-    decisions: decisionsFrom(messages, props.turnTimes, props.liveTurnId).map((decision) => ({ ...decision, time: capitalized(when(decision.atMs)) })),
+    decisions: taskUpdatesFrom(props.todoUpdates, Date.now()),
     changes: changesFrom(messages),
     session,
     helpers: [...helpers.values()],

@@ -625,7 +625,7 @@ import type {
 } from '../../types/codex'
 import { useDictation } from '../../composables/useDictation'
 import { useComposerDraftStore } from '../../stores/composerDrafts'
-import { composerActions, composerPlaceholder, composerSettingsLayout, contextNote, shortModelLabel } from '../../utils/phoneChrome'
+import { composerActions, composerPlaceholder, composerSettingsLayout, contextNote, REASONING_EFFORT_LABELS, shortModelLabel } from '../../utils/phoneChrome'
 import { shouldSubmitComposerWithCommandEnter } from '../../utils/composerKeyboard'
 import { settleComposerFocusAfterSubmit } from '../../utils/mobileComposerFocus'
 import { createVisibilityAwareInterval } from '../../utils/visibilityAwareInterval'
@@ -806,16 +806,8 @@ let fileMentionDebounceTimer: ReturnType<typeof setTimeout> | null = null
 let pluginLoadToken = 0
 const COMPOSER_INPUT_FALLBACK_MAX_HEIGHT = 180
 
-const allReasoningOptions: Array<{ value: ReasoningEffort; label: string }> = [
-  { value: 'none', label: 'None' },
-  { value: 'minimal', label: 'Minimal' },
-  { value: 'low', label: 'Low' },
-  { value: 'medium', label: 'Medium' },
-  { value: 'high', label: 'High' },
-  { value: 'xhigh', label: 'Extra high' },
-  { value: 'max', label: 'Max' },
-  { value: 'ultra', label: 'Ultra' },
-]
+const allReasoningOptions = (Object.keys(REASONING_EFFORT_LABELS) as ReasoningEffort[])
+  .map((value) => ({ value, label: REASONING_EFFORT_LABELS[value] }))
 const selectedModelMetadata = computed(() =>
   props.modelOptions?.find((model) => model.id === props.selectedModel) ?? null,
 )

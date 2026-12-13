@@ -212,8 +212,9 @@ test('Reply quotes a long message only up to a word boundary', async () => {
   assert.match(long, /word…$/u)
 })
 
-test('the details sheet reads decisions, the outcome, changes and a tool summary from the messages', async () => {
-  const { changesFrom, decisionsFrom, firstSentences, goalFrom, modelLabel, outcomeFrom, workSummaryFor } = await loadModule('../src/components/content/chat/chatDetails.ts')
+test('the details sheet reads the outcome, changes and a tool summary from the messages, and decisions only from a task', async () => {
+  const { changesFrom, firstSentences, goalFrom, modelLabel, outcomeFrom, taskUpdatesFrom, workSummaryFor } = await loadModule('../src/components/content/chat/chatDetails.ts')
+  const { displayFolderPath, effortLabel } = await loadModule('../src/utils/phoneChrome.ts')
   const messages = [
     { id: 'u1', role: 'user', text: 'Fix the **finance** job.\n\n# Files mentioned by the user:\n## a.sh: /w/a.sh', turnId: 'a' },
     { id: 'n1', role: 'assistant', text: 'Looking at the logs.', phase: 'commentary', turnId: 'a' },
@@ -227,10 +228,18 @@ test('the details sheet reads decisions, the outcome, changes and a tool summary
   ]
   const times = new Map([['a', { startedAtMs: 0, completedAtMs: 120_000 }], ['b', { startedAtMs: 200_000, completedAtMs: 260_000 }]])
   assert.equal(goalFrom(messages[0].text), 'Fix the finance job.')
-  assert.deepEqual(decisionsFrom(messages, times, null).map((decision) => [decision.text, decision.atMs]), [
-    ['The new launcher is written and tested.', 260_000],
-    ['Found three outages.', 120_000],
+  // A reply's first sentence is no decision ("Stopped."): only what a chat noted on its task is.
+  const now = new Date(2026, 11, 13, 16, 30).getTime()
+  assert.deepEqual(taskUpdatesFrom([
+    { text: 'You chose to install on your Mac Mini', source: null, atIso: new Date(2026, 11, 12, 19, 8).toISOString(), link: null },
+    { text: '8 Dec run skipped after a session limit', source: 'Summary, 9 Dec', atIso: new Date(2026, 11, 13, 10, 16).toISOString(), link: null },
+  ], now).map((update) => [update.text, update.time]), [
+    ['8 Dec run skipped after a session limit · Summary, 9 Dec', '10:16 AM'],
+    ['You chose to install on your Mac Mini', 'Yesterday 7:08 PM'],
   ])
+  assert.deepEqual(taskUpdatesFrom([], now), [])
+  assert.deepEqual(['xhigh', 'high', 'max', 'turbo'].map(effortLabel), ['Extra high', 'High', 'Max', 'Turbo'], "the composer's effort words")
+  assert.equal(displayFolderPath('/Users/you/workspace/repos/gp-ai', '/Users/you'), '~/workspace/repos/gp-ai')
   assert.equal(outcomeFrom(messages, null), 'The new launcher is written and tested. Installing it is yours.')
   const changes = changesFrom(messages)
   assert.deepEqual(changes.files.map((file) => [file.path, file.additions, file.deletions, file.messageId]), [['x/run.sh', 7, 4, 'b:turn-diff'], ['y.md', 1, 0, 'b:turn-diff']])

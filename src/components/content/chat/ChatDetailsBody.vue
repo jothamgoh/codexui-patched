@@ -3,7 +3,7 @@ import { nextTick, ref } from 'vue'
 import { AppWindow, Check, Copy, FileDiff, Globe, Monitor, MoreVertical, Pencil, SquareTerminal, X } from '@lucide/vue'
 import { DropdownMenuContent, DropdownMenuItem, DropdownMenuPortal, DropdownMenuRoot, DropdownMenuTrigger } from 'reka-ui'
 import DictationField from '../DictationField.vue'
-import type { ChangedFile, Decision, WorkSummary } from './chatDetails'
+import type { ChangedFile, DetailsUpdate, WorkSummary } from './chatDetails'
 import type { ChatPlanStep } from './plan'
 import { copyText } from './clipboard'
 
@@ -16,7 +16,7 @@ export type ChatDetailsView = {
   steps: ChatPlanStep[]
   planNote: string
   workSummary: WorkSummary | null
-  decisions: Array<Decision & { time: string }>
+  decisions: DetailsUpdate[]
   changes: { files: ChangedFile[]; additions: number; deletions: number }
   session: Array<{ label: string; value: string }>
   helpers: Array<{ id: string; name: string; task: string; status: string }>
@@ -152,7 +152,7 @@ function folderOf(path: string): string {
     <section v-if="view.decisions.length" class="details-section" aria-labelledby="details-decisions">
       <h3 id="details-decisions" class="details-heading">Decisions and updates</h3>
       <ul class="details-decisions">
-        <li v-for="decision in view.decisions" :key="decision.turnId" class="details-decision">
+        <li v-for="decision in view.decisions" :key="decision.key" class="details-decision">
           <span class="details-decision-text">{{ decision.text }}</span>
           <span v-if="decision.time" class="details-decision-time">{{ decision.time }}</span>
         </li>

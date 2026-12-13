@@ -1,3 +1,5 @@
+import type { ReasoningEffort } from '../types/codex'
+
 /**
  * Small decisions behind the phone header and composer, kept free of Vue so the tests can load
  * this file on its own.
@@ -14,6 +16,23 @@ export function shortModelLabel(label: string): string {
   const withoutProvider = trimmed.replace(/^Claude(?:\s*·\s*|\s+)(?=\S)/u, '')
   const insideDefault = /^Default\s*\((.+)\)$/u.exec(withoutProvider)?.[1]
   return (insideDefault ?? withoutProvider).trim() || trimmed
+}
+
+/** Each effort as the composer's picker names it, in the picker's order: "Extra high" for xhigh. */
+export const REASONING_EFFORT_LABELS: Record<ReasoningEffort, string> = {
+  none: 'None',
+  minimal: 'Minimal',
+  low: 'Low',
+  medium: 'Medium',
+  high: 'High',
+  xhigh: 'Extra high',
+  max: 'Max',
+  ultra: 'Ultra',
+}
+
+/** An effort as the composer names it; one it doesn't know reads as it is, with a capital. */
+export function effortLabel(effort: string): string {
+  return REASONING_EFFORT_LABELS[effort as ReasoningEffort] ?? effort.charAt(0).toUpperCase() + effort.slice(1)
 }
 
 /** The phone composer's placeholder names the agent that will answer. */

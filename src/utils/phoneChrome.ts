@@ -128,19 +128,20 @@ export function composerActions(state: ComposerActionState, options: { keepSend?
   return { send, stop, quietStop: stop && send }
 }
 
-export type ChatHeaderStatus = { label: 'Needs you'; tone: 'attention' } | { label: 'Working'; tone: 'working' }
+export type ChatHeaderStatus = { label: 'Needs input'; tone: 'attention' } | { label: 'Working'; tone: 'working' }
 
 /**
- * What the chat header says under the title: only a live state. A chat blocked on the person's
- * answer or approval is waiting on them, not working, even while its turn is still open. A chat
- * at rest says nothing; a task's own chat shows its task's ✓ instead.
+ * What the chat header says under the title: only a live state, in the word its row, its task and
+ * its channel use. A chat blocked on the person's answer or approval needs their input, not working,
+ * even while its turn is still open. A chat at rest says nothing; a task's own chat shows its task's
+ * ✓ instead.
  */
 export function chatHeaderStatus(chat: {
   needsInput: boolean
   inProgress: boolean
   hasBackgroundTasks?: boolean
 }): ChatHeaderStatus | null {
-  if (chat.needsInput) return { label: 'Needs you', tone: 'attention' }
+  if (chat.needsInput) return { label: 'Needs input', tone: 'attention' }
   if (chat.inProgress || chat.hasBackgroundTasks) return { label: 'Working', tone: 'working' }
   return null
 }

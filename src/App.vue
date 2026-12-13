@@ -1199,7 +1199,7 @@ const isChatRoute = computed(() => route.name === 'thread' && Boolean(selectedTh
 const { openChatDetails } = useChatDetailsSheet()
 /** The task whose own chat is open: its header's ✓ marks the task done. Null for every other chat. */
 const chatTask = computed(() => taskOfChat(selectedThreadId.value, todosForTasks.value))
-/** Under a chat's title, only a live state: Needs you or Working. */
+/** Under a chat's title, only a live state: Needs input or Working. */
 const chatStatus = computed(() => {
   const thread = selectedThread.value
   if ((route.name !== 'thread' && route.name !== 'channel') || !thread) return null

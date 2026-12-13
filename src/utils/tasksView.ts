@@ -445,7 +445,8 @@ function taskTodoRow(todo: TodoItem, chatStatus: TasksInput['chatStatus'], now: 
       ...(checklist ? { checklist: { done: checklist.done, total: checklist.total, next: checklist.next ? { text: checklist.next.text, due: todoDue(checklist.next.dueAtIso, new Date(now)) } : null } } : {}),
       started: Boolean(todo.threadId),
       stage,
-      startable: stage === 'suggested' || (stage === 'todo' && !todo.userDoes),
+      // Put off, it waits quietly in Later: its page still starts it.
+      startable: (stage === 'suggested' || (stage === 'todo' && !todo.userDoes)) && facts.state !== 'not_yet',
       source: stage === 'suggested' ? todoSource(todo) : null,
     },
   }

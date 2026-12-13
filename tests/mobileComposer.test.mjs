@@ -102,7 +102,7 @@ test('a wide composer keeps Send in place until a turn runs with nothing to stee
 })
 
 test('the chat header puts a chat waiting on the person before its running turn', () => {
-  assert.deepEqual(chatHeaderStatus({ needsInput: true, inProgress: true }), { label: 'Needs you', tone: 'attention' })
+  assert.deepEqual(chatHeaderStatus({ needsInput: true, inProgress: true }), { label: 'Needs input', tone: 'attention' }, 'the word its row, its task and its channel use')
   assert.deepEqual(chatHeaderStatus({ needsInput: false, inProgress: true }), { label: 'Working', tone: 'working' })
   assert.deepEqual(chatHeaderStatus({ needsInput: false, inProgress: false, hasBackgroundTasks: true }), { label: 'Working', tone: 'working' })
 })

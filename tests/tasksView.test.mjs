@@ -1121,7 +1121,7 @@ test("Later holds only what has a date, soonest first, under month labels: Jo's 
   ], 'an idea stays in Suggested whatever its date; a result put off waits too, and nothing in Later waits on Jo now')
   const later = view.groups.find((group) => group.id === 'later').rows
   assert.deepEqual(laterByMonth(later, now).map((month) => [month.label, month.rows.length]), [['December', 4], ['January', 1], ['March 2027', 1]], 'the year only past the next two months')
-  assert.deepEqual([rowFor(view, 'Find newsletters you no longer read').state, rowFor(view, 'Find newsletters you no longer read').stateLabel], ['not_yet', 'Not yet'])
+  assert.deepEqual([rowFor(view, 'Find newsletters you no longer read').state, rowFor(view, 'Find newsletters you no longer read').stateLabel, rowFor(view, 'Find newsletters you no longer read').todo.startable], ['not_yet', 'Not yet', false], 'put off, an idea waits quietly, with no Start on its row')
   assert.equal(rowFor(view, 'Book N’EX').state, 'todo', 'a to-do far off is still To do, in Later')
   assert.deepEqual([tasksNeedingYou(view), tasksDot(view)], [0, null], 'nothing put off, nor far off, lights the tab')
 

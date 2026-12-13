@@ -11,7 +11,7 @@
             <Ellipsis aria-hidden="true" />
           </button>
         </PopoverTrigger>
-        <PopoverContent align="end" :side-offset="6" class="desk-menu">
+        <PopoverContent align="end" :side-offset="6" class="desk-menu" @close-auto-focus="onMenuCloseFocus">
           <button
             v-for="item in menuItems"
             :key="item.id"
@@ -184,9 +184,18 @@ const menuItems = computed<Array<{ id: MenuId; label: string; icon: Component; s
   { id: 'settings', label: 'Settings', icon: Settings },
 ])
 
+/** A row was chosen: what it opens (search, Settings) keeps the focus, instead of the menu's button. */
+let chose = false
+
 function choose(id: MenuId): void {
+  chose = true
   menuOpen.value = false
   emit('menu', id)
+}
+
+function onMenuCloseFocus(event: Event): void {
+  if (chose) event.preventDefault()
+  chose = false
 }
 
 /** The search text while the channels' search field shows, else null. */

@@ -58,7 +58,7 @@
     "test:e2e:chat-reliability": "node tests/chatReliability.e2e.mjs",
     "test:composer-drafts": "node --test tests/composerDrafts.test.mjs tests/dictationSend.test.mjs",
     "test:composer-mobile": "node --test tests/mobileComposer.test.mjs tests/composerSettings.test.mjs tests/keyboardViewport.test.mjs",
-    "test:response-selection": "node --test tests/responseSelection.test.mjs",
+    "test:response-selection": "node --test tests/responseSelection.test.mjs tests/messageTap.test.mjs",
     "test:thread-references": "node --test tests/threadReferences.test.mjs",
     "test:codex-thread-source": "node --test tests/codexThreadSource.test.mjs",
     "test:notification-routing": "node --test tests/turnNotificationRouter.test.mjs tests/notificationSchedule.test.mjs tests/notificationScheduler.test.mjs tests/turnAlerts.test.mjs",

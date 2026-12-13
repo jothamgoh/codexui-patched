@@ -304,7 +304,8 @@
               :error="replyChoiceState.error"
               @answer="answerReplyChoice"
             />
-            <div v-if="hasMessageActions(message)" class="message-actions" :data-role="message.role">
+            <!-- A desktop's hover ⋯; on a touch screen a tap on the message opens the same actions. -->
+            <div v-if="desktopPointer && hasMessageActions(message)" class="message-actions" :data-role="message.role">
               <MessageActionsButton
                 :actions="messageMenu.actionsFor(message)"
                 :sheet="isMobile"
@@ -875,6 +876,7 @@
 <script setup lang="ts">
 import '@fontsource-variable/inter'
 import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, toRef, watch } from 'vue'
+import { useMediaQuery } from '@vueuse/core'
 import ConversationItem from './ConversationItem.vue'
 import SubAgentActivityCard from './SubAgentActivityCard.vue'
 import RequestUserInputCard from './RequestUserInputCard.vue'
@@ -958,6 +960,7 @@ import { plainErrorText } from '../../utils/plainErrors'
 import MessageMenuSheet from './chat/MessageMenuSheet.vue'
 import { replyQuote, useMessageMenu } from './chat/useMessageMenu'
 import MessageActionsButton from './chat/MessageActionsButton.vue'
+import { useMessageTap } from './chat/useMessageTap'
 import TaskNotificationNote from './chat/TaskNotificationNote.vue'
 import TaskLiveRow from './chat/TaskLiveRow.vue'
 import ChatMailNote from './chat/ChatMailNote.vue'
@@ -1787,6 +1790,13 @@ const messageMenu = useMessageMenu({
 })
 /** The start of the message the phone menu acts on. */
 const messageMenuPreview = computed(() => messageMenu.menuMessage.value?.text.replace(/\s+/gu, ' ').trim().slice(0, 200) ?? '')
+/** A hover-capable fine pointer: a desktop shows the ⋯ under a message on hover. */
+const desktopPointer = useMediaQuery('(hover: hover) and (pointer: fine)')
+/** On a touch screen a tap on a message opens its actions instead, as in Duet; a long press still selects text. */
+const messageTap = useMessageTap({
+  enabled: computed(() => !desktopPointer.value),
+  selectionShown: () => capturedResponseSelection.value !== null || responseAnnotationEditor.value !== null,
+})
 
 /** Jo's messages and the agent's replies get the "⋯" menu; background task notes, task updates and a task's brief do not. */
 function hasMessageActions(message: UiMessage): boolean {
@@ -1822,7 +1832,18 @@ function onConversationClick(event: MouseEvent): void {
   const target = event.target instanceof HTMLImageElement ? event.target : null
   if (target?.closest('.message-markdown-content, .work-narration') && !target.closest('a')) {
     replyImage.value = { src: target.currentSrc || target.src, label: target.alt }
+    return
   }
+  openActionsOnTap(event)
+}
+
+/** A plain tap on a message, on a touch screen, opens its actions: the sheet a desktop's ⋯ opens. */
+function openActionsOnTap(event: MouseEvent): void {
+  const card = event.target instanceof Element ? event.target.closest('.message-card') : null
+  const messageId = card?.closest<HTMLElement>('[data-message-id]')?.dataset.messageId
+  const message = messageId ? streamMessages.value.find((row) => row.id === messageId) : undefined
+  if (!card || !message || !hasMessageActions(message)) return
+  if (messageTap.verdict(event, card) === 'open') messageMenu.menuMessage.value = message
 }
 
 const filePreview = ref<FilePreview | null>(null)
@@ -2990,6 +3011,8 @@ onBeforeUnmount(() => {
 
 .conversation-list {
   @apply h-full min-h-0 list-none m-0 px-3 sm:px-5 py-0 overflow-y-auto overflow-x-hidden flex flex-col gap-4 sm:gap-5;
+  /* The list hears every tap, for a message's actions: iOS would flash it grey on each one. */
+  -webkit-tap-highlight-color: transparent;
 }
 
 .conversation-history-control {

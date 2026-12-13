@@ -1,5 +1,6 @@
 import type { ReviewChangesData, ToolCallData, UiMessage, UiTodoToolCall } from '../../../types/codex'
 import { describeFinishedCommand, summarizeShellCommand } from '../../../api/toolCallPresentation'
+import { itemStep, WORKING_STEP } from '../../../utils/liveSteps'
 import { browserStep, mcpCall, spanLabel } from './browserSteps'
 
 /**
@@ -681,9 +682,30 @@ const OVERLAY_LABELS: Record<string, string> = {
   'Running command': 'Running a command',
 }
 
+/** The item a message came from, as the server sent it; null when the message keeps none. */
+function sourceItem(message: UiMessage): Record<string, unknown> | null {
+  if (!message.rawPayload) return null
+  try {
+    const item: unknown = JSON.parse(message.rawPayload)
+    return item !== null && typeof item === 'object' && !Array.isArray(item) ? item as Record<string, unknown> : null
+  } catch {
+    return null
+  }
+}
+
 /**
- * The live activity pill: what the newest running step is doing, else what
- * the turn reports ("Thinking it through").
+ * What a running command or tool is doing, as the Chats list says it (liveSteps.ts): Claude's
+ * description of a command ("Running the test suite"), or what a tool does ("Using Gmail",
+ * "Posting a card"); never the command's text or the tool's own name.
+ */
+function plainRunningStep(message: UiMessage): string | null {
+  const item = sourceItem(message) ?? (message.commandExecution ? { type: 'commandExecution', description: message.commandExecution.description ?? '' } : null)
+  return item ? itemStep(item) : null
+}
+
+/**
+ * The live activity pill: what the newest running step is doing, in the words the Chats list
+ * uses for it, else what the turn reports ("Thinking it through").
  */
 export function liveActivityLabel(turnMessages: UiMessage[], overlayLabel: string): string {
   const activeHelpers = turnMessages.filter((message) => message.subAgentActivity?.status === 'active')
@@ -694,15 +716,30 @@ export function liveActivityLabel(turnMessages: UiMessage[], overlayLabel: strin
   if (newestRunning?.subAgentActivity) return `Waiting for ${plural(activeHelpers.length, 'helper')}`
   const step = runningSteps(turnMessages)[0]
   if (step) {
-    if (step.category === 'command') return `Running: ${step.label}`
+    if (step.category === 'command') return plainRunningStep(step.message) ?? 'Running a command'
     if (step.category === 'web') return isUrl(step.message.toolCall?.detail ?? '') ? 'Reading a page' : 'Searching the web'
-    if (step.category === 'tool') return `Using ${step.message.toolCall?.label ?? 'a tool'}`
+    if (step.category === 'tool') return channelsCallLabel(step.message, true) || plainRunningStep(step.message) || WORKING_STEP
     if (step.category === 'task') return step.label
     // Browser and computer steps say what they are doing: "Opening trip.com", "Checking the pairing screen".
     return step.label
   }
   const trimmed = overlayLabel.trim()
   return OVERLAY_LABELS[trimmed] ?? (trimmed || 'Thinking it through')
+}
+
+/**
+ * A pill's words: a question's topic, or the step that failed or was declined, as plain words. A
+ * command says Claude's description of it; without one, just "a command": its text, spliced into
+ * a sentence, read as "Ran for run in 1 2 3". The step's sheet shows the command.
+ */
+export function workPillLabel(pill: WorkPill): string {
+  if (pill.kind === 'question') return `Asked · ${pill.topic}`
+  if (pill.kind === 'approval') return ''
+  const step = pill.step
+  if (step.category !== 'command') return pill.kind === 'declined' ? `Declined · ${step.label}` : step.label
+  const description = step.message.commandExecution?.description?.trim() ?? ''
+  if (pill.kind === 'declined') return `Declined · ${description || 'a command'}`
+  return description || 'Ran a command'
 }
 
 /** "Created heat-pump.md", "Created 2 files", "Edited notes.md": what a turn's file changes did, as a step says it. */

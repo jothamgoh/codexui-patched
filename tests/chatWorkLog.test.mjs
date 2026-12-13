@@ -251,8 +251,9 @@ test('leaves waiting questions to their cards and folds answered ones into the l
 
 test('names the newest running step in the live activity pill', () => {
   const running = command('c1', 't1', { status: 'inProgress', exitCode: null, description: 'Count .vue files' })
-  assert.equal(liveActivityLabel([running], 'Running command'), 'Running: Count .vue files')
-  assert.equal(liveActivityLabel([command('c2', 't1', { status: 'inProgress', exitCode: null, command: "/bin/zsh -lc 'npm test'" })], ''), 'Running: npm test')
+  assert.equal(liveActivityLabel([running], 'Running command'), 'Counting .vue files', "Claude's description, as the Chats list says it")
+  assert.equal(liveActivityLabel([command('c2', 't1', { status: 'inProgress', exitCode: null, command: "/bin/zsh -lc 'npm test'" })], ''), 'Running a command', 'never the command itself')
+  assert.equal(liveActivityLabel([command('c4', 't1', { status: 'inProgress', exitCode: null, command: 'for run in 1 2 3; do npm test; done' })], ''), 'Running a command', 'the loop seen live as "Running: for run in 1 2 3"')
   assert.equal(liveActivityLabel([tool('r1', 't1', { label: 'Read file', detail: 'src/components/App.vue', status: 'inProgress' })], ''), 'Reading App.vue')
   assert.equal(liveActivityLabel([{ id: 'w', role: 'system', text: '', messageType: 'webSearch', toolCall: { kind: 'web', label: 'Web search', detail: 'vue 3', status: 'inProgress', progress: '' } }], ''), 'Searching the web')
   const helper = (id) => ({ id, role: 'system', text: '', messageType: 'subAgentActivity', subAgentActivity: { threadId: null, name: 'Explore', status: 'active', statusLabel: 'Started working', task: 'Audit' } })

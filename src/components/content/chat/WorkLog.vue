@@ -7,7 +7,7 @@ import {
 } from '@lucide/vue'
 import type { UiMessage } from '../../../types/codex'
 import {
-  segmentSummary, stepGroupTitle,
+  segmentSummary, stepGroupTitle, workPillLabel,
   type WorkEntry, type WorkPill, type WorkRun, type WorkSegment, type WorkStep, type WorkStepCategory,
 } from './workLog'
 
@@ -108,15 +108,6 @@ function helperTone(message: UiMessage): string {
   if (status === 'completed') return 'done'
   if (status === 'interrupted') return 'stopped'
   return 'neutral'
-}
-
-function pillLabel(pill: WorkPill): string {
-  if (pill.kind === 'question') return `Asked · ${pill.topic}`
-  if (pill.kind === 'approval') return ''
-  const step = pill.step
-  if (pill.kind === 'declined') return `Declined · ${step.message.commandExecution?.description || step.label}`
-  if (step.category !== 'command') return step.label
-  return step.message.commandExecution?.description?.trim() || `Ran ${step.label}`
 }
 
 function approvalOutcome(pill: WorkPill): { label: string; allowed: boolean } {
@@ -236,7 +227,7 @@ function onPill(pill: WorkPill): void {
         <TriangleAlert v-if="part.pill.kind === 'failure'" class="work-pill-icon" aria-hidden="true" />
         <Ban v-else-if="part.pill.kind === 'declined'" class="work-pill-icon" aria-hidden="true" />
         <MessageCircleQuestion v-else class="work-pill-icon" aria-hidden="true" />
-        <span class="work-pill-text">{{ pillLabel(part.pill) }}</span>
+        <span class="work-pill-text">{{ workPillLabel(part.pill) }}</span>
         <ChevronRight class="work-pill-chevron" aria-hidden="true" />
       </button>
     </template>

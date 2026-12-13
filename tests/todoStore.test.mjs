@@ -586,3 +586,49 @@ test('to-dos saved before queues and work here read as before; a stored flag tha
     old: [false, false], queued: [true, false], 'queued-but-started': [false, false], 'queued-by-nobody': [false, false], here: [false, true], 'here-without-chat': [false, false],
   })
 })
+
+test("a task's line and its wait for review: a chat writes them, a new chat or reopening starts both afresh, and finishing ends the wait but keeps the line", async (t) => {
+  const { stateFilePath } = await scratchFile(t)
+  const store = new TodoStore({ stateFilePath, now: tickingClock() })
+  const { todo } = await store.create(draft('Daily todo', { suggestedByThreadId: 'chat-c' }))
+  await store.update(todo.id, { threadId: 'chat-1' })
+
+  const line = (await store.update(todo.id, { headline: 'Comparing your calendar with your mail' })).todo
+  assert.deepEqual(line.headline, { text: 'Comparing your calendar with your mail', atIso: at(2) })
+  const ready = (await store.update(todo.id, { ready: true, headline: 'Your list for Saturday is ready' })).todo
+  assert.deepEqual([ready.readyAtIso, ready.headline.text, ready.completedAtIso], [at(3), 'Your list for Saturday is ready', null])
+
+  const done = (await store.update(todo.id, { completed: true })).todo
+  assert.deepEqual([done.readyAtIso, done.headline.text], [undefined, 'Your list for Saturday is ready'], 'clearing it ends the wait and keeps the last line')
+  assert.equal((await store.update(todo.id, { ready: true })).todo.readyAtIso, undefined, 'a done task never waits for review')
+
+  const reopened = (await store.update(todo.id, { completed: false })).todo
+  assert.deepEqual([reopened.readyAtIso, reopened.headline], [undefined, undefined], 'opening it again starts afresh')
+
+  await store.update(todo.id, { ready: true, headline: 'Your list for Sunday is ready' })
+  const moved = (await store.update(todo.id, { threadId: 'chat-2' })).todo
+  assert.deepEqual([moved.readyAtIso, moved.headline], [undefined, undefined], 'a new chat for it starts afresh')
+  await store.update(todo.id, { headline: 'Reading your mail' })
+  assert.equal((await store.update(todo.id, { headline: null })).todo.headline, undefined, 'null clears the line')
+
+  // Saved and read back, with stored oddities dropped rather than the to-do.
+  await store.update(todo.id, { ready: true, headline: 'Your list is ready', userDoes: true })
+  const raw = JSON.parse(await readFile(stateFilePath, 'utf8'))
+  raw.todos.push(storedTodo('odd', { headline: { text: '  two\n lines ' }, readyAtIso: '2026-12-12T10:00:00.000Z', completedAtIso: '2026-12-12T11:00:00.000Z', userDoes: 'yes' }))
+  await writeFile(stateFilePath, JSON.stringify(raw))
+  const [kept, odd] = [...await store.list()].sort((left) => (left.id === 'odd' ? 1 : -1))
+  assert.deepEqual([kept.readyAtIso, kept.headline.text, kept.userDoes], [at(11), 'Your list is ready', true])
+  assert.deepEqual([odd.headline, odd.readyAtIso, odd.userDoes], [undefined, undefined, undefined], 'a line with no time, a done task waiting, and a userDoes that is not true are left out')
+})
+
+test("a chat writes down the user's own to-do with userDoes, which parses as true or false only", async (t) => {
+  const { stateFilePath } = await scratchFile(t)
+  const store = new TodoStore({ stateFilePath, now: tickingClock() })
+  const input = parseNewTodo({ text: 'Pay the MyRepublic bill', userDoes: true })
+  assert.equal(input.userDoes, true)
+  assert.throws(() => parseNewTodo({ text: 'x', userDoes: 'yes' }), /userDoes must be true or false/u)
+  const { todo } = await store.create({ ...input, suggestedByThreadId: 'chat-1' })
+  assert.deepEqual([todo.userDoes, todo.suggestedByThreadId], [true, 'chat-1'])
+  assert.equal((await store.update(todo.id, { userDoes: false })).todo.userDoes, undefined)
+  assert.equal((await store.create(draft('Jotted down'))).todo.userDoes, undefined, 'left out unless set')
+})

@@ -71,6 +71,14 @@ export type TodoCompletedBy = { kind: 'user' } | { kind: 'chat'; threadId: strin
 export type TodoQueue = { byThreadId: string; reason: string | null }
 
 /**
+ * The one line the user reads about a task now, on its row, its page and its alerts: what its
+ * chat is doing, what it needs from them, or what is ready ("Your unsubscribe reply to Citibank
+ * is ready to send"). The chat working on it writes it as the task's state changes; a reply that
+ * wrote none leaves its first plain sentence. A new reply in that chat starts it afresh.
+ */
+export type TodoHeadline = { text: string; atIso: string }
+
+/**
  * Something to do, captured before it becomes a chat. Jo adds plain ones himself; a chat that
  * suggests a task (as Duet does) also gives its brief: steps, the decisions and updates behind
  * it, and the chats, files and links it came from.
@@ -105,6 +113,19 @@ export type TodoItem = {
   dueAtIso: string | null
   /** The chat that suggested it; null when Jo added it himself. */
   suggestedByThreadId: string | null
+  /**
+   * Jo's own to-do, though a chat wrote it down: something only he can do (pay a bill, sign in on
+   * his phone) or a reminder he asked for. It has a tick box, not a chat's idea's lightbulb.
+   */
+  userDoes?: true
+  /** Its line for the user now (TodoHeadline); left out until a chat writes one. */
+  headline?: TodoHeadline
+  /**
+   * When the chat working on it finished with something for Jo to look at (a report, a draft, an
+   * answer, a list): it waits as Ready for review until he clears it. Only on an open task; it goes
+   * when the task is done, reopened, or given a new chat.
+   */
+  readyAtIso?: string
   /**
    * The channel the task belongs to: set when a channel's chat suggests it or when it is added in a
    * channel's Tasks view. Missing or null means Everything only.
@@ -141,6 +162,11 @@ export type TodoPatch = {
   steps?: string[]
   updates?: TodoUpdateDraft[]
   resources?: TodoResource[]
+}
+
+/** A to-do waiting for Jo to look over what its chat finished (readyAtIso). */
+export function isReadyForReview(todo: Pick<TodoItem, 'readyAtIso' | 'completedAtIso'>): boolean {
+  return Boolean(todo.readyAtIso) && !todo.completedAtIso
 }
 
 /**

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { basename } from 'node:path'
-import type { TodoCompletedBy, TodoItem, TodoLink, TodoMade, TodoMadeDraft, TodoPatch, TodoQueue, TodoResource, TodoUpdate, TodoUpdateDraft } from '../api/chatTasks'
+import type { TodoCompletedBy, TodoHeadline, TodoItem, TodoLink, TodoMade, TodoMadeDraft, TodoPatch, TodoQueue, TodoResource, TodoUpdate, TodoUpdateDraft } from '../api/chatTasks'
 import { clipAtWord, type Shortening } from '../utils/clipText'
 import { classifyTodoLink } from '../utils/taskLinks'
 
@@ -16,6 +16,8 @@ export const MAX_TODOS = 500
 export const MAX_TODO_TEXT_LENGTH = 2000
 /** Room for a suggested task's description: why it matters now and what the chat will do. */
 export const MAX_TODO_NOTE_LENGTH = 1000
+/** A task's line for the user is one line on a phone's row: longer ones are cut at a word. */
+export const MAX_TODO_HEADLINE_LENGTH = 200
 /** A list keeps its first steps past this. */
 export const MAX_TODO_STEPS = 8
 export const MAX_TODO_STEP_LENGTH = 200
@@ -36,6 +38,8 @@ export const MAX_TODO_LIST_INPUT = 100
 
 export type NewTodo = Pick<TodoItem, 'text' | 'note' | 'cwd' | 'dueAtIso'> & {
   suggestedByThreadId?: string | null
+  /** The user's own to-do, though a chat adds it (TodoItem.userDoes). */
+  userDoes?: boolean
   /** The channel it belongs to; null or left out for Everything only. */
   channelId?: string | null
   /** Defaults to true for a suggested to-do. */
@@ -65,7 +69,9 @@ export type TodoStoreChange = {
  * A patch as the server applies it. Besides what a page may change, the server moves a task to
  * another channel, makes the chat that starts or messages a task the one that follows it, queues
  * a task for the chat that will start it, marks a task worked on here (with its threadId), and
- * keeps what chats list as made for it (the whole list, which replaces the to-do's own).
+ * keeps what chats list as made for it (the whole list, which replaces the to-do's own). Chats
+ * also write a task's line for the user (headline: text, or null to clear it), mark it ready for
+ * review (ready), and say it is the user's own to-do (userDoes).
  */
 export type TodoStorePatch = TodoPatch & {
   channelId?: string | null
@@ -73,6 +79,9 @@ export type TodoStorePatch = TodoPatch & {
   queued?: TodoQueue | null
   runHere?: boolean
   made?: TodoMadeDraft[]
+  headline?: string | null
+  ready?: boolean
+  userDoes?: boolean
 }
 /** A patch, or one worked out from the to-do as it is now: how additions append without a race. */
 export type TodoPatchInput = TodoStorePatch | ((current: TodoItem) => TodoStorePatch)
@@ -134,9 +143,24 @@ function readDueAt(value: unknown): string | null {
   return new Date(time).toISOString()
 }
 
-function readFollow(value: unknown): boolean {
-  if (typeof value !== 'boolean') throw new TodoInputError('follow must be true or false.')
+function readBoolean(value: unknown, name: string): boolean {
+  if (typeof value !== 'boolean') throw new TodoInputError(`${name} must be true or false.`)
   return value
+}
+
+function readFollow(value: unknown): boolean {
+  return readBoolean(value, 'follow')
+}
+
+/**
+ * A task's line for the user (TodoHeadline): one line, cut at a word past MAX_TODO_HEADLINE_LENGTH
+ * and noted in `shortened`; null for null or a blank string, which clears it.
+ */
+export function parseHeadline(value: unknown, shortened: Shortening[] = []): string | null {
+  if (value === undefined || value === null) return null
+  if (typeof value !== 'string') throw new TodoInputError('headline must be a string.')
+  const line = value.replace(/\s+/gu, ' ').trim()
+  return line ? fitText(line, 'headline', MAX_TODO_HEADLINE_LENGTH, shortened) : null
 }
 
 function readList(value: unknown, name: string): unknown[] {
@@ -268,6 +292,7 @@ export function parseNewTodo(value: unknown, shortened: Shortening[] = []): NewT
     cwd: readOptionalString(record.cwd, 'cwd'),
     dueAtIso: readDueAt(record.dueAtIso),
     ...(record.follow === undefined ? {} : { follow: readFollow(record.follow) }),
+    ...(record.userDoes === undefined ? {} : { userDoes: readBoolean(record.userDoes, 'userDoes') }),
     ...(record.steps === undefined ? {} : { steps: parseSteps(record.steps, shortened) }),
     ...(record.updates === undefined ? {} : { updates: parseUpdates(record.updates, shortened) }),
     ...(record.resources === undefined ? {} : { resources: parseResources(record.resources, shortened) }),
@@ -320,6 +345,33 @@ function storedMade(entry: unknown): TodoMade[] {
   const [made] = parseMade([entry], storedString(asRecord(entry)?.byThreadId))
   const atIso = made?.atIso ?? null
   return made && atIso ? [{ ...made, atIso }] : []
+}
+
+/** A stored line for the user: its text on one line and when it was written; null for anything else. */
+function storedHeadline(value: unknown): TodoHeadline | null {
+  const record = asRecord(value)
+  const text = storedString(record?.text)?.replace(/\s+/gu, ' ') ?? null
+  const atIso = storedString(record?.atIso)
+  return text && atIso ? { text: clipAtWord(text, MAX_TODO_HEADLINE_LENGTH), atIso } : null
+}
+
+/**
+ * A to-do's line and its wait for review after a patch. A new chat for it, or opening a done one
+ * again, starts both afresh; finishing it ends the wait but keeps its last line, which a repeating
+ * task shows between runs. Then the patch's own headline (null clears it) and ready apply: ready
+ * holds only while the task is open.
+ */
+function applyLine(todo: TodoItem, existing: TodoItem, patch: TodoStorePatch, nowIso: string): TodoItem {
+  const { headline: _headline, readyAtIso: _ready, ...rest } = todo
+  const afresh = (patch.threadId !== undefined && patch.threadId !== existing.threadId)
+    || (Boolean(existing.completedAtIso) && !todo.completedAtIso)
+  const headline = patch.headline !== undefined
+    ? (patch.headline ? { text: patch.headline, atIso: nowIso } : null)
+    : (afresh ? null : existing.headline ?? null)
+  const readyAtIso = todo.completedAtIso ? null
+    : patch.ready !== undefined ? (patch.ready ? nowIso : null)
+      : (afresh ? null : existing.readyAtIso ?? null)
+  return { ...rest, ...(headline ? { headline } : {}), ...(readyAtIso ? { readyAtIso } : {}) }
 }
 
 /** A to-do with what it made, oldest first and the newest MAX_TODO_MADE kept; with none, left out. */
@@ -387,6 +439,8 @@ function normalizeTodo(value: unknown): TodoItem | null {
   const threadId = storedString(record.threadId)
   const queued = !threadId && !completedAtIso ? storedQueue(record.queued) : null
   const made = storedEntries(record.made, storedMade).slice(-MAX_TODO_MADE)
+  const headline = storedHeadline(record.headline)
+  const readyAtIso = completedAtIso ? null : storedString(record.readyAtIso)
   return {
     id,
     text,
@@ -404,6 +458,10 @@ function normalizeTodo(value: unknown): TodoItem | null {
     dueAtIso: storedString(record.dueAtIso),
     // To-dos saved before tasks had briefs read as Jo's own, with nothing listed.
     suggestedByThreadId: storedString(record.suggestedByThreadId),
+    // Left out unless set, as on to-dos saved before chats could write a line or mark one ready.
+    ...(record.userDoes === true ? { userDoes: true as const } : {}),
+    ...(headline ? { headline } : {}),
+    ...(readyAtIso ? { readyAtIso } : {}),
     // Suggested to-dos saved before following existed are followed, as new ones are.
     follow: storedString(record.suggestedByThreadId) !== null && record.follow !== false,
     steps: storedEntries(record.steps, (entry) => parseSteps([entry])).slice(0, MAX_TODO_STEPS),
@@ -544,6 +602,7 @@ export class TodoStore {
       cwd: input.cwd,
       dueAtIso: input.dueAtIso,
       suggestedByThreadId: input.suggestedByThreadId ?? null,
+      ...(input.userDoes ? { userDoes: true as const } : {}),
       follow: Boolean(input.suggestedByThreadId) && input.follow !== false,
       steps: input.steps ?? [],
       updates: stampUpdates(input.updates ?? [], nowIso),
@@ -570,8 +629,11 @@ export class TodoStore {
       const patch = typeof input === 'function' ? input(existing) : input
       const nowIso = this.now().toISOString()
       const suggestedByThreadId = patch.suggestedByThreadId === undefined ? existing.suggestedByThreadId : patch.suggestedByThreadId
+      const { userDoes: _userDoes, ...kept } = existing
+      const userDoes = patch.userDoes ?? existing.userDoes === true
       const edited: TodoItem = {
-        ...existing,
+        ...kept,
+        ...(userDoes ? { userDoes: true as const } : {}),
         ...(patch.text === undefined ? {} : { text: patch.text }),
         ...(patch.note === undefined ? {} : { note: patch.note }),
         ...(patch.threadId === undefined ? {} : { threadId: patch.threadId }),
@@ -584,7 +646,7 @@ export class TodoStore {
         ...(patch.resources === undefined ? {} : { resources: patch.resources.slice(-MAX_TODO_RESOURCES) }),
       }
       const doneBy: TodoCompletedBy = actorThreadId ? { kind: 'chat', threadId: actorThreadId } : { kind: 'user' }
-      const done = applyRun(applyCompleted(edited, patch.completed, nowIso, doneBy), patch)
+      const done = applyLine(applyRun(applyCompleted(edited, patch.completed, nowIso, doneBy), patch), existing, patch, nowIso)
       const fields = patch.made === undefined ? done : withMade(done, stampMade(patch.made, nowIso))
       const patched = patch.channelId === undefined ? fields : inChannel(fields, patch.channelId)
       const keys = new Set([...Object.keys(patched), ...Object.keys(existing)]) as Set<keyof TodoItem>

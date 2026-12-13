@@ -304,6 +304,8 @@ test('Claude chats get the same tool, with the instructions in its description',
   assert.match(claudeTool.description, /follow: false stops the notes/u)
   assert.deepEqual(Object.keys(claudeTool.shape), ['action', 'todoId', 'text', 'note', 'instructions', 'headline', 'review', 'userDoes', 'separate', 'dueAtIso', 'cwd', 'steps', 'updates', 'resources', 'made', 'queue', 'queueReason', 'reason', 'here', 'follow', 'message', 'channel', 'repeat'])
   assert.match(claudeTool.description, /List what the work made with made when your file edits don't show it, such as renders, screenshots and pages you put online\./u)
+  assert.match(claudeTool.description, /When you work on a task here, or in a chat that also holds other work, always list its result with made, since its page shows only what you list\./u, 'a shared chat\'s task page shows only what it lists')
+  assert.match(TODO_DYNAMIC_TOOL_SPEC.inputSchema.properties.made.description, /For a task you work on here, or in a chat that also holds other work, always list its result, since its page shows only what you list\./u)
   for (const field of ['review', 'userDoes', 'separate']) {
     assert.equal(claudeTool.shape[field].safeParse(true).success, true, field)
     assert.equal(claudeTool.shape[field].safeParse('yes').success, false, field)

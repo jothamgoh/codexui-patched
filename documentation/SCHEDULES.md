@@ -28,9 +28,9 @@ an RRULE, such as `FREQ=MONTHLY;BYMONTHDAY=1;BYHOUR=9;BYMINUTE=0`.
   Jo's own to-do, runs with no follower and no channel chat.
 - **In Tasks.** A repeating task's row shows results, not its schedule. A new
   result is Ready for review with a small repeat mark. Between runs the task
-  rests quietly in the Repeating group, after Ready for review, with one line:
-  its latest result, with when it came as the row's time ("Three new roles
-  match your list", 7h). If its last run failed, the line says so instead
+  rests quietly in the Repeating group, folded below Important and Later, with
+  one line: its latest result, with when it came as the row's time ("Three new
+  roles match your list", 7h). If its last run failed, the line says so instead
   ("Last run failed · Claude isn't signed in on this computer…"). Before any
   run has finished, it says "Next run tomorrow 8:45 AM". While a run is going,
   the task shows in its state's group with the repeat mark. Its schedule

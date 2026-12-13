@@ -26,10 +26,19 @@ or deletes it; deleting one moves its tasks up to Everything. Tasks shows the cu
 and the cards its chat and its tasks' chats posted; Everything shows them all,
 as Duet's "All channels": one list in the order that matters, each task or
 card from another channel ending its line with that channel ("#holiday-plans").
-The list's title is the channel filter, beside search and a filter icon that
-holds Today and All. Its composer takes a task in the user's words: sending it
-adds the task and starts it at once (`POST /codex-api/todos/start`), and "Add to
-my list" keeps it as their own to-do.
+The list's title is the channel filter, beside search. The list folds into
+groups under small headers with their counts, as Duet's "Important · 9".
+Important starts open: what needs the user, what's at work, queued or ready for
+review, their to-dos due within a week (or added today, whenever due), ideas,
+and Idle tasks that moved today. Later (to-dos due further out, and Idle tasks
+from before today) and Repeating (repeats between runs) start folded, and
+Resolved closes the list. With nothing in Important, the list says "Nothing
+needs you now" above the folded groups. The device remembers which groups the
+user left open, the same in every channel, and search looks through every
+group, showing its matches unfolded. The composer at the foot takes a task in
+the user's words: sending it adds the task and starts it at once
+(`POST /codex-api/todos/start`), and "Add to my list" keeps it as their own
+to-do.
 On a wide screen the sidebar shows the same tree, compact, above Tasks and the
 chats.
 When a channel cannot open its chat, for example while Claude is signed out,

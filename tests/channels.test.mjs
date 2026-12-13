@@ -36,7 +36,7 @@ const {
   ChannelRequestError, ChannelStore, MAX_CHANNEL_NAME_LENGTH, MAX_CHANNEL_PURPOSE_LENGTH,
   ChannelService, channelInstructions, createChannelRoutes,
   CLAUDE_SIGNED_OUT_MESSAGE, ClaudeUnavailableError, checkHostFolder, TodoStore,
-  FILE_NAMES_RULE, TASK_BRIEF_LIFECYCLE, CLOSE_CARD_RULE, INBOX_TOOL_INSTRUCTIONS,
+  FILE_NAMES_RULE, TASK_BRIEF_LIFECYCLE, CLOSE_CARD_RULE, INBOX_TOOL_INSTRUCTIONS, FINDINGS_RULE,
 } = await loadModules(
   '../src/server/channelStore.ts',
   '../src/server/channelService.ts',
@@ -383,6 +383,8 @@ test("a channel's instructions name it, carry its purpose, and say how it coordi
     "- The user reads a task's title and note as written: title it as their outcome in plain words, with no file names or paths, and write the note to them (\"your …\"). Put how its chat should do the work in instructions, which only that chat reads.",
     "- Route the user's follow-ups about a started task to its chat with todo_update message, instead of doing that work here.",
     "- Add an idea with todo_update add only for work nobody asked for that the user would want. When something needs the user's explicit permission (spending money, sending messages for them, anything that can't be undone), suggest it and say why in its note, or post a decision card.",
+    "- When the user asks you to check their mail or what they have to do, check their calendar too. Retry a failed search with a simpler query, start your reply with anything you still couldn't check, and never send, reply to, archive or delete anything.",
+    "- Use judgment with what you find on your own: add what the user clearly has to do by a date (a deadline, a payment, a booking at risk, a reply they owe) as their own to-do (todo_update add with userDoes: true), grouping several that serve one goal into one to-do with steps, and suggest (add without userDoes) only what's optional or what you're unsure they want. Ask only for a real choice between options, or before anything that spends, sends or can't be undone; put what matters now first, say in one line what you added, and don't repeat what's already on their list.",
     "- todo_update list shows each task's channel; tasks you add or start here belong to this channel.",
     "- Post decisions and reviews with inbox_post. When the user answers a card's question in chat, or it no longer applies, close the card with a few words why instead of leaving it open. Never close a card the user still has to decide, and never answer a card for them.",
     "- A [Task] note shows the user the task's reply as a card in this chat, so never restate it, re-check the task's work, or say that you checked it. Write only to add what the card doesn't give, such as a decision, a review card or a next step; otherwise reply with only NO_REPLY, which the user never sees.",
@@ -401,6 +403,7 @@ test("a channel's instructions name it, carry its purpose, and say how it coordi
   assert.match(main, /tasks you add or start here stay in this channel unless you hand them to another\./u)
   assert.doesNotMatch(main, /You're part of/u)
   assert.match(main, /\n- A \[Task\] note shows the user the task's reply as a card in this chat, so never restate it/u, "Everything's chat hears its tasks' notes the same way")
+  assert.ok(main.includes("\n- When the user asks you to check their mail or what they have to do, check their calendar too and read mail since you last looked here, such as at the last [Check-in]; if you never have, take a first look: 6 months back for anything still ahead, 4 weeks back for mail awaiting their reply, and the calendar 3 months ahead. Retry a failed search with a simpler query, start your reply with anything you still couldn't check, and never send, reply to, archive or delete anything.\n"), 'Everything, whose check-in is the morning brief, looks back as far as its last look, or takes the first look')
   assert.match(channelInstructions({ id: 'ch_0123456789ab', name: 'Japan trip', purpose: '' }, 'Main'), /- You're part of Main, the user's main channel\. Main can read your tasks and recent replies, and may hand you work: .+\[From channel “Main”\]/u, 'Everything by the name it has')
   assert.doesNotMatch(channelInstructions({ id: 'ch_0123456789ab', name: 'Japan trip', purpose: '' }), /channels tool/u, 'a channel under Everything reads only itself')
 })
@@ -419,6 +422,14 @@ test('channel chats and every chat with the card tool are told the same rule for
   }
   assert.ok(INBOX_TOOL_INSTRUCTIONS.includes(` ${CLOSE_CARD_RULE} `), "the card tool's own instructions")
   assert.match(CLOSE_CARD_RULE, /^When the user answers a card's question in chat, or it no longer applies, close the card[^.]*\. Never close a card the user still has to decide, and never answer a card for them\.$/u, 'two sentences: when to close, and what never to do')
+})
+
+test('channel chats and the morning brief are told the same judgment for what they find on their own: own to-dos for what has a date, suggestions only for the optional', () => {
+  for (const channel of [{ id: 'everything', name: 'Everything', purpose: '' }, { id: 'ch_0123456789ab', name: 'Japan trip', purpose: '' }]) {
+    assert.ok(channelInstructions(channel).includes(`\n- ${FINDINGS_RULE}\n`), channel.name)
+  }
+  assert.match(FINDINGS_RULE, /^Use judgment with what you find on your own: [^.]+ as their own to-do \(todo_update add with userDoes: true\), grouping several that serve one goal into one to-do with steps, and suggest \(add without userDoes\) only what's optional or what you're unsure they want\. [^.]+\.$/u, 'two sentences: to-dos, grouped, and suggestions; then when to ask and how to curate')
+  assert.doesNotMatch(FINDINGS_RULE, /\b\d+\b/u, 'curated by judgment, not by a fixed number')
 })
 
 test("a channel's chat is told its place in the tree: Everything's over the others, each other one part of Everything by the name it has", async (t) => {

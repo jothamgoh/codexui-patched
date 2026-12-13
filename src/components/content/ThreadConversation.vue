@@ -1,5 +1,5 @@
 <template>
-  <section ref="conversationRootRef" class="conversation-root">
+  <section ref="conversationRootRef" class="conversation-root" :data-look="look ?? 'session'">
     <p v-if="isLoading && pendingRequests.length === 0" class="conversation-loading">Loading messages…</p>
 
     <div
@@ -1177,6 +1177,12 @@ const props = defineProps<{
    * Without it, that message shows as a small "Task brief" marker.
    */
   briefAbove?: boolean
+  /**
+   * How the feed draws: "conversation" for a channel's chat or a task's own chat, as Duet's
+   * conversations, each of Claude's replies in a card that hugs its words; "session", the default,
+   * keeps the bare text of a coding chat.
+   */
+  look?: 'conversation' | 'session'
 }>()
 
 const emit = defineEmits<{
@@ -4249,6 +4255,41 @@ html[data-theme='dark'] .tool-call-row--warning .tool-call-status {
   border-left: 3px solid var(--border-strong);
   color: var(--text-secondary);
   font-style: normal;
+}
+
+/*
+ * The conversation look, for a channel's chat or a task's own chat: each of Claude's replies sits in
+ * a grey card that hugs its words, 16 px from the screen's edges, as in Duet; replies of one turn
+ * stack 4 px apart. The work log, task rows and notes, the greeting, file cards and the "New" line
+ * stay outside the cards.
+ */
+.conversation-root[data-look='conversation'] .message-card[data-role='assistant'] > [data-response-selection-surface] {
+  width: fit-content;
+  max-width: 100%;
+  padding: 12px 15px;
+  border-radius: 18px;
+  background: var(--bubble-assistant-bg);
+}
+
+/* The card's padding is the only space around its words: its first and last blocks lose their outer margins. */
+.conversation-root[data-look='conversation'] .message-card[data-role='assistant'] > [data-response-selection-surface] > :deep(:first-child),
+.conversation-root[data-look='conversation'] .message-card[data-role='assistant'] > [data-response-selection-surface] > :deep(:is(ul, ol):first-child > li:first-child) {
+  margin-top: 0;
+}
+
+.conversation-root[data-look='conversation'] .message-card[data-role='assistant'] > [data-response-selection-surface] > :deep(:last-child),
+.conversation-root[data-look='conversation'] .message-card[data-role='assistant'] > [data-response-selection-surface] > :deep(:is(ul, ol):last-child > li:last-child) {
+  margin-bottom: 0;
+}
+
+.conversation-root[data-look='conversation'] .conversation-item:has([data-response-selection-surface]) + .conversation-item:has([data-response-selection-surface]) {
+  margin-top: -12px;
+}
+
+@media (min-width: 640px) {
+  .conversation-root[data-look='conversation'] .conversation-item:has([data-response-selection-surface]) + .conversation-item:has([data-response-selection-surface]) {
+    margin-top: -16px;
+  }
 }
 
 .message-delivery-status {

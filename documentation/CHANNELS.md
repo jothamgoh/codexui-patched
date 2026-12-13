@@ -47,9 +47,11 @@ fields with their mics until Done. The message that carried the brief into the c
 found by the task's chat and its first reply, never by its words) stays out of
 the feed there, behind "What Claude was asked"; the same chat opened from Chats
 shows it as a small "Task brief" marker. A channel's chat and a task's own chat
-get Duet's calm composer, with the model and effort in its + sheet, and in a
-task's own chat a changes card whose files all show as Made cards folds into
-the reply's work log.
+are Duet's conversations: each of Claude's replies sits in a grey card that
+hugs its words (`ThreadConversation`'s `look`, keyed on `isCalmChat`), and the
+composer is the calm one, with the model and effort in its + sheet. A coding
+chat keeps the bare session look and its chips. In a task's own chat a changes
+card whose files all show as Made cards folds into the reply's work log.
 
 ## The channel's chat
 

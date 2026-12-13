@@ -184,13 +184,13 @@ a.task-update-head:hover .task-update-title {
   outline-offset: 2px;
 }
 
-/* The task's reply, in a bubble as the feed's replies are. */
+/* The task's reply, in a card shaped as the conversation's reply cards are. */
 .task-update-bubble {
   display: flex;
   flex-direction: column;
   gap: 2px;
-  padding: 12px 16px;
-  border-radius: var(--radius-bubble);
+  padding: 12px 15px;
+  border-radius: 18px;
   background: var(--bubble-assistant-bg);
   color: var(--text-primary);
   font-size: 16px;

@@ -36,6 +36,7 @@ const {
   ChannelRequestError, ChannelStore, MAX_CHANNEL_NAME_LENGTH, MAX_CHANNEL_PURPOSE_LENGTH,
   ChannelService, channelInstructions, createChannelRoutes,
   CLAUDE_SIGNED_OUT_MESSAGE, ClaudeUnavailableError, checkHostFolder, TodoStore,
+  FILE_NAMES_RULE, TASK_BRIEF_LIFECYCLE,
 } = await loadModules(
   '../src/server/channelStore.ts',
   '../src/server/channelService.ts',
@@ -43,6 +44,7 @@ const {
   '../src/server/claudeChats.ts',
   '../src/server/hostFolders.ts',
   '../src/server/todoStore.ts',
+  '../src/utils/inboxTasks.ts',
 )
 
 const NOW = '2026-12-12T09:00:00.000Z'
@@ -384,6 +386,7 @@ test("a channel's instructions name it, carry its purpose, and say how it coordi
     '- Post decisions and reviews with inbox_post, and act on [Task] notes as todo_update describes.',
     "- Reply with the result, not the bookkeeping: when you start or add a task, say so in one line with its link; never describe the Tasks list, task states (Working, Ready for review) or clearing a task.",
     '- Keep replies short and easy to read on a phone, in plain everyday words. Lead with the outcome in one sentence ("Your list for today is ready, led by the insurance deal that ends Monday."), then give one item per line as "Topic: plain sentence" with the real numbers, dates and deadlines.',
+    '- In replies, name a file by its name alone, such as "heat-pump.md", and leave out its folder unless the user asks where it is: the files you make show as cards they can open.',
     '- Say who does what ("buying it is yours to do") and what you didn\'t do or couldn\'t see ("I didn\'t send anything." "Your calendar isn\'t connected, so it\'s not in here."). Suggest as "I suggest X, since Y", and offer more as "I can check whether…".',
     '- When you ask the user to choose, end the reply with the question, then the choices as a short numbered list: each shows as a button the user taps to answer.',
   ].join('\n'))
@@ -397,6 +400,14 @@ test("a channel's instructions name it, carry its purpose, and say how it coordi
   assert.doesNotMatch(main, /You're part of/u)
   assert.match(channelInstructions({ id: 'ch_0123456789ab', name: 'Japan trip', purpose: '' }, 'Main'), /- You're part of Main, the user's main channel\. Main can read your tasks and recent replies, and may hand you work: .+\[From channel “Main”\]/u, 'Everything by the name it has')
   assert.doesNotMatch(channelInstructions({ id: 'ch_0123456789ab', name: 'Japan trip', purpose: '' }), /channels tool/u, 'a channel under Everything reads only itself')
+})
+
+test('channel chats and task chats are told the same one rule for files: name them, and leave out their folders', () => {
+  for (const channel of [{ id: 'everything', name: 'Everything', purpose: '' }, { id: 'ch_0123456789ab', name: 'Japan trip', purpose: '' }]) {
+    assert.ok(channelInstructions(channel).includes(`\n- ${FILE_NAMES_RULE}\n`), channel.name)
+  }
+  assert.ok(TASK_BRIEF_LIFECYCLE.includes(` ${FILE_NAMES_RULE} `), "a task's brief")
+  assert.match(FILE_NAMES_RULE, /^[^.!?]+"heat-pump\.md"[^.!?]+\.$/u, 'one sentence, with a file name and no path')
 })
 
 test("a channel's chat is told its place in the tree: Everything's over the others, each other one part of Everything by the name it has", async (t) => {

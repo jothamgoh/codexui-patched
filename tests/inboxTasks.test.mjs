@@ -141,6 +141,7 @@ test("a chat started from a suggested task gets its whole brief, its chats as in
       "When the work is done, finish with todo_update complete (your own task needs no todoId) and a headline saying what's ready; a chore with nothing for them to see completes with review: false.",
       "If they must sign off on something that can't be undone, such as a draft to send or a purchase, also post a review card with inbox_post: approving it marks the task done.",
       "Reply with the result itself, as you would to someone reading on a phone: lead with it, give the real numbers and dates, and say what you didn't do and any step left for them, such as sending a draft.",
+      'In replies, name a file by its name alone, such as "heat-pump.md", and leave out its folder unless the user asks where it is: the files you make show as cards they can open.',
       "Never describe the Tasks list, the task's state (Working, Ready for review, Done) or clearing it.",
     ].join(' '),
   ].join('\n\n'), 'a task a chat runs ends saying how the chat finishes it, and that its replies give the result, not the list')

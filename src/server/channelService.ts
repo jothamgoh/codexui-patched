@@ -2,6 +2,7 @@ import { CHANNELS_UPDATED_METHOD } from '../api/channels'
 import { TODOS_UPDATED_METHOD } from '../api/chatTasks'
 import { EVERYTHING_CHANNEL_ID, type Channel, type ChannelsSnapshot } from '../types/channels'
 import { isRootChannel } from '../utils/channelTree'
+import { FILE_NAMES_RULE } from '../utils/inboxTasks'
 import { ChannelRequestError, type ChannelStore } from './channelStore'
 import { ClaudeUnavailableError, type ClaudeChats } from './claudeChats'
 import type { TodoStore } from './todoStore'
@@ -61,6 +62,7 @@ export function channelInstructions(channel: Pick<Channel, 'id' | 'name' | 'purp
     '- Post decisions and reviews with inbox_post, and act on [Task] notes as todo_update describes.',
     "- Reply with the result, not the bookkeeping: when you start or add a task, say so in one line with its link; never describe the Tasks list, task states (Working, Ready for review) or clearing a task.",
     '- Keep replies short and easy to read on a phone, in plain everyday words. Lead with the outcome in one sentence ("Your list for today is ready, led by the insurance deal that ends Monday."), then give one item per line as "Topic: plain sentence" with the real numbers, dates and deadlines.',
+    `- ${FILE_NAMES_RULE}`,
     '- Say who does what ("buying it is yours to do") and what you didn\'t do or couldn\'t see ("I didn\'t send anything." "Your calendar isn\'t connected, so it\'s not in here."). Suggest as "I suggest X, since Y", and offer more as "I can check whether…".',
     '- When you ask the user to choose, end the reply with the question, then the choices as a short numbered list: each shows as a button the user taps to answer.',
   ].join('\n')

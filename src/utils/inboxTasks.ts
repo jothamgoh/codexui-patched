@@ -221,6 +221,13 @@ export function todoBriefParts(todo: TodoBrief, chatTitle: (threadId: string) =>
 export const TASK_BRIEF_RETITLE = 'The title above is the user\'s own words, as they typed them. In your first reply, give the task a short title with todo_update update text: their outcome as one plain action, such as "Make a beach day packing list". Their words stay here in the brief.'
 
 /**
+ * How a channel's chat or a task's names a file in its replies: by its name, since each file it
+ * makes shows on the phone as a card under the reply; a folder path only crowds the reply. One
+ * sentence, in both the channel instructions and the task brief.
+ */
+export const FILE_NAMES_RULE = 'In replies, name a file by its name alone, such as "heat-pump.md", and leave out its folder unless the user asks where it is: the files you make show as cards they can open.'
+
+/**
  * How a chat started as a task runs it to the end: the brief's last lines. Its replies give the
  * result itself: models echo what they are told about the list, so this says how to finish, not
  * what the user's list then shows.
@@ -231,6 +238,7 @@ export const TASK_BRIEF_LIFECYCLE = [
   "When the work is done, finish with todo_update complete (your own task needs no todoId) and a headline saying what's ready; a chore with nothing for them to see completes with review: false.",
   "If they must sign off on something that can't be undone, such as a draft to send or a purchase, also post a review card with inbox_post: approving it marks the task done.",
   "Reply with the result itself, as you would to someone reading on a phone: lead with it, give the real numbers and dates, and say what you didn't do and any step left for them, such as sending a draft.",
+  FILE_NAMES_RULE,
   'Never describe the Tasks list, the task\'s state (Working, Ready for review, Done) or clearing it.',
 ].join(' ')
 

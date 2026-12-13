@@ -52,6 +52,29 @@ export function madeItemLine(item: MadeItem, nowMs: number): string {
   return [item.detail || madeFileType(item), when].filter(Boolean).join(' · ')
 }
 
+/**
+ * The newest thing each task made that its row in Tasks shows under it, as Duet's small card
+ * ("Christmas ideas in Singapore… · Document"): a page, document, picture, PDF or text it made or
+ * listed, never a file it only changed nor code. By task id.
+ */
+export function latestMadeByTask(items: readonly MadeItem[]): Map<string, MadeItem> {
+  const latest = new Map<string, MadeItem>()
+  for (const item of items) {
+    const shown = Boolean(item.url) || (item.preview !== null && SHOWN_KINDS.has(item.preview))
+    if (!item.todoId || item.kind !== 'made' || !shown) continue
+    const known = latest.get(item.todoId)
+    if (!known || (item.atIso ?? '') > (known.atIso ?? '')) latest.set(item.todoId, item)
+  }
+  return latest
+}
+
+/** What a made item is, in a word, on the card under a task's row: the chat's own words, else "Document", "Page", "Picture", "PDF". */
+export function madeKind(item: Pick<MadeItem, 'detail' | 'url' | 'preview'>): string {
+  if (item.detail) return item.detail
+  if (item.url) return 'Page'
+  return item.preview ? KIND_NAMES[item.preview] : 'File'
+}
+
 /** A link's path names the file: the whole path, the part after `~`, or a relative path's end. */
 function samePath(itemPath: string, path: string): boolean {
   const written = path.trim()

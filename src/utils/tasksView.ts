@@ -60,9 +60,10 @@ const JUST_STARTED_MS = 2 * 60 * 1000
 export type TaskStage = 'todo' | 'suggested' | 'queued' | 'chat' | 'here' | 'done'
 
 /**
- * A to-do on a row: its item, when it is due, whether it was started as a chat, its stage, and
- * whether its row offers Start (only Jo's own to-dos: suggestions start from their page, and a
- * queued task's chat starts it).
+ * A to-do on a row: its item, when it is due, whether it was started as a chat, its stage, whether
+ * its row offers Start (a chat's idea, and Jo's own to-do he jotted down; a queued task's chat
+ * starts it, and one a chat wrote down for him is his to do), and where an idea came from: mail,
+ * whose row shows a mail glyph in place of the lightbulb.
  */
 export type TaskTodo = {
   item: TodoItem
@@ -70,6 +71,7 @@ export type TaskTodo = {
   started: boolean
   stage: TaskStage
   startable: boolean
+  source: TaskSource | null
   /**
    * The task's repeat, switched on with a run to come. `resting` between runs: the row waits,
    * quiet, in Repeating with its last run's line and when it runs next (`nextRun`: "Next run
@@ -104,9 +106,14 @@ export type TaskRow = {
   lookupThreadId?: string
   /** When it was resolved: ticked off, its chat marked done, or its card answered. */
   resolvedAt?: string
+  /** On Everything's screen, the channel of a row from another channel, which its line ends with ("#holiday-plans"). */
+  channelId?: string
 }
 
-/** A channel's open rows, in order. Everything's screen has one per channel; a channel's screen, one. */
+/**
+ * The open rows, in the order that matters to Jo, in one section, as Duet's list: on Everything's
+ * screen every channel's, each from another channel tagged with it; on a channel's, its own.
+ */
 export type TaskSection = { channelId: string; rows: TaskRow[] }
 
 /** Which tasks a screen shows: Everything shows all; a channel its own tasks and its chats' cards. */
@@ -125,7 +132,7 @@ export type TasksInput = {
   chatStatus: (threadId: string, title: string) => ChatStatus
   /** A chat's title by id, for the chat a card came from and the chat that ticked a task off; '' when unknown. */
   chatTitle: (threadId: string) => string
-  /** The channels in the drawer's order, Everything first: Everything's screen groups rows by them. */
+  /** The channels, Everything first: a card goes with the channel of the chat that posted it, and Everything's rows from another one are tagged with it. */
   channels?: readonly Pick<Channel, 'id' | 'threadId'>[]
   /** Each task that repeats, switched on with a run to come, by to-do id (schedulesView.repeatTimings). */
   repeats?: ReadonlyMap<string, RepeatTiming>
@@ -138,7 +145,7 @@ export type TasksInput = {
 }
 
 export type TasksView = {
-  /** Open rows: by channel on Everything's screen (Everything's own first), in one section on a channel's. */
+  /** Open rows, in one section (TaskSection), or none when there are none. */
   sections: TaskSection[]
   /** Ticked-off tasks, started tasks whose chat is marked done, and answered cards; newest first. */
   resolved: TaskRow[]
@@ -198,6 +205,32 @@ export function taskDoneByLabel(todo: Pick<TodoItem, 'completedBy' | 'threadId' 
 /** A done task's state word on its row: "Done by you" when the user ticked it, else "Done". */
 export function doneLine(todo: Pick<TodoItem, 'completedBy'>): string {
   return todo.completedBy?.kind === 'user' ? 'Done by you' : 'Done'
+}
+
+/** A channel as a row's tag names it, as Duet's "#holiday-plans": lower case, a hyphen for each run of spaces. */
+export function channelTagName(name: string): string {
+  return `#${name.trim().toLocaleLowerCase().replace(/\s+/gu, '-')}`
+}
+
+/** Where an idea came from, when its row says so: mail. */
+export type TaskSource = 'mail'
+
+/** Mail apps on the web: a link to one of these is a message. */
+const MAIL_HOSTS = /^(?:mail\.google\.com|inbox\.google\.com|outlook\.(?:live|office|office365)\.com|mail\.yahoo\.com|mail\.proton\.me|app\.fastmail\.com|(?:www\.)?icloud\.com\/mail)/iu
+
+/** What a chat names mail by, as an update's source or a resource's second line: "Gmail", "Email". */
+const MAIL_WORDS = /^(?:g-?mail|e-?mail|mail|outlook|inbox|apple mail|proton ?mail|fastmail)$/iu
+
+/**
+ * Where an idea came from, for its row's glyph: mail, when a link behind it opens a mail app or a
+ * chat names its source as mail ("Read in Gmail on 13 Dec · Gmail", "Bill mail from 10 Dec ·
+ * Email"); else null.
+ */
+export function todoSource(todo: Pick<TodoItem, 'updates' | 'resources'>): TaskSource | null {
+  const links = [...todo.updates.map((update) => update.link), ...todo.resources.map((resource) => resource.link)]
+  if (links.some((link) => link?.kind === 'url' && MAIL_HOSTS.test(link.target.replace(/^https?:\/\//iu, '')))) return 'mail'
+  const words = [...todo.updates.map((update) => update.source), ...todo.resources.map((resource) => resource.detail)]
+  return words.some((word) => word && MAIL_WORDS.test(word.trim())) ? 'mail' : null
 }
 
 /** Where a to-do is (TaskStage). */
@@ -309,9 +342,16 @@ function taskTodoRow(todo: TodoItem, chatStatus: TasksInput['chatStatus'], now: 
     title,
     context: '',
     ...facts,
-    // Only the user's own to-do they jotted down offers Start: an idea starts from its page, a
-    // queued task's chat starts it, and one a chat wrote down for them is theirs to do.
-    todo: { item: todo, due: stage === 'done' ? null : todoDue(todo.dueAtIso, new Date(now)), started: Boolean(todo.threadId), stage, startable: stage === 'todo' && !todo.userDoes },
+    // An idea and Jo's own to-do he jotted down offer Start: a queued task's chat starts it, and one
+    // a chat wrote down for him is his to do.
+    todo: {
+      item: todo,
+      due: stage === 'done' ? null : todoDue(todo.dueAtIso, new Date(now)),
+      started: Boolean(todo.threadId),
+      stage,
+      startable: stage === 'suggested' || (stage === 'todo' && !todo.userDoes),
+      source: stage === 'suggested' ? todoSource(todo) : null,
+    },
   }
 }
 
@@ -390,9 +430,9 @@ function sameRankOrder(left: Ranked, right: Ranked): number {
  * - To do: Jo's own to-dos not started, dated first and soonest due first.
  * - Suggested: what chats suggested and Jo has not started.
  * - Idle: started tasks whose chat is at rest with nothing new for Jo, last of all.
- * Within each, most recently updated first. Everything's screen groups the rows by channel, in the
- * drawer's order with Everything's own first; a card belongs to the channel whose chat, or whose
- * task's chat, posted it. Resolved rows come apart, newest first. Today leaves out to-dos due after
+ * Within each, most recently updated first. Everything's screen shows every channel's rows in this
+ * one order, as Duet's list does, each from another channel tagged with it; a card belongs to the
+ * channel whose chat, or whose task's chat, posted it. Resolved rows come apart, newest first. Today leaves out to-dos due after
  * today, repeats that neither run nor ran today, Idle tasks that last moved before today, and what
  * was resolved before today; All shows them.
  */
@@ -525,16 +565,20 @@ export function buildTasks(input: TasksInput): TasksView {
     // Jo's own to-dos keep their due order.
     return rank === 'todo' ? rows : rows.sort(sameRankOrder)
   })
-  const grouped = scope.channelId === EVERYTHING_CHANNEL_ID
-  const channelIds = (input.channels ?? []).map((channel) => channel.id).filter((id) => id !== EVERYTHING_CHANNEL_ID)
-  const sectionIds = grouped ? [EVERYTHING_CHANNEL_ID, ...channelIds] : [scope.channelId]
-  // A task whose channel is gone belongs to Everything, as it does everywhere else.
-  const sectionOf = (entry: Ranked) => !grouped ? scope.channelId : channelIds.includes(entry.channelId) ? entry.channelId : EVERYTHING_CHANNEL_ID
-  const sections = sectionIds
-    .map((channelId) => ({ channelId, rows: ordered.filter((entry) => sectionOf(entry) === channelId).map((entry) => entry.row) }))
-    .filter((section) => section.rows.length > 0)
+  // On Everything's screen, a row from another channel ends its line with that channel; a task whose
+  // channel is gone belongs to Everything, as it does everywhere else.
+  const tagged = scope.channelId === EVERYTHING_CHANNEL_ID
+  const otherChannels = new Set((input.channels ?? []).map((channel) => channel.id).filter((id) => id !== EVERYTHING_CHANNEL_ID))
+  const tag = (row: TaskRow, channelId: string): TaskRow => (tagged && otherChannels.has(channelId) ? { ...row, channelId } : row)
+  const rowChannel = (row: TaskRow): string => (row.todo ? todoChannelId(row.todo.item) : row.card ? cardChannel(row.card.item) : EVERYTHING_CHANNEL_ID)
+  const rows = ordered.map((entry) => tag(entry.row, entry.channelId))
+  const sections = rows.length > 0 ? [{ channelId: scope.channelId, rows }] : []
 
-  return { sections, resolved: shownResolved.sort((left, right) => timeOrZero(right.resolvedAt) - timeOrZero(left.resolvedAt)), hiddenToday }
+  return {
+    sections,
+    resolved: shownResolved.map((row) => tag(row, rowChannel(row))).sort((left, right) => timeOrZero(right.resolvedAt) - timeOrZero(left.resolvedAt)),
+    hiddenToday,
+  }
 }
 
 /** How many open rows need Jo: a channel's badge, the Tasks tab's dot. */

@@ -35,10 +35,13 @@
               <span>{{ time }}</span>
             </span>
           </span>
-          <span class="inbox-row-line" :class="{ 'has-more': hasActions }">
-            <span class="inbox-row-state" :class="`is-${tone}`">{{ stateLabel }}</span>
-            <template v-if="context"><span class="inbox-row-sep" aria-hidden="true"> · </span><span class="inbox-row-context">{{ context }}</span></template>
-            <template v-if="update"><span class="inbox-row-sep" aria-hidden="true"> · </span><span>{{ update }}</span></template>
+          <span class="inbox-row-line" :class="{ 'has-more': hasActions, 'has-channel': channel }">
+            <span class="inbox-row-line-text">
+              <span class="inbox-row-state" :class="`is-${tone}`">{{ stateLabel }}</span>
+              <template v-if="context"><span class="inbox-row-sep" aria-hidden="true"> · </span><span class="inbox-row-context">{{ context }}</span></template>
+              <template v-if="update"><span class="inbox-row-sep" aria-hidden="true"> · </span><span>{{ update }}</span></template>
+            </span>
+            <TaskChannelTag v-if="channel" :channel="channel" />
           </span>
         </span>
       </button>
@@ -74,7 +77,9 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { Check, MoreHorizontal, RotateCcw, X } from '@lucide/vue'
+import type { Channel } from '../../../types/channels'
 import { TASK_STATE_TONES, type TaskState } from '../../../utils/tasksView'
+import TaskChannelTag from '../tasks/TaskChannelTag.vue'
 import InboxGlyph from './InboxGlyph.vue'
 import { useRowGestures } from './useRowGestures'
 
@@ -103,7 +108,9 @@ const props = withDefaults(defineProps<{
   /** Tapping opens an answer under the row instead of the chat. */
   expandable?: boolean
   expanded?: boolean
-}>(), { update: '', context: '', unread: false, hasActions: false, canDismiss: false, shortcut: 0, expandable: false, expanded: false })
+  /** On Everything's Tasks list, the channel of a card from another channel, at the end of its line. */
+  channel?: Pick<Channel, 'name' | 'icon' | 'color'> | null
+}>(), { update: '', context: '', unread: false, hasActions: false, canDismiss: false, shortcut: 0, expandable: false, expanded: false, channel: null })
 
 const emit = defineEmits<{
   (event: 'open'): void
@@ -277,12 +284,20 @@ function onClick(): void {
 
 /* One line, faded out at the end like Duet's, rather than cut with an ellipsis. */
 .inbox-row-line {
-  display: block;
+  display: flex;
+  align-items: center;
+  gap: 10px;
   margin-top: 3px;
-  overflow: hidden;
   color: var(--text-tertiary);
   font-size: var(--inbox-line-size, 15px);
   line-height: 20px;
+}
+
+.inbox-row-line-text {
+  display: block;
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
   white-space: nowrap;
   -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 36px), transparent);
   mask-image: linear-gradient(to right, #000 calc(100% - 36px), transparent);

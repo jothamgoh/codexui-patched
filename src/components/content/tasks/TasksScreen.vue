@@ -46,10 +46,9 @@
       </p>
 
       <template v-if="listSections.length > 0">
-        <section v-for="section in listSections" :key="section.key" class="tasks-group" :aria-label="section.label" :data-task-group="section.group" :data-task-channel="section.channelId || undefined">
+        <section v-for="section in listSections" :key="section.key" class="tasks-group" :aria-label="section.label" :data-task-group="section.group">
           <h2 v-if="section.header" class="tasks-group-title">
             <button class="tasks-group-toggle" type="button" :aria-expanded="section.header.open" @click="section.header.toggle">
-              <ChannelIcon v-if="section.header.channel" class="tasks-group-icon" :icon="section.header.channel.icon" :color="section.header.channel.color" size="small" />
               <span class="tasks-group-name">{{ section.header.title }}</span><span class="tasks-group-count">· {{ section.header.count }}</span>
               <ChevronDown v-if="section.header.open" aria-hidden="true" />
               <ChevronRight v-else aria-hidden="true" />
@@ -64,11 +63,15 @@
               :time="relativeTime(entry.row.at)"
               :arriving="arrivedIds.includes(entry.row.todo.item.id)"
               :saving="isSaving(entry.row.todo.item.id)"
+              :starting="isStarting(entry.row.todo.item.id)"
+              :channel="channelOf(entry.row)"
+              :made="section.group === 'tasks' ? latestMade.get(entry.row.todo.item.id) ?? null : null"
               @open="openTodo(entry.row)"
               @details="openTodo(entry.row)"
               @toggle="void toggleTodo(entry.row)"
-              @start="startTask(entry.row.todo.item.id)"
+              @start="void startNow(entry.row)"
               @delete="void deleteTodo(entry.row)"
+              @open-made="openMade(entry.row)"
             />
             <InboxRow
               v-else-if="entry.row.card"
@@ -79,6 +82,7 @@
               :context="entry.row.context"
               :time="relativeTime(entry.row.at)"
               :unread="entry.row.unread"
+              :channel="channelOf(entry.row)"
               @open="openCard(entry.row.card.item.id)"
             >
               <InboxCardOptions
@@ -127,6 +131,7 @@
         <AddTodoField placement="bottom" :now="now" :channel-id="addChannelId" @added="onAdded" @start="startTask($event.id)" />
       </div>
     </div>
+    <FilePreviewSheet :file="preview" @close="preview = null" @open-chat="onPreviewChat" />
   </section>
 </template>
 
@@ -144,7 +149,8 @@ import { useThreadDone } from '../../../composables/useThreadDone'
 import { useThreadOutcomes } from '../../../composables/useThreadOutcomes'
 import { useTodos } from '../../../composables/useTodos'
 import type { TodoItem } from '../../../api/chatTasks'
-import { EVERYTHING_CHANNEL_ID, type Channel } from '../../../types/channels'
+import type { MadeAskResult } from '../../../types/made'
+import { EVERYTHING_CHANNEL_ID } from '../../../types/channels'
 import { todoDue } from '../../../utils/inboxTasks'
 import { chatStatusReader } from '../../../utils/notificationActivity'
 import { formatCompactRelativeTime } from '../../../utils/relativeTime'
@@ -157,7 +163,9 @@ import {
   type TaskRow,
   type TasksFilter,
 } from '../../../utils/tasksView'
-import ChannelIcon from '../channels/ChannelIcon.vue'
+import FilePreviewSheet, { type FilePreview } from '../chat/FilePreviewSheet.vue'
+import { latestMadeByTask } from '../chat/madeFiles'
+import { useMadeList } from '../chat/useMadeList'
 import InboxCardOptions from '../inbox/InboxCardOptions.vue'
 import InboxCardThumb from '../inbox/InboxCardThumb.vue'
 import InboxRow from '../inbox/InboxRow.vue'
@@ -167,12 +175,13 @@ import TodoRow from './TodoRow.vue'
 
 /**
  * Duet's Tasks screen for the channel Jo is in: Today and All, search, the rows buildTasks orders
- * (on Everything's screen under a folding header per channel), tasks that repeat waiting between
- * runs after Ready for review with when they run next, Resolved folded at the end, and
- * "Add a task…" at the foot. Each row says its own state. Rows open the task (its conversation once
- * started, its page before) or a card's sheet; a decision can be answered from its row, with a few
- * seconds to undo. `/#/tasks?card=<id>`, a card's push, opens that card's sheet here, and
- * `?channel=<id>` that channel's tasks.
+ * in one list (on Everything's screen every channel's, each from another channel tagged with it),
+ * tasks that repeat waiting between runs with when they run next, Resolved folded at the end, and
+ * "Add a task…" at the foot. Each row says its own state, and a task's newest page, document or
+ * picture shows as a small card under it, which opens its preview. Rows open the task (its
+ * conversation once started, its page before) or a card's sheet; an idea's Start starts it at
+ * once; a decision can be answered from its row, with a few seconds to undo. `/#/tasks?card=<id>`,
+ * a card's push, opens that card's sheet here, and `?channel=<id>` that channel's tasks.
  */
 const props = defineProps<{
   /** The time now, in ms. */
@@ -186,35 +195,12 @@ const FILTERS: Array<{ id: TasksFilter; label: string }> = [
   { id: 'all', label: 'All' },
 ]
 
-/** The channels whose tasks Jo folded on Everything's screen, remembered on this device. */
-const COLLAPSED_CHANNELS_KEY = 'codexui.tasks.collapsedChannels.v1'
-
-function readCollapsedChannels(): Set<string> {
-  try {
-    const saved: unknown = JSON.parse(window.localStorage.getItem(COLLAPSED_CHANNELS_KEY) ?? '[]')
-    return new Set(Array.isArray(saved) ? saved.filter((id): id is string => typeof id === 'string') : [])
-  } catch {
-    return new Set()
-  }
-}
-
-function toggleChannel(channelId: string): void {
-  const next = new Set(collapsedChannels.value)
-  if (!next.delete(channelId)) next.add(channelId)
-  collapsedChannels.value = next
-  try {
-    window.localStorage.setItem(COLLAPSED_CHANNELS_KEY, JSON.stringify([...next]))
-  } catch {
-    // Private browsing: the folds last until the page reloads.
-  }
-}
-
 const route = useRoute()
 const router = useRouter()
-const { todos, loaded: todosLoaded, arrivedIds, isSaving, updateTodo, removeTodo, refresh: refreshTodos } = useTodos()
+const { todos, loaded: todosLoaded, arrivedIds, isSaving, isStarting, startTask: startTodoNow, updateTodo, removeTodo, refresh: refreshTodos } = useTodos()
 const inboxCards = useInboxCards()
 const { doneAtByThreadId, setDone } = useThreadDone()
-const { openTaskPage, startTask } = useTaskPage()
+const { openTask, openTaskPage, startTask } = useTaskPage()
 const taskStates = useTaskStates()
 const channels = useChannels()
 const schedules = useSchedules()
@@ -263,34 +249,19 @@ const view = computed(() => buildTasks({
 const shown = computed(() => searching.value ? searchTasks(view.value, query.value) : view.value)
 const matching = computed(() => searching.value && query.value.trim() !== '')
 const resolvedShown = computed(() => resolvedOpen.value || matching.value)
-const collapsedChannels = ref(readCollapsedChannels())
 
 type ListEntry = { kind: 'day'; key: string; label: string } | { kind: 'row'; key: string; row: TaskRow }
-type ListHeader = { title: string; count: number; open: boolean; channel: Channel | null; toggle: () => void }
-type ListSection = { key: string; label: string; group: 'channel' | 'tasks' | 'resolved'; channelId: string; header: ListHeader | null; entries: ListEntry[] }
+type ListHeader = { title: string; count: number; open: boolean; toggle: () => void }
+type ListSection = { key: string; label: string; group: 'tasks' | 'resolved'; header: ListHeader | null; entries: ListEntry[] }
 
 const rowEntries = (rows: TaskRow[]): ListEntry[] => rows.map((row) => ({ kind: 'row', key: row.key, row }))
 
 /**
- * What the list shows, top to bottom. Everything: a folding "<icon> Name · N" header per channel
- * with rows, Everything's own first. A channel: its rows alone. Then Resolved, folded until opened,
- * and in All by the day each was resolved. A search opens every fold.
+ * What the list shows, top to bottom: the open rows in one list, as Duet's, then Resolved, folded
+ * until opened, and in All by the day each was resolved. A search opens the fold.
  */
 const listSections = computed<ListSection[]>(() => {
-  const grouped = channel.value.id === EVERYTHING_CHANNEL_ID
-  const sections: ListSection[] = shown.value.sections.map((section) => {
-    if (!grouped) return { key: `tasks:${section.channelId}`, label: 'Tasks', group: 'tasks', channelId: '', header: null, entries: rowEntries(section.rows) }
-    const owner = channels.channelById(section.channelId)
-    const open = matching.value || !collapsedChannels.value.has(section.channelId)
-    return {
-      key: `channel:${section.channelId}`,
-      label: owner?.name ?? 'Everything',
-      group: 'channel',
-      channelId: section.channelId,
-      header: { title: owner?.name ?? 'Everything', count: section.rows.length, open, channel: owner, toggle: () => toggleChannel(section.channelId) },
-      entries: open ? rowEntries(section.rows) : [],
-    }
-  })
+  const sections: ListSection[] = shown.value.sections.map((section) => ({ key: `tasks:${section.channelId}`, label: 'Tasks', group: 'tasks', header: null, entries: rowEntries(section.rows) }))
   const resolved = shown.value.resolved
   if (resolved.length > 0) {
     const byDay = filter.value === 'all' && !searching.value ? resolvedByDay(resolved, props.now) : [{ label: '', rows: resolved }]
@@ -299,14 +270,43 @@ const listSections = computed<ListSection[]>(() => {
       key: 'resolved',
       label: 'Resolved',
       group: 'resolved',
-      channelId: '',
-      header: { title: 'Resolved', count: resolved.length, open: resolvedShown.value, channel: null, toggle: () => { resolvedOpen.value = !resolvedOpen.value } },
+      header: { title: 'Resolved', count: resolved.length, open: resolvedShown.value, toggle: () => { resolvedOpen.value = !resolvedOpen.value } },
       entries: resolvedShown.value ? entries : [],
     })
   }
   return sections
 })
 const shownRows = computed(() => [...shown.value.sections.flatMap((section) => section.rows), ...shown.value.resolved])
+
+/** A row's channel tag on Everything's list: the channel of a task or card from another channel. */
+function channelOf(row: TaskRow) {
+  return row.channelId ? channels.channelById(row.channelId) : null
+}
+
+/**
+ * What the screen's tasks made, from its channel's Made list (Everything's: every task's), loaded
+ * again as tasks change and their chats finish replies: each task's newest page, document or
+ * picture shows as a card under its row.
+ */
+const madeScope = computed(() => ({ channelId: channel.value.id }))
+const { items: madeItems } = useMadeList(madeScope, () => [
+  todos.value.map((todo) => `${todo.id}:${todo.updatedAtIso}:${todo.threadId ?? ''}`).join('|'),
+  shownRows.value.map((row) => `${row.key}:${row.state}`).join('|'),
+].join('#'))
+const latestMade = computed(() => latestMadeByTask(madeItems.value))
+const preview = ref<FilePreview | null>(null)
+
+function openMade(row: TaskRow): void {
+  const todo = row.todo?.item
+  const item = todo ? latestMade.value.get(todo.id) : undefined
+  if (todo && item) preview.value = { scope: { todoId: todo.id }, item }
+}
+
+/** "Ask for a change" went to the task's chat: open the task, where its answer comes. */
+function onPreviewChat(result: MadeAskResult): void {
+  preview.value = null
+  if (result.todoId) openTask(result.todoId)
+}
 
 // Started tasks whose chat has no known reply get it looked up, as the bell does for chats.
 watch(() => shownRows.value.flatMap((row) => row.lookupThreadId ? [{ threadId: row.lookupThreadId, activityAt: row.at }] : []), wantOutcomes, { immediate: true })
@@ -414,6 +414,18 @@ async function toggleTodo(row: TaskRow): Promise<void> {
     else if (doneAtByThreadId.value[todo.threadId]) await setDone(todo.threadId, false)
   } catch (cause) {
     failed(cause, completing ? 'Couldn’t tick off the task' : 'Couldn’t bring the task back')
+  }
+}
+
+/** An idea's or his own to-do's Start: Claude starts on it now, and its row shows it working. */
+async function startNow(row: TaskRow): Promise<void> {
+  const todo = row.todo?.item
+  if (!todo) return
+  error.value = ''
+  try {
+    await startTodoNow({ todoId: todo.id })
+  } catch (cause) {
+    failed(cause, 'Couldn’t start the task')
   }
 }
 

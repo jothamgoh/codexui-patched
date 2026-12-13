@@ -232,6 +232,32 @@ test('a task started a moment ago, whose chat the page does not list yet, says "
   assert.deepEqual([row({}, [thread('claude-new', { inProgress: true })]).state, row({}, [thread('claude-new', { inProgress: true })]).update], ['working', ''], 'once the page knows the chat, its own state')
 })
 
+test("an idea from mail shows a mail glyph in place of the lightbulb; every idea and Jo's own jotted to-do offers Start", () => {
+  const gmail = { text: 'Read in Gmail on 13 Dec', source: 'Gmail', atIso: minutesAgo(60), link: null }
+  const view = tasksFor({
+    threads: [thread('x', { inProgress: true })],
+    todos: [
+      todo('bill', { text: 'Pay a mobile bill by 17 Dec', suggestedByThreadId: 'c', updates: [gmail] }),
+      todo('bank', { text: 'Check the card statement', suggestedByThreadId: 'c', resources: [{ label: 'Statement', detail: null, link: { kind: 'url', target: 'https://mail.google.com/mail/u/0/#inbox/18c3f' } }] }),
+      todo('mail', { text: 'Answer the landlord', suggestedByThreadId: 'c', resources: [{ label: 'Bill mail from 10 Dec', detail: 'Email', link: { kind: 'url', target: 'https://example.com/bill' } }] }),
+      todo('idea', { text: 'Try a mail-merge for the cards', suggestedByThreadId: 'c', updates: [{ text: 'Mail merge saves an hour (chat, 13 Dec)', source: 'Mail merge guide', atIso: minutesAgo(9), link: { kind: 'url', target: 'https://example.com/mail' } }] }),
+      todo('yours', { text: 'Sign the lease', suggestedByThreadId: 'c', userDoes: true, updates: [gmail] }),
+      todo('mine', { text: 'Renew the domain' }),
+      todo('busy', { text: 'Book the car', threadId: 'x', suggestedByThreadId: 'c', updates: [gmail] }),
+      todo('waits', { text: 'Book the lodge', suggestedByThreadId: 'c', queued: { byThreadId: 'c', reason: null } }),
+    ],
+  })
+  const facts = (title) => { const row = rowFor(view, title); return [row.todo.source, row.todo.startable] }
+  assert.deepEqual(facts('Pay a mobile bill by 17 Dec'), ['mail', true], 'an update whose source is Gmail')
+  assert.deepEqual(facts('Check the card statement'), ['mail', true], 'a link that opens a mail app')
+  assert.deepEqual(facts('Answer the landlord'), ['mail', true], "a resource whose second line says it's an email")
+  assert.deepEqual(facts('Try a mail-merge for the cards'), [null, true], 'a word that only contains "mail" is no mail')
+  assert.deepEqual(facts('Sign the lease'), [null, false], 'one a chat wrote down for Jo is his to do: no Start, and no idea glyph')
+  assert.deepEqual(facts('Renew the domain'), [null, true], 'his own jotted to-do starts too')
+  assert.deepEqual(facts('Book the car'), [null, false], 'started: its state glyph, no Start')
+  assert.deepEqual(facts('Book the lodge'), [null, false], 'queued: the chat that queued it starts it')
+})
+
 test('a started task whose chat was marked done is resolved until it is ticked off', () => {
   const view = tasksFor({
     threads: [thread('c', { updatedAtIso: minutesAgo(30) })],
@@ -404,7 +430,7 @@ test('in every channel, suggestions come after Jo\'s own and Idle last; within e
   assert.deepEqual(view.sections[0].rows.slice(-3).map((row) => [row.todo.started, row.state]), [[false, 'todo'], [false, 'todo'], [true, 'idle']])
 })
 
-test("Everything groups the rows by channel: its own first, then the drawer's order; cards go with the channel of the chat that posted them", () => {
+test("Everything shows one list in attention order, as Duet's All channels: each row from another channel tagged with it, cards with the channel of the chat that posted them", () => {
   const view = tasksFor({
     threads: [thread('rental-chat', { inProgress: true }), thread('cache-chat')],
     todos: [
@@ -423,10 +449,24 @@ test("Everything groups the rows by channel: its own first, then the drawer's or
     channels: CHANNELS,
   })
   assert.deepEqual(sectionTitles(view), [
-    ['everything', ['Weekly report', 'Renew the domain', 'From a channel that is gone']],
-    [WORK, ['Ship the cache']],
-    [TRIP, ['Which lodge?', 'Book the rental car', 'Car booked: sign off', 'Buy snow chains', 'Compare ski passes']],
-  ], "Everything's own first, then the drawer's order; a task's card with its task; a gone channel's task in Everything; suggestions last in each")
+    ['everything', ['Which lodge?', 'Book the rental car', 'Car booked: sign off', 'Weekly report', 'Buy snow chains', 'Renew the domain', 'From a channel that is gone', 'Compare ski passes', 'Ship the cache']],
+  ], 'no channel headers: needs you, working, ready, own to-dos, ideas, then Idle, whatever the channel')
+  const tags = Object.fromEntries(view.sections[0].rows.map((row) => [row.title, row.channelId ?? null]))
+  assert.deepEqual(tags, {
+    'Which lodge?': TRIP,
+    'Book the rental car': TRIP,
+    'Car booked: sign off': TRIP,
+    'Weekly report': null,
+    'Renew the domain': null,
+    'Buy snow chains': TRIP,
+    'From a channel that is gone': null,
+    'Compare ski passes': TRIP,
+    'Ship the cache': WORK,
+  }, "Everything's own rows, and a gone channel's, carry no tag; a card is tagged with the channel of the chat, or the task's chat, that posted it")
+  const inTrip = tasksFor({ threads: [thread('rental-chat', { inProgress: true })], todos: [todo('rental', { text: 'Book the rental car', channelId: TRIP, threadId: 'rental-chat' })], channels: CHANNELS }, { scope: { channelId: TRIP, channelThreadId: 'trip-chat' } })
+  assert.equal(rowFor(inTrip, 'Book the rental car').channelId, undefined, "a channel's own list tags nothing")
+  const resolved = tasksFor({ todos: [todo('done', { text: 'Packed the skis', channelId: TRIP, completedAtIso: minutesAgo(5) })], channels: CHANNELS })
+  assert.equal(rowFor(resolved, 'Packed the skis').channelId, TRIP, 'Resolved rows are tagged too')
 })
 
 test("a started task whose chat failed stays in view as needing Jo, on top, until its chat works again", () => {
@@ -501,12 +541,12 @@ test('every row says where its task is in one line for the user, naming no chat:
     ],
   })
   const line = (title) => { const row = rowFor(view, title); return [row.todo.stage, row.stateLabel, row.update, row.todo.startable] }
-  assert.deepEqual(line('Compare ski passes'), ['suggested', '', 'Madarao’s 3-day pass is S$40 cheaper before 20 Dec.', false], 'an idea: its lightbulb and why, no "Suggested · waiting for you to start"')
+  assert.deepEqual(line('Compare ski passes'), ['suggested', '', 'Madarao’s 3-day pass is S$40 cheaper before 20 Dec.', true], 'an idea: its lightbulb and why, no "Suggested · waiting for you to start", and a Start pill')
   assert.deepEqual(line('Book the lodge'), ['queued', 'Queued', 'Starts after the car is booked', false], 'no Start: the chat that queued it starts it')
   assert.deepEqual(line('Book the train'), ['queued', 'Queued', 'Starts once the current work is done', false])
   assert.deepEqual(line('Book the rental car'), ['chat', 'Working', 'Iiyama has the most 4WDs (Tabirai, 13 Dec)', false], 'working: its latest update, never the step its chat\'s tool is on')
   assert.deepEqual(line('Draft the itinerary'), ['here', 'Working', 'Drafting day one in Madarao', false], 'Working with its line, though the chat that took it on is idle now')
-  assert.deepEqual(line('Buy snow chains'), ['todo', 'To do', '', true], 'only Jo’s own to-dos offer Start on their row')
+  assert.deepEqual(line('Buy snow chains'), ['todo', 'To do', '', true], 'Jo’s own to-do he jotted down offers Start too')
   assert.deepEqual(line('Picked the dates'), ['done', 'Done', '', false], 'done by a chat: just Done')
   assert.deepEqual(openTitles(view), ['Book the rental car', 'Draft the itinerary', 'Book the lodge', 'Book the train', 'Buy snow chains', 'Compare ski passes'],
     'working (in its chat or here), then queued, right after; Jo’s own to-dos; suggestions last')

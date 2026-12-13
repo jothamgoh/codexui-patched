@@ -15,7 +15,7 @@ async function loadModule(path) {
   return import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].contents).toString('base64')}`)
 }
 
-const { changesShownAsMade, madeCardsByMessage, madeFileType, madeItemForPath, madeItemLine } = await loadModule('../src/components/content/chat/madeFiles.ts')
+const { changesShownAsMade, latestMadeByTask, madeCardsByMessage, madeFileType, madeItemForPath, madeItemLine, madeKind } = await loadModule('../src/components/content/chat/madeFiles.ts')
 
 const DIR = '/Users/you/trip'
 const made = (label, preview, kind = 'made') => ({ id: `id-${label}`, kind, label, path: `${DIR}/${label}`, threadId: 'claude-1', atIso: null, preview })
@@ -98,4 +98,25 @@ test("a task chat's changes card folds away only when every file it lists shows 
   const cards = madeCardsByMessage(rows, items)
   assert.deepEqual([...changesShownAsMade(rows, cards)], ['t1:turn-diff'], 'only the card whose one file has its Made card above')
   assert.deepEqual([...changesShownAsMade(rows, new Map())], [], 'no Made cards, nothing folds')
+})
+
+test("a task's row in Tasks shows the newest page, document or picture it made, never a file it only changed or code", () => {
+  const item = (todoId, label, preview, atIso, fields = {}) => ({ id: `${todoId}:${label}`, kind: 'made', label, path: `${DIR}/${label}`, threadId: 'claude-1', todoId, atIso, preview, ...fields })
+  const items = [
+    item('xmas', 'christmas-ideas.md', 'markdown', '2026-12-12T08:00:00.000Z'),
+    item('xmas', 'shortlist.html', 'html', '2026-12-12T09:00:00.000Z'),
+    item('xmas', 'runner.sh', 'code', '2026-12-12T10:00:00.000Z'),
+    item('xmas', 'notes.md', 'markdown', '2026-12-12T11:00:00.000Z', { kind: 'changed' }),
+    item('car', 'Nagano car comparison', null, '2026-12-12T07:00:00.000Z', { path: '', url: 'https://cars.example.com/nagano' }),
+    item('bill', 'statement.zip', null, '2026-12-12T07:00:00.000Z'),
+    item(null, 'channel-notes.md', 'markdown', '2026-12-12T12:00:00.000Z'),
+  ]
+  const latest = latestMadeByTask(items)
+  assert.deepEqual([...latest].map(([todoId, made]) => [todoId, made.label, madeKind(made)]), [
+    ['xmas', 'shortlist.html', 'Page'],
+    ['car', 'Nagano car comparison', 'Page'],
+  ], "a newer code file or a changed file doesn't take the card; a zip has none; the channel's own files belong to no row")
+  assert.equal(madeKind({ preview: 'markdown' }), 'Document')
+  assert.equal(madeKind({ preview: 'image' }), 'Picture')
+  assert.equal(madeKind({ preview: 'pdf', detail: 'PDF, 3 pages' }), 'PDF, 3 pages', "a chat's own words win")
 })

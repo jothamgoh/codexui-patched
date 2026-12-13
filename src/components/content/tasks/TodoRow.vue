@@ -21,8 +21,9 @@
       <span v-if="resting" class="todo-row-idea" aria-hidden="true">
         <Repeat />
       </span>
-      <span v-else-if="idea" class="todo-row-idea" aria-hidden="true">
-        <Lightbulb />
+      <span v-else-if="idea" class="todo-row-idea" aria-hidden="true" :data-todo-source="todo.source ?? undefined">
+        <Mail v-if="todo.source === 'mail'" />
+        <Lightbulb v-else />
       </span>
       <span v-else-if="queued" class="todo-row-idea" aria-hidden="true">
         <Hourglass />
@@ -62,13 +63,17 @@
             <span>{{ time }}</span>
           </span>
         </span>
-        <span v-if="lineParts.length > 0" class="todo-row-line">
-          <template v-for="(part, index) in lineParts" :key="index">
-            <span v-if="index > 0" class="todo-row-sep" aria-hidden="true"> · </span>
-            <span :class="part.tone ? `is-${part.tone}` : undefined">{{ part.text }}</span>
-          </template>
-        </span>
+        <!-- One line under the title, as Duet's: its state and line, then its channel at the right end. An idea's why comes first. -->
         <span v-if="idea && why" class="todo-row-why">{{ why }}</span>
+        <span v-if="lineParts.length > 0 || channel" class="todo-row-line">
+          <span class="todo-row-line-text">
+            <template v-for="(part, index) in lineParts" :key="index">
+              <span v-if="index > 0" class="todo-row-sep" aria-hidden="true"> · </span>
+              <span :class="part.tone ? `is-${part.tone}` : undefined">{{ part.text }}</span>
+            </template>
+          </span>
+          <TaskChannelTag v-if="channel" :channel="channel" />
+        </span>
         <span v-if="resting && todo.repeat" class="todo-row-next" :class="{ 'is-danger': todo.repeat.failed }" data-todo-next-run>
           {{ todo.repeat.failed ? `Last run failed: ${todo.repeat.failed}` : todo.repeat.nextRun }}
         </span>
@@ -77,23 +82,41 @@
         v-if="todo.startable"
         class="todo-row-start"
         type="button"
-        :aria-label="`Start ${row.title} as a chat`"
-        :disabled="saving"
+        :aria-label="starting ? `Starting ${row.title}` : `Start ${row.title}: Claude starts on it now`"
+        :disabled="saving || starting"
+        data-todo-start
         @click="emit('start')"
       >
-        Start
+        {{ starting ? 'Starting…' : 'Start' }}
       </button>
+      <!-- What it made last, as Duet's small card under the row, joined to its glyph by a thread. -->
+      <template v-if="made">
+        <span class="todo-row-thread" aria-hidden="true" />
+        <span class="todo-row-made-place">
+          <button class="todo-row-made" type="button" :aria-label="`Open ${made.label}, ${madeKind(made)}`" data-todo-made @click="emit('openMade')">
+            <span class="todo-row-made-tile" aria-hidden="true"><component :is="madeIcon" /></span>
+            <span class="todo-row-made-text">
+              <span class="todo-row-made-title">{{ made.label }}</span>
+              <span class="todo-row-made-kind">{{ madeKind(made) }}</span>
+            </span>
+          </button>
+        </span>
+      </template>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed } from 'vue'
-import { Check, Hourglass, Lightbulb, Repeat, RotateCcw, Trash2, X } from '@lucide/vue'
+import { Check, FileText, Globe, Hourglass, Image, Lightbulb, Mail, Repeat, RotateCcw, Trash2, X } from '@lucide/vue'
+import type { Channel } from '../../../types/channels'
+import type { MadeItem } from '../../../types/made'
 import type { InboxTone } from '../../../utils/notificationActivity'
 import { TASK_STATE_TONES, type TaskRow, type TaskTodo } from '../../../utils/tasksView'
+import { madeKind } from '../chat/madeFiles'
 import InboxGlyph from '../inbox/InboxGlyph.vue'
 import { useRowGestures } from '../inbox/useRowGestures'
+import TaskChannelTag from './TaskChannelTag.vue'
 
 /**
  * A to-do in Tasks, as in Duet's list: one line for Jo about what matters now, under the title.
@@ -109,6 +132,10 @@ import { useRowGestures } from '../inbox/useRowGestures'
  * - Repeating, between runs: a repeat glyph, its last run's line, and when it runs next under it
  *   (only that, before its first result); while a run is live or its result waits for review, its
  *   state's row with a small repeat mark.
+ * On Everything's list a row from another channel ends its line with that channel ("#holiday-plans",
+ * in its icon and colour); an idea from mail has a mail glyph in place of the lightbulb; an idea and
+ * Jo's own jotted to-do have a Start pill that starts it at once; and the newest thing a task made
+ * shows as a small card under the row, joined to its glyph by a thread, that opens its preview.
  * Rows name no chat: who and which chat are on the task's page. A tap or a long press opens the
  * task; a swipe to the left deletes it (dismisses an idea), a swipe to the right ticks it off, which
  * clears a result waiting for review.
@@ -122,8 +149,14 @@ const props = withDefaults(defineProps<{
   arriving?: boolean
   /** Not saved yet, so it cannot change. */
   saving?: boolean
+  /** Asked to start; its chat hasn't started yet. */
+  starting?: boolean
   shortcut?: number
-}>(), { arriving: false, saving: false, shortcut: 0 })
+  /** On Everything's list, the channel of a task from another channel. */
+  channel?: Pick<Channel, 'name' | 'icon' | 'color'> | null
+  /** The newest page, document or picture the task made, for the card under it. */
+  made?: MadeItem | null
+}>(), { arriving: false, saving: false, starting: false, shortcut: 0, channel: null, made: null })
 
 const emit = defineEmits<{
   (event: 'open'): void
@@ -131,6 +164,7 @@ const emit = defineEmits<{
   (event: 'toggle'): void
   (event: 'start'): void
   (event: 'delete'): void
+  (event: 'openMade'): void
 }>()
 
 const todo = computed(() => props.todo)
@@ -153,7 +187,7 @@ const lineParts = computed<LinePart[]>(() => {
   if (completed.value) return [{ text: props.row.stateLabel }, ...(props.row.update ? [{ text: props.row.update }] : [])].filter((part) => part.text)
   const due = todo.value.due
   const dueParts: LinePart[] = due ? [{ text: due.label, tone: due.overdue ? 'overdue' : undefined }] : []
-  // An idea's why takes two lines of its own, under any due date.
+  // An idea's why takes two lines of its own; its due date follows on the line under it.
   if (idea.value) return dueParts
   // "Working · Comparing winter cars for 23 to 30 Jan", "Queued · Starts once the current work is done".
   if (todo.value.stage !== 'todo') {
@@ -167,6 +201,12 @@ const lineParts = computed<LinePart[]>(() => {
 })
 
 const mainLabel = computed(() => `${resting.value ? 'Repeating task' : idea.value ? 'Idea' : queued.value ? 'Queued task' : 'Task'}: ${props.row.title}`)
+
+const madeIcon = computed(() => {
+  const preview = props.made?.preview
+  if (props.made?.url || preview === 'html') return Globe
+  return preview === 'image' || preview === 'svg' ? Image : FileText
+})
 
 const gestures = useRowGestures({
   canLongPress: () => !props.saving,
@@ -259,6 +299,7 @@ function onClick(): void {
 .todo-row-face {
   position: relative;
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-start;
   background: var(--inbox-bg, var(--content-bg));
   touch-action: pan-y;
@@ -418,15 +459,108 @@ function onClick(): void {
 }
 
 .todo-row-line {
-  display: block;
+  display: flex;
+  align-items: center;
+  gap: 10px;
   margin-top: 3px;
-  overflow: hidden;
   color: var(--text-tertiary);
   font-size: var(--inbox-line-size, 15px);
   line-height: 20px;
+}
+
+.todo-row-line-text {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
   white-space: nowrap;
   -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 36px), transparent);
   mask-image: linear-gradient(to right, #000 calc(100% - 36px), transparent);
+}
+
+/* The thread from the row's glyph down and across to the card of what it made. */
+.todo-row-thread {
+  position: absolute;
+  top: 38px;
+  bottom: 35px;
+  left: 27px;
+  width: 21px;
+  border-bottom: 1.5px solid var(--border-strong);
+  border-left: 1.5px solid var(--border-strong);
+  border-bottom-left-radius: 10px;
+  pointer-events: none;
+}
+
+.todo-row-made-place {
+  display: flex;
+  flex-basis: 100%;
+  padding: 0 16px 12px 52px;
+}
+
+.todo-row-made {
+  display: inline-flex;
+  min-width: 0;
+  max-width: min(100%, 300px);
+  height: 46px;
+  align-items: center;
+  gap: 10px;
+  padding: 0 14px 0 8px;
+  border-radius: 13px;
+  background: var(--surface-card);
+  box-shadow: inset 0 0 0 1px var(--border-subtle);
+  color: var(--text-primary);
+  text-align: left;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.todo-row-made-tile {
+  display: inline-flex;
+  width: 30px;
+  height: 30px;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  border-radius: 9px;
+  background: var(--surface-hover);
+  color: var(--text-secondary);
+}
+
+.todo-row-made-tile svg {
+  width: 16px;
+  height: 16px;
+}
+
+.todo-row-made-text {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+}
+
+.todo-row-made-title,
+.todo-row-made-kind {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.todo-row-made-title {
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 18px;
+}
+
+.todo-row-made-kind {
+  color: var(--text-tertiary);
+  font-size: 12.5px;
+  line-height: 16px;
+}
+
+.todo-row-made:active {
+  background: var(--surface-hover);
+}
+
+.todo-row-made:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 /* A resting repeat's next run, under its last run's line. */
@@ -510,10 +644,14 @@ function onClick(): void {
     background: var(--surface-hover);
   }
 
-  .todo-row-start:hover {
+  .todo-row-start:hover:not(:disabled) {
     background: var(--surface-inverse);
     box-shadow: none;
     color: var(--content-bg);
+  }
+
+  .todo-row-made:hover {
+    background: var(--surface-hover);
   }
 
   .todo-row-check:hover .todo-row-box {

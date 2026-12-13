@@ -53,7 +53,11 @@ const PURPOSE_LENGTH = 300
 const ACTIVITY_LENGTH = 240
 const ASKED_LENGTH = 160
 
-/** How a task stands, as list counts open ones: plain words for each of the follower's states; done ones aren't counted. */
+/**
+ * How a task stands, as list counts open ones: plain words for each of the follower's states, which
+ * a model can't misread; done ones aren't counted. A task whose chat finished says so: "idle" read
+ * as not started yet, and "done" would read as marked done.
+ */
 const STATE_WORDS: Readonly<Record<Exclude<TaskState, 'done'>, string>> = {
   'waiting on the user': 'waiting on the user',
   failed: 'failed',
@@ -62,7 +66,7 @@ const STATE_WORDS: Readonly<Record<Exclude<TaskState, 'done'>, string>> = {
   started: 'working',
   queued: 'queued',
   'ready for review': 'ready for review',
-  finished: 'idle',
+  finished: 'finished, nothing waiting on the user',
   suggested: 'ideas',
   'not started': 'the user\'s own to-dos',
 }

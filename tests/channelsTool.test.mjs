@@ -86,6 +86,7 @@ async function setUp(t) {
     todo('car', 'Book the Nagano rental car', { channelId: HOLIDAY, threadId: 'claude-task-car' }),
     todo('xmas', 'Ideas for the Christmas period', { channelId: HOLIDAY, threadId: 'claude-task-xmas', readyAtIso: NOW, headline: { text: 'Your outing shortlist is ready', atIso: NOW } }),
     todo('school', 'Pick a ski school for Vivien', { channelId: HOLIDAY }),
+    todo('haiku', 'Write a two-line haiku about the snow', { channelId: HOLIDAY, threadId: 'claude-task-haiku' }),
     todo('done', 'Book the airport transfer', { channelId: HOLIDAY, completedAtIso: NOW }),
     todo('cv', 'Update the CV', { channelId: WORK, suggestedByThreadId: null, follow: false }),
     todo('plants', 'Water the plants', { suggestedByThreadId: EVERYTHING_CHAT }),
@@ -94,6 +95,7 @@ async function setUp(t) {
     ['car', { state: 'waiting on the user', atIso: null, outcome: '' }],
     ['xmas', { state: 'ready for review', atIso: '2026-12-13T05:00:00.000Z', outcome: 'Your outing shortlist is ready' }],
     ['school', { state: 'suggested', atIso: null, outcome: '' }],
+    ['haiku', { state: 'finished', atIso: '2026-12-13T04:00:00.000Z', outcome: 'Your snow haiku is ready.' }],
     ['cv', { state: 'not started', atIso: null, outcome: '' }],
   ])
   const cards = [
@@ -156,7 +158,8 @@ test('Everything lists each channel under it: its purpose, open tasks and cards 
       name: 'holiday plans',
       id: HOLIDAY,
       purpose: 'Our December and January trips.',
-      tasks: { 'waiting on the user': 1, 'ready for review': 1, ideas: 1 },
+      // A task whose chat finished reads as finished: "idle" was read as not started yet.
+      tasks: { 'waiting on the user': 1, 'ready for review': 1, ideas: 1, 'finished, nothing waiting on the user': 1 },
       cards: { 'waiting for an answer': 1, notes: 1 },
       // The newest of its chat's last reply (9:14 AM) and its tasks' results (1:00 PM), on the home clock.
       lastActivity: 'Sun 13 Dec, 1:00 PM, the task “Ideas for the Christmas period”: Your outing shortlist is ready',
@@ -171,6 +174,8 @@ test('Everything lists each channel under it: its purpose, open tasks and cards 
       checksIn: 'daily at 9:00 AM',
     },
   ], "Everything's own tasks and cards, done tasks and resolved cards are left out")
+  const words = listed.channels.flatMap((entry) => Object.keys(entry.tasks))
+  assert.deepEqual(words.filter((word) => /\bidle\b|not started|hasn't started|\bdone\b/u.test(word)), [], 'no state word says or suggests a task that ran has not started, or that an open one is done')
 })
 
 test("Everything reads a channel's recent replies as text, newest first, saying what each answered, capped", async (t) => {

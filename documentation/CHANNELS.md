@@ -26,16 +26,20 @@ or deletes it; deleting one moves its tasks up to Everything. Tasks shows the cu
 and the cards its chat and its tasks' chats posted; Everything shows them all,
 as Duet's "All channels": one list in the order that matters, each task or
 card from another channel ending its line with that channel ("#holiday-plans").
-The list's title is the channel filter, beside search. The list folds into
-groups under small headers with their counts, as Duet's "Important · 9".
-Important starts open: what needs the user, what's at work, queued or ready for
-review, their to-dos due within a week (or added today, whenever due), ideas,
-and Idle tasks that moved today. Later (to-dos due further out, and Idle tasks
-from before today) and Repeating (repeats between runs) start folded, and
-Resolved closes the list. With nothing in Important, the list says "Nothing
-needs you now" above the folded groups. The device remembers which groups the
-user left open, the same in every channel, and search looks through every
-group, showing its matches unfolded. The composer at the foot takes a task in
+The list's title is the channel filter, beside search. Every task and card has
+one state (`src/utils/taskStates.ts`), and the list folds into groups by it,
+under small headers with their counts ("Needs input · 1"), an empty group left
+out. Needs input (questions, OKs and decision cards, then what failed), Ready
+for review (results and review cards, then notes), To do (the user's to-dos due
+within a week, overdue, undated, or added today), In progress (Working, Paused
+at a usage limit, Queued, then Idle) and Suggested start open; Later (to-dos due
+further out, and anything put off with Not yet, under month labels), Repeating
+(repeats between runs) and Resolved start folded. With nothing needing input or
+review and no to-do due today, the list says "Nothing needs you now" above the
+groups. The device remembers which groups the user left open, the same in every
+channel (one that folded the old Important group opens with the four that
+replaced it folded), and search looks through every group, comments included,
+showing its matches unfolded. The composer at the foot takes a task in
 the user's words: sending it adds the task and starts it at once
 (`POST /codex-api/todos/start`), and "Add to my list" keeps it as their own
 to-do.
@@ -45,9 +49,11 @@ When a channel cannot open its chat, for example while Claude is signed out,
 the Chat tab says why in the server's words and offers Chats (on a wide
 screen, a new chat) and Try again.
 
-A channel's chat lives under its channel: the chat list shows it only while it
-needs the user or is replying (under Needs you or Running, marked Channel), and
-opening it, or a link to it, opens the channel.
+A channel's chat lives under its channel: the chat list never shows it, and
+opening it, or a link to it, opens the channel. A started task's own chat lives
+in its task the same way: Chats leaves it out (a chat that works on a task among
+its other work stays, as Jo's own), a link to it opens the task's page with the
+conversation, search still finds it, and deleting the task sends it to Archive.
 
 A started task's page, as in Duet, opens with the task's brief (title, note,
 steps, decisions and updates, resources, what it made), and its chat goes on
@@ -290,8 +296,31 @@ or one the reply marked ready without one, takes the reply's first plain
 sentence, skipping headings, labels, code and list markers; `NO_REPLY` is
 never one. A reply that wrote
 a line alerts with it on Web Push and Telegram. Rows never name a chat or a tool: a working task says its line or its
-latest update, one waiting on the user says the exact question or approval (its
-chat's newest open decision card folds into its row), a queued one why it waits.
+latest update ("Just started" in its first minutes), one that needs input says
+the exact question or approval (its chat's newest open decision card folds into
+its row), a paused one when it resumes ("Resumes 4:10 PM"), a queued one why it
+waits, and one put off when it comes back ("Not yet · Back Mon 21 Dec, 9:00 AM").
+
+### Not yet and comments
+
+The first row of a task's ⋯ is Not yet, while the task waits on the user (To
+do, Suggested, Needs input, Failed, Ready for review, Idle): In 1 hour, This
+evening, Tomorrow morning, This weekend, Next week, or Pick a date (9:00 AM).
+The task waits in Later and comes back at its time as it was, with a dot until
+opened; the ⋯ then says when it comes back, to change it or bring it back now.
+Finishing or starting it, or a new reply in its chat, ends Not yet. PATCH
+`/codex-api/todos/:id` takes `snoozedUntilIso` (null brings it back), and
+`todo_update update` takes `notYet`, only when the user asks. A left swipe on an
+idea dismisses it (`dismissed: true`): it is done, under Resolved, and a chat
+adding it again within 30 days gets it back.
+
+Before a task starts (and between a repeat's runs), its page has "Add a comment"
+with the mic. Comments (`POST /codex-api/todos/:id/comments { text }`, `DELETE
+…/comments/:index { text }`) show under Decisions and updates as "You", travel in
+the brief in their own block, and win over the note and steps; at most 50, none
+ever dropped, and no chat writes one. On a task worked on in another chat, the
+field says "Add a reply", and the comment also reaches that chat through the
+mailbox, headed `[From task "<title>"]`.
 
 ## A task's steps
 
@@ -323,9 +352,10 @@ nothing a chat writes is dropped without a word.
 When the user must sign off on something that can't be undone, the chat also
 posts a review card: approving it marks the task done; asking for changes or
 rejecting leaves it open. Opening a result leaves it Ready for review, as Duet
-keeps unopened results for days; the user writing into the task's chat puts it
-back to work, and a reply that flags nothing new leaves it Idle, Duet's dotted
-grey ring: open, with its line, and nothing new for the user. A done task records who ticked it off: its Resolved
+keeps unopened results for days, and clears its dot on that device; the user
+writing into the task's chat puts it back to work, and a reply that flags
+nothing new leaves it Idle, Duet's dotted grey ring: open, with its line, and
+nothing new for the user, last in In progress. A done task records who ticked it off: its Resolved
 row says "Done by you" or "Done", and its page names the chat ("Done by
 Everything"). The user writing into a done task's chat opens it again, so the
 chat finishes it again once that is handled; notes and `[From …]` messages do

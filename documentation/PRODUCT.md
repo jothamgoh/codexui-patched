@@ -11,13 +11,14 @@ Every change to tasks, cards, channels and chats meets these. When a principle g
    - A real choice between options, or anything that spends, sends or can't be undone: ask first, always with a recommendation ("I suggest X, since Y"). `inbox_post` refuses a decision card without one (`src/server/inboxTool.ts`, `tests/inbox.test.mjs`).
    - Always: curate (what matters now first), say in one line what was added, make it easy to undo, and never repeat what's already on the list.
 2. **One row per outcome.** A goal with several steps is one task with a checklist, not a row per step. On the user's own to-do the steps are their checklist, ticked on its page, each item with its date (`stepsAreChecklist` in `src/utils/inboxTasks.ts`, `tests/tasksView.test.mjs`).
-3. **Show what matters now.** The Tasks list leads with what needs the user and what's due soon. Suggestions wait in their own group under it. The rest is folded, findable, and comes back when it's due: a checklist when its next item is (`src/utils/tasksView.ts`, `tests/tasksView.test.mjs`).
+3. **Show what matters now.** The Tasks list leads with what needs the user: Needs input, Ready for review, then their own To do; then In progress and, in their own group, Suggested. Later, Repeating and Resolved are folded, findable, and come back when due: a checklist when its next item is, anything put off with Not yet at its time (`src/utils/tasksView.ts`, `tests/tasksView.test.mjs`).
+   - Each task and card has exactly one state, worked out, never stored, in one place the app and the server share, so rows, pages, dots and what chats read agree (`src/utils/taskStates.ts`, `tests/taskStates.test.mjs`).
 4. **Results, not chatter.** A channel's feed shows results and questions, and bookkeeping folds into the work log. A chat answers a `[Task]` note that adds nothing with `NO_REPLY`, which never shows (`src/utils/silentReplies.ts`, `tests/phoneWords.test.mjs`).
-5. **Nothing disappears on its own.** Pending things close only when someone closes them on purpose: the user, or the chat that asked. The close stays visible; a card its chat closed shows under Resolved (`src/server/inboxStore.ts`).
+5. **Nothing disappears on its own.** Pending things close only when someone closes them on purpose: the user, or the chat that asked. The close stays visible; a card its chat closed shows under Resolved (`src/server/inboxStore.ts`), as does an idea the user dismissed. A task put off with Not yet comes back by itself at its time, and deleting a task sends its conversation to Archive (`src/server/taskChatArchive.ts`).
 6. **One state, one home.**
    - A result waits as one task, Ready for review.
-   - A chat says only Needs you, Working or unread.
-   - A channel's chat lives in its channel, not in Chats (`src/utils/chatsView.ts`).
+   - A chat says only Needs input, Working or unread.
+   - A channel's chat lives in its channel, and a started task's conversation in its task, not in Chats (`src/utils/chatsView.ts`, `tests/chatsView.test.mjs`).
 7. **Know the world cheaply.** The first look at a source (mail, calendar) is deep. Later looks cover only what's new since the last one (the morning brief in `src/server/checkIns.ts`, `tests/checkIns.test.mjs`).
 8. **The user always gets an answer.** Silence is only for `[Task]` notes. A message that looks meant for another chat gets a reply offering to pass it on (`src/server/channelService.ts`, `tests/channels.test.mjs`).
 9. **Plain words, Duet's look, a mic on every text box.** Words follow `documentation/WRITING.md`; the mic is enforced by `tests/dictationFields.test.mjs`.

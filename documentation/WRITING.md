@@ -27,17 +27,19 @@ cards). Most of it is read on a phone, in passing.
 
 ## Group by what it needs from you
 
-Lists run by what each thing needs from you, not by what kind of thing it is: Needs you first, then
-Working, then Ready for review, then the rest (your own to-dos, suggestions, Idle tasks, Earlier,
-Resolved). Tasks folds this under small headers: "Important · 9" first and open, then
-"Suggested", open, which holds what chats suggest so it never pushes your own work down, then
-"Later", "Repeating" and "Resolved", folded; with nothing in Important it says "Nothing needs you
+Lists run by what each thing needs from you, not by what kind of thing it is. Every task and card
+has one state (`src/utils/taskStates.ts`), and Tasks groups them under small headers, each with its
+count, an empty one left out: "Needs input", then "Ready for review", then "To do", your own, then
+"In progress", what Claude is on (Working, Paused, Queued, then Idle), then "Suggested", what chats
+suggest, so it never pushes your own work down; all open. Then "Later", "Repeating" and "Resolved",
+folded. Later holds only what has a date: your to-dos due over a week out and anything put off with
+Not yet, soonest first under month labels ("December", "January", "March 2027"), each coming back
+by itself. With nothing needing input or review and no to-do due today, it says "Nothing needs you
 now". A to-do with a checklist is due when its next item is, so it comes up as that item nears.
-Each row says its own state. A chat says only a live state, Needs you or Working, and
-otherwise when its last reply ended, with a dot while it has news. Ready for review and Done belong
-to tasks and cards, which you clear; a chat is never marked done. A working chat's step says what
-it's doing in plain words ("Running the test suite", "Messaging a helper"), never a tool's name or a
-command.
+Each row says its own state. A chat says only a live state, Needs input or Working, and otherwise
+when its last reply ended, with a dot while it has news. Ready for review and Done belong to tasks
+and cards, which you clear; a chat is never marked done. A working chat's step says what it's doing
+in plain words ("Running the test suite", "Messaging a helper"), never a tool's name or a command.
 
 Nothing that waits on you leaves on its own. A card stays until you answer it or the chat that asked
 closes it, once you've answered in the chat or it no longer applies, saying why in words you read:
@@ -46,19 +48,21 @@ and never answers one for you.
 
 | Status word | Means |
 |---|---|
-| Needs you | The section for everything waiting on you |
-| Needs your OK | A chat waits for you to allow a command or a change |
-| Needs your answer | A chat asked a question or a choice |
-| Working | Replying now, or working on a task |
+| Needs you | Chats' section for the chats waiting on you |
+| Needs input | A chat waits for your OK, your answer or a decision; the line says which ("Allow running the test suite in gp-ai?") |
+| Working | Replying now, or working on a task; "Just started" in its first minutes |
+| Paused | Its chat stopped at a usage limit and goes on by itself ("Resumes 4:10 PM") |
 | Queued | A chat starts it once it can |
 | Ready for review | A task or card is finished; look it over or sign it off |
-| Idle | A started task at rest, with nothing new for you; it comes after the rest |
+| Idle | A started task at rest, with nothing new for you; last in In progress |
+| Not yet | You put it off until a time ("Back Mon 21 Dec, 9:00 AM"); it waits in Later and comes back by itself, as it was |
 | No reply needed | A note from a chat; read it, nothing to answer |
 | Failed | Stopped with an error |
 | Finished 2 h ago | A chat's reply ended |
 | Done | A task is over: you or its chat marked it done |
+| Dismissed | An idea you dismissed; it is under Resolved, and isn't suggested again for 30 days |
 | Closed by Everything | The chat that asked closed its card, saying why; it no longer waits on you |
-| To do | Your own to-do; a chat's idea has a lightbulb and its why, and no word |
+| To do | Your own to-do: a tick box, no word. A chat's idea has a lightbulb and its why; a repeat between runs, the repeat mark |
 
 ## Tasks are yours
 

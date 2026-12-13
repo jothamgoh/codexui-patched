@@ -7,9 +7,11 @@ message starting with `[Inbox]`, so the chat carries on. Nothing pending leaves
 on its own: a card stays open until someone closes it on purpose, the user by
 answering it, or the chat that posted it (see [Closing a card](#closing-a-card)).
 
-Tasks lists cards beside to-dos: decisions under Needs you (answered from the
-row, with a few seconds to undo), reviews and FYIs under Ready for review, and
-answered cards, and cards their chat closed, under Resolved. In a channel's
+Tasks lists cards beside to-dos, each in its state (`src/utils/taskStates.ts`):
+decisions under Needs input (answered from the row, with a few seconds to undo),
+reviews and FYIs (notes, last) under Ready for review, a card put off with Not
+yet in Later until its time, and answered cards, and cards their chat closed,
+under Resolved. In a channel's
 Tasks, the channel's chat's cards and its tasks' chats' cards show. Chats lists
 the chats themselves: those that need the user, those at work, and the rest,
 each with only its live state.
@@ -91,7 +93,7 @@ user ends a card by answering it.
 A new decision or review that is not `low` priority alerts the user's devices
 the way a chat alert does: Web Push on each device by that device's setting,
 and Telegram when it is on. The title says what is needed and names the chat
-("Needs your answer · Dark mode", "Ready for review · …"), the body is the card's
+("Needs input · Dark mode", "Ready for review · …"), the body is the card's
 title, and the push opens the card's sheet in Tasks at `/#/tasks?card=<id>`
 (pushes sent before Tasks said `/#/?activity=all&card=<id>`, which still
 opens the card there). Telegram gets the title and the link only. FYIs and `low` cards wait in the inbox
@@ -210,9 +212,11 @@ Booked a 4WD at Iiyama station. Pickup 23 Jan, 10:00.
 - Suggested tasks are followed unless the chat passes `follow: false`; the
   user's own to-dos never are. A chat that starts a task itself with
   `todo_update` `start` follows it too (see [Channels](CHANNELS.md)). `todo_update` `list` shows each task's state
-  (suggested, queued, working, working here, waiting on the user, finished or
-  failed with when and a one-line outcome, or done), its chat id and its
-  `#/?todo=<id>` link. A task a chat works on here sends no notes.
+  in the words the app's rows use (to do, suggested, queued, working, paused,
+  needs input, failed, ready for review, idle, not yet with when it comes back,
+  repeating, done), with when and a one-line outcome where it has one and what
+  each word listed means, its chat id and its `#/?todo=<id>` link. A task a chat
+  works on here sends no notes.
 - Notes go out through the same mailbox as inbox answers, in one message with
   any answers waiting for C. They survive a restart in
   `$CODEX_HOME/codexui-task-notes.json` (mode 600). A note C does not take

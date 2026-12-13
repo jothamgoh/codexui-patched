@@ -28,10 +28,11 @@ an RRULE, such as `FREQ=MONTHLY;BYMONTHDAY=1;BYHOUR=9;BYMINUTE=0`.
   Jo's own to-do, runs with no follower and no channel chat.
 - **In Tasks.** A repeating task's row shows results, not its schedule. A new
   result is Ready for review with a small repeat mark. Between runs the task
-  rests quietly in the Repeating group, folded below Important and Later, with
+  is Repeating and rests quietly in its group, folded below Later, with
   one line: its latest result, with when it came as the row's time ("Three new
   roles match your list", 7h). If its last run failed, the line says so instead
-  ("Last run failed · Claude isn't signed in on this computer…"). Before any
+  ("Last run failed · Claude isn't signed in on this computer…") and the task
+  is Failed, in Needs input. Before any
   run has finished, it says "Next run tomorrow 8:45 AM". While a run is going,
   the task shows in its state's group with the repeat mark. Its schedule
   ("Repeats daily at 8:45 AM · next tomorrow") is on its page.
@@ -44,8 +45,11 @@ ships off.
 
 A channel's check-in sends its chat a digest of the channel's tasks and cards
 at the times set in the channel's sheet, and the chat says in one line what
-needs Jo. The digest groups the tasks by what each needs from him and ends
-with the open ones due after today ("Due later"), soonest first. It ships
+needs Jo. The digest groups the tasks and cards by the Tasks list's names (Needs
+input, Ready for review, Due today or overdue, Back today, what finished since
+the last check-in, In progress, Suggested) and ends with the open ones due after
+today (Later), soonest first; a task put off until later is left out. A run in a
+repeating task's own chat gets the comments written since its last run. It ships
 off; Run now works either way. A check-in that finds nothing sends no push.
 Jo's own words on what it should cover ("Include my calendar; skip job
 radar") are its prompt, and its digest passes them on as his wishes, which

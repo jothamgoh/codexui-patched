@@ -259,9 +259,6 @@ export function todoRowFacts(todo: TodoItem, chat: ChatStatus | null, question: 
       return { state: status.state, stateLabel: INBOX_STATE_LABELS[status.state], update: status.update || line, at: status.at, unread: false }
     case 'working':
       return { state: 'working', stateLabel: INBOX_STATE_LABELS.working, update: working, at: status.at, unread: false }
-    case 'done':
-      // Its chat was marked done: the task is over too.
-      return { state: 'done', stateLabel: INBOX_STATE_LABELS.done, update: doneLine(todo), at: status.at, unread: false, resolvedAt: status.at }
     default:
       break
   }
@@ -269,6 +266,8 @@ export function todoRowFacts(todo: TodoItem, chat: ChatStatus | null, question: 
   if (status.state === 'failed') return { state: 'failed', stateLabel: INBOX_STATE_LABELS.failed, update: status.update, at: status.at, unread: status.unread, ...looked(status.update) }
   const update = line || status.update
   if (todo.readyAtIso) return { state: 'ready', stateLabel: INBOX_STATE_LABELS.ready, update, at: todo.readyAtIso, unread: status.unread, ...looked(update) }
+  // Its chat finished a reply: the task waits as Ready for review until Jo clears it.
+  if (status.state === 'finished') return { state: 'ready', stateLabel: INBOX_STATE_LABELS.ready, update, at: status.at, unread: status.unread, ...looked(update) }
   return { state: status.state, stateLabel: INBOX_STATE_LABELS[status.state], update, at: status.at, unread: status.unread, ...looked(update) }
 }
 

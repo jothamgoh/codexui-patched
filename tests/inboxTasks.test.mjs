@@ -21,7 +21,6 @@ const {
   dueChoiceFor,
   dueFromChoice,
   dueFromDateInput,
-  isMarkedDone,
   matchesSearch,
   chatResourceDetail,
   isSuggestedTodo,
@@ -55,15 +54,6 @@ function todo(id, overrides = {}) {
     ...overrides,
   }
 }
-
-test('a chat is done while nothing happened after it was marked done, to the second', () => {
-  assert.equal(isMarkedDone(undefined, minutesAgo(5)), false, 'never marked')
-  assert.equal(isMarkedDone(minutesAgo(1), minutesAgo(5)), true)
-  assert.equal(isMarkedDone('2026-12-12T02:00:00.900Z', '2026-12-12T02:00:00.100Z'), true, 'the same second counts as before')
-  assert.equal(isMarkedDone(minutesAgo(5), minutesAgo(1)), false, 'newer activity makes it live again')
-  assert.equal(isMarkedDone('not a time', minutesAgo(5)), false)
-  assert.equal(isMarkedDone(minutesAgo(5), ''), true, 'a chat without an activity time keeps its mark')
-})
 
 test('a due date reads Today, Tomorrow, a short date, or Overdue', () => {
   const now = new Date(NOW)

@@ -10,7 +10,6 @@ import { basename, isAbsolute, join, resolve } from 'node:path'
 import { writeFile } from 'node:fs/promises'
 import { parseEventStreamOptions } from './eventStreamOptions'
 import { PinnedThreadsStore, type PinnedThreadsOrderResult } from './pinnedThreadsStore'
-import { ThreadDoneStore } from './threadDoneStore'
 import { TodoStore } from './todoStore'
 import { createChatTaskRoutes } from './chatTaskRoutes'
 import { createThreadOutcomeReader, createThreadOutcomeRoute, type ThreadOutcomeReader } from './threadOutcomes'
@@ -592,7 +591,6 @@ const PINNED_THREADS_STATE_FILENAME = 'codexui-pinned-threads.json'
 const THREAD_READ_STATE_KEY = 'codexui-thread-read-state'
 const VOICE_SETTINGS_STATE_KEY = 'codexui-voice-settings'
 const THREAD_METADATA_STATE_FILENAME = 'codexui-thread-metadata.json'
-const THREAD_DONE_STATE_FILENAME = 'codexui-thread-done.json'
 const TODOS_STATE_FILENAME = 'codexui-todos.json'
 const INBOX_STATE_FILENAME = 'codexui-inbox.json'
 const TASK_NOTES_STATE_FILENAME = 'codexui-task-notes.json'
@@ -666,10 +664,6 @@ const threadMetadataStore = new ThreadMetadataStore({
     const payload = await readCodexGlobalState()
     return payload[THREAD_READ_STATE_KEY]
   },
-})
-
-const threadDoneStore = new ThreadDoneStore({
-  stateFilePath: join(getCodexHomeDir(), THREAD_DONE_STATE_FILENAME),
 })
 
 const todoStore = new TodoStore({
@@ -1991,7 +1985,6 @@ export function createCodexBridgeMiddleware(): CodexBridgeMiddleware {
   }
 
   const handleChatTaskRoute = createChatTaskRoutes({
-    threadDone: threadDoneStore,
     todos: todoStore,
     emitLocalNotification,
     channelExists: async (channelId) => (await channelStore.read()).channels.some((channel) => channel.id === channelId),

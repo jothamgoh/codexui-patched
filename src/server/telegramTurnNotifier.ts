@@ -20,7 +20,7 @@ type TurnCompletedNotification = {
   threadUrl: string
   errorMessage: string
   durationMs: number | null
-  /** Replaces the line that names the chat ("Ready for review · …"). */
+  /** Replaces the line that names the chat (its title). */
   message?: string
 }
 
@@ -209,13 +209,13 @@ function truncateMessage(text: string, maxLength: number): string {
 }
 
 /**
- * The line a finished reply sends when nothing else names it, as the bell files the chat: "Ready
- * for review · Fix the upload test", or "Failed · …" for a reply that stopped with an error.
+ * The line a finished reply sends when nothing else names it: the chat's title, as its push is
+ * titled ("Fix the upload test"), or "Failed · …" for a reply that stopped with an error. A chat
+ * has no review state; only a task's line says Ready for review.
  */
 function replyLine(notification: TurnCompletedNotification): string {
   if (notification.status === 'failed') return failedReplyTitle(notification.threadTitle)
-  const title = notification.threadTitle.trim()
-  return title ? `Ready for review · ${title}` : 'A chat finished its reply'
+  return notification.threadTitle.trim() || 'A chat finished its reply'
 }
 
 function formatTelegramMessage(notification: TurnCompletedNotification): string {

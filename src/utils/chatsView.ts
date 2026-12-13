@@ -27,7 +27,6 @@ export type ChatRowState =
   | 'working'
   | 'background'
   | 'failed'
-  | 'done'
   | 'finished'
 
 /** What a chat is beyond one of Jo's own: a started task's chat, a channel's, or another chat's helper. */
@@ -146,13 +145,13 @@ export function buildChatsView(input: ChatsViewInput): ChatsView {
       helpers: helpersByOwnerId[threadId] ?? [],
     }
   }
-  /** A chat that is not waiting on Jo or replying: finished, failed or marked done. */
+  /** A chat that is not waiting on Jo or replying: its last reply finished or failed. */
   const restingRows = new Map<string, ChatRow>()
   const restingRow = (thread: UiThread): ChatRow => {
     const known = restingRows.get(thread.id)
     if (known) return known
     const chatStatus = status(thread.id, titleOf(thread.id, ''))
-    const state: ChatRowState = chatStatus.state === 'done' ? 'done' : chatStatus.state === 'failed' ? 'failed' : 'finished'
+    const state: ChatRowState = chatStatus.state === 'failed' ? 'failed' : 'finished'
     const resting = row(thread.id, { state, detail: '', at: thread.updatedAtIso || thread.createdAtIso, unread: chatStatus.unread })
     restingRows.set(thread.id, resting)
     return resting
@@ -250,8 +249,6 @@ export function chatRowLine(row: Pick<ChatRow, 'state' | 'detail' | 'at'>, now: 
       return { state: row.detail || 'Background task running', tone: 'working', detail: '' }
     case 'failed':
       return { state: ago('Failed'), tone: 'danger', detail: '' }
-    case 'done':
-      return { state: ago('Done'), tone: 'quiet', detail: '' }
     case 'finished':
       return { state: ago('Finished'), tone: 'quiet', detail: '' }
   }

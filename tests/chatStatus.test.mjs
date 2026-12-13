@@ -129,3 +129,28 @@ test('a chat whose reply failed says so in plain words; one the list does not kn
   assert.deepEqual([status('broke', '').state, status('broke', '').update], ['failed', 'Claude was too busy to answer (error 529). Try again in a minute.'], 'even when its own time lands just after the failure')
   assert.equal(status('gone', '').state, 'started')
 })
+
+test('a chat has only live states: needs you, working, or at rest with a dot while it has news; never Ready for review or Done', () => {
+  const status = statusOf({
+    threads: [
+      thread('news', { unread: true, updatedAtIso: minutesAgo(5) }),
+      thread('read', { updatedAtIso: minutesAgo(50) }),
+      thread('broke', { unread: true, updatedAtIso: minutesAgo(9) }),
+      thread('busy', { inProgress: true }),
+      thread('asks', { inProgress: true }),
+    ],
+    history: [
+      historyItem('h-read', 'read', { completedAt: minutesAgo(50) }),
+      historyItem('h-broke', 'broke', { status: 'failed', body: 'Turn failed', readAt: null, completedAt: minutesAgo(9) }),
+    ],
+    pendingRequests: [{ id: 3, method: 'item/commandExecution/requestApproval', threadId: 'asks', receivedAtIso: minutesAgo(1) }],
+  })
+  const states = Object.fromEntries(['news', 'read', 'broke', 'busy', 'asks'].map((id) => [id, [status(id, '').state, status(id, '').unread]]))
+  assert.deepEqual(states, {
+    news: ['finished', true],
+    read: ['finished', false],
+    broke: ['failed', true],
+    busy: ['working', false],
+    asks: ['needs_ok', false],
+  }, 'a finished chat Jo has read rests with no dot; nothing is left for him to mark done')
+})

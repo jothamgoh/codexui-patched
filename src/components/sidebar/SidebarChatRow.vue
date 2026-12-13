@@ -180,7 +180,6 @@ const GLYPHS: Record<ChatRowState, InboxState> = {
   working: 'working',
   background: 'working',
   failed: 'failed',
-  done: 'done',
   finished: 'finished',
 }
 
@@ -343,7 +342,7 @@ span.thread-status-indicator.is-background {
 }
 
 /* In the sidebar a resting chat needs no mark; the pin takes its place on hover. */
-.chat-row:not(.is-phone) .thread-row:is([data-state='finished'], [data-state='done']) .thread-status-indicator {
+.chat-row:not(.is-phone) .thread-row[data-state='finished'] .thread-status-indicator {
   visibility: hidden;
 }
 

@@ -140,7 +140,6 @@ import { useInboxCards } from '../../../composables/useInboxCards'
 import { useSchedules } from '../../../composables/useSchedules'
 import { useTaskPage } from '../../../composables/useTaskPage'
 import { useTaskStates } from '../../../composables/useTaskStates'
-import { useThreadDone } from '../../../composables/useThreadDone'
 import { useThreadOutcomes } from '../../../composables/useThreadOutcomes'
 import { useTodos } from '../../../composables/useTodos'
 import type { TodoItem } from '../../../api/chatTasks'
@@ -213,7 +212,6 @@ const route = useRoute()
 const router = useRouter()
 const { todos, loaded: todosLoaded, arrivedIds, isSaving, updateTodo, removeTodo, refresh: refreshTodos } = useTodos()
 const inboxCards = useInboxCards()
-const { doneAtByThreadId, setDone } = useThreadDone()
 const { openTaskPage, startTask } = useTaskPage()
 const taskStates = useTaskStates()
 const channels = useChannels()
@@ -400,7 +398,7 @@ function undo(): void {
   if (waiting) inboxCards.undoWaitingAnswer(waiting.id)
 }
 
-/** Ticking a task off marks its chat done too; unticking brings the chat back. */
+/** Ticks a task off, or brings it back. Its chat stays as it is. */
 async function toggleTodo(row: TaskRow): Promise<void> {
   const todo = row.todo?.item
   if (!todo) return
@@ -408,9 +406,6 @@ async function toggleTodo(row: TaskRow): Promise<void> {
   error.value = ''
   try {
     await updateTodo(todo.id, { completed: completing })
-    if (!todo.threadId) return
-    if (completing) await setDone(todo.threadId, true)
-    else if (doneAtByThreadId.value[todo.threadId]) await setDone(todo.threadId, false)
   } catch (cause) {
     failed(cause, completing ? 'Couldn’t tick off the task' : 'Couldn’t bring the task back')
   }

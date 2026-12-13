@@ -91,7 +91,7 @@ test("Telegram sends nothing for a chat's reply to [Task] notes, unless that rep
   assert.deepEqual(sent.map((text) => text.split('\n')[0]).sort(), ['A chat finished its reply', 'A reply failed'], 'an untitled chat is named plainly, never "codex complete"')
 })
 
-test('Telegram names the chat a reply finished or failed in, the way the bell files it', async (t) => {
+test('Telegram names the chat a reply finished or failed in by its title, as its push does, never "Ready for review"', async (t) => {
   const { telegram, sent } = await setUpTelegram(t)
   const completed = (threadId, status, threadTitle) => ({ method: 'turn/completed', params: { threadId, threadTitle, turn: { id: 'turn-1', status } }, atIso: '2026-12-12T09:00:00.000Z' })
   telegram.handleNotification(completed('chat-upload', 'completed', 'Fix the flaky upload test'))
@@ -99,7 +99,7 @@ test('Telegram names the chat a reply finished or failed in, the way the bell fi
   await settle(sent, 2)
   assert.deepEqual(sent.sort(), [
     'Failed · Fix the login redirect\nhttps://agents.example.test/#/thread/chat-login',
-    'Ready for review · Fix the flaky upload test\nhttps://agents.example.test/#/thread/chat-upload',
+    'Fix the flaky upload test\nhttps://agents.example.test/#/thread/chat-upload',
   ])
 })
 

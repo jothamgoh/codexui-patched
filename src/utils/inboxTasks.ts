@@ -2,23 +2,9 @@ import type { TodoItem, TodoLink, TodoResource } from '../api/chatTasks'
 import { chatPageHref } from './taskLinks'
 
 /**
- * The rules behind the inbox's task features, kept free of Vue so the tests can load them:
- * when a chat counts as done, and how to-dos are dated and ordered.
+ * The rules behind the Tasks list, kept free of Vue so the tests can load them: which chat is a
+ * task's own, and how to-dos are dated and ordered.
  */
-
-/** Whole seconds: Claude chats keep their activity times to the second. */
-function wholeSeconds(iso: string | undefined): number {
-  const time = Date.parse(iso ?? '')
-  return Number.isFinite(time) ? Math.floor(time / 1000) : Number.NaN
-}
-
-/** Marked done, with no activity since. Activity newer than `doneAt` makes the chat live again. */
-export function isMarkedDone(doneAtIso: string | undefined, activityAtIso: string): boolean {
-  const doneAt = wholeSeconds(doneAtIso)
-  if (!Number.isFinite(doneAt)) return false
-  const activityAt = wholeSeconds(activityAtIso)
-  return !Number.isFinite(activityAt) || activityAt <= doneAt
-}
 
 // --- Due dates -----------------------------------------------------------------
 

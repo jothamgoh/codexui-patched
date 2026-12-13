@@ -40,8 +40,8 @@ function thread(id, folder, minutes, overrides = {}) {
 
 /**
  * The scenario the screenshots use: two chats replying (one a channel's chat), one waiting on an
- * approval, one with an open decision, a pinned chat, unread chats, task chats, a done chat, and two
- * helpers of a running chat, across five folders.
+ * approval, one with an open decision, a pinned chat, unread chats, task chats, a chat that failed,
+ * and two helpers of a running chat, across five folders.
  */
 function scenario(changes = {}) {
   const threads = {
@@ -80,7 +80,7 @@ function scenario(changes = {}) {
     threads: all,
     threadSources: Object.fromEntries([...helperIds].map((id) => [id, { isInternalSubagent: true, parentThreadId: 'vue' }])),
     pendingRequests,
-    history: [],
+    history: [{ id: 'h-disk', threadId: 'disk', turnId: 'turn-disk', status: 'failed', title: 'Chat disk', body: 'Turn failed', completedAt: minutesAgo(60 * 26), readAt: minutesAgo(60 * 25) }],
     dismissedActivityByThreadId: {},
   })
   return {
@@ -90,7 +90,6 @@ function scenario(changes = {}) {
         activity,
         threads: all,
         liveSteps: { vue: 'Running wc -l', everything: 'Searching the web', ...changes.liveSteps },
-        doneAtByThreadId: { disk: minutesAgo(60 * 20) },
       },
       groups,
       pinnedThreadIds: ['vue', 'macos'],
@@ -156,7 +155,16 @@ test('rows say what they wait on or do, label task, channel and helper chats, an
   assert.equal(byId.get('everything').projectName, '')
   assert.deepEqual(pick('release'), { state: 'finished', detail: '', kind: 'chat', title: 'Chat release', unread: true, pinned: false })
   assert.deepEqual(pick('rental'), { state: 'finished', detail: '', kind: 'task', title: 'Chat rental', unread: true, pinned: false })
-  assert.deepEqual(pick('disk'), { state: 'done', detail: '', kind: 'chat', title: 'Chat disk', unread: false, pinned: false })
+  assert.deepEqual(pick('disk'), { state: 'failed', detail: '', kind: 'chat', title: 'Chat disk', unread: false, pinned: false })
+  assert.deepEqual(pick('login'), { state: 'finished', detail: '', kind: 'chat', title: 'Chat login', unread: false, pinned: false })
+})
+
+test('Chats lists only live states: no Done group, and a chat at rest says when it finished or failed, never Ready for review or Done', () => {
+  const view = buildChatsView(scenario().input)
+  assert.deepEqual(Object.keys(view).sort(), ['folders', 'needsYou', 'pinned', 'recent', 'running'])
+  const rows = [...view.needsYou, ...view.running, ...view.pinned, ...view.recent, ...view.folders.flatMap((folder) => folder.rows)]
+  assert.deepEqual([...new Set(rows.map((row) => row.state))].sort(), ['decision', 'failed', 'finished', 'needs_ok', 'working'])
+  for (const row of rows) assert.doesNotMatch(chatRowLine(row, NOW).state, /Ready for review|Done/u, row.threadId)
 })
 
 test('a pinned chat that needs Jo or replies leaves Pinned for that section, and comes back once it rests', () => {
@@ -225,7 +233,7 @@ test('the line under a title uses Duet words with the time', () => {
   assert.deepEqual(chatRowLine({ state: 'working', detail: 'Running wc -l', at }, NOW), { state: 'Running wc -l', tone: 'working', detail: '' })
   assert.deepEqual(chatRowLine({ state: 'finished', detail: '', at }, NOW), { state: 'Finished 2 h ago', tone: 'quiet', detail: '' })
   assert.deepEqual(chatRowLine({ state: 'failed', detail: '', at }, NOW), { state: 'Failed 2 h ago', tone: 'danger', detail: '' })
-  assert.deepEqual(chatRowLine({ state: 'done', detail: '', at: minutesAgo(60 * 30) }, NOW), { state: 'Done yesterday', tone: 'quiet', detail: '' })
+  assert.deepEqual(chatRowLine({ state: 'finished', detail: '', at: minutesAgo(60 * 30) }, NOW), { state: 'Finished yesterday', tone: 'quiet', detail: '' })
   assert.deepEqual(
     [0.5, 12, 59, 60, 23 * 60 + 59, 24 * 60, 47 * 60, 48 * 60, 6 * 24 * 60].map((minutes) => formatTimeAgo(minutesAgo(minutes), NOW)),
     ['just now', '12 min ago', '59 min ago', '1 h ago', '23 h ago', 'yesterday', 'yesterday', '2 days ago', '6 days ago'],

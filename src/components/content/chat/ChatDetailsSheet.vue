@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, toRef, watch } from 'vue'
+import { computed, ref } from 'vue'
 import { DialogContent, DialogDescription, DialogOverlay, DialogPortal, DialogRoot, DialogTitle, VisuallyHidden } from 'reka-ui'
 import BottomSheet from '@/components/ui/sheet/BottomSheet.vue'
 import type { UiMessage } from '../../../types/codex'
@@ -13,7 +13,6 @@ import {
 } from './chatDetails'
 import { formatStreamTime, type TurnTimes } from './streamMarks'
 import type { ChatPlan } from './plan'
-import { useChatDone } from './useChatDone'
 
 /**
  * The chat details (Duet's task sheet): the goal or outcome, what the agent is
@@ -45,9 +44,6 @@ function displayModel(model: string): string {
   const option = props.modelOptions.find((candidate) => candidate.id === model)
   return option?.label ? shortModelLabel(option.label) : modelLabel(model)
 }
-
-const done = useChatDone(toRef(props, 'threadId'))
-watch(() => props.open, (open) => { if (open) void done.refresh() }, { immediate: true })
 
 /** A new name, shown at once while the chat list catches up. */
 const renamed = ref<{ threadId: string; title: string } | null>(null)
@@ -82,7 +78,6 @@ const view = computed<ChatDetailsView>(() => {
     ...(thread?.cwd ? [{ label: 'Folder', value: thread.cwd }] : []),
     ...(Number.isFinite(createdMs) ? [{ label: 'Started', value: new Date(createdMs).toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit', hour12: true }).replace(/\b(am|pm)\b/giu, (part) => part.toLowerCase()) }] : []),
   ]
-  const doneAt = done.doneAtIso.value
   return {
     threadId: props.threadId,
     title: renamedTitle.value || thread?.title || 'Chat',
@@ -97,10 +92,6 @@ const view = computed<ChatDetailsView>(() => {
     session,
     helpers: [...helpers.values()],
     backgroundTasks: context?.backgroundTasks ?? [],
-    done: doneAt !== null,
-    doneLabel: doneAt ? `Marked done ${clock(Date.parse(doneAt))}` : '',
-    doneBusy: done.busy.value,
-    doneError: done.error.value,
   }
 })
 
@@ -137,7 +128,6 @@ useCloseOnLeave(() => props.open && !props.sheet, () => emit('close'))
         :view="view"
         can-rename
         @close="emit('close')"
-        @toggle-done="done.setDone(!view.done)"
         @rename="rename"
         @open-file="emit('openFile', $event)"
       />
@@ -155,7 +145,6 @@ useCloseOnLeave(() => props.open && !props.sheet, () => emit('close'))
           :view="view"
           can-rename
           @close="emit('close')"
-          @toggle-done="done.setDone(!view.done)"
           @rename="rename"
           @open-file="emit('openFile', $event)"
         />

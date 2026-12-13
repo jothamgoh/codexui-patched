@@ -89,25 +89,21 @@ export function composerActions(state: ComposerActionState, options: { keepSend?
   return { send, stop, quietStop: stop && send }
 }
 
-export type ChatStatusTone = 'working' | 'attention' | 'ready' | 'done'
-
-export type ChatHeaderStatus = { label: 'Working' | 'Needs you' | 'Ready for review' | 'Done'; tone: ChatStatusTone }
+export type ChatHeaderStatus = { label: 'Needs you'; tone: 'attention' } | { label: 'Working'; tone: 'working' }
 
 /**
- * What the chat header says under the title. A chat blocked on the person's answer or approval
- * is waiting on them, not working, even while its turn is still open. A finished chat is ready
- * for review until it is marked done; `done` is left out while that isn't known yet.
+ * What the chat header says under the title: only a live state. A chat blocked on the person's
+ * answer or approval is waiting on them, not working, even while its turn is still open. A chat
+ * at rest says nothing; a task's own chat shows its task's ✓ instead.
  */
 export function chatHeaderStatus(chat: {
   needsInput: boolean
   inProgress: boolean
   hasBackgroundTasks?: boolean
-  done?: boolean
-}): ChatHeaderStatus {
+}): ChatHeaderStatus | null {
   if (chat.needsInput) return { label: 'Needs you', tone: 'attention' }
   if (chat.inProgress || chat.hasBackgroundTasks) return { label: 'Working', tone: 'working' }
-  if (chat.done === false) return { label: 'Ready for review', tone: 'ready' }
-  return { label: 'Done', tone: 'done' }
+  return null
 }
 
 

@@ -237,17 +237,7 @@
               <HeaderRoundButton class="phone-header-more" title="More for this task" aria-label="More for this task" @click="taskMenuOpen = true; taskDeleteConfirming = false">
                 <Ellipsis :stroke-width="1.75" aria-hidden="true" />
               </HeaderRoundButton>
-              <button
-                type="button"
-                class="task-header-done chat-done-button"
-                :class="{ 'is-done': Boolean(routeTodo.completedAtIso) }"
-                :aria-pressed="Boolean(routeTodo.completedAtIso)"
-                :aria-label="routeTodo.completedAtIso ? 'Mark not done' : 'Mark as done'"
-                :title="routeTodo.completedAtIso ? 'Mark not done' : 'Mark as done'"
-                @click="void toggleRouteTaskDone()"
-              >
-                <Check aria-hidden="true" />
-              </button>
+              <TaskDoneButton :done="Boolean(routeTodo.completedAtIso)" @click="void toggleRouteTaskDone()" />
             </div>
             <div v-else class="content-header-tools" :class="{ 'is-phone': isMobile }">
             <!-- Phones reach the summary from a "⋯" sheet, to leave the title room. -->
@@ -278,7 +268,12 @@
               :last-turn-changes="latestTurnReviewChanges"
               @review-open-change="workspaceReviewOpen = $event"
             />
-            <ChatDoneButton v-if="isChatRoute && selectedThread && !selectedThread.inProgress" :thread-id="selectedThreadId" :done="isSelectedChatDone" />
+            <TaskDoneButton
+              v-if="isChatRoute && chatTask"
+              :done="Boolean(chatTask.completedAtIso)"
+              :error="taskActionError?.todoId === chatTask.id ? taskActionError.message : ''"
+              @click="void toggleChatTaskDone()"
+            />
             </div>
             <VoiceCommandMic v-if="isMobile && isChatsRoute" v-model:status="chatsMicStatus" class="phone-header-mic" @result="onChatsVoiceResult" />
             <AccountButton v-if="!(isMobile && isTaskRoute)" @click="openSettings()" />
@@ -594,12 +589,12 @@
 
 <script setup lang="ts">
 import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch, watchEffect } from 'vue'
-import { ArrowLeft, Blocks, Check, ChevronDown, ChevronRight, Ellipsis, ListChecks, Menu, Plus, Search } from '@lucide/vue'
+import { ArrowLeft, Blocks, ChevronDown, ChevronRight, Ellipsis, ListChecks, Menu, Plus, Search } from '@lucide/vue'
 import { useRoute, useRouter } from 'vue-router'
 import DesktopLayout from './components/layout/DesktopLayout.vue'
 import SidebarThreadTree from './components/sidebar/SidebarThreadTree.vue'
 import ContentHeader from './components/content/ContentHeader.vue'
-import ChatDoneButton from './components/content/chrome/ChatDoneButton.vue'
+import TaskDoneButton from './components/content/chrome/TaskDoneButton.vue'
 import ChatHeaderSubtitle from './components/content/chrome/ChatHeaderSubtitle.vue'
 import UsageLimitBanner from './components/content/chrome/UsageLimitBanner.vue'
 import HeaderRoundButton from './components/content/chrome/HeaderRoundButton.vue'
@@ -625,7 +620,6 @@ import { activityLinkLanding, backAction, chatRoute, phoneTabFor, type PhoneTab 
 import { headName, type TaskMessageSender } from './utils/taskMessages'
 import { buildTasks, EVERYTHING_SCOPE, restingRepeatLine, taskDoneByLabel, tasksNeedingYou } from './utils/tasksView'
 import { useSchedules } from './composables/useSchedules'
-import { useThreadDone } from './composables/useThreadDone'
 import { useInboxCards } from './composables/useInboxCards'
 import { useRelativeTimeClock } from './composables/useRelativeTimeClock'
 import { chatStatusReader, INBOX_STATE_TONES, shownInboxCards } from './utils/notificationActivity'
@@ -636,7 +630,7 @@ import { chatsTabDot } from './utils/chatsView'
 import BottomSheet from './components/ui/sheet/BottomSheet.vue'
 import { useChatDetailsSheet } from './composables/useChatDetailsSheet'
 import { chatHeaderStatus, isCalmChat } from './utils/phoneChrome'
-import { taskChatIds } from './utils/inboxTasks'
+import { taskChatIds, taskOfChat } from './utils/inboxTasks'
 import ThreadConversation from './components/content/ThreadConversation.vue'
 import ThreadComposer from './components/content/ThreadComposer.vue'
 import { useComposerDraftStore } from './stores/composerDrafts'
@@ -1090,23 +1084,17 @@ const phoneHeaderOverlay = computed(() => isMobile.value && !selectedHelperParen
 const phoneHeaderBackThreadId = computed(() => route.name === 'thread' ? selectedHelperParentId.value : '')
 const isChatRoute = computed(() => route.name === 'thread' && Boolean(selectedThreadId.value))
 const { openChatDetails } = useChatDetailsSheet()
-const threadDone = useThreadDone()
-const isSelectedChatDone = computed(() => {
-  const thread = selectedThread.value
-  return Boolean(thread && threadDone.isDone(thread.id, thread.updatedAtIso))
-})
+/** The task whose own chat is open: its header's ✓ marks the task done. Null for every other chat. */
+const chatTask = computed(() => taskOfChat(selectedThreadId.value, todosForTasks.value))
+/** Under a chat's title, only a live state: Needs you or Working. */
 const chatStatus = computed(() => {
   const thread = selectedThread.value
   if ((route.name !== 'thread' && route.name !== 'channel') || !thread) return null
-  const status = chatHeaderStatus({
+  return chatHeaderStatus({
     needsInput: selectedThreadServerRequests.value.length > 0 || decisionCardThreadIds.value.includes(thread.id),
     inProgress: thread.inProgress,
     hasBackgroundTasks: thread.hasBackgroundTasks,
-    // Unknown until the server answers; the header then keeps saying "Done" for a finished chat.
-    done: threadDone.loaded.value ? isSelectedChatDone.value : undefined,
   })
-  // A channel's chat is never done: its header says only when it works or needs Jo.
-  return route.name === 'channel' && status.tone !== 'working' && status.tone !== 'attention' ? null : status
 })
 const taskSchedules = useSchedules()
 /** A repeating task between runs says its schedule, as its page does: "Repeats daily at 9:00 PM · next today". */
@@ -1607,7 +1595,7 @@ function failTaskAction(todoId: string, cause: unknown, fallback: string): void 
   taskActionError.value = { todoId, message: cause instanceof Error ? cause.message : fallback }
 }
 
-/** ✓ in a started task's header: done, its chat done too; then back to where it was opened from. */
+/** ✓ in a started task's header: the task is done, then back to where it was opened from. */
 async function toggleRouteTaskDone(): Promise<void> {
   const todo = routeTodo.value
   if (!todo) return
@@ -1615,11 +1603,20 @@ async function toggleRouteTaskDone(): Promise<void> {
   taskActionError.value = null
   try {
     await updateTodoItem(todo.id, { completed: completing })
-    if (todo.threadId) {
-      if (completing) await threadDone.setDone(todo.threadId, true)
-      else if (threadDone.doneAtByThreadId.value[todo.threadId]) await threadDone.setDone(todo.threadId, false)
-    }
     if (completing) await goBack()
+  } catch (cause) {
+    failTaskAction(todo.id, cause, completing ? 'Couldn’t mark the task done' : 'Couldn’t bring the task back')
+  }
+}
+
+/** ✓ in the header of a task's own chat: the task is done, or back. The chat stays open. */
+async function toggleChatTaskDone(): Promise<void> {
+  const todo = chatTask.value
+  if (!todo) return
+  const completing = !todo.completedAtIso
+  taskActionError.value = null
+  try {
+    await updateTodoItem(todo.id, { completed: completing })
   } catch (cause) {
     failTaskAction(todo.id, cause, completing ? 'Couldn’t mark the task done' : 'Couldn’t bring the task back')
   }
@@ -2885,7 +2882,7 @@ async function submitFirstMessageForNewThread(
 }
 
 .content-header-tools.is-phone :deep(.header-round-button),
-.content-header-tools.is-phone :deep(.chat-done-button) {
+.content-header-tools.is-phone :deep(.task-done-button) {
   width: 36px;
   height: 40px;
   border: 0;
@@ -2897,9 +2894,10 @@ async function submitFirstMessageForNewThread(
   backdrop-filter: none;
 }
 
-.content-header-tools.is-phone :deep(.chat-done-button.is-done) {
+.content-header-tools.is-phone :deep(.task-done-button.is-done) {
   padding: 4px 2px;
   background-color: var(--text-primary);
+  background-clip: content-box;
   color: var(--content-bg);
 }
 
@@ -3122,22 +3120,6 @@ async function submitFirstMessageForNewThread(
   color: var(--text-primary);
 }
 
-/* ✓ beside a started task's ⋯: a chat-done look, filled once the task is done. */
-.task-header-done {
-  display: inline-flex;
-  width: 36px;
-  height: 36px;
-  align-items: center;
-  justify-content: center;
-  border-radius: var(--radius-pill);
-  color: var(--text-secondary);
-}
-
-.task-header-done svg {
-  width: 19px;
-  height: 19px;
-}
-
 /* Wide screens: the task's ⋯ is a plain icon button like the chat's header tools. */
 .content-header-tools:not(.is-phone) .header-round-button {
   width: 36px;
@@ -3149,8 +3131,7 @@ async function submitFirstMessageForNewThread(
   backdrop-filter: none;
 }
 
-.content-header-tools:not(.is-phone) .header-round-button:hover,
-.task-header-done:hover {
+.content-header-tools:not(.is-phone) .header-round-button:hover {
   background: var(--surface-hover);
   color: var(--text-primary);
 }
@@ -3158,11 +3139,6 @@ async function submitFirstMessageForNewThread(
 .content-header-tools:not(.is-phone) .header-round-button :deep(svg) {
   width: 19px;
   height: 19px;
-}
-
-.task-header-done.is-done {
-  background: var(--status-ready);
-  color: #fff;
 }
 
 /* A new channel's chat before its first message: its icon, name and purpose. */

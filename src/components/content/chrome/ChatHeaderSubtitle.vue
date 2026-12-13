@@ -60,10 +60,6 @@ defineProps<{
   background: var(--status-attention);
 }
 
-.chat-header-dot[data-tone='ready'] {
-  background: var(--status-ready);
-}
-
 .chat-header-folder {
   min-width: 0;
   overflow: hidden;
@@ -77,10 +73,6 @@ defineProps<{
 
 .chat-header-status[data-tone='working'] {
   color: var(--status-working);
-}
-
-.chat-header-status[data-tone='ready'] {
-  color: var(--status-ready);
 }
 
 .chat-header-status[data-tone='attention'] {

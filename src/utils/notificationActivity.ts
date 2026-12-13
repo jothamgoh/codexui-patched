@@ -1,7 +1,6 @@
 import type { UiServerRequest, UiThread } from '../types/codex'
 import type { InboxItem, OpenInboxItem, ResolvedInboxItem } from '../types/inbox'
 import { waitingInboxItems } from './inbox'
-import { isMarkedDone } from './inboxTasks'
 import { inputRequestSummary, readInputRequestDetail } from './inputRequestNotifications'
 import { compactNotificationText, REPLY_FAILED_TEXT, REPLY_FINISHED_TEXT } from './notificationText'
 import { plainErrorText } from './plainErrors'
@@ -342,8 +341,6 @@ export type ChatActivityInput = {
   threads: UiThread[]
   /** What each running reply is doing now, from readLiveStep. */
   liveSteps?: Record<string, string>
-  /** When each chat was marked done. */
-  doneAtByThreadId?: Record<string, string>
   /** Each chat's newest reply, from servers that send it; the push history stands in otherwise. */
   latestByThreadId?: Record<string, LatestReply>
   /** The last reply of finished chats with no outcome of their own, looked up for rows' `lookupThreadId`. */
@@ -492,9 +489,16 @@ export function runningStepFor(activity: Pick<NotificationActivity, 'threadHelpe
   return (thread.inProgress && liveSteps[thread.id]) || quietRunningStep(activity, thread)
 }
 
+/**
+ * What a chat can be: waiting on Jo, at work, or at rest, where all it says is how its last reply
+ * ended; 'started' for one the list does not know yet. Never ready for review or done: those
+ * belong to tasks, which Jo clears.
+ */
+export type ChatState = Extract<InboxState, 'needs_ok' | 'needs_answer' | 'working' | 'failed' | 'finished' | 'started'>
+
 /** What one chat is doing, as a row about it says: its state, its line and when. */
 export type ChatStatus = {
-  state: InboxState
+  state: ChatState
   /** One line of what happened last; see inboxLatestUpdate. */
   update: string
   /**
@@ -513,7 +517,6 @@ export type ChatStatus = {
 function chatFacts(input: ChatActivityInput) {
   const { activity } = input
   const steps = input.liveSteps ?? {}
-  const doneAtByThreadId = input.doneAtByThreadId ?? {}
   const threadById = new Map(input.threads.map((thread) => [thread.id, thread]))
   const newestHistory = newestHistoryByThread(activity.visibleHistory)
   const unreadIds = new Set(activity.unreadActivity.map((item) => item.threadId))
@@ -534,16 +537,10 @@ function chatFacts(input: ChatActivityInput) {
     update: inboxLatestUpdate({ outcome: known, lookup: outcomeLine(input.lookedUpOutcomes?.[threadId]?.body ?? ''), title }),
     ...(inboxLatestUpdate({ outcome: known, title }) ? {} : { lookupThreadId: threadId }),
   })
-  // A chat's last activity: a newer reply than its notification counts.
-  const activityAt = (threadId: string, at: string) => {
-    const updatedAt = threadById.get(threadId)?.updatedAtIso ?? ''
-    return timestampOrZero(updatedAt) > timestampOrZero(at) ? updatedAt : at
-  }
-  const isDone = (threadId: string, at: string) => isMarkedDone(doneAtByThreadId[threadId], activityAt(threadId, at))
   const workingHelpers = (threadId: string) => workingHelperCount(activity, threadId)
   const runningStep = (thread: UiThread): string => runningStepFor(activity, steps, thread)
   const requestByThread = new Map(activity.requestAttention.map((item) => [item.threadId, item]))
-  const requestState = (item: RequestAttentionItem): InboxState => item.label === 'Approval needed' ? 'needs_ok' : 'needs_answer'
+  const requestState = (item: RequestAttentionItem): ChatState => item.label === 'Approval needed' ? 'needs_ok' : 'needs_answer'
 
   /** The state a task borrows from its chat; `title` keeps the line from repeating the task. */
   const chatStatus = (threadId: string, title: string): ChatStatus => {
@@ -554,8 +551,9 @@ function chatFacts(input: ChatActivityInput) {
     if (isThreadRunning(thread) || workingHelpers(threadId) > 0) {
       return { state: 'working', update: inboxLatestUpdate({ live: runningStep(thread), outcome: outcome(threadId), title }), unread: false, at: thread.updatedAtIso }
     }
-    const state: InboxState = isDone(threadId, thread.updatedAtIso) ? 'done' : newestHistory.get(threadId)?.status === 'failed' ? 'failed' : 'ready'
-    return { state, ...finishedLine(threadId, title), unread: state !== 'done' && unreadIds.has(threadId), at: thread.updatedAtIso }
+    // At rest a chat has no state of its own beyond how its last reply ended; its unread dot says it has news.
+    const state: ChatState = newestHistory.get(threadId)?.status === 'failed' ? 'failed' : 'finished'
+    return { state, ...finishedLine(threadId, title), unread: unreadIds.has(threadId), at: thread.updatedAtIso }
   }
 
   return { chatStatus }

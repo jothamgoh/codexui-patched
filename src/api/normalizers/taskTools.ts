@@ -127,13 +127,20 @@ function readResultTodo(resultText: string): Record<string, unknown> | null {
   }
 }
 
-/** A call of the to-do tool, or undefined for any other item. */
 /** The to-do an add answered with: its page link (`#/?todo=<id>`), or "To-do id: <id>" from older servers. */
 function readAddedTodoId(resultText: string): string {
   const linked = /#\/\?todo=([\w.:-]+)/u.exec(resultText)?.[1]
   return linked ?? /\bTo-do id: ([\w.:-]+)/u.exec(resultText)?.[1] ?? ''
 }
 
+/** An add that found the task open already: `"…" is open already (to-do id …), so nothing was added`. */
+const NOTHING_ADDED = /" is open already \(to-do id [\w.:-]+\), so nothing was added/u
+
+/**
+ * A call of the to-do tool, or undefined for any other item. An add also says whom it was for (the
+ * user's own to-do, or a chat's idea), whether a chat queued it, how many steps it gave (a
+ * checklist's items), and whether it added nothing, the task being open already.
+ */
 export function readTodoToolCall(item: Record<string, unknown>): UiTodoToolCall | undefined {
   if (!isTodoTool(item)) return undefined
   const args = readArguments(item)
@@ -141,6 +148,7 @@ export function readTodoToolCall(item: Record<string, unknown>): UiTodoToolCall 
   const todo = readResultTodo(resultText)
   const action = readText(args.action).toLowerCase() || 'list'
   const status = readStatus(item)
+  const stepCount = Array.isArray(args.steps) ? args.steps.length : 0
   return {
     action,
     text: readText(args.text) || readText(todo?.text),
@@ -150,6 +158,12 @@ export function readTodoToolCall(item: Record<string, unknown>): UiTodoToolCall 
     status,
     count: action === 'list' ? readTodoCount(resultText) : null,
     resultText,
+    ...(action === 'add' ? {
+      userDoes: args.userDoes === true || resultText.includes("as the user's own to-do"),
+      queued: args.queue === true || resultText.startsWith('Queued "'),
+      duplicate: status === 'completed' && NOTHING_ADDED.test(resultText),
+    } : {}),
+    ...(stepCount > 0 ? { stepCount } : {}),
   }
 }
 

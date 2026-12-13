@@ -675,3 +675,74 @@ test('in a conversation, one other step names what it did, in its own words; sev
   const narrated = replyWith([{ type: 'agentMessage', id: 'n1', text: 'The JR Fit is cheapest at S$62 a day, so I noted it.', phase: 'commentary' }, look])
   assert.deepEqual(lines(narrated, 'conversation'), ['Worked for 6s · 1 step · 1 reply'], 'what the chat said along the way stays one tap away')
 })
+
+const { readTodoToolCall } = await loadModule('../src/api/normalizers/taskTools.ts')
+const { addedLines, addsCompact, canUndoAdds, undoLabel } = await loadModule('../src/components/content/chat/todoAdds.ts')
+
+/** A completed add of the to-do tool, as the normalizer reads it. */
+const addCall = (id, turnId, todoId, fields = {}) => ({
+  id, role: 'system', text: '', messageType: 'mcpToolCall', turnId, turnIndex: 0,
+  todoTool: { action: 'add', text: `Task ${todoId}`, note: '', dueAtIso: null, todoId, status: 'completed', count: null, resultText: `Added "Task ${todoId}". Its task page is #/?todo=${todoId}`, userDoes: true, queued: false, duplicate: false, ...fields },
+})
+
+test("what one reply added stands after it as one row carrying every add; an add that found its task open folds into the work log; starts, queued tasks and another reply's adds keep their own rows", () => {
+  const result = conversation([
+    user('u1', 't1'),
+    addCall('add-bill', 't1', 'bill'),
+    addCall('add-dup', 't1', 'sarah', { duplicate: true, resultText: '"Reply to Sarah" is open already (to-do id sarah), so nothing was added: change that one with update instead of adding another.' }),
+    addCall('add-japan', 't1', 'japan', { stepCount: 8 }),
+    { ...addCall('start-1', 't1', 'cars'), todoTool: { ...addCall('start-1', 't1', 'cars').todoTool, action: 'start' } },
+    addCall('add-queued', 't1', 'itinerary', { queued: true, userDoes: false }),
+    addCall('add-idea', 't1', 'insurance', { userDoes: false }),
+    say('a1', 't1', 'I added the 2 things due this week and a Japan checklist for the rest.', 'final_answer'),
+    user('u2', 't2'),
+    addCall('add-milk', 't2', 'groceries', { stepCount: 4 }),
+    say('a2', 't2', 'Added your 4 items.', 'final_answer'),
+  ])
+  assert.deepEqual(rowIds(result), ['u1', 'work', 'a1', 'add-bill', 'start-1', 'add-queued', 'u2', 'a2', 'add-milk'])
+  const together = result.rows.find((row) => row.id === 'add-bill').todoTool.added
+  assert.deepEqual(together.map((call) => call.todoId), ['bill', 'japan', 'insurance'], "the reply's adds, in order, on its first add's row")
+  assert.deepEqual(result.rows.find((row) => row.id === 'add-milk').todoTool.added.map((call) => call.todoId), ['groceries'], 'a reply with one add carries it too, for its Undo')
+  assert.equal(result.rows.find((row) => row.id === 'start-1').todoTool.added, undefined, 'a start keeps its row, with nothing to undo')
+  const duplicate = loggedSteps(result).find((step) => step.id === 'add-dup')
+  assert.deepEqual([duplicate.label, duplicate.status], ['Found it on your list already', 'done'], 'nothing was added, so it is part of the work')
+})
+
+test('the block says what the reply added in one line per kind, its checklists last with their items; Undo takes it back while nothing in it was touched', () => {
+  const todo = (id, text, fields = {}) => ({ id, text, note: null, createdAtIso: '2026-12-13T14:33:00.000Z', updatedAtIso: '2026-12-13T14:33:00.000Z', completedAtIso: null, threadId: null, cwd: null, dueAtIso: null, suggestedByThreadId: 'everything', userDoes: true, follow: true, steps: [], updates: [], resources: [], ...fields })
+  const items = (count, ticked = 0) => Array.from({ length: count }, (_, index) => ({ text: `Item ${String(index + 1)}`, status: index < ticked ? 'done' : 'todo' }))
+  const call = (todoId, fields = {}) => ({ action: 'add', text: `Called ${todoId}`, note: '', dueAtIso: null, todoId, status: 'completed', count: null, resultText: '', userDoes: true, ...fields })
+  const japan = { call: call('japan', { stepCount: 8 }), todo: todo('japan', 'Get ready for Japan', { steps: items(8) }) }
+  const bill = { call: call('bill'), todo: todo('bill', 'Pay the MyRepublic bill') }
+  const sarah = { call: call('sarah'), todo: todo('sarah', 'Reply to Sarah') }
+  const idea = { call: call('insurance', { userDoes: false }), todo: todo('insurance', 'Compare travel insurance', { userDoes: undefined }) }
+  const said = (lines) => lines.map((line) => `${line.lead} ${line.tasks.map((task) => `${task.title}${task.todoId ? '' : ' (gone)'}${task.items ? ` · ${String(task.items)} items` : ''}`).join(', ')}`)
+
+  assert.deepEqual(said(addedLines([japan, bill, idea, sarah])), ['Added 3 to-dos: Pay the MyRepublic bill, Reply to Sarah, Get ready for Japan · 8 items', 'Suggested an idea: Compare travel insurance'])
+  assert.deepEqual(said(addedLines([japan])), ['Added a checklist: Get ready for Japan · 8 items'])
+  assert.deepEqual([addsCompact([japan, bill], true), addsCompact([japan], true), addsCompact([bill], true), addsCompact([{ ...bill, todo: null }], true), addsCompact([{ ...bill, todo: null }], false)], [true, true, false, true, false], 'several, or one checklist, as one line; one plain to-do keeps its row until it is gone')
+  assert.equal(undoLabel(addedLines([japan, bill, idea, sarah])), 'Remove the 3 to-dos and the idea this reply added')
+
+  assert.equal(canUndoAdds([japan, bill, idea]), true)
+  assert.equal(canUndoAdds([{ ...japan, todo: { ...japan.todo, steps: items(8, 1) } }, bill]), false, 'an item ticked: the user is using it')
+  assert.equal(canUndoAdds([japan, { ...bill, todo: { ...bill.todo, completedAtIso: '2026-12-14T01:00:00.000Z' } }]), false, 'one done')
+  assert.equal(canUndoAdds([japan, { ...idea, todo: { ...idea.todo, threadId: 'claude-1' } }]), false, 'one started')
+  assert.equal(canUndoAdds([{ ...japan, todo: null }, bill]), true, 'one removed already: Undo takes back the rest')
+
+  const gone = [{ ...japan, todo: null }, { ...bill, todo: null }]
+  assert.deepEqual(said(addedLines(gone)), ['Removed 2 to-dos: Called bill (gone), Called japan (gone) · 8 items'], 'taken back: said as removed, with no links')
+  assert.equal(canUndoAdds(gone), false)
+  assert.deepEqual(said(addedLines(gone, false)), ['Added 2 to-dos: Called bill, Called japan · 8 items'], 'before the list loads, nothing reads as gone')
+})
+
+test('an add says whom it was for, whether a chat queued it, how many items it gave, and whether it added nothing', () => {
+  const item = (args, text, status = 'completed') => ({ type: 'mcpToolCall', server: 'codexui', tool: 'todo_update', status, arguments: args, result: { content: [{ type: 'text', text }] } })
+  const checklist = readTodoToolCall(item({ action: 'add', text: 'Get ready for Japan', userDoes: true, steps: [{ text: 'Book the car', dueAtIso: '2026-12-20T20:00:00+08:00' }, 'Pack'] }, 'Added "Get ready for Japan" as the user\'s own to-do, with a checklist of 2 items. To-do id: japan. Its task page is #/?todo=japan'))
+  assert.deepEqual([checklist.todoId, checklist.userDoes, checklist.queued, checklist.duplicate, checklist.stepCount], ['japan', true, false, false, 2])
+  const queued = readTodoToolCall(item({ action: 'add', text: 'Draft the itinerary', queue: true }, 'Queued "Draft the itinerary" for you to start yourself (to-do id it1). Its task page is #/?todo=it1'))
+  assert.deepEqual([queued.userDoes, queued.queued], [false, true])
+  const open = readTodoToolCall(item({ action: 'add', text: 'Reply to Sarah' }, '"Reply to Sarah" is open already (to-do id sarah), so nothing was added: change that one with update instead of adding another. Its task page is #/?todo=sarah'))
+  assert.equal(open.duplicate, true)
+  const titled = readTodoToolCall(item({ action: 'add', text: 'Check whether the shop is open already' }, 'Added "Check whether the shop is open already" as an idea for the user to start. To-do id: shop. Its task page is #/?todo=shop'))
+  assert.equal(titled.duplicate, false, 'words in a title never read as nothing added')
+})

@@ -273,10 +273,12 @@ export function recoveredFailureIds(messages: readonly UiMessage[]): Set<string>
 
 /**
  * Whether a to-do tool call is the chat's own bookkeeping: a look at the list, an update, finishing,
- * reopening or deleting a task, a follow-up to a task's chat, a repeat. That is part of its work and
- * folds into the work log; only a task it added or started stands after the reply, as a link to it.
+ * reopening or deleting a task, a follow-up to a task's chat, a repeat, or an add that found the task
+ * open already and added nothing. That is part of its work and folds into the work log; only a task
+ * it added or started stands after the reply, as a link to it.
  */
-export function isTaskBookkeeping(call: Pick<UiTodoToolCall, 'action' | 'status'>): boolean {
+export function isTaskBookkeeping(call: Pick<UiTodoToolCall, 'action' | 'status' | 'duplicate'>): boolean {
+  if (call.action === 'add' && call.duplicate) return true
   return !((call.action === 'add' || call.action === 'start') && call.status !== 'failed')
 }
 
@@ -298,6 +300,7 @@ function taskCallLabel(call: UiTodoToolCall): string {
   const words = TASK_STEP_WORDS[call.action] ?? { done: 'Updated your tasks', running: 'Updating your tasks', failed: 'Couldn’t update your tasks' }
   if (call.status === 'inProgress') return words.running
   if (call.status === 'failed') return words.failed
+  if (call.action === 'add' && call.duplicate) return 'Found it on your list already'
   // "Finished … for the user to look over"; older servers said "is Ready for review".
   if (call.action === 'complete') return /for the user to look over|Ready for review/u.test(call.resultText) ? 'Marked the task ready for review' : 'Marked the task done'
   return words.done
@@ -752,9 +755,33 @@ export function withoutSilentNoteReplies(folded: FoldedConversation, liveTurnId:
   return { ...folded, rows: folded.rows.filter((row) => !row.turnId || !silent.has(row.turnId) || cards.has(row.id)) }
 }
 
+/** A task one reply added that its Undo can take back: added anew, and not queued for a chat to start. */
+function undoableAdd(call: UiTodoToolCall | undefined): boolean {
+  return call?.action === 'add' && call.status === 'completed' && !call.duplicate && !call.queued
+}
+
+/**
+ * The tasks each reply added, as one row (its first add's) that carries them all (`added`), so the
+ * conversation shows one compact line with one Undo rather than a row per task. Starts, queued
+ * tasks and cards keep their own rows.
+ */
+function withAddsTogether(calls: UiMessage[]): UiMessage[] {
+  const byReply = new Map<string, UiMessage[]>()
+  const reply = (call: UiMessage) => call.turnId ?? call.id
+  for (const call of calls) {
+    if (undoableAdd(call.todoTool)) byReply.set(reply(call), [...byReply.get(reply(call)) ?? [], call])
+  }
+  return calls.flatMap((call): UiMessage[] => {
+    const adds = byReply.get(reply(call))
+    if (!call.todoTool || !adds || !undoableAdd(call.todoTool)) return [call]
+    return adds[0] === call ? [{ ...call, todoTool: { ...call.todoTool, added: adds.flatMap((add) => add.todoTool ? [add.todoTool] : []) } }] : []
+  })
+}
+
 /** Puts each to-do or inbox tool call after its turn's last row (its reply), before the turn's changes card. */
-function withToolRows(rows: UiMessage[], calls: UiMessage[]): UiMessage[] {
-  if (calls.length === 0) return rows
+function withToolRows(rows: UiMessage[], toolCalls: UiMessage[]): UiMessage[] {
+  if (toolCalls.length === 0) return rows
+  const calls = withAddsTogether(toolCalls)
   const result = [...rows]
   for (const call of calls) {
     let index = -1

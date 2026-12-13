@@ -349,6 +349,19 @@ export type UiTodoToolCall = {
   count: number | null
   /** What the tool answered, or why it failed. */
   resultText: string
+  /** add: the to-do is the user's own (userDoes), not a chat's idea. */
+  userDoes?: boolean
+  /** add: queued for the chat that added it, which starts it itself. */
+  queued?: boolean
+  /** add: an open task had the same words already, so nothing was added. */
+  duplicate?: boolean
+  /** How many steps the call gave: on the user's own to-do, the items of their checklist. */
+  stepCount?: number
+  /**
+   * On the row that stands for every task one reply added (this call's first): those adds, in
+   * order, which the conversation shows as one compact line with one Undo (workLog's withToolRows).
+   */
+  added?: UiTodoToolCall[]
 }
 
 export type UiInboxPostCall = {

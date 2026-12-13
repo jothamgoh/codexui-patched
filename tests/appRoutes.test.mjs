@@ -15,7 +15,7 @@ async function loadModule(path) {
   return import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].contents).toString('base64')}`)
 }
 
-const { activityLinkLanding, backAction, chatRoute, channelForThread, coldTaskLanding, landingRoute, legacyCardFromQuery, phoneTabFor, taskRoute, tasksPanelFits } = await loadModule('../src/utils/appRoutes.ts')
+const { activityLinkLanding, backAction, chatRoute, channelForThread, coldTaskLanding, landingRoute, legacyCardFromQuery, phoneTabFor, taskOpensAs, taskRoute, tasksColumnShows, tasksPanelFits } = await loadModule('../src/utils/appRoutes.ts')
 const { activityLinkFromQuery } = await loadModule('../src/utils/voiceLanding.ts')
 const { inboxCardLink } = await loadModule('../src/utils/inbox.ts')
 const { parseAppHref } = await loadModule('../src/utils/taskLinks.ts')
@@ -104,5 +104,24 @@ test('on a wide screen, the Tasks panel opens beside a chat, never on the Tasks 
   for (const name of ['channel', 'thread', 'new-chat']) assert.equal(tasksPanelFits(name, false), true, name)
   for (const name of ['tasks', 'task', 'chats', 'skills', 'mcps', 'plugins', 'voice', undefined]) assert.equal(tasksPanelFits(name, false), false, String(name))
   for (const name of ['channel', 'thread', 'new-chat', 'tasks']) assert.equal(tasksPanelFits(name, true), false, `phone ${name}`)
+})
+
+test('on a wide screen the Tasks page and a task list the tasks in a column beside the task; a phone never does', () => {
+  assert.equal(tasksColumnShows('tasks', false), true)
+  assert.equal(tasksColumnShows('task', false), true)
+  for (const name of ['channel', 'thread', 'new-chat', 'chats', 'skills', undefined]) assert.equal(tasksColumnShows(name, false), false, String(name))
+  assert.equal(tasksColumnShows('tasks', true), false)
+  assert.equal(tasksColumnShows('task', true), false)
+})
+
+test('a wide screen opens every task beside the Tasks list; a phone opens a started one as its conversation and the rest as a sheet', () => {
+  const unstarted = { threadId: null }
+  const started = { threadId: 'claude-1' }
+  const workedOnElsewhere = { threadId: 'claude-2', runHere: true }
+  for (const todo of [unstarted, started, workedOnElsewhere, null]) assert.equal(taskOpensAs(todo, false), 'route')
+  assert.equal(taskOpensAs(started, true), 'route')
+  assert.equal(taskOpensAs(unstarted, true), 'sheet')
+  assert.equal(taskOpensAs(workedOnElsewhere, true), 'sheet')
+  assert.equal(taskOpensAs(null, true), 'sheet', 'a task the list has not loaded opens as its page, which says it is gone')
 })
 

@@ -1,8 +1,19 @@
 <template>
-  <DesktopLayout :class="{ 'has-task-sheet': taskSheet }" :is-sidebar-collapsed="isSidebarCollapsed" :mobile-sidebar-page="isChatsRoute" :aside-open="showTasksPanel" @close-sidebar="setSidebarCollapsed(true)">
+  <DesktopLayout
+    :class="{ 'has-task-sheet': taskSheet }"
+    :is-sidebar-collapsed="isSidebarCollapsed"
+    :mobile-sidebar-page="isChatsRoute"
+    :aside-open="showTasksPanel"
+    :list-open="showTasksColumn"
+    @close-sidebar="setSidebarCollapsed(true)"
+  >
     <!-- Wide screens: Duet's Tasks panel beside a chat, the same list as the Tasks page. -->
     <template #aside>
       <TasksScreen mode="panel" :now="clockNow" :chat-title="chatTitleFor" @close="setTasksPanelOpen(false)" />
+    </template>
+    <!-- Wide screens: the Tasks page's list, beside the task it opens. -->
+    <template #list>
+      <TasksScreen mode="column" :now="clockNow" :chat-title="chatTitleFor" :selected-todo-id="routeTodoId" />
     </template>
     <template #drawer>
       <section class="channels-drawer" aria-label="Channels">
@@ -165,7 +176,7 @@
         <ContentHeader
           :title="contentTitle"
           :overlay="phoneHeaderOverlay"
-          :hide-title="isNewChatRoute"
+          :hide-title="isNewChatRoute || (!isMobile && isTasksRoute)"
           :title-clickable="isChatRoute || isChannelRoute || isTaskRoute"
           :title-hint="isChannelRoute ? 'Channels' : isTaskRoute ? 'Task details' : 'Chat details'"
           @title-click="onTitleClick"
@@ -194,8 +205,9 @@
                 @toggle-sidebar="setSidebarCollapsed(!isSidebarCollapsed)"
                 @start-new-thread="onStartNewThreadFromToolbar"
               />
-              <button v-if="isTaskRoute" type="button" class="desktop-back" aria-label="Back" title="Back" @click="void goBack()">
-                <ArrowLeft aria-hidden="true" />
+              <!-- A task opens beside the Tasks list: ✕ closes it, and the list stays. -->
+              <button v-if="isTaskRoute" type="button" class="desktop-back" aria-label="Close the task" title="Close" @click="void closeDesktopTask()">
+                <X aria-hidden="true" />
               </button>
             </template>
           </template>
@@ -353,7 +365,21 @@
             </div>
           </template>
           <template v-else-if="isTasksRoute">
-            <TasksScreen :now="clockNow" :chat-title="chatTitleFor" />
+            <!-- Wide screens list the tasks beside this pane, which stays empty until one is picked, as in Duet. -->
+            <TasksScreen v-if="isMobile" :now="clockNow" :chat-title="chatTitleFor" />
+          </template>
+          <template v-else-if="deskTaskPane">
+            <TaskDeskPane
+              ref="taskDeskRef"
+              :todo="routeTodo"
+              :missing="todosLoaded && !routeTodo"
+              :now="clockNow"
+              :threads="notificationThreads"
+              :home-directory="homeDirectory"
+              @save="void saveRouteTask($event)"
+              @open-thread="onSelectThread"
+              @copy-path="void copyText($event)"
+            />
           </template>
           <template v-else-if="isChatsRoute">
             <!-- Phones: DesktopLayout shows the chats (the sidebar) here, as a page of its own. -->
@@ -569,7 +595,7 @@
 
 <script setup lang="ts">
 import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch, watchEffect } from 'vue'
-import { Archive, ArrowLeft, Blocks, ChevronDown, Ellipsis, FileDiff, GitFork, ListChecks, ListTree, Menu, MessageCircle, Pencil, Pin, PinOff, Plus, Search, Square, TextAlignStart, Trash2 } from '@lucide/vue'
+import { Archive, ArrowLeft, Blocks, ChevronDown, Ellipsis, FileDiff, GitFork, ListChecks, ListTree, Menu, MessageCircle, Pencil, Pin, PinOff, Plus, Search, Square, TextAlignStart, Trash2, X } from '@lucide/vue'
 import { useRoute, useRouter } from 'vue-router'
 import DesktopLayout from './components/layout/DesktopLayout.vue'
 import SidebarThreadTree from './components/sidebar/SidebarThreadTree.vue'
@@ -590,6 +616,7 @@ import TaskOpenQuestion from './components/content/tasks/TaskOpenQuestion.vue'
 import { pipPlace } from './components/content/inbox/pipPlace'
 import TaskMenu from './components/content/tasks/TaskMenu.vue'
 import TaskPageHost from './components/content/tasks/TaskPageHost.vue'
+import TaskDeskPane from './components/content/tasks/TaskDeskPane.vue'
 import TasksScreen from './components/content/tasks/TasksScreen.vue'
 import { copyText } from './components/content/chat/clipboard'
 import { useChannels } from './composables/useChannels'
@@ -598,7 +625,7 @@ import { useTaskPage } from './composables/useTaskPage'
 import { provideTaskStates } from './composables/useTaskStates'
 import { useTodos } from './composables/useTodos'
 import { EVERYTHING_CHANNEL_ID, type Channel } from './types/channels'
-import { activityLinkLanding, backAction, chatRoute, phoneTabFor, tasksPanelFits as tasksPanelFitsOn, type PhoneTab } from './utils/appRoutes'
+import { activityLinkLanding, backAction, chatRoute, phoneTabFor, tasksColumnShows, tasksPanelFits as tasksPanelFitsOn, type PhoneTab } from './utils/appRoutes'
 import { headName, type TaskMessageSender } from './utils/taskMessages'
 import { buildTasks, channelDots as channelDotsFor, EVERYTHING_SCOPE, restingRepeatLine, TASK_STATE_TONES, taskDoneByLabel, tasksDot, tasksNeedingYou, type ChannelDot } from './utils/tasksView'
 import { useSchedules } from './composables/useSchedules'
@@ -1003,11 +1030,28 @@ watch(routeTodoId, (todoId) => {
   if (taskActionError.value?.todoId !== todoId) taskActionError.value = null
 })
 
-// A task that has not started, is worked on in another chat (runHere), or is gone opens as its page over the channel instead.
-watch([routeTodoId, todosLoaded, taskThreadId], ([todoId, loaded, threadId]) => {
-  if (!todoId || !loaded || threadId) return
+// Phones: a task that has not started, is worked on in another chat (runHere), or is gone opens as
+// its page over the channel instead. A wide screen shows it beside the Tasks list (TaskDeskPane).
+watch([routeTodoId, todosLoaded, taskThreadId, isMobile], ([todoId, loaded, threadId, mobile]) => {
+  if (!mobile || !todoId || !loaded || threadId) return
   void router.replace({ name: 'home', query: { todo: todoId } })
 })
+
+/** Wide screens: the Tasks page lists its tasks beside the one open. */
+const showTasksColumn = computed(() => tasksColumnShows(route.name, isMobile.value))
+/** Wide screens: a task with no conversation of its own shows its brief and its wide button beside the list. */
+const deskTaskPane = computed(() => !isMobile.value && isTaskRoute.value && !taskThreadId.value)
+const taskDeskRef = ref<InstanceType<typeof TaskDeskPane> | null>(null)
+
+/** ✕ on a task beside the Tasks list: the task closes, and the list stays. */
+function closeDesktopTask(): Promise<unknown> {
+  return router.push({ name: 'tasks' })
+}
+
+/** Away from a task that is done or deleted: a phone goes back where it came from; a wide screen, to the Tasks list. */
+function leaveTask(): Promise<unknown> {
+  return isMobile.value ? goBack() : router.replace({ name: 'tasks' })
+}
 
 // Chats is a phone tab; a wide screen lists the chats in its sidebar.
 watch(() => [isChatsRoute.value, isMobile.value] as const, ([onChats, mobile]) => {
@@ -1735,7 +1779,7 @@ async function toggleRouteTaskDone(): Promise<void> {
   taskActionError.value = null
   try {
     await updateTodoItem(todo.id, { completed: completing })
-    if (completing) await goBack()
+    if (completing) await leaveTask()
   } catch (cause) {
     failTaskAction(todo.id, cause, completing ? 'Couldn’t mark the task done' : 'Couldn’t bring the task back')
   }
@@ -1775,7 +1819,7 @@ const routeTaskMenuRows = computed<MoreAction[]>(() => [
 ])
 
 function onTaskMenuAction(id: string): void {
-  if (id === 'note') taskDetailsRef.value?.editNote()
+  if (id === 'note') (taskDetailsRef.value ?? taskDeskRef.value)?.editNote()
   else if (id === 'details') openRouteTaskDetails()
   else if (id === 'chat') openRouteTaskAsChat()
   else if (id === 'delete') void deleteRouteTask()
@@ -1790,7 +1834,7 @@ async function deleteRouteTask(): Promise<void> {
   const todo = routeTodo.value
   if (!todo) return
   taskActionError.value = null
-  await goBack()
+  await leaveTask()
   try {
     await removeTodoItem(todo.id)
   } catch (cause) {

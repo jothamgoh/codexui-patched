@@ -102,3 +102,19 @@ const TASKS_PANEL_ROUTES = new Set(['channel', 'thread', 'new-chat'])
 export function tasksPanelFits(routeName: unknown, phone: boolean): boolean {
   return !phone && typeof routeName === 'string' && TASKS_PANEL_ROUTES.has(routeName)
 }
+
+/** On a wide screen the Tasks page lists its tasks in a column, beside the task it opens. */
+export function tasksColumnShows(routeName: unknown, phone: boolean): boolean {
+  return !phone && (routeName === 'tasks' || routeName === 'task')
+}
+
+/**
+ * Where a task opens. A phone opens a started task as its conversation (the task route) and any
+ * other, or one a chat works on among its other work (runHere), as its page over the screen it came
+ * from (`sheet`). A wide screen opens every task on the Tasks page, beside its list (the task route).
+ */
+export function taskOpensAs(todo: { threadId: string | null; runHere?: true } | null, phone: boolean): 'route' | 'sheet' {
+  if (!phone) return 'route'
+  return todo?.threadId && !todo.runHere ? 'route' : 'sheet'
+}
+

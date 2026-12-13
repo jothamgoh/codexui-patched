@@ -58,16 +58,14 @@ import BottomSheet from '@/components/ui/sheet/BottomSheet.vue'
 import type { TodoItem } from '../../../api/chatTasks'
 import { useChannels } from '../../../composables/useChannels'
 import { useInboxCards } from '../../../composables/useInboxCards'
-import { useSchedules } from '../../../composables/useSchedules'
+import { useMobile } from '../../../composables/useMobile'
 import { useTaskPage } from '../../../composables/useTaskPage'
 import { useTodos } from '../../../composables/useTodos'
 import { EVERYTHING_CHANNEL_ID } from '../../../types/channels'
 import type { UiThread } from '../../../types/codex'
-import { taskRoute } from '../../../utils/appRoutes'
+import { taskOpensAs, taskRoute } from '../../../utils/appRoutes'
 import { taskHome } from '../../../utils/channelTree'
 import { taskDueLine } from '../../../utils/inboxTasks'
-import { plainErrorText } from '../../../utils/plainErrors'
-import { nextRunLine, taskPageAction } from '../../../utils/schedulesView'
 import { appLinkFromClick } from '../chat/appLinks'
 import { showLatestMessage } from '../chat/latestMessage'
 import { copyText } from '../chat/clipboard'
@@ -78,6 +76,7 @@ import type { TaskEdit } from './TaskBrief.vue'
 import TaskMenu from './TaskMenu.vue'
 import TaskPage from './TaskPage.vue'
 import TaskRepeatSheet from './TaskRepeatSheet.vue'
+import { useTaskPrimaryAction } from './useTaskPrimaryAction'
 import { useTaskView } from './useTaskView'
 
 type FolderOption = { value: string; label: string }
@@ -85,8 +84,8 @@ type FolderOption = { value: string; label: string }
 /**
  * Tasks for the whole app. A to-do row, a link in a reply, the to-do tool's row in a chat or a
  * `/#/?todo=<id>` link (a push, a Telegram message) asks for a task with useTaskPage().openTask:
- * a started task opens as its conversation (the task route), any other as its page over the
- * current view. The host also runs the page's ⋯ and Start sheet, the sheets a task's ⋯ opens on
+ * on a phone a started task opens as its conversation (the task route), any other as its page over
+ * the current view; a wide screen opens every task on the Tasks page, beside its list. The host also runs the page's ⋯ and Start sheet, the sheets a task's ⋯ opens on
  * any task page (useTaskPage().openTaskSheet), and follows in-app task and chat links wherever
  * they render.
  */
@@ -109,6 +108,7 @@ const emit = defineEmits<{
 
 const route = useRoute()
 const router = useRouter()
+const { isMobile } = useMobile()
 const { pageTodoId, startingTodoId, taskSheet, taskRequest, openTaskPage, closeTaskPage, startTask, closeStart, closeTaskSheet } = useTaskPage()
 const { todos, loaded, updateTodo, removeTodo, refresh } = useTodos()
 const { channels } = useChannels()
@@ -127,23 +127,15 @@ const page = useTaskView(pageTodoId, { threads: toRef(props, 'threads'), now: to
 const startingTodo = computed(() => todos.value.find((item) => item.id === startingTodoId.value) ?? null)
 
 /**
- * A task that repeats runs now from its page as its repeat does, with the repeat's own prompt,
- * effort and chat, and says when it runs next; while a run is live, the page opens its chat.
+ * The page's wide button: Start task, Start now, Run now (with when it runs next) or Open chat;
+ * while a run it started is live, the page opens its chat.
  */
-const schedules = useSchedules()
-const pageSchedule = computed(() => page.todo.value ? schedules.taskSchedule(page.todo.value.id) : null)
-const action = computed(() => page.todo.value ? taskPageAction(page.todo.value, pageSchedule.value, schedules.snapshot.value?.runs ?? []) : 'start')
-const nextRun = computed(() => {
-  const schedule = pageSchedule.value
-  const snapshot = schedules.snapshot.value
-  return schedule && snapshot ? nextRunLine(schedule, snapshot.nextRuns[schedule.id] ?? null, props.now, snapshot.timeZone) : ''
-})
-/** Run now asked for a run that has not started yet. */
-const running = ref(false)
-/** The run Run now started here: once its chat is known, the page opens it, as Start does. */
-const pageRun = ref<{ todoId: string; runId: string } | null>(null)
+const { action, nextRun, running, runNow } = useTaskPrimaryAction(page.todo, { now: toRef(props, 'now'), error, openRunChat: () => openChat() })
 
-/** Opens a task where it lives; one the list has not loaded yet waits for it. */
+/**
+ * Opens a task where it lives; one the list has not loaded yet waits for it. A wide screen opens
+ * every task on the Tasks page, beside its list, as Duet does (App.vue shows it there).
+ */
 function open(todoId: string): void {
   const todo = todos.value.find((item) => item.id === todoId)
   if (!todo && !loaded.value) {
@@ -152,7 +144,7 @@ function open(todoId: string): void {
   }
   waitingTodoId.value = ''
   // A task a chat works on here is that chat's work among other things: it opens as its page.
-  if (todo?.threadId && !todo.runHere) openStarted(todo.id)
+  if (taskOpensAs(todo ?? null, isMobile.value) === 'route') openStarted(todoId)
   else openTaskPage(todoId)
 }
 
@@ -202,42 +194,7 @@ watch(loaded, (isLoaded) => { if (isLoaded && waitingTodoId.value) open(waitingT
 watch(pageTodoId, (id) => {
   error.value = ''
   menuOpen.value = false
-  if (pageRun.value?.todoId !== id) pageRun.value = null
   if (id) void refresh()
-})
-
-/** Runs the page's repeating task now; its chat opens once it has started. */
-async function runNow(): Promise<void> {
-  const item = page.todo.value
-  if (!item || running.value) return
-  error.value = ''
-  running.value = true
-  try {
-    const run = await schedules.runTaskNow(item.id)
-    if (pageTodoId.value === item.id) pageRun.value = { todoId: item.id, runId: run.id }
-  } catch (cause) {
-    failed(cause, 'Couldn’t start the run')
-  } finally {
-    running.value = false
-  }
-}
-
-// The run's chat opens once it is the task's chat; a run that couldn't start says why.
-watch(() => {
-  const asked = pageRun.value
-  const run = asked ? schedules.snapshot.value?.runs.find((entry) => entry.id === asked.runId) ?? null : null
-  return { asked, run, threadId: page.todo.value?.threadId ?? null }
-}, ({ asked, run, threadId }) => {
-  if (!asked || !run || pageTodoId.value !== asked.todoId) return
-  if (run.status === 'waiting' || run.status === 'started') {
-    if (run.threadId && run.threadId === threadId) {
-      pageRun.value = null
-      openChat()
-    }
-    return
-  }
-  pageRun.value = null
-  if (run.status !== 'finished') error.value = `The run didn’t start: ${plainErrorText(run.reason) || 'it stopped with an error.'}`
 })
 
 // `/#/?todo=<id>` opens the task wherever the app is, then leaves the address as it was.

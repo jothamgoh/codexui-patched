@@ -21,6 +21,10 @@
         aria-label="Resize sidebar"
         @mousedown="onResizeHandleMouseDown"
       />
+      <!-- A list beside the content, as Duet's Tasks page lists its tasks beside the one open. -->
+      <section v-if="listOpen" class="desktop-list">
+        <slot name="list" />
+      </section>
     </template>
 
     <section class="desktop-main">
@@ -52,11 +56,14 @@ const props = withDefaults(
     mobileSidebarPage?: boolean
     /** Wide screens: show the aside panel at the right of the content. */
     asideOpen?: boolean
+    /** Wide screens: show the list column between the sidebar and the content. */
+    listOpen?: boolean
   }>(),
   {
     isSidebarCollapsed: false,
     mobileSidebarPage: false,
     asideOpen: false,
+    listOpen: false,
   },
 )
 
@@ -204,13 +211,14 @@ const layoutStyle = computed(() => {
     return style
   }
   const aside = props.asideOpen ? ' var(--aside-width)' : ''
+  const list = props.listOpen ? 'var(--list-width) ' : ''
   if (props.isSidebarCollapsed) {
     style['--sidebar-width'] = '0px'
-    style['--layout-columns'] = `minmax(0, 1fr)${aside}`
+    style['--layout-columns'] = `${list}minmax(0, 1fr)${aside}`
     return style
   }
   style['--sidebar-width'] = `${sidebarWidth.value}px`
-  style['--layout-columns'] = `var(--sidebar-width) 1px minmax(0, 1fr)${aside}`
+  style['--layout-columns'] = `var(--sidebar-width) 1px ${list}minmax(0, 1fr)${aside}`
   return style
 })
 
@@ -291,9 +299,20 @@ function onResizeHandleMouseDown(event: MouseEvent): void {
   overscroll-behavior: none;
 }
 
-/* Duet's Tasks panel: about 400 px at the right, on a hairline. */
+/* Duet's Tasks panel at the right and its Tasks list at the left: about 400 px each, on a hairline. */
 .desktop-layout {
   --aside-width: clamp(340px, 30vw, 420px);
+  --list-width: clamp(320px, 32vw, 420px);
+}
+
+.desktop-list {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex-direction: column;
+  overflow: hidden;
+  border-right: 1px solid var(--border-subtle);
+  background: var(--content-bg);
 }
 
 .desktop-aside {

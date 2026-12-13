@@ -15,7 +15,7 @@ async function loadModule(path) {
 }
 
 const { summarizeShellCommand, describeFinishedCommand } = await loadModule('../src/api/toolCallPresentation.ts')
-const { buildFoldedConversation, fileChangesLabel, foldChangesIntoWorkLog, liveActivityLabel, recoveredFailureIds, segmentSummary, stepGroupTitle, workStepFor } = await loadModule('../src/components/content/chat/workLog.ts')
+const { buildFoldedConversation, fileChangesLabel, foldChangesIntoWorkLog, liveActivityLabel, recoveredFailureIds, segmentSummary, stepGroupTitle, withoutSilentNoteReplies, workLogShows, workStepFor } = await loadModule('../src/components/content/chat/workLog.ts')
 const { normalizeThreadMessagesV2 } = await loadModule('../src/api/normalizers/v2.ts')
 
 const user = (id, turnId, text = 'Fix the finance job') => ({ id, role: 'user', text, messageType: 'userMessage', turnId, turnIndex: 0 })
@@ -559,4 +559,79 @@ test("a folded changes card whose turn did no other work gets a work log of its 
   assert.deepEqual(after.rows.map((row) => row.id), ['u1', 'work:t1:turn-diff', 'a1'])
   assert.equal(stepGroupTitle('edit', after.runs.get('work:t1:turn-diff').parts[0].segment.entries[0].steps), 'Created 2 files')
   assert.equal(fileChangesLabel({ files: [{ path: 'a/notes.md', kind: 'update' }], fileCount: 1 }), 'Edited notes.md')
+})
+
+test('a reply to [Task] notes that wrote nothing leaves the feed with its notes; one that wrote, posted a card, failed or still runs stays', () => {
+  const head = '[Task] “Write a two-line haiku about tea”'
+  const notes = (id, turnId, text = `${head} finished a reply (task td1, chat claude-t1):\nGlad you like it.`) => user(id, turnId, text)
+  const folded = conversation([
+    notes('n1', 'silent'), todoCall('l1', 'silent', 'list', 'completed'),
+    notes('n2', 'bare', `${head} was marked done (task td1).`),
+    notes('n3', 'answered'), say('a3', 'answered', 'Your tea haiku is ready.', 'final_answer'),
+    notes('n4', 'carded'), cardCall('p4', 'carded', 'completed'),
+    user('n5', 'mixed', `[Inbox] Approved your review “The haiku” (card ibx_1).\n\n${head} was marked done (task td1).`),
+    notes('n6', 'failing'), todoCall('f6', 'failing', 'update', 'failed', 'No to-do has the id x.'),
+    user('u7', 'asked', 'Write me a haiku'),
+    notes('n8', 'live'), todoCall('l8', 'live', 'list', 'inProgress'),
+  ], { isTurnInProgress: true })
+  const shown = withoutSilentNoteReplies(folded, 'live')
+  assert.deepEqual(rowIds(shown), ['n3', 'a3', 'n4', 'p4', 'n5', 'n6', 'work', 'u7', 'n8', 'work'])
+  assert.equal(withoutSilentNoteReplies(conversation([user('u1', 't1'), say('a1', 't1', 'Done.', 'final_answer')]), null).rows.length, 2, 'any other turn is left as it was')
+})
+
+/** One reply in a channel's chat, as its history comes back, with the time it took. */
+const replyWith = (items, took = 'Worked for 6s') => [
+  ...normalizeThreadMessagesV2({ thread: { cwd: '/w', turns: [{ id: 't1', status: 'completed', items: [
+    { type: 'userMessage', id: 'u1', content: [{ type: 'text', text: 'What is left on my list?' }] },
+    ...items,
+    { type: 'agentMessage', id: 'a1', text: 'Two tasks are left.', phase: 'final_answer' },
+  ] }] } }),
+  worked('t1', took),
+]
+const lines = (messages, look) => [...conversation(messages).runs.values()]
+  .flatMap((run) => run.parts.filter((part) => part.kind === 'segment').map((part) => segmentSummary(part.segment, look)))
+
+test("in a conversation, work that only kept CodexUI's books has no line; a coding chat keeps its line", () => {
+  const books = [
+    mcpItem('l', 'codexui', 'todo_update', { action: 'list' }, 0),
+    mcpItem('u', 'codexui', 'todo_update', { action: 'update', todoId: 'td1', headline: 'Comparing cars' }, 0.1),
+    mcpItem('c', 'codexui', 'channels', { action: 'list' }, 0.2),
+    mcpItem('r', 'codexui', 'channels', { action: 'read', channel: 'holiday plans' }, 0.3),
+    mcpItem('p', 'codexui', 'inbox_post', { kind: 'review', title: 'Read the draft' }, 0.4),
+  ]
+  for (const item of books) {
+    const messages = replyWith([item])
+    // A card it posted stands after the reply as its own row, so it was never a step.
+    assert.deepEqual(lines(messages, 'conversation').filter(Boolean), [], `${item.tool} ${item.arguments.action ?? ''}`)
+    assert.equal([...conversation(messages).runs.values()].some((run) => workLogShows(run, 'conversation')), false)
+  }
+  assert.deepEqual(lines(replyWith(books.slice(0, 4)), 'conversation'), [''], 'nor does all of it together')
+  assert.deepEqual(lines(replyWith([books[0]]), 'session'), ['Worked for 6s · 1 step'], 'a coding chat says as before')
+  assert.equal(workLogShows([...conversation(replyWith([books[0]])).runs.values()][0], 'session'), true)
+  const retried = [
+    user('u1', 't1'),
+    todoCall('f1', 't1', 'add', 'failed', 'steps[0] is too long.'), todoCall('f2', 't1', 'add', 'completed'),
+    cardCall('p1', 't1', 'failed', 'title is empty.'), cardCall('p2', 't1', 'completed'),
+    say('a1', 't1', 'Added it.', 'final_answer'), worked('t1'),
+  ]
+  assert.deepEqual(lines(retried, 'session'), ['Worked for 1m 5s · 2 steps'])
+  assert.deepEqual(lines(retried, 'conversation'), [''], 'a task or card call that failed before its retry worked is bookkeeping too')
+})
+
+test('in a conversation, one other step names what it did, in its own words; several read as before', () => {
+  const look = mcpItem('l', 'codexui', 'todo_update', { action: 'list' }, 0)
+  const gmail = mcpItem('g', 'claude_ai_Gmail', 'search_threads', { query: 'newer_than:2d' }, 0.1)
+  assert.deepEqual(lines(replyWith([look, gmail]), 'conversation'), ['Searched Gmail · 6s'])
+  assert.deepEqual(lines(replyWith([gmail], 'Worked for 1m 5s'), 'conversation'), ['Searched Gmail · 1m 5s'])
+  assert.deepEqual(lines(replyWith([mcpItem('m', 'codexui', 'channels', { action: 'message', channel: 'holiday plans', message: 'Book it.' }, 0)]), 'conversation'), ['Messaged holiday plans · 6s'])
+  assert.deepEqual(lines(replyWith([mcpItem('d', 'codexui', 'todo_update', { action: 'complete', todoId: 'td1', review: false }, 0)]), 'conversation'), ['Marked the task done · 6s'])
+  const described = [user('u1', 't1'), command('c1', 't1', { description: 'Show the saved rain poem file' }), say('a1', 't1', 'It holds the three lines.', 'final_answer'), worked('t1')]
+  assert.deepEqual(lines(described, 'conversation'), ['Showed the saved rain poem file · 1m 5s'])
+  const bare = [user('u1', 't1'), command('c1', 't1'), say('a1', 't1', 'Done.', 'final_answer')]
+  assert.deepEqual(lines(bare, 'conversation'), ['Ran a command'], "a command without Claude's words is never code on the line, and a later log has no time")
+  const several = replyWith([look, gmail, mcpItem('k', 'claude_ai_Google_Calendar', 'list_events', {}, 0.2)], 'Worked for 1m 5s')
+  assert.deepEqual(lines(several, 'conversation'), ['Worked for 1m 5s · 3 steps'])
+  assert.deepEqual(lines(several, 'session'), ['Worked for 1m 5s · 3 steps'])
+  const narrated = replyWith([{ type: 'agentMessage', id: 'n1', text: 'The JR Fit is cheapest at S$62 a day, so I noted it.', phase: 'commentary' }, look])
+  assert.deepEqual(lines(narrated, 'conversation'), ['Worked for 6s · 1 step · 1 reply'], 'what the chat said along the way stays one tap away')
 })

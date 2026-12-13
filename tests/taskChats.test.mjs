@@ -172,7 +172,7 @@ test('start runs a new task now as a Claude chat with its brief; the chat that s
     steps: ['Compare winter cars', 'Book the best one'],
   }, 'turn-1')
   const [todo] = await store.list()
-  assert.equal(reply, `Started "Book the Nagano rental car" in a new Claude chat, claude-task-1, with its brief as the first message. You follow it: a [Task] note comes each time its chat finishes a reply. Send it follow-ups with message. `
+  assert.equal(reply, `Started "Book the Nagano rental car" in a new Claude chat, claude-task-1, with its brief as the first message. You follow it: a [Task] note comes each time its chat finishes a reply that changes it. Send it follow-ups with message. `
     + `Its task page is #/?todo=${todo.id}; link it in your reply as [Book the Nagano rental car](#/?todo=${todo.id})`)
   assert.deepEqual(started, [{
     cwd: folders.travel,

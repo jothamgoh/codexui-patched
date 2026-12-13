@@ -104,18 +104,39 @@ Booked a 4WD at Iiyama station. Pickup 23 Jan, 10:00.
 
 - T finishing a reply sends a note with the first 600 or so characters of the
   reply, once T has stayed idle for 20 seconds (2 minutes after a reply that
-  said T carries on by itself), so replies in a row make one note. A reply
-  that stopped with an error says so; one the user interrupted sends nothing.
+  said T carries on by itself), so replies in a row make one note. It goes
+  only when those replies brought news, since each note costs C a reply in its
+  feed: a new line for the task, a change to its steps, something listed as
+  made, a decision or update, or a result newly waiting for review. A reply
+  that answers a follow-up C sent with `todo_update` `message` always goes, and
+  so does one that stopped with an error. A reply that changed nothing, such
+  as T answering the user's thanks in its own chat, sends nothing; one the user
+  interrupted sends nothing either. A new reply in T puts the task's line and
+  its wait for review aside and gives the line back when it writes none (see
+  [A task's line](CHANNELS.md#a-tasks-line)), so neither counts as news.
 - No note while T is replying, runs background work, or waits on the user for
   an approval, a question, or an open decision or review card: the user is
   alerted directly, and T's next reply brings the news.
 - Marking the task done or deleting it sends a last note and ends the
-  following, unless C did it itself through `todo_update`; reopening the task
-  follows it again. When T marks its own task done mid-reply, the note waits
+  following, unless C did it itself through `todo_update` or the user did it
+  (see the next point); reopening the task follows it again. When T marks its own task done mid-reply, the note waits
   for that reply's note and both go out as one message; should that reply
-  fail, the task opens again and C hears only of the failure. When anyone else
-  ends the task, the note goes at once, with the note for a reply T had already
-  finished; a reply T is still writing sends nothing.
+  fail, the task opens again and C hears only of the failure. When another
+  chat ends the task, the note goes at once, with the note for a reply T had
+  already finished if that reply brought news; a reply T is still writing
+  sends nothing.
+- When the user ends the task themselves, ticking it done (on a page, or by
+  approving its review card) or deleting it, C gets no note and no reply
+  starts: the user knows, and `todo_update` `list` shows the task as done. The
+  mailbox cannot keep a note for C's next reply without starting one, so the
+  note is dropped. A C that has queued tasks still hears, since one of them
+  may wait on this task, and a reply T finished just before, with news, goes
+  as usual.
+- C may answer a note that brings nothing the user needs by ending its turn
+  without writing anything (the `todo_update` description says so). The feed
+  then hides that reply and the notes that started it (`withoutSilentNoteReplies`
+  in `src/components/content/chat/workLog.ts`), unless the reply posted a card,
+  added or started a task, changed files, or hit a failure or a question.
 - A chat is never told about itself, nor about T's own replies to `[Task]`
   notes, so two chats that follow each other's tasks cannot trade notes.
 - Suggested tasks are followed unless the chat passes `follow: false`; the

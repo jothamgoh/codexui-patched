@@ -1,5 +1,6 @@
 import type { ReviewChangesData, ToolCallData, UiMessage, UiTodoToolCall } from '../../../types/codex'
 import { describeFinishedCommand, summarizeShellCommand } from '../../../api/toolCallPresentation'
+import { parseChatMail } from '../../../utils/chatMail'
 import { itemStep, WORKING_STEP } from '../../../utils/liveSteps'
 import { isPlumbingToolCall, toolCallWords } from '../../../utils/toolWords'
 import { browserStep, mcpCall, spanLabel } from './browserSteps'
@@ -472,11 +473,42 @@ function buildParts(runKey: string, items: Folded[], duration: string): WorkPart
 }
 
 /**
+ * How a feed draws (ThreadConversation's `look`): "conversation" for a channel's chat or a task's own
+ * chat, as Duet's conversations; "session" for a coding chat.
+ */
+export type FeedLook = 'conversation' | 'session'
+
+/**
+ * Whether a step is CodexUI's own bookkeeping rather than work: looking at the tasks or updating
+ * one, checking or reading channels, posting a card, or a task or card call that failed before a
+ * retry worked. A conversation's work line leaves these out (segmentSummary).
+ */
+export function isBookkeepingStep(step: WorkStep): boolean {
+  const { todoTool, inboxPost } = step.message
+  if (todoTool) return todoTool.action === 'list' || todoTool.action === 'update' || step.status === 'failed'
+  if (inboxPost) return true
+  const call = mcpCall(step.message)
+  if (call?.server !== 'codexui') return false
+  return call.tool === 'inbox_post' || (call.tool === 'channels' && call.args.action !== 'message')
+}
+
+/**
  * Summary line of a segment: "Worked for 1m 5s · 15 steps · 9 replies". One that mostly drove the
  * browser or the computer says so instead, as Duet's "Used the cloud browser · 4 mins":
- * "Used the browser for 4m 0s · 9 steps".
+ * "Used the browser for 4m 0s · 9 steps". In a conversation, as in Duet, work that only kept
+ * CodexUI's books (isBookkeepingStep) has no line (''), and one other step names what it did, in
+ * the plain words its row uses: "Searched Gmail · 6s".
  */
-export function segmentSummary(segment: WorkSegment): string {
+export function segmentSummary(segment: WorkSegment, look: FeedLook = 'session'): string {
+  if (look === 'conversation' && !segment.drove && segment.replies === 0 && segment.helpers === 0) {
+    const work = segment.entries.flatMap((entry) => (entry.kind === 'steps' ? entry.steps : [])).filter((step) => !isBookkeepingStep(step))
+    if (work.length === 0) return ''
+    if (work.length === 1) {
+      const [step] = work
+      // A command without Claude's description shows as code in its row, but the line is words.
+      return [step!.code ? 'Ran a command' : step!.label, segment.duration.replace(/^Worked for /u, '')].filter(Boolean).join(' · ')
+    }
+  }
   if (segment.drove) {
     // As short as Duet's line: what it used, for how long, and how many steps.
     const used = `Used the ${segment.drove}`
@@ -489,6 +521,11 @@ export function segmentSummary(segment: WorkSegment): string {
     segment.replies ? plural(segment.replies, 'reply', 'replies') : '',
     segment.helpers ? plural(segment.helpers, 'helper') : '',
   ].filter(Boolean).join(' · ')
+}
+
+/** Whether a work log shows anything in this look: a summary line, a pill, or a working reply's steps. */
+export function workLogShows(run: WorkRun, look: FeedLook): boolean {
+  return run.live || run.parts.some((part) => part.kind === 'pill' || segmentSummary(part.segment, look) !== '')
 }
 
 const GROUP_TITLES: Record<WorkStepCategory, (count: number) => string> = {
@@ -670,6 +707,36 @@ export function buildFoldedConversation(input: FoldedConversationInput): FoldedC
 
   const unplacedApprovals = placeApprovals(runs, input.answeredApprovals)
   return { rows: withToolRows(rows, toolRows), runs: new Map(runs.map((run) => [run.key, run])), unplacedApprovals }
+}
+
+/** A message CodexUI sent made only of [Task] notes. */
+function isTaskNotesOnly(message: UiMessage): boolean {
+  if (message.role !== 'user') return false
+  const parts = parseChatMail(message.text)
+  return parts.length > 0 && parts.every((part) => part.kind === 'task')
+}
+
+/**
+ * The conversation without the replies to [Task] notes that wrote nothing: a chat may answer a note
+ * that brings nothing the user needs by ending its turn in silence (todoTool.ts), and the feed then
+ * shows neither the notes nor that reply's work. A reply that wrote anything, posted a card, added
+ * or started a task, changed files or hit a failure, a question or an approval stays, as does the
+ * reply still running (`liveTurnId`).
+ */
+export function withoutSilentNoteReplies(folded: FoldedConversation, liveTurnId: string | null): FoldedConversation {
+  const rowsByTurn = new Map<string, UiMessage[]>()
+  for (const row of folded.rows) {
+    if (row.turnId) rowsByTurn.set(row.turnId, [...rowsByTurn.get(row.turnId) ?? [], row])
+  }
+  const silent = new Set<string>()
+  for (const [turnId, [first, ...rest]] of rowsByTurn) {
+    if (turnId === liveTurnId || !first || !isTaskNotesOnly(first)) continue
+    const quiet = rest.every((row) => row.messageType === WORK_LOG_MESSAGE_TYPE
+      && !(folded.runs.get(row.id)?.parts.some((part) => part.kind === 'pill') ?? true))
+    if (quiet) silent.add(turnId)
+  }
+  if (silent.size === 0) return folded
+  return { ...folded, rows: folded.rows.filter((row) => !row.turnId || !silent.has(row.turnId)) }
 }
 
 /** Puts each to-do or inbox tool call after its turn's last row (its reply), before the turn's changes card. */

@@ -205,6 +205,8 @@ test("a done note its chat held is taken back when the user writes to that chat 
   await todos.update(id, { completed: true }, 'chat-t')
   mailbox.userWrote('chat-t')
   await eventually(async () => assert.equal((await find(id)).completedAtIso, null))
+  // The reply keeps the task's line current, so it is news for the chat that follows the task.
+  await todos.update(id, { headline: 'Adding the ski rack you asked for' }, 'chat-t')
   emit('item/completed', { threadId: 'chat-t', item: { type: 'agentMessage', text: 'Booked. Adding the ski rack you asked for.' } })
   emit('turn/completed', { threadId: 'chat-t', turn: { id: 'a', status: 'completed' } })
   await eventually(() => assert.equal(sent.filter((entry) => entry.threadId === 'chat-c').length, 1))

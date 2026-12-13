@@ -34,8 +34,21 @@ type TaskFollowerOptions = {
 /** A reply that ended and that the following chat has not heard about yet. */
 type Finish = { status: 'completed' | 'failed'; text: string; atIso: string }
 
-/** A started task's chat, as the follower sees it. */
-type ChatRun = { pending: Finish | null; timer: ReturnType<typeof setTimeout> | null }
+/** What a reply can change on a task that the chat following it wants to hear about (gainedNews). */
+type TaskNews = { line: string; steps: string; made: string[]; updates: string[]; ready: boolean }
+
+/**
+ * A started task's chat, as the follower sees it. `before` holds how its tasks stood when the
+ * first reply since the last note began, by task, so that note can tell what the replies changed;
+ * `asked`, the tasks it was handed a follow-up for since (answerAwaited), whose next note carries
+ * the answer whatever changed.
+ */
+type ChatRun = {
+  pending: Finish | null
+  timer: ReturnType<typeof setTimeout> | null
+  before: Map<string, TaskNews> | null
+  asked: Set<string>
+}
 
 /** How a task is going, as todo_update list reports it to a chat. */
 export type TaskState = 'suggested' | 'queued' | 'not started' | 'working' | 'working here' | 'waiting on the user' | 'started' | 'finished' | 'ready for review' | 'failed' | 'done'
@@ -80,16 +93,51 @@ function turnReply(turn: Record<string, unknown> | null): string {
   return items.filter((item) => item?.type === 'agentMessage').map((item) => readString(item?.text).trim()).filter(Boolean).at(-1) ?? ''
 }
 
+function taskNews(todo: TodoItem): TaskNews {
+  return {
+    line: todo.headline?.text ?? '',
+    steps: JSON.stringify(todo.steps.map((step) => [step.text, step.status, step.result ?? ''])),
+    made: (todo.made ?? []).map((item) => JSON.stringify([item.link.target, item.label, item.detail])),
+    updates: todo.updates.map((update) => JSON.stringify([update.text, update.source, update.link?.target ?? null])),
+    ready: Boolean(todo.readyAtIso),
+  }
+}
+
+/**
+ * Whether a task gained news since `before`: a new line, a change to its steps, something listed as
+ * made, a decision or update, or a result newly waiting for review. Losing its line or its wait for
+ * review is no news: a new reply in its chat puts both aside, and gives the line back when it writes
+ * none (taskLifecycle.ts).
+ */
+function gainedNews(before: TaskNews, now: TaskNews): boolean {
+  return (now.line !== '' && now.line !== before.line)
+    || now.steps !== before.steps
+    || now.made.some((item) => !before.made.includes(item))
+    || now.updates.some((update) => !before.updates.includes(update))
+    || (now.ready && !before.ready)
+}
+
+/** Whether a chat queued tasks it starts itself later, which may wait on how another task ends. */
+function queuesWork(todos: readonly TodoItem[], threadId: string): boolean {
+  return todos.some((todo) => todo.queued?.byThreadId === threadId && !todo.completedAtIso)
+}
+
 /**
  * Follows the tasks chats suggest, as Duet does: once the user starts a task, the chat that
- * suggested it (C) hears how the task's chat (T) is doing. Each time T finishes a reply and then
- * stays idle for a short while, so replies in a row make one note, C gets a [Task] note with the
- * start of T's last reply, or the error it stopped with. Marking the task done or deleting it
- * sends a last note, unless C did it itself:
+ * suggested it (C) hears how the task's chat (T) is doing, but only when there is news, since
+ * each note costs C a reply in its feed. Each time T finishes a reply and then stays idle for a
+ * short while, so replies in a row make one note, C gets a [Task] note with the start of T's last
+ * reply when those replies changed the task (gainedNews) or answer a follow-up C sent T
+ * (answerAwaited), and always when one stopped with an error. A reply that changed nothing, such
+ * as T answering the user's thanks, sends nothing.
+ * Marking the task done or deleting it sends a last note, unless C did it itself:
  * - T marking its own task done mid-reply holds the note for that reply's, and both go as one
  *   message. Should that reply fail, the task opens again and C hears only of the failure.
- * - Anyone else ending it stops the following at once: a reply T finished before goes with the
- *   note, and one T is still writing sends nothing.
+ * - The user ending it themselves, ticking it done or deleting it, sends nothing: they know, and C
+ *   sees it in todo_update list. The mailbox has no way to keep a note for C's next reply without
+ *   starting one, so it is dropped. A C with queued tasks still hears, since one may wait on it.
+ * - Any other chat ending it stops the following at once: a reply T finished before goes with
+ *   the note when it brought news, and one T is still writing sends nothing.
  * Nothing is sent while T waits on the user, who is alerted directly. Notes go out through the
  * chat mailbox, with any inbox answers waiting for C; a note C never takes stops the following.
  */
@@ -168,6 +216,7 @@ export class TaskFollower {
       case 'turn/started':
         // A note due now waits: fire finds the chat working, and this reply's end arms it again.
         this.replies.delete(threadId)
+        for (const todo of this.tasksByChat.get(threadId) ?? []) this.rememberBefore(threadId, todo)
         return
       case 'item/completed':
         this.rememberReply(threadId, params)
@@ -223,6 +272,9 @@ export class TaskFollower {
     // Read before index() forgets a chat with no open task left: its last reply may go with the note.
     const run = chatId ? this.runs.get(chatId) : undefined
     this.index(todos)
+    // Opened again, as when the user writes to a done task's chat: the reply that follows is
+    // weighed against the task as it was when done, even if it began before the task opened.
+    if (before?.completedAtIso && after?.threadId && !after.completedAtIso && !after.runHere) this.rememberBefore(after.threadId, before)
     if (!before || !isFollowedTodo(before) || !before.suggestedByThreadId) return
     const event = !after ? 'deleted' : after.completedAtIso ? 'done' : null
     // A chat that ended its own task knows: a note would only cost it a turn.
@@ -234,19 +286,30 @@ export class TaskFollower {
       return
     }
     const finish = run?.pending
-    const drafts = finish ? [{ ...finishNote(finish, chatId), todoId: before.id, title: note.title, threadId: note.threadId }, note] : [note]
+    const replyNote = finish && (finish.status === 'failed' || run?.asked.has(before.id) || this.gained(run?.before ?? null, before))
+      ? [{ ...finishNote(finish, chatId), todoId: before.id, title: note.title, threadId: note.threadId }]
+      : []
     if (run && !this.tasksByChat.has(chatId) && !this.holdingChats.has(chatId)) this.forget(chatId)
-    await this.notes.add(drafts)
+    // The user ended it themselves, on a page or by approving its review: they know.
+    const byUser = event === 'done' ? after?.completedBy?.kind === 'user' : actorThreadId === null
+    if (byUser && replyNote.length === 0 && !queuesWork(todos, note.threadId)) return
+    await this.notes.add([...replyNote, note])
     this.mailbox.wake(note.threadId)
   }
 
-  /** T has stayed idle: each chat following its tasks hears how its reply ended, then any last note. */
+  /**
+   * T has stayed idle: each chat following a task its replies changed hears how the last one
+   * ended, as does every chat following one when it failed; then any last note.
+   */
   private async fire(chatId: string): Promise<void> {
     const run = this.run(chatId)
     run.timer = null
     if (this.isWorking(chatId)) return
     const finish = run.pending
+    const { before, asked } = run
     run.pending = null
+    run.before = null
+    run.asked = new Set()
     const ending = await this.endingNotes(chatId, finish)
     if (!finish && ending.length === 0) {
       this.holdingChats.delete(chatId)
@@ -254,15 +317,24 @@ export class TaskFollower {
       return
     }
     if (finish && ending.length === 0 && (await this.chatsWaitingOnUser()).has(chatId)) {
-      // The user is asked directly; the next reply, or the task's end, brings the news.
+      // The user is asked directly; the next reply, or the task's end, brings the news. A reply
+      // begun meanwhile is weighed from where these began.
       run.pending ??= finish
+      if (before) run.before = new Map([...run.before ?? [], ...before])
+      for (const todoId of asked) run.asked.add(todoId)
       return
     }
+    // Read through the store, so a line the reply's end gives back (taskLifecycle.ts) is in.
+    const current = finish?.status === 'completed'
+      ? new Map((await this.todos.list().catch(() => [])).map((todo) => [todo.id, todo]))
+      : new Map<string, TodoItem>()
     const drafts: NewTaskNote[] = []
     if (finish) {
       const base = finishNote(finish, chatId)
       for (const todo of this.tasksByChat.get(chatId) ?? []) {
-        if (isFollowedTodo(todo) && todo.suggestedByThreadId) drafts.push({ ...base, todoId: todo.id, title: taskNoteTitle(todo.text), threadId: todo.suggestedByThreadId })
+        if (!isFollowedTodo(todo) || !todo.suggestedByThreadId) continue
+        if (finish.status === 'completed' && !asked.has(todo.id) && !this.gained(before, current.get(todo.id) ?? todo)) continue
+        drafts.push({ ...base, todoId: todo.id, title: taskNoteTitle(todo.text), threadId: todo.suggestedByThreadId })
       }
       for (const note of ending) {
         if (!drafts.some((draft) => draft.todoId === note.todoId)) drafts.push({ ...base, todoId: note.todoId, title: note.title, threadId: note.threadId })
@@ -357,10 +429,34 @@ export class TaskFollower {
   private run(chatId: string): ChatRun {
     let run = this.runs.get(chatId)
     if (!run) {
-      run = { pending: null, timer: null }
+      run = { pending: null, timer: null, before: null, asked: new Set() }
       this.runs.set(chatId, run)
     }
     return run
+  }
+
+  /**
+   * A follow-up for one of T's open tasks reached T (todo_update message): the reply that answers
+   * it goes to the chat that follows the task, whatever it changed, since that chat waits for it.
+   */
+  answerAwaited(chatId: string, todoId: string): void {
+    if (this.tasksByChat.get(chatId)?.some((todo) => todo.id === todoId)) this.run(chatId).asked.add(todoId)
+  }
+
+  /**
+   * How a task stood as T began a reply, unless an earlier reply since the last note already says:
+   * replies in a row are weighed together, from before the first.
+   */
+  private rememberBefore(chatId: string, todo: TodoItem): void {
+    const run = this.run(chatId)
+    run.before ??= new Map()
+    if (!run.before.has(todo.id)) run.before.set(todo.id, taskNews(todo))
+  }
+
+  /** Whether T's replies changed the task in a way C wants to hear; true when the follower never saw them begin. */
+  private gained(before: ChatRun['before'], todo: TodoItem): boolean {
+    const was = before?.get(todo.id)
+    return !was || gainedNews(was, taskNews(todo))
   }
 
   /** Nothing more to tell about this chat: its reply waiting to be told, and its timer, go. */

@@ -1784,7 +1784,8 @@ function getSharedBridgeState(): SharedBridgeState {
     isCheckInTurn: (threadId) => checkInRunsIn(scheduler, threadId),
   })
   const taskMessages = new TaskMessageStore({ stateFilePath: join(getCodexHomeDir(), TASK_MESSAGES_STATE_FILENAME) })
-  mailbox.addSource(taskMessageMail(taskMessages))
+  // A task's chat answering a follow-up always tells the chat that sent it, whatever it changed.
+  mailbox.addSource(taskMessageMail(taskMessages, (message) => taskFollower.answerAwaited(message.threadId, message.todoId)))
   const claudeChats = createClaudeChats({
     claude: {
       rpc: (method, params) => claude.rpc(method, params),

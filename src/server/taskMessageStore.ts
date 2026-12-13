@@ -160,9 +160,10 @@ export class TaskMessageStore {
 
 /**
  * The messages as a mailbox source. Not quiet: the task's reply is news the user asked for, so it
- * alerts as usual, and the chat that follows the task hears it as a [Task] note.
+ * alerts as usual, and the chat that follows the task hears it as a [Task] note: `delivered` hears
+ * of each message the chat took (TaskFollower.answerAwaited).
  */
-export function taskMessageMail(store: TaskMessageStore): MailSource {
+export function taskMessageMail(store: TaskMessageStore, delivered?: (message: StoredTaskMessage) => void): MailSource {
   return {
     waiting: async () => (await store.waiting()).map((message) => ({
       id: message.id,
@@ -172,6 +173,7 @@ export function taskMessageMail(store: TaskMessageStore): MailSource {
     })),
     record: async (parts, error) => {
       for (const message of await store.recordDelivery(parts.map((part) => part.id), error)) {
+        if (message.delivery.state === 'delivered') delivered?.(message)
         if (message.delivery.state === 'failed') {
           console.warn(`[task-messages] Gave up sending ${message.id} to chat ${message.threadId} (task ${message.todoId}): ${message.delivery.lastError}`)
         }

@@ -150,8 +150,8 @@ export type TodoItem = {
   channelId?: string | null
   /**
    * Whether the chat that suggested it follows it: hears, as [Task] notes, when the task's chat
-   * finishes a reply and when the task is done. True unless that chat or Jo turned it off; always
-   * false for Jo's own to-dos.
+   * finishes a reply that changed it and when another chat ends it. True unless that chat or Jo
+   * turned it off; always false for Jo's own to-dos.
    */
   follow: boolean
   /**

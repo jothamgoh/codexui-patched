@@ -1,7 +1,8 @@
 /**
  * [Task] notes: what a chat hears about the tasks it suggested and follows. The server sends one
- * when a task's chat finishes a reply or stops with an error, and when the task is marked done or
- * deleted. The chat shows them as task updates rather than plain text (see parseChatMail).
+ * when a task's chat finishes a reply that changed the task or stops with an error, and when
+ * another chat marks the task done or deletes it (see taskFollower.ts). The chat shows them as
+ * task updates rather than plain text (see parseChatMail).
  */
 
 export const TASK_NOTE_EVENTS = ['finished', 'failed', 'done', 'deleted'] as const

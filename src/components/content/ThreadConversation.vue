@@ -67,6 +67,7 @@
               :expanded-keys="expandedWorkKeys"
               :parent-thread-id="activeThreadId"
               :render-markdown="renderReply"
+              :look="look ?? 'session'"
               @toggle="toggleWorkSegment"
               @open-steps="workSheetView = { kind: 'steps', title: $event.title, steps: $event.steps }"
               @open-step="workSheetView = { kind: 'step', step: $event }"
@@ -989,7 +990,7 @@ import { claudePlanFromMessages, codexPlan, isPlanCurrent, planPillLabel, planPr
 import { useChatDetailsSheet } from '../../composables/useChatDetailsSheet'
 import WorkLogSheet, { type WorkLogSheetView } from './chat/WorkLogSheet.vue'
 import {
-  WORK_LOG_MESSAGE_TYPE, buildFoldedConversation, foldChangesIntoWorkLog, liveActivityLabel,
+  WORK_LOG_MESSAGE_TYPE, buildFoldedConversation, foldChangesIntoWorkLog, liveActivityLabel, withoutSilentNoteReplies, workLogShows,
   type AnsweredApproval, type ApprovalDecision, type WorkRun,
 } from './chat/workLog'
 import { useMobile } from '../../composables/useMobile'
@@ -1466,6 +1467,10 @@ const answeredApprovals = computed(() => {
 const { chatTodo, ownTask, todoById } = useChatTodos(toRef(props, 'activeThreadId'))
 /** The files this chat made or changed, for the cards under its replies and its file links. */
 const madeItems = ref<MadeItem[]>([])
+/** The turn still running, while one is. */
+const liveTurnId = computed(() => props.isTurnInProgress
+  ? [...sourceMessages.value].reverse().find((message) => message.turnId)?.turnId ?? null
+  : null)
 const foldedConversation = computed(() => {
   const superseded = supersededAppMessageIds(sourceMessages.value)
   return buildFoldedConversation({
@@ -1492,11 +1497,12 @@ const madeCards = computed(() => madeCardsByMessage(foldedConversation.value.row
 /**
  * Duet's conversation, with each turn's work folded into work logs. In a task's own chat, a changes
  * card whose files all show as Made cards under its reply folds into its turn's work log as one
- * step, since it would only repeat them.
+ * step, since it would only repeat them. A reply to [Task] notes that wrote nothing leaves the feed
+ * with its notes.
  */
-const conversation = computed(() => (ownTask.value
+const conversation = computed(() => withoutSilentNoteReplies(ownTask.value
   ? foldChangesIntoWorkLog(foldedConversation.value, changesShownAsMade(foldedConversation.value.rows, madeCards.value))
-  : foldedConversation.value))
+  : foldedConversation.value, liveTurnId.value))
 /**
  * The message that carried a task's brief into its own chat, and where it shows (taskBriefView):
  * above, in the brief the page draws (briefAbove), so it leaves the feed; else as a "Task brief"
@@ -1505,10 +1511,18 @@ const conversation = computed(() => (ownTask.value
 const brief = computed(() => taskBriefView(sourceMessages.value, { isTaskChat: ownTask.value !== null, briefAbove: props.briefAbove === true }))
 const briefMessage = computed(() => brief.value?.message ?? null)
 const briefMarkerId = computed(() => (brief.value?.shown === 'marker' ? brief.value.message.id : null))
-/** What the list renders: the conversation, without a brief the page shows above it. */
+/**
+ * What the list renders: the conversation, without a brief the page shows above it, and in a
+ * conversation without a work log that shows nothing, as one that only kept CodexUI's books.
+ */
 const streamMessages = computed(() => {
   const hidden = brief.value?.shown === 'above' ? brief.value.message.id : null
-  return hidden ? conversation.value.rows.filter((row) => row.id !== hidden) : conversation.value.rows
+  const look = props.look ?? 'session'
+  return conversation.value.rows.filter((row) => {
+    if (row.id === hidden) return false
+    const run = row.messageType === WORK_LOG_MESSAGE_TYPE ? conversation.value.runs.get(row.id) : undefined
+    return !run || workLogShows(run, look)
+  })
 })
 
 /**
@@ -1624,9 +1638,6 @@ const newDividerRowId = computed(() => {
   return firstNewRowId(streamMessages.value, turnTimes.value, unread.readAtIso)
 })
 
-const liveTurnId = computed(() => props.isTurnInProgress
-  ? [...sourceMessages.value].reverse().find((message) => message.turnId)?.turnId ?? null
-  : null)
 /** Claude's latest TodoWrite list, or Codex's latest plan update. */
 const chatPlan = computed(() => claudePlanFromMessages(sourceMessages.value) ?? codexPlan(openChat.value?.codexPlan ?? null))
 const planPill = computed(() => {

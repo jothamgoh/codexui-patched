@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import test from 'node:test'
 import { build } from 'esbuild'
+import { parse } from 'vue/compiler-sfc'
 
 async function loadModule(path) {
   const { outputFiles } = await build({
@@ -15,7 +17,7 @@ async function loadModule(path) {
   return import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].contents).toString('base64')}`)
 }
 
-const { stepsHeading, stepsPhase, stepViews } = await loadModule('../src/components/content/tasks/taskSteps.ts')
+const { stepsFolded, stepsHeading, stepsPhase, stepViews } = await loadModule('../src/components/content/tasks/taskSteps.ts')
 const { mergeSteps, readSteps } = await loadModule('../src/utils/taskSteps.ts')
 
 const step = (text, status = 'todo', result) => ({ text, status, ...(result ? { result } : {}) })
@@ -59,6 +61,24 @@ test("failing ticks, a started task's steps follow its chat's plan: onto its own
   ], 'a plan of another length shows as it is')
   assert.deepEqual(shown(stepViews({ steps, plan: null, phase: 'did', tone: 'quiet' })).map(([, state]) => state), ['todo', 'todo', 'todo'], 'no ticks and no plan: honest dotted rings, never made-up ticks')
   assert.deepEqual(stepViews({ steps: [], plan: plan('pending'), phase: 'suggested', tone: null }), [], 'a plan is never shown before the start')
+})
+
+test('"What Claude did" heads only steps its chat ticked: a finished task\'s unticked steps fold into "What Claude was asked"', () => {
+  const unticked = [step('Write a three-line poem about Singapore rain'), step('Save it as rain-poem.md and list it under Made')]
+  const views = (steps, phase, { plan: chatPlan = null, tone = 'quiet' } = {}) => stepViews({ steps, plan: chatPlan, phase, tone })
+  for (const state of ['ready', 'idle', 'failed', 'done']) {
+    const phase = stepsPhase({ started: true, done: state === 'done', state })
+    assert.equal(stepsFolded(phase, views(unticked, phase)), true, `${state}, never ticked: not "What Claude did"`)
+  }
+  assert.equal(stepsFolded('did', views([step('Write the poem', 'done', 'Written'), step('Save it')], 'did')), false, 'one tick, and the section says what Claude did')
+  assert.equal(stepsFolded('did', views(unticked, 'did', { plan: plan('completed', 'pending') })), false, 'its chat\'s plan says where they stood')
+  assert.equal(stepsFolded('doing', views(unticked, 'doing', { tone: 'working' })), false, 'at work: what Claude is doing')
+  assert.equal(stepsFolded('suggested', views(unticked, 'suggested')), false, 'before the start, and ticked off unstarted: suggested steps')
+  assert.equal(stepsFolded('did', []), false, 'no steps, nothing to fold')
+
+  const brief = parse(readFileSync(fileURLToPath(new URL('../src/components/content/tasks/TaskBrief.vue', import.meta.url)), 'utf8')).descriptor.template.content
+  assert.match(brief, /v-for="step in shownSteps"/u, 'the section leaves them out')
+  assert.match(brief, /<details v-if="asked \|\| folded"/u, 'the fold holds them, even where the brief that started it isn\'t loaded')
 })
 
 test('steps saved as their words alone read as still to do, and merge by their words', () => {

@@ -6,7 +6,9 @@ import { planProgress, type ChatPlan } from '../chat/plan'
 /**
  * A task's steps on its page, as Duet draws them: "Suggested steps" before it starts, "What Claude
  * is doing" while it runs, and "What Claude did" once it is over, each step ticked with a grey
- * result line as it finishes and the one at work spinning blue. Kept free of Vue so the tests load it.
+ * result line as it finishes and the one at work spinning blue. Steps nobody ticked on a task that
+ * is over never read as done: they fold into "What Claude was asked" (stepsFolded). Kept free of
+ * Vue so the tests load it.
  */
 
 /** Where the task's steps stand as a whole, which their heading says. */
@@ -66,4 +68,14 @@ export function stepViews(input: { steps: readonly TodoStep[]; plan: ChatPlan | 
     result: '',
     state: planState(index),
   }))
+}
+
+/**
+ * Whether a task's steps fold into "What Claude was asked" instead of showing as a section: it is
+ * over ("What Claude did"), and neither its chat's ticks nor its plan say any step started. The page
+ * never writes "What Claude did" over steps nobody ticked; they stay one tap away as what Claude was
+ * asked to do, since a done task's dotted "Suggested steps" would read as work left undone.
+ */
+export function stepsFolded(phase: StepsPhase, views: readonly StepView[]): boolean {
+  return phase === 'did' && views.length > 0 && views.every((view) => view.state === 'todo')
 }

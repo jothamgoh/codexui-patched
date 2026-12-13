@@ -56,10 +56,10 @@
       </button>
     </div>
 
-    <section v-if="steps.length > 0" class="task-section" :aria-label="stepsTitle" data-task-steps :data-steps-phase="phase">
+    <section v-if="shownSteps.length > 0" class="task-section" :aria-label="stepsTitle" data-task-steps :data-steps-phase="phase">
       <h2 class="task-section-title">{{ stepsTitle }}</h2>
       <ol class="task-steps">
-        <li v-for="step in steps" :key="step.key" class="task-step" :class="`is-${step.state}`">
+        <li v-for="step in shownSteps" :key="step.key" class="task-step" :class="`is-${step.state}`">
           <span class="task-step-glyph" aria-hidden="true">
             <svg v-if="step.state === 'done'" viewBox="0 0 20 20" class="task-glyph-done"><circle cx="10" cy="10" r="8" /><path d="M6.4 10.3l2.4 2.3 4.8-4.9" /></svg>
             <svg v-else-if="step.state === 'working'" viewBox="0 0 20 20" class="task-glyph-working"><circle cx="10" cy="10" r="7.5" /></svg>
@@ -76,7 +76,7 @@
       </ol>
     </section>
 
-    <div v-if="steps.length > 0 && (todo.updates.length > 0 || resources.length > 0)" class="task-wave" aria-hidden="true" />
+    <div v-if="shownSteps.length > 0 && (todo.updates.length > 0 || resources.length > 0)" class="task-wave" aria-hidden="true" />
 
     <section v-if="todo.updates.length > 0" class="task-section" aria-label="Decisions and updates">
       <h2 class="task-section-title">Decisions and updates</h2>
@@ -128,22 +128,41 @@
       </ul>
     </section>
     <TaskMadeSection :todo="todo" :now="now" :chat="chat" @open-thread="emit('openThread', $event)" />
+    <!-- What its chat was told, folded: the brief that started it, else the steps nobody ticked. -->
+    <details v-if="asked || folded" class="task-asked" data-task-asked @toggle="askedOpen = ($event.target as HTMLDetailsElement).open">
+      <summary class="task-asked-toggle">
+        <ChevronRight class="task-asked-chevron" aria-hidden="true" />
+        <span>What {{ chat?.agent ?? 'Claude' }} was asked</span>
+      </summary>
+      <template v-if="askedOpen">
+        <div v-if="asked" class="task-asked-text" v-html="askedHtml" />
+        <div v-else class="task-asked-text">
+          <p>Suggested steps:</p>
+          <ol>
+            <li v-for="step in steps" :key="step.key">{{ step.text }}</li>
+          </ol>
+        </div>
+      </template>
+    </details>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
-import { ArrowUpRight, FileText, Globe, MessageCircle } from '@lucide/vue'
+import { ArrowUpRight, ChevronRight, FileText, Globe, MessageCircle } from '@lucide/vue'
 import type { TodoItem, TodoLink } from '../../../api/chatTasks'
 import { useTaskPage } from '../../../composables/useTaskPage'
-import { isSuggestedTodo, taskDueLine, taskTimeLabel } from '../../../utils/inboxTasks'
+import { useTodos } from '../../../composables/useTodos'
+import { isSuggestedTodo, taskDueLine, taskTimeLabel, todoLinkState } from '../../../utils/inboxTasks'
 import { capitalized } from '../../../utils/relativeTime'
 import type { InboxTone } from '../../../utils/notificationActivity'
 import type { TaskState } from '../../../utils/tasksView'
+import { withTaskLinkStates } from '../chat/appLinks'
+import { renderChatMarkdown } from '../chat/chatMarkdown'
 import type { ChatPlan } from '../chat/plan'
 import DictationField from '../DictationField.vue'
 import { createBriefEditor, type TaskEdit as BriefEdit } from './taskBriefEditor'
-import { stepsHeading, stepsPhase, stepViews, type StepState } from './taskSteps'
+import { stepsFolded, stepsHeading, stepsPhase, stepViews, type StepState } from './taskSteps'
 import TaskMadeSection from './TaskMadeSection.vue'
 
 export type TaskChatState = { label: string; state: TaskState; tone: InboxTone; update: string; agent: 'Claude' | 'Codex' }
@@ -165,8 +184,11 @@ const STEP_STATE_WORDS: Record<Exclude<StepState, 'todo'>, string> = {
  * it was noticed, who follows it, and once set its due date and repeat (each a line that opens its
  * sheet, as the ⋯ does; never on a done task), its steps (taskSteps.ts:
  * suggested, then what Claude is doing and did, ticked as its chat goes), a wavy line, the
- * decisions and updates behind it, and the chats, files and links it came from. The task page shows it for a task not
- * started; a started task's conversation shows it under "Details".
+ * decisions and updates behind it, the chats, files and links it came from, what it made, and
+ * folded last, what its chat was asked: the brief that started it (`asked`), else steps nobody
+ * ticked on a task that is over (stepsFolded), which never read as "What Claude did". The task
+ * page shows it for a task not started or worked on in another chat; a started task's conversation
+ * shows it at its top (TaskDetails).
  */
 const props = withDefaults(defineProps<{
   todo: TodoItem
@@ -182,7 +204,9 @@ const props = withDefaults(defineProps<{
   byChat?: { words: string; threadId: string; title: string } | null
   /** How it repeats, once it does: "Repeats daily at 8:45 AM" (useTaskView). */
   repeatLine?: string
-}>(), { chat: null, plan: null, resources: () => [], followedBy: null, byChat: null, repeatLine: '' })
+  /** The message that carried the brief into the task's chat, as markdown; '' when it isn't loaded. */
+  asked?: string
+}>(), { chat: null, plan: null, resources: () => [], followedBy: null, byChat: null, repeatLine: '', asked: '' })
 
 const emit = defineEmits<{
   (event: 'save', edit: TaskEdit): void
@@ -205,6 +229,14 @@ const noticed = computed(() => taskTimeLabel(props.todo.createdAtIso, nowDate.va
 const phase = computed(() => stepsPhase({ started: started.value, done: Boolean(props.todo.completedAtIso), state: props.chat?.state ?? null }))
 const stepsTitle = computed(() => stepsHeading(phase.value, props.chat?.agent ?? 'Claude'))
 const steps = computed(() => stepViews({ steps: props.todo.steps, plan: started.value ? props.plan : null, phase: phase.value, tone: props.chat?.tone ?? null }))
+/** Steps nobody ticked on a task that is over: in "What Claude was asked", not a section of their own. */
+const folded = computed(() => stepsFolded(phase.value, steps.value))
+const shownSteps = computed(() => (folded.value ? [] : steps.value))
+const askedOpen = ref(false)
+const { todos } = useTodos()
+const askedHtml = computed(() => (askedOpen.value && props.asked
+  ? withTaskLinkStates(renderChatMarkdown(props.asked), (todoId) => todoLinkState(todos.value.find((todo) => todo.id === todoId)))
+  : ''))
 
 function fit(field: HTMLTextAreaElement | null | undefined): void {
   if (!field) return
@@ -216,6 +248,7 @@ function fit(field: HTMLTextAreaElement | null | undefined): void {
 async function reset(): Promise<void> {
   editor.reset()
   copiedKey.value = ''
+  askedOpen.value = false
 }
 
 watch(() => props.todo.id, () => void reset(), { immediate: true })
@@ -765,6 +798,89 @@ defineExpose({ saveText, reset, editNote })
   }
 
   .task-meta-line:hover {
+    color: var(--text-secondary);
+  }
+}
+
+/* What its chat was asked, folded under a quiet toggle. */
+.task-asked {
+  margin-top: 20px;
+  color: var(--text-tertiary);
+  font-size: 14px;
+}
+
+.task-asked-toggle {
+  display: inline-flex;
+  min-height: 36px;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-tertiary);
+  list-style: none;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.task-asked-toggle::-webkit-details-marker {
+  display: none;
+}
+
+.task-asked-chevron {
+  width: 15px;
+  height: 15px;
+  flex: none;
+  transition: transform 160ms ease;
+}
+
+.task-asked[open] .task-asked-chevron {
+  transform: rotate(90deg);
+}
+
+.task-asked-toggle:focus-visible {
+  border-radius: 8px;
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* What the chat was sent, as a quiet card, rendered as a reply is. */
+.task-asked-text {
+  margin-top: 4px;
+  padding: 10px 14px;
+  border-radius: 18px;
+  background: var(--surface-card);
+  box-shadow: inset 0 0 0 1px var(--border-subtle);
+  color: var(--text-secondary);
+  font-size: 14px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.task-asked-text :deep(> :first-child) {
+  margin-top: 0;
+}
+
+.task-asked-text :deep(> :last-child) {
+  margin-bottom: 0;
+}
+
+.task-asked-text :deep(:is(p, ul, ol)) {
+  margin: 0 0 0.6em;
+}
+
+.task-asked-text :deep(:is(ul, ol)) {
+  padding-left: 1.3em;
+}
+
+.task-asked-text :deep(ul) {
+  list-style: disc;
+}
+
+.task-asked-text :deep(ol) {
+  list-style: decimal;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .task-asked-toggle:hover {
     color: var(--text-secondary);
   }
 }

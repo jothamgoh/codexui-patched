@@ -899,21 +899,42 @@ const landingNoteShown = computed(() => {
 
 /** The section the last landing brought into view, marked until the landing ends. */
 const landedSectionId = ref<string | null>(null)
+/** A landing whose section is still to be brought into view: Chats was still loading when it came. */
+let unscrolledLandingKey: number | null = null
 
 watch(() => props.landing?.key, async () => {
   const landing = props.landing
+  unscrolledLandingKey = null
   if (!landing) {
     landedSectionId.value = null
     return
   }
   setThreadStatusFilter(landing.focus === 'unread' ? 'unread' : 'all')
   await nextTick()
+  // A phone's Chats page puts back where it was scrolled as it opens; land after that.
+  await new Promise<void>((resolve) => { requestAnimationFrame(() => resolve()) })
+  if (props.landing?.key !== landing.key) return
   const section = landing.focus in LANDING_SECTIONS ? LANDING_SECTIONS[landing.focus as keyof typeof LANDING_SECTIONS] : null
   landedSectionId.value = landing.focus === 'unread' ? 'filtered' : section
-  const target = section ? treeRootRef.value?.querySelector<HTMLElement>(`[data-section="${section}"]`) : null
+  unscrolledLandingKey = landing.key
+  scrollToLanding()
+}, { immediate: true })
+
+/** Brings the landed section into view, or the top of Chats; waits while the section isn't shown yet. */
+function scrollToLanding(): void {
+  if (unscrolledLandingKey === null || props.landing?.key !== unscrolledLandingKey) return
+  const sectionId = landedSectionId.value
+  const target = sectionId ? treeRootRef.value?.querySelector<HTMLElement>(`[data-section="${sectionId}"]`) : null
+  if (sectionId && !target) return
+  unscrolledLandingKey = null
   ;(target ?? treeRootRef.value)?.scrollIntoView({ block: 'start', behavior: 'smooth' })
   target?.animate?.([{ boxShadow: '0 0 0 2px var(--accent)' }, { boxShadow: '0 0 0 2px transparent' }], { duration: 1800, easing: 'ease-out', delay: 250 })
-}, { immediate: true })
+}
+
+// A link that came while the chats were loading lands once its section shows.
+watch(() => [props.isLoading, props.groups.length, shownSections.value.map((entry) => entry.id).join()], () => {
+  if (unscrolledLandingKey !== null) void nextTick(scrollToLanding)
+}, { flush: 'post' })
 
 function onRowMenuRename(): void {
   const row = rowMenuRow.value
@@ -1565,10 +1586,11 @@ function canShowFewer(folder: ChatsFolder): boolean {
 
 // A chat opened elsewhere (search, a push, a link) shows in the list: its folder opens to the
 // page that holds it, and a filter that hides it turns off. Its folder stays as Jo leaves it later.
+// A channel's chat lives in its channel, never in this list, so opening it changes nothing here.
 watch(
   () => props.selectedThreadId,
   (threadId) => {
-    if (!threadId) return
+    if (!threadId || props.channelNames[threadId] !== undefined) return
     if (isThreadFilterActive.value && !filteredRows.value.some((row) => row.threadId === threadId)) setThreadStatusFilter('all')
     const folder = view.value.folders.find((entry) => entry.rows.some((row) => row.threadId === threadId))
     if (folder) {

@@ -40,7 +40,24 @@ Each row says its own state.
 | No reply needed | A note from a chat; read it, nothing to answer |
 | Failed | Stopped with an error |
 | Finished 2 h ago, Done | Over: the reply ended, or you marked it done |
-| To do, Suggested | Your own to-do; a chat's idea waiting for you to start it |
+| To do | Your own to-do; a chat's idea has a lightbulb and its why, and no word |
+
+## Tasks are yours
+
+A task is something you asked for, something only you can do, or an idea you'd want. A chat's
+own steps, fixes, checks and follow-ups go in the steps and updates of the task it works on,
+never in new tasks.
+
+- Title: your outcome as one action that names the real thing: "Book the Nagano rental car", not
+  "Car booking" or "Run the car search".
+- Note: why it matters now, what the chat will do, and what stays yours: "Your Madarao stay runs
+  23 to 30 Jan. Once you start, I'll compare winter cars and leave the booking to you."
+- Line: one line on the row about what matters now, which the chat keeps current: what it's doing
+  ("Comparing winter cars for 23 to 30 Jan"), what it needs ("Which car should I book?"), or what's
+  ready ("Your unsubscribe reply to Citibank is ready to send"). Rows never name a chat or a tool.
+- Finishing: work that leaves you something to look at waits as Ready for review until you clear
+  it; a chore with nothing to see leaves the list. A repeat shows its latest result, never its
+  schedule.
 
 ## Words to use
 

@@ -5,7 +5,7 @@
  */
 import type { MailDelivery } from './mailbox'
 
-/** Proposed new work is not a card: chats add it to the to-do list as a suggested task with `todo_update`. */
+/** Proposed new work is not a card: chats add it to the user's Tasks list as an idea with `todo_update`. */
 export const INBOX_KINDS = ['decision', 'review', 'fyi'] as const
 export type InboxKind = (typeof INBOX_KINDS)[number]
 

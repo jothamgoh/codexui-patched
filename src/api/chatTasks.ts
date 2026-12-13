@@ -103,7 +103,7 @@ export type TodoItem = {
   queued?: TodoQueue
   /**
    * Worked on here: its chat (threadId) is a chat that took the task on itself, with its own
-   * tools, instead of a chat of its own. It is Working until that chat marks it done, whatever else
+   * tools, instead of a chat of its own. It is Working until that chat finishes it, whatever else
    * that chat does meanwhile, and nobody gets [Task] notes about it.
    */
   runHere?: true

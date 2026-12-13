@@ -263,7 +263,7 @@ test('the daily job becomes a task in Everything that repeats at 8:45 AM in a ne
   assert.deepEqual(radar, {
     id: 'job-radar',
     text: 'Job radar daily summary',
-    note: 'Moved from Scheduled tasks: it runs daily at 8:45 AM, in a new chat each time.',
+    note: "It runs daily at 8:45 AM, in a new chat each time, and each run's result waits here for you to look over. It moved here from Scheduled tasks.",
     createdAtIso: '2026-11-17T12:39:15.916Z',
     updatedAtIso: sgtIso('2026-12-12T23:50:00'),
     completedAtIso: null,
@@ -333,7 +333,7 @@ test('each one-off that is over becomes a done to-do: when it last ran, the star
     return { note: todo.note, completedAtIso: todo.completedAtIso, completedBy: todo.completedBy, threadId: todo.threadId, resources: todo.resources, follow: todo.follow }
   }
   assert.deepEqual(done('job-3am'), {
-    note: 'Moved from Scheduled tasks; it last ran Sun 9 Aug, 3:30 AM. It was asked:\n\nCheck the 3 AM deploy finished and the site answers.',
+    note: 'It last ran Sun 9 Aug, 3:30 AM, before it moved here from Scheduled tasks. Each run was asked:\n\nCheck the 3 AM deploy finished and the site answers.',
     completedAtIso: sgtIso('2026-08-09T03:31:18'),
     completedBy: undefined,
     threadId: null,
@@ -344,7 +344,7 @@ test('each one-off that is over becomes a done to-do: when it last ran, the star
 
   const long = todos.get('job-4am').note
   const [line, prompt] = long.split('\n\n')
-  assert.equal(line, 'Moved from Scheduled tasks; it last ran Sun 9 Aug, 4:00 AM. It was asked:')
+  assert.equal(line, 'It last ran Sun 9 Aug, 4:00 AM, before it moved here from Scheduled tasks. Each run was asked:')
   assert.ok(prompt.length <= 1000 && prompt.endsWith('…') && LONG_PROMPT.startsWith(prompt.slice(0, -1).trimEnd()), 'the first 1,000 characters of its prompt, cut at a word')
   assert.deepEqual(['job-booking', 'job-payment'].map((id) => todos.get(id).completedAtIso), [sgtIso('2026-07-30T01:25:10'), sgtIso('2026-07-30T01:11:47')])
   assert.equal(todos.size, 6, 'proposals become nothing')
@@ -459,12 +459,12 @@ test('a paused repeat moves switched off, a repeat in a chat moves into that cha
     return schedule && [schedule.enabled, schedule.chat, schedule.effort, schedule.notify, schedule.rule]
   }
   assert.deepEqual(shape('job-paused'), [false, 'fresh', 'medium', 'failure', { kind: 'repeat', rrule: 'FREQ=WEEKLY;BYDAY=MO;BYHOUR=9;BYMINUTE=0' }])
-  assert.equal(todos.get('job-paused').note, 'Moved from Scheduled tasks: it runs every Monday at 9:00 AM, in a new chat each time. Its repeat is off, as the job was paused.')
+  assert.equal(todos.get('job-paused').note, "It runs every Monday at 9:00 AM, in a new chat each time, and each run's result waits here for you to look over. It moved here from Scheduled tasks. Its repeat is off, as the job was paused.")
   assert.deepEqual(shape('job-chat'), [true, 'same', null, 'always', { kind: 'repeat', rrule: 'FREQ=DAILY;BYHOUR=17;BYMINUTE=0' }], 'a chat that exists keeps its own effort')
   assert.deepEqual([todos.get('job-chat').threadId, Boolean(todos.get('job-chat').completedAtIso)], ['chat-inbox', true], 'its chat is the task\'s, and it waits done for its first run')
   assert.deepEqual(shape('job-soon'), [true, 'fresh', 'xhigh', 'always', { kind: 'once', atIso: sgtIso('2026-12-20T10:00:00') }])
   assert.equal(schedules.has('job-minute'), false)
-  assert.deepEqual([todos.get('job-minute').completedAtIso, todos.get('job-minute').note], [null, "Moved from Scheduled tasks, but its schedule couldn't come too: Runs must be at least an hour apart. Set a repeat on it to run it again. It was asked:\n\nPoll the queue."])
+  assert.deepEqual([todos.get('job-minute').completedAtIso, todos.get('job-minute').note], [null, "Its schedule couldn't move here from Scheduled tasks: Runs must be at least an hour apart. Setting a repeat that runs it again is yours to do. Each run was asked:\n\nPoll the queue."])
 })
 
 test('TodoStore.importTodo adds a to-do with the id and times it had, once', async (t) => {

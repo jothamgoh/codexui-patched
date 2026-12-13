@@ -375,7 +375,7 @@ test('the tool tells agents when to post, how cards differ from to-dos and repli
   const text = `${INBOX_DYNAMIC_TOOL_SPEC.description} ${INBOX_TOOL_INSTRUCTIONS}`
   for (const kind of ['decision', 'review', 'fyi']) assert.match(text, new RegExp(`\\b${kind}\\b`, 'u'))
   assert.doesNotMatch(text, /\bidea\b/u)
-  assert.match(text, /To propose new work, add a suggested task with todo_update instead of posting a card\./u)
+  assert.match(text, /To propose new work for the user, add it to their Tasks list with todo_update instead of posting a card\./u)
   assert.match(text, /sparingly/u)
   assert.match(text, /absolute paths/u)
   assert.match(text, /todo_update/u)

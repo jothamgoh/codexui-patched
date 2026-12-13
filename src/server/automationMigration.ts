@@ -171,9 +171,9 @@ export async function readOldScheduledTasks(codexHome: string): Promise<OldSched
   return tasks ? { kind: 'read', tasks } : { kind: 'damaged', error: 'it is not JSON the Scheduled tasks screen wrote' }
 }
 
-/** A prompt as a to-do's note keeps it, after `line`. */
+/** A prompt as a to-do's note keeps it, after `line`: what its runs were asked to do. */
 function noteWithPrompt(line: string, prompt: string): string {
-  return prompt ? `${line} It was asked:\n\n${clipAtWord(prompt, NOTE_PROMPT_LENGTH)}` : line
+  return prompt ? `${line} Each run was asked:\n\n${clipAtWord(prompt, NOTE_PROMPT_LENGTH)}` : line
 }
 
 /** Where a task's runs go, in the words its note uses. */
@@ -189,7 +189,7 @@ function moveJob(job: OldJob, runs: readonly OldRun[], context: Context): MovedJ
   if (job.oneOff && (job.lastRunAtIso || !job.active)) {
     const last = runs.filter((run) => run.jobId === job.id).sort((left, right) => right.startedAtIso.localeCompare(left.startedAtIso))[0]
     const ranAtIso = job.lastRunAtIso || last?.startedAtIso || ''
-    const line = ranAtIso ? `Moved from Scheduled tasks; it last ran ${dayTimeWords(ranAtIso, context.timeZone)}.` : 'Moved from Scheduled tasks; it never ran.'
+    const line = ranAtIso ? `It last ran ${dayTimeWords(ranAtIso, context.timeZone)}, before it moved here from Scheduled tasks.` : 'It never ran before it moved here from Scheduled tasks.'
     const resources: TodoResource[] = last?.threadId
       ? [{ label: null, detail: last.startedAtIso ? `Its last run, ${dayTimeWords(last.startedAtIso, context.timeZone)}` : 'Its last run', link: { kind: 'chat', target: last.threadId } }]
       : []
@@ -217,7 +217,7 @@ function moveJob(job: OldJob, runs: readonly OldRun[], context: Context): MovedJ
     parseNewSchedule({ owner: { kind: 'task', todoId: job.id }, ...schedule }, context)
   } catch (error) {
     if (!(error instanceof ScheduleRequestError)) throw error
-    const line = `Moved from Scheduled tasks, but its schedule couldn't come too: ${error.message} Set a repeat on it to run it again.`
+    const line = `Its schedule couldn't move here from Scheduled tasks: ${error.message} Setting a repeat that runs it again is yours to do.`
     return {
       name: job.name,
       outcome: 'refused',
@@ -232,8 +232,8 @@ function moveJob(job: OldJob, runs: readonly OldRun[], context: Context): MovedJ
   return {
     name: job.name,
     outcome: 'repeats',
-    // A job that ran in a chat of its own runs there still: the task waits done between runs, as every run's chat leaves it.
-    todo: { ...base, note: `Moved from Scheduled tasks: it runs ${when}, ${chatWords(chat, rule)}.${paused}`, threadId: job.chatId || null, completedAtIso: job.chatId ? nowIso : null },
+    // A job that ran in a chat of its own runs there still: the task rests done between runs, as a run with nothing new leaves it.
+    todo: { ...base, note: `It runs ${when}, ${chatWords(chat, rule)}, and each run's result waits here for you to look over. It moved here from Scheduled tasks.${paused}`, threadId: job.chatId || null, completedAtIso: job.chatId ? nowIso : null },
     schedule,
     when,
     reason: '',

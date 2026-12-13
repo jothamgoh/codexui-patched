@@ -77,7 +77,7 @@ import { EVERYTHING_CHANNEL_ID } from '../types/channels'
 import type { VoiceBridgeSources } from './voice/voiceRoutes'
 import { voiceChatModel } from './voice/voiceDelivery'
 import type { WatchBridgeSources } from './watch/watchRoutes'
-import { createMadeReader, madePlanOfChannel, madePlanOfTodo, repeatRunChats } from './madeFiles'
+import { createMadeReader, madePlanOfChannel, madePlanOfTodo, repeatRunChats, sharedChats } from './madeFiles'
 import { createMadeRoutes } from './madeRoutes'
 import { readHomeTimeZone, readQuietHours } from './notificationSchedule'
 import { createProcessLease } from './processLease'
@@ -2050,13 +2050,14 @@ export function createCodexBridgeMiddleware(): CodexBridgeMiddleware {
       worktreesRoot: join(getCodexHomeDir(), 'worktrees'),
     }),
     todoPlan: async (todoId) => {
-      const todo = (await todoStore.list()).find((entry) => entry.id === todoId)
-      return todo ? madePlanOfTodo(todo, (await readRunChats()).get(todo.id)) : null
+      const [{ channels }, todos] = await Promise.all([channelStore.read(), todoStore.list()])
+      const todo = todos.find((entry) => entry.id === todoId)
+      return todo ? madePlanOfTodo(todo, (await readRunChats()).get(todo.id), sharedChats(todos, channels)) : null
     },
     channelPlan: async (channelId) => {
       const [{ channels }, todos, runChats] = await Promise.all([channelStore.read(), todoStore.list(), readRunChats()])
       const channel = channels.find((entry) => entry.id === channelId)
-      return channel ? madePlanOfChannel(channel, todos, runChats) : null
+      return channel ? madePlanOfChannel(channel, todos, runChats, sharedChats(todos, channels)) : null
     },
     ask: {
       send: shared.sendUserMessage,

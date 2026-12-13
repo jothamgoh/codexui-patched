@@ -79,7 +79,8 @@ async function setUp(t) {
   const { todo: daily } = await store.create({ text: 'Write the daily list', note: null, cwd: project, dueAtIso: null, suggestedByThreadId: 'channel-chat', channelId: 'ch_trip' })
   await store.update(daily.id, { threadId: 'run-2', made: [{ label: 'Car chart', detail: 'Rendered', link: { kind: 'file', target: join(project, 'renders', 'cars.png') }, atIso: null, byThreadId: 'run-1' }] })
   const { todo: trip } = await store.create({ text: 'Plan the trip', note: null, cwd: project, dueAtIso: null, channelId: 'ch_trip' })
-  await store.update(trip.id, { threadId: 'channel-chat', runHere: true, completed: true })
+  // Worked on in the channel's chat, which listed the task's result: the chat's other files are not the task's.
+  await store.update(trip.id, { threadId: 'channel-chat', runHere: true, completed: true, made: [{ label: 'Trip plan', detail: null, link: { kind: 'file', target: join(project, 'plan.md') }, atIso: null, byThreadId: 'channel-chat' }] })
   const { todo: unstarted } = await store.create({ text: 'Not started', note: null, cwd: project, dueAtIso: null, made: [{ label: null, detail: null, link: { kind: 'url', target: 'https://example.com/' }, atIso: null, byThreadId: null }] })
   const snapshot = { schedules: [{ id: 's-daily', owner: { kind: 'task', todoId: daily.id } }], runs: [{ scheduleId: 's-daily', threadId: 'run-1' }, { scheduleId: 's-daily', threadId: 'run-2' }] }
   const channel = { id: 'ch_trip', threadId: 'channel-chat', cwd: project }
@@ -166,7 +167,8 @@ test('asking about a done task opens it again; one from a channel goes to the ch
   assert.deepEqual(reopened, [], 'a channel chat\'s own file belongs to no task')
 
   const tripItems = await list(`todo=${trip.id}`)
-  const plan = tripItems.find((item) => item.label === 'plan.md')
+  assert.deepEqual(tripItems.map((item) => item.label), ['Trip plan'], "a task worked on in the channel's chat lists only what it listed")
+  const plan = tripItems[0]
   assert.deepEqual(await ask({ todoId: trip.id, itemId: plan.id, text: 'Use 24-hour times.' }), [200, { data: { threadId: 'channel-chat', chatTitle: 'Trip', todoId: trip.id, reopened: true } }])
   assert.deepEqual(reopened, [trip.id])
   await eventually(async () => assert.equal((await store.list()).find((todo) => todo.id === trip.id).completedAtIso, null))

@@ -2,11 +2,13 @@
  * "Made": what a task's chats made, listed on the task so Jo can preview it. Files come from each
  * chat's own file changes: a file the chat created is Made, an existing file it edited is Changed.
  * Chats also list what their file changes don't show (renders, screenshots, pages put online) with
- * todo_update made. GET /codex-api/made?todo=<id> (or ?channel=<id> for a channel's chat and its
- * tasks, or ?thread=<id> for one chat, whose replies show what it made) lists them; a preview is
- * fetched with GET /codex-api/made/preview?todo=<id>&item=<item id>, by id only: the server finds
- * the file again and checks it before serving it. POST /codex-api/made/ask sends the chat that
- * made an item Jo's change to it.
+ * todo_update made. A task worked on in a chat that does other work too (worked on here, or a chat
+ * another task or a channel has) shows only what was listed for it, never that chat's files.
+ * GET /codex-api/made?todo=<id> (or ?channel=<id> for a channel's chat and its tasks, or
+ * ?thread=<id> for one chat, whose replies show what it made) lists them; a preview is fetched with
+ * GET /codex-api/made/preview?todo=<id>&item=<item id>, by id only: the server finds the file again
+ * and checks it before serving it. POST /codex-api/made/ask sends the chat that made an item Jo's
+ * change to it.
  */
 
 /** How a preview shows a file. Markdown, code, HTML and text arrive as text/plain, never as a page. */

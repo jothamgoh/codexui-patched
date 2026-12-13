@@ -26,8 +26,10 @@ export type MadeSource = { threadId: string; folders: string[]; todoId?: string 
 /**
  * Something a chat listed for a task with todo_update made; the chat a change to it is asked of;
  * and the task's folders, under which (or its chats' folders) its file must sit to be previewed.
+ * `folderChats` are the task's chats whose files are not read, since they hold other work too:
+ * their folders count all the same.
  */
-export type DeclaredSource = { todoId: string; made: TodoMade; threadId: string; folders: string[] }
+export type DeclaredSource = { todoId: string; made: TodoMade; threadId: string; folders: string[]; folderChats?: string[] }
 
 /** What one list draws on: chats' file changes, and what chats listed as made. */
 export type MadePlan = { chats: MadeSource[]; declared: DeclaredSource[] }
@@ -305,19 +307,52 @@ function mergeMadeEntries(lists: readonly MadeEntry[][], declared: readonly Made
 }
 
 /**
- * A task's list: its chat's files, the files of the chats its repeats ran in (`runChats`, newest
- * first), and what chats listed as made for it. A change to a listed item is asked of the task's
- * chat that listed it; one another chat listed (a follower recording a result) goes to the task's
- * chat now.
+ * The chats that hold other work besides a task's, so their files are no one task's: a chat that
+ * took a task on itself (worked on here), which goes on with whatever else it does, and a chat that
+ * two tasks, or a task and a channel, have.
  */
-export function madePlanOfTodo(todo: Pick<TodoItem, 'id' | 'threadId' | 'cwd' | 'made'>, runChats: readonly string[] = []): MadePlan {
+export function sharedChats(
+  todos: readonly Pick<TodoItem, 'threadId' | 'runHere'>[],
+  channels: readonly Pick<Channel, 'threadId'>[] = [],
+): Set<string> {
+  const shared = new Set<string>()
+  const taken = new Set(channels.flatMap((channel) => (channel.threadId ? [channel.threadId] : [])))
+  for (const { threadId, runHere } of todos) {
+    if (!threadId) continue
+    if (runHere || taken.has(threadId)) shared.add(threadId)
+    taken.add(threadId)
+  }
+  return shared
+}
+
+/**
+ * A task's list: its chat's files, the files of the chats its repeats ran in (`runChats`, newest
+ * first), and what chats listed as made for it. A chat that holds other work too (worked on here,
+ * or one of `shared`) adds only what it listed: the task's turns in it can't be told from the
+ * rest, since its files carry only their reply's time. A change to a listed item is asked of the
+ * task's chat that listed it; one another chat listed (a follower recording a result) goes to the
+ * task's chat now.
+ */
+export function madePlanOfTodo(
+  todo: Pick<TodoItem, 'id' | 'threadId' | 'cwd' | 'made' | 'runHere'>,
+  runChats: readonly string[] = [],
+  shared: ReadonlySet<string> = new Set(),
+): MadePlan {
   const folders = todo.cwd ? [todo.cwd] : []
   const threadIds = [...new Set([todo.threadId ?? '', ...runChats.slice(0, MAX_RUN_CHATS)].filter(Boolean))]
-  const ownChats = new Set(threadIds)
-  const askOf = (byThreadId: string | null): string => (byThreadId && ownChats.has(byThreadId) ? byThreadId : todo.threadId || byThreadId || '')
+  const taskChats = new Set(threadIds)
+  const isShared = (threadId: string): boolean => shared.has(threadId) || (todo.runHere === true && threadId === todo.threadId)
+  const folderChats = threadIds.filter(isShared)
+  const askOf = (byThreadId: string | null): string => (byThreadId && taskChats.has(byThreadId) ? byThreadId : todo.threadId || byThreadId || '')
   return {
-    chats: threadIds.map((threadId) => ({ threadId, folders, todoId: todo.id })),
-    declared: (todo.made ?? []).map((made) => ({ todoId: todo.id, made, threadId: askOf(made.byThreadId), folders })),
+    chats: threadIds.filter((threadId) => !isShared(threadId)).map((threadId) => ({ threadId, folders, todoId: todo.id })),
+    declared: (todo.made ?? []).map((made) => ({
+      todoId: todo.id,
+      made,
+      threadId: askOf(made.byThreadId),
+      folders,
+      ...(folderChats.length > 0 ? { folderChats } : {}),
+    })),
   }
 }
 
@@ -330,12 +365,13 @@ export function madePlanOfChannel(
   channel: Pick<Channel, 'id' | 'threadId' | 'cwd'>,
   todos: readonly TodoItem[],
   runChats: ReadonlyMap<string, readonly string[]> = new Map(),
+  shared: ReadonlySet<string> = new Set(),
 ): MadePlan {
   const scope = { channelId: channel.id, channelThreadId: channel.threadId }
   const plans = todos
     .filter((todo) => todoInScope(todo, scope))
     .sort((left, right) => right.updatedAtIso.localeCompare(left.updatedAtIso))
-    .map((todo) => madePlanOfTodo(todo, runChats.get(todo.id)))
+    .map((todo) => madePlanOfTodo(todo, runChats.get(todo.id), shared))
   const own: MadeSource[] = channel.threadId ? [{ threadId: channel.threadId, folders: channel.cwd ? [channel.cwd] : [] }] : []
   const seen = new Set<string>()
   const chats = [...own, ...plans.flatMap((plan) => plan.chats)].filter((source) => {
@@ -409,28 +445,54 @@ export function createMadeReader(options: MadeReaderOptions): MadeReader {
     return chat
   }
 
+  /** A chat's folder alone, from its summary, for a chat whose files are not read. */
+  const readFolder = async (threadId: string): Promise<string> =>
+    absolutePath(readString(asRecord(asRecord(await options.readThread(threadId, false))?.thread)?.cwd), '')
+
+  /** Runs `work` on each of `items`, at most CONCURRENCY at a time. */
+  const eachLimited = async <T>(items: readonly T[], work: (item: T, index: number) => Promise<void>): Promise<void> => {
+    let next = 0
+    const worker = async () => {
+      while (next < items.length) {
+        const index = next++
+        await work(items[index], index)
+      }
+    }
+    await Promise.all(Array.from({ length: Math.min(CONCURRENCY, items.length) }, worker))
+  }
+
   return {
     async entries({ chats: sources, declared }) {
       // In the sources' order, whichever chat is read first, so ties come out the same each time.
       const lists: MadeEntry[][] = sources.map(() => [])
       /** Each task's chats' folders, where what chats listed for it may also be previewed from. */
       const taskFolders = new Map<string, string[]>()
-      let next = 0
-      const worker = async () => {
-        while (next < sources.length) {
-          const index = next++
-          const source = sources[index]
-          try {
-            const chat = await withTimeout(readChat(source.threadId), timeoutMs)
-            lists[index] = madeEntries(source, chat, options.worktreesRoot)
-            if (source.todoId && chat.cwd) taskFolders.set(source.todoId, [...(taskFolders.get(source.todoId) ?? []), chat.cwd])
-          } catch (error) {
-            console.warn(`[made] Could not read the files of chat ${source.threadId}:`, error instanceof Error ? error.message : error)
-          }
+      /** Each chat's folder, by id, once read. */
+      const chatFolders = new Map<string, string>()
+      await eachLimited(sources, async (source, index) => {
+        try {
+          const chat = await withTimeout(readChat(source.threadId), timeoutMs)
+          lists[index] = madeEntries(source, chat, options.worktreesRoot)
+          if (chat.cwd) chatFolders.set(source.threadId, chat.cwd)
+          if (source.todoId && chat.cwd) taskFolders.set(source.todoId, [...(taskFolders.get(source.todoId) ?? []), chat.cwd])
+        } catch (error) {
+          console.warn(`[made] Could not read the files of chat ${source.threadId}:`, error instanceof Error ? error.message : error)
         }
-      }
-      await Promise.all(Array.from({ length: Math.min(CONCURRENCY, sources.length) }, worker))
-      const listed = declared.flatMap((source) => declaredEntry(source, [...source.folders, ...(taskFolders.get(source.todoId) ?? [])], options.worktreesRoot) ?? [])
+      })
+      // A chat that holds other work too lends the task its folder, read alone, never its files.
+      const unread = [...new Set(declared.flatMap((source) => source.folderChats ?? []))].filter((threadId) => !chatFolders.has(threadId))
+      await eachLimited(unread, async (threadId) => {
+        const folder = await withTimeout(readFolder(threadId), timeoutMs).catch((error: unknown) => {
+          console.warn(`[made] Could not read the folder of chat ${threadId}:`, error instanceof Error ? error.message : error)
+          return ''
+        })
+        if (folder) chatFolders.set(threadId, folder)
+      })
+      const listed = declared.flatMap((source) => {
+        const lent = (source.folderChats ?? []).map((threadId) => chatFolders.get(threadId) ?? '')
+        const folders = [...source.folders, ...(taskFolders.get(source.todoId) ?? []), ...lent].filter(Boolean)
+        return declaredEntry(source, folders, options.worktreesRoot) ?? []
+      })
       return mergeMadeEntries(lists, listed)
     },
   }

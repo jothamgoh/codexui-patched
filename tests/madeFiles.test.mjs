@@ -24,7 +24,7 @@ async function loadModules(...paths) {
   return import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].contents).toString('base64')}`)
 }
 
-const { createLocalImageRoute, createMadeReader, createMadeRoutes, madePlanOfChannel, madePlanOfTodo, MAX_CHANNEL_CHATS, openMadePreview, MadePreviewError, repeatRunChats } = await loadModules(
+const { createLocalImageRoute, createMadeReader, createMadeRoutes, madePlanOfChannel, madePlanOfTodo, MAX_CHANNEL_CHATS, openMadePreview, MadePreviewError, repeatRunChats, sharedChats } = await loadModules(
   '../src/server/madeFiles.ts',
   '../src/server/madeRoutes.ts',
 )
@@ -350,6 +350,57 @@ test("a channel lists its own chat's files and its tasks' lists; a file two chat
   const plan = madePlanOfChannel(work, [...many, { ...many[0], id: 'todo-same-chat', threadId: 'channel-chat' }])
   assert.equal(plan.chats.length, MAX_CHANNEL_CHATS)
   assert.deepEqual(plan.chats.slice(0, 3).map((source) => [source.threadId, source.todoId]), [['channel-chat', undefined], [`chat-${String(MAX_CHANNEL_CHATS + 4)}`, `todo-${String(MAX_CHANNEL_CHATS + 4)}`], [`chat-${String(MAX_CHANNEL_CHATS + 3)}`, `todo-${String(MAX_CHANNEL_CHATS + 3)}`]], 'its own chat once, then the newest tasks')
+})
+
+test("a task worked on in a chat that does other work lists only what it listed as made, never that chat's files or changed files", async (t) => {
+  const { base, project, thread } = await projectFixture(t)
+  // The coordinator works in the project: it writes briefs and edits code for other work while the task is open.
+  const coordinator = {
+    id: 'coordinator', cwd: project, updatedAt: 9, status: { type: 'idle' },
+    turns: [
+      turn(1, [fileChange('completed', [add(join(project, 'ROUND-BRIEF.md')), update(join(project, 'app.ts'))])]),
+      turn(2, [fileChange('completed', [add(join(project, 'CHANNEL-HIERARCHY.md')), update(join(project, 'final.md'))])]),
+    ],
+  }
+  const chats = fakeChats({ 'claude-task-chat': thread, coordinator, 'pair-chat': { ...coordinator, id: 'pair-chat' }, 'channel-chat': { ...coordinator, id: 'channel-chat' } })
+  const reader = createMadeReader({ readThread: chats.readThread, worktreesRoot: join(base, 'worktrees') })
+  const result = { label: 'Show more under Recent', detail: 'Markdown, 2 lines', link: { kind: 'file', target: join(project, 'report.md') }, atIso: '2026-12-12T10:00:00.000Z', byThreadId: 'coordinator' }
+  const here = { id: 'todo-here', channelId: 'ch_work', threadId: 'coordinator', runHere: true, cwd: null, updatedAtIso: '2026-12-12T10:00:00.000Z', made: [result] }
+  const plain = { id: 'todo-here-plain', channelId: 'ch_work', threadId: 'coordinator', runHere: true, cwd: null, updatedAtIso: '2026-12-12T09:00:00.000Z' }
+  const own = { id: 'todo-own', channelId: 'ch_work', threadId: 'claude-task-chat', cwd: project, updatedAtIso: '2026-12-12T08:00:00.000Z' }
+  const pairs = [{ id: 'todo-a', threadId: 'pair-chat', cwd: project }, { id: 'todo-b', threadId: 'pair-chat', cwd: project }]
+  const inChannelChat = { id: 'todo-c', threadId: 'channel-chat', cwd: project }
+  const channels = [{ id: 'ch_work', threadId: 'channel-chat', cwd: project }]
+  const todos = [here, plain, own, ...pairs, inChannelChat]
+  const shared = sharedChats(todos, channels)
+  assert.deepEqual([...shared].sort(), ['channel-chat', 'coordinator', 'pair-chat'], 'worked on here, two tasks in one chat, a task in a channel\'s chat')
+
+  const todoById = Object.fromEntries(todos.map((todo) => [todo.id, todo]))
+  const origin = await serveMade(t, {
+    reader,
+    todoPlan: async (id) => (todoById[id] ? madePlanOfTodo(todoById[id], [], shared) : null),
+    channelPlan: async (id) => (id === 'ch_work' ? madePlanOfChannel(channels[0], todos, new Map(), shared) : null),
+  })
+  const list = async (query) => (await (await fetch(`${origin}/codex-api/made?${query}`)).json()).data.items
+
+  const items = await list('todo=todo-here')
+  assert.deepEqual(items.map((item) => [item.label, item.kind, item.detail, item.threadId]), [['Show more under Recent', 'made', 'Markdown, 2 lines', 'coordinator']],
+    "only what it listed: none of the coordinator's briefs or code, and no Changed files")
+  assert.equal(items[0].preview, 'markdown', "the coordinator's folder still counts for what it listed")
+  const preview = await fetch(`${origin}/codex-api/made/preview?todo=todo-here&item=${items[0].id}`)
+  assert.deepEqual([preview.status, await preview.text()], [200, '# Report\n\n<script>alert(1)</script>\n'])
+  assert.deepEqual(await list('todo=todo-here-plain'), [], 'a task worked on here that listed nothing made nothing')
+  assert.equal(chats.fullReads.includes('coordinator'), false, "the coordinator's replies are never read for a task worked on in it")
+  assert.equal(madePlanOfTodo(here).chats.length, 0, 'worked on here holds without the shared chats too')
+
+  for (const id of ['todo-a', 'todo-b', 'todo-c']) assert.deepEqual(await list(`todo=${id}`), [], `${id}: its chat holds other work`)
+  const ownItems = await list('todo=todo-own')
+  assert.equal(ownItems.some((item) => item.label === 'ROUND-BRIEF.md'), false)
+  assert.deepEqual(ownItems.filter((item) => item.kind === 'changed').map((item) => item.label), ['app.ts'], 'a task with its own chat keeps its files and Changed files')
+
+  const channelItems = await list('channel=ch_work')
+  assert.equal(channelItems.some((item) => item.todoId === 'todo-here' && item.label !== 'Show more under Recent'), false, "in the channel's list too")
+  assert.equal(channelItems.some((item) => item.label === 'CHANNEL-HIERARCHY.md' && item.todoId === null), true, "the channel's own chat still lists its files as its own")
 })
 
 test('what chats listed joins a task\'s list: named as listed, previewed only under the task\'s folders, asked of the chat that made it', async (t) => {

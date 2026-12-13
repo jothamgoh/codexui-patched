@@ -132,8 +132,10 @@ Booked a 4WD at Iiyama station. Pickup 23 Jan, 10:00.
   note is dropped. A C that has queued tasks still hears, since one of them
   may wait on this task, and a reply T finished just before, with news, goes
   as usual.
-- C may answer a note that brings nothing the user needs by ending its turn
-  without writing anything (the `todo_update` description says so). The feed
+- The note already shows in C's feed as a card with T's reply, so C never
+  restates it. C writes only to add something the user needs (a decision, a
+  review card, a next step or question); otherwise it ends its turn without
+  writing anything (the `todo_update` description says so). The feed
   then hides that reply and the notes that started it (`withoutSilentNoteReplies`
   in `src/components/content/chat/workLog.ts`), unless the reply posted a card,
   added or started a task, changed files, or hit a failure or a question.

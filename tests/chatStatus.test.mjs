@@ -70,7 +70,7 @@ test('a live notification names the step a reply is on', () => {
   assert.equal(started({ type: 'fileChange', changes: [{ path: '/work/app/src/App.vue', kind: 'update' }] }).step, 'Editing App.vue')
   assert.equal(started({ type: 'webSearch', query: 'https://x.test', action: { type: 'openPage', url: 'https://x.test' } }).step, 'Reading a page')
   assert.equal(started({ type: 'mcpToolCall', server: 'src/utils/time.ts', tool: 'Read file' }).step, 'Reading time.ts', "Claude's Read tool")
-  assert.equal(started({ type: 'mcpToolCall', server: 'gmail', tool: 'search_threads' }).step, 'Using Gmail')
+  assert.equal(started({ type: 'mcpToolCall', server: 'gmail', tool: 'search_threads' }).step, 'Searching Gmail', 'what the tool does there, as its step in the work log says')
   assert.equal(started({ type: 'agentMessage', text: '' }).step, 'Writing a reply')
   assert.equal(started({ type: 'userMessage' }), null, 'an item that is not a step keeps the last one')
   assert.equal(readLiveStep({ method: 'turn/started', params: {} }), null, 'no chat, no step')
@@ -84,14 +84,16 @@ test('a live step names no tool and no command: "Using SendMessage" and "Running
 
   // Every kind of tool, as it reaches readLiveStep from Claude and Codex.
   const seen = {
-    "Claude's Gmail connector": [{ type: 'mcpToolCall', server: 'claude ai Gmail', tool: 'search_threads' }, 'Using Gmail'],
-    'a claude.ai connector of two words': [{ type: 'mcpToolCall', server: 'claude ai Google Calendar', tool: 'list_events' }, 'Using Google Calendar'],
+    "Claude's Gmail connector": [{ type: 'mcpToolCall', server: 'claude ai Gmail', tool: 'search_threads' }, 'Searching Gmail'],
+    'a claude.ai connector of two words': [{ type: 'mcpToolCall', server: 'claude ai Google Calendar', tool: 'list_events' }, 'Checking Google Calendar'],
+    "a connector's tool whose name says no more": [{ type: 'mcpToolCall', server: 'claude ai Canva', tool: 'brand_kit' }, 'Using Canva'],
     "CodexUI's task tool": [{ type: 'mcpToolCall', server: 'codexui', tool: 'todo_update' }, 'Updating your tasks'],
     "CodexUI's card tool": [{ type: 'mcpToolCall', server: 'codexui', tool: 'inbox_post' }, 'Posting a card'],
     'a browser server': [{ type: 'mcpToolCall', server: 'agent-browser', tool: 'browser_navigate' }, 'Using the browser'],
     "a plugin's browser server": [{ type: 'mcpToolCall', server: 'plugin browser-use browser-use', tool: 'browser_exec' }, 'Using the browser'],
     'computer use': [{ type: 'mcpToolCall', server: 'cua repl', tool: 'js' }, 'Using the computer'],
-    "a plugin's product server": [{ type: 'mcpToolCall', server: 'plugin github github', tool: 'create_pull_request' }, 'Using GitHub'],
+    "a plugin's product server": [{ type: 'mcpToolCall', server: 'plugin github github', tool: 'create_pull_request' }, 'Adding a pull request to GitHub'],
+    "a product server's own PascalCase tool": [{ type: 'mcpToolCall', server: 'xcode', tool: 'BuildProject' }, 'Using Xcode'],
     'a server CodexUI does not know': [{ type: 'mcpToolCall', server: 'acme internal kb', tool: 'lookup_v2' }, 'Working'],
     "another of Claude's built-in tools": [{ type: 'mcpToolCall', server: 'Plan the trip team', tool: 'TeamCreate' }, 'Working'],
     'a skill': [{ type: 'mcpToolCall', server: 'pstack:unslop', tool: 'Use skill' }, 'Using the unslop skill'],
@@ -111,6 +113,8 @@ test('a live step names no tool and no command: "Using SendMessage" and "Running
     if (item.command) assert.ok(!said.includes(item.command.split(/\s/u)[0]), `${what}: never the command`)
   }
   assert.equal(step({ type: 'mcpToolCall', server: 'select:mcp__codexui__todo_update', tool: 'Load tools' }), null, 'loading a tool keeps the step it was on')
+  assert.equal(step({ type: 'mcpToolCall', server: 'codexui', tool: 'automation_update' }), null, 'so does the retired automation_update, which does nothing')
+  assert.equal(step({ type: 'dynamicToolCall', tool: 'automation_update' }), null, 'in a Codex chat too')
 })
 
 test('a chat waiting on Jo says what it waits on; one at work says the step it is on', () => {

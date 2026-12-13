@@ -129,15 +129,72 @@ test('computer use reads its titles, in the past tense once done, and the live p
   assert.equal(liveActivityLabel(browsing.slice(1), 'Running command'), 'Opening moneysmart.sg')
 })
 
-test('other tools keep their names, and a call without timing gives no duration', () => {
+test('other tools say what they did, and a call without timing gives no duration', () => {
   const messages = historyOf([
     mcpItem('m1', 'github', 'get_pull_request', {}, 0),
     { ...mcpItem('b1', 'playwright', 'browser_click', { element: 'Select' }, 1), startedAtMs: undefined },
     { ...mcpItem('b2', 'playwright', 'browser_snapshot', {}, 2), completedAtMs: undefined },
   ])
   const steps = messages.map(workStepFor).filter(Boolean)
-  assert.deepEqual(steps.map((step) => `${step.category}: ${step.label}`), ['tool: Get pull request · github', 'browser: Clicked on the page', 'browser: Read the page'])
+  assert.deepEqual(steps.map((step) => `${step.category}: ${step.label}`), ['tool: Checked GitHub', 'browser: Clicked on the page', 'browser: Read the page'])
   assert.equal(stepGroupTitle('browser', steps.slice(1)), 'Used the browser')
+})
+
+const { toolUseItem } = await loadModule('../src/server/claudeTranscript.ts')
+/** Claude chats' tool calls as their history records them: each tool use with its result. */
+const claudeHistory = (calls, status = 'completed') => normalizeThreadMessagesV2({ thread: { cwd: '/w', turns: [{ id: 't1', status, items: [
+  { type: 'userMessage', id: 'u1', content: [{ type: 'text', text: 'What do I need to do on Saturday?' }] },
+  ...calls.map(([name, input, outcome], index) => toolUseItem({ id: `c${String(index)}`, name, input }, '/w', status === 'completed' ? outcome ?? { text: 'ok', isError: false, structured: null } : null)),
+  ...(status === 'completed' ? [{ type: 'agentMessage', id: 'a1', text: 'Saturday has three things.', phase: 'final_answer' }] : []),
+] }] } })
+
+test("a connector's and Claude's own tools read as what they did, never as the tool's or its server's name", () => {
+  const calls = [
+    ['mcp__claude_ai_Gmail__search_threads', { query: 'is:unread newer_than:7d' }],
+    ['mcp__claude_ai_Gmail__get_thread', { threadId: '18c3' }],
+    ['mcp__claude_ai_Google_Calendar__list_events', { timeMin: '2026-12-19' }],
+    ['mcp__claude_ai_Google_Calendar__create_event', { summary: 'Haircut' }],
+    ['mcp__claude_ai_Atlassian__getJiraIssue', { issueIdOrKey: 'OPS-12' }],
+    ['mcp__claude_ai_Slack__slack_send_message', { channel: 'C1', text: 'Done' }],
+    ['mcp__acme_internal__lookup_v2', { id: 'x' }],
+    ['Skill', { skill: 'pstack:unslop' }],
+    ['SendMessage', { to: 'researcher', message: 'Check the prices' }],
+    ['BashOutput', { bash_id: 'bash_1' }],
+    ['TeamCreate', { name: 'trip' }],
+  ]
+  const done = claudeHistory(calls).map(workStepFor).filter(Boolean)
+  assert.deepEqual(done.map((step) => `${step.category}: ${step.label}`), [
+    'tool: Searched Gmail',
+    'tool: Checked Gmail',
+    'tool: Checked Google Calendar',
+    'tool: Added an event to Google Calendar',
+    'tool: Checked Jira',
+    'tool: Sent a message in Slack',
+    'tool: Used a tool',
+    'tool: Used the unslop skill',
+    'tool: Messaged a helper',
+    'read: Checked on a command',
+    'tool: Used a tool',
+  ], 'a known service by its name and what the tool did there; a server whose name is an identifier, or a tool with no words of its own, as "Used a tool"')
+  const running = claudeHistory(calls.slice(0, 3), 'inProgress').map(workStepFor).filter(Boolean)
+  assert.deepEqual(running.map((step) => step.label), ['Searching Gmail', 'Checking Gmail', 'Checking Google Calendar'])
+  assert.equal(liveActivityLabel(claudeHistory(calls.slice(0, 1), 'inProgress'), 'Thinking'), 'Searching Gmail', 'the live pill says what the step says')
+  for (const step of done) assert.doesNotMatch(step.label, /claude ai|_|Sendmessage|Teamcreate|lookup|acme/iu, `${step.label}: no tool or server name`)
+})
+
+test('the retired automation_update is left out of the work log, even when it failed', () => {
+  const retired = 'Retired: set a repeat on a task with todo_update repeat, or start one now with todo_update start.'
+  const messages = claudeHistory([
+    ['mcp__claude_ai_Gmail__search_threads', { query: 'is:unread' }],
+    ['mcp__codexui__automation_update', { mode: 'create', name: 'Saturday errands' }, { text: retired, isError: true, structured: null }],
+  ])
+  assert.equal(workStepFor(messages.find((message) => message.id === 'c1')), null, 'no step')
+  const { rows, runs } = conversation(messages)
+  const parts = runs.get(rows[1].id).parts
+  assert.deepEqual(parts.map((part) => part.kind), ['segment'], 'no failure pill for it')
+  assert.deepEqual(parts[0].segment.entries.flatMap((entry) => entry.kind === 'steps' ? entry.steps.map((step) => step.label) : []), ['Searched Gmail'])
+  assert.equal(parts[0].segment.steps, 1, 'nor does it count as a step')
+  assert.equal(liveActivityLabel(claudeHistory([['mcp__codexui__automation_update', {}]], 'inProgress'), 'Thinking'), 'Thinking it through', 'nor is it what the reply is doing')
 })
 
 test("Everything's channels tool reads as what it did, never by its name", () => {

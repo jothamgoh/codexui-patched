@@ -35,8 +35,12 @@ const { normalizeThreadMessagesV2 } = await loadModule('../src/api/normalizers/v
 const { buildFoldedConversation, liveActivityLabel, segmentSummary, stepGroupTitle, workPillLabel } = await loadModule('../src/components/content/chat/workLog.ts')
 const { readLiveStep } = await loadModule('../src/utils/notificationActivity.ts')
 
-/** A tool's query or machine name, CodexUI's tool name, the changes card's internal reason. */
-const MACHINE_WORDS = /select:|mcp__|todo_update|worktree permissions/giu
+/**
+ * A tool's query or machine name, CodexUI's tool names, a claude.ai connector's server name ("Search
+ * threads · claude ai Gmail"), CodexUI's own server as a tool's detail ("Automation update ·
+ * codexui"), the changes card's internal reason.
+ */
+const MACHINE_WORDS = /select:|mcp__|todo_update|automation_update|\bclaude ai\b|· codexui\b|worktree permissions/giu
 /** A command's own text: what a sentence on the phone must never splice in. */
 const SHELL_TEXT = /;|&&|\|\||\$\(|\bfor \w+ in\b/u
 
@@ -54,20 +58,26 @@ function phoneWordProblems(screens) {
   })
 }
 
-/** The calls a Claude chat makes, as its transcript records them: tool loading, CodexUI's tools, MCP servers, commands. */
+/**
+ * The calls a Claude chat makes, as its transcript records them: tool loading, CodexUI's tools, MCP
+ * servers, commands. `hides` names what a call leaves behind that no screen may show: its tool's
+ * own name, as written or as CodexUI once spelled it out, and its server's.
+ */
 const CLAUDE_CALLS = [
-  { name: 'ToolSearch', input: { query: 'select:mcp__codexui__todo_update,mcp__codexui__inbox_post', max_results: 2 } },
+  { name: 'ToolSearch', input: { query: 'select:mcp__codexui__todo_update,mcp__codexui__inbox_post', max_results: 2 }, hides: ['Load tools'] },
   { name: 'mcp__codexui__todo_update', input: { action: 'list' } },
   { name: 'mcp__codexui__todo_update', input: { action: 'update', todoId: 'td-1', headline: 'Comparing winter cars' } },
   { name: 'mcp__codexui__inbox_post', input: { kind: 'fyi', title: 'Backup finished', summary: 'Nothing failed.' } },
   { name: 'mcp__codexui__channels', input: { action: 'read', channel: 'holiday plans' } },
-  { name: 'mcp__claude_ai_Gmail__search_threads', input: { query: 'from:bank' } },
-  { name: 'mcp__acme_internal__lookup_v2', input: { id: 'x' } },
+  { name: 'mcp__codexui__automation_update', input: { mode: 'create', name: 'Saturday errands' }, fails: true, hides: ['automation'] },
+  { name: 'mcp__claude_ai_Gmail__search_threads', input: { query: 'from:bank' }, hides: ['search threads', 'claude ai'] },
+  { name: 'mcp__claude_ai_Google_Calendar__list_events', input: { timeMin: '2026-12-19' }, hides: ['list events', 'claude ai'] },
+  { name: 'mcp__acme_internal__lookup_v2', input: { id: 'x' }, hides: ['lookup', 'acme'] },
   { name: 'Bash', input: { command: 'for run in 1 2 3; do npm test; done' }, fails: true },
   { name: 'Bash', input: { command: 'npm test -- upload.spec.ts', description: 'Run the upload test' } },
-  { name: 'Skill', input: { skill: 'pstack:unslop' } },
-  { name: 'SendMessage', input: { to: 'researcher', message: 'Check the prices' } },
-  { name: 'TeamCreate', input: { name: 'trip' } },
+  { name: 'Skill', input: { skill: 'pstack:unslop' }, hides: ['pstack', 'use skill'] },
+  { name: 'SendMessage', input: { to: 'researcher', message: 'Check the prices' }, hides: ['sendmessage'] },
+  { name: 'TeamCreate', input: { name: 'trip' }, hides: ['teamcreate'] },
 ]
 
 /** The same as a Codex chat's own items: a loop with no description that failed, and one declined. */
@@ -129,8 +139,17 @@ test('no phone screen shows a tool\'s machine name or query, or puts a command\'
   assert.ok(said('live pill', 'Running a command'), 'the running loop, seen as "Running: for run in 1 2 3"')
   assert.ok(said('live pill', 'Posting a card'))
   assert.ok(said('live step', 'Running a command'))
-  assert.ok(said('live step', 'Using Gmail'))
+  assert.ok(said('live step', 'Searching Gmail'))
+  assert.ok(said('work log step', 'Searched Gmail'), 'seen as "Search threads · claude ai Gmail"')
+  assert.ok(said('work log step', 'Checked Google Calendar'))
   assert.ok(!screens.some((screen) => /^Load tools/u.test(screen.text)), 'loading a tool is no step at all')
+})
+
+test("no phone screen names a call's own tool or its server: each says what the call did, or leaves it out", () => {
+  const screens = [...phoneScreens(false), ...phoneScreens(true)]
+  const shown = CLAUDE_CALLS.flatMap((call) => (call.hides ?? []).flatMap((hidden) =>
+    screens.filter((screen) => screen.text.toLowerCase().includes(hidden)).map((screen) => `${screen.where} "${screen.text}" shows ${call.name}'s "${hidden}"`)))
+  assert.deepEqual(shown, [])
 })
 
 /** Every component's template, with each text node and fixed attribute (title, aria-label, placeholder…) it shows. */

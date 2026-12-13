@@ -66,7 +66,7 @@
           -->
           <span v-if="isMobile" class="thread-row-title-box">
             <span class="thread-row-title"><span class="thread-row-title-text"><span v-if="hasMarks" class="thread-row-tags-room" :style="{ width: `${tagsWidth}px` }" />{{ row.title }}</span></span>
-            <span v-if="hasMarks" ref="tagsRef" class="thread-row-tags" data-thread-row-tags><span v-if="isTask" class="thread-row-kind" data-thread-kind="task" :title="TASK_TITLE"><ListChecks aria-hidden="true" /></span><span v-for="tag in tags" :key="tag" class="thread-row-tag" :title="TAG_TITLES[tag]">{{ tag }}</span></span>
+            <span v-if="hasMarks" ref="tagsRef" class="thread-row-tags" data-thread-row-tags><span v-if="glyph" class="thread-row-kind" :data-thread-kind="glyph" :title="GLYPHS_BY_KIND[glyph].title" role="img" :aria-label="GLYPHS_BY_KIND[glyph].word"><component :is="GLYPHS_BY_KIND[glyph].icon" aria-hidden="true" /></span><span v-if="codex" class="thread-row-tag" :title="CODEX_TITLE">Codex</span></span>
           </span>
           <span v-else class="thread-row-title">{{ row.title }}</span>
           <!-- A pinned chat listed under Needs you or Running says it is still pinned. -->
@@ -80,8 +80,8 @@
             <template v-if="where"><span class="thread-row-sep" aria-hidden="true"> · </span><span class="thread-row-where">{{ where }}</span></template>
           </span>
           <template v-if="!isMobile">
-            <span v-if="isTask" class="thread-row-kind" data-thread-kind="task" :title="TASK_TITLE"><ListChecks aria-hidden="true" /></span>
-            <span v-for="tag in tags" :key="tag" class="thread-row-tag" :title="TAG_TITLES[tag]">{{ tag }}</span>
+            <span v-if="glyph" class="thread-row-kind" :data-thread-kind="glyph" :title="GLYPHS_BY_KIND[glyph].title" role="img" :aria-label="GLYPHS_BY_KIND[glyph].word"><component :is="GLYPHS_BY_KIND[glyph].icon" aria-hidden="true" /></span>
+            <span v-if="codex" class="thread-row-tag" :title="CODEX_TITLE">Codex</span>
           </template>
         </span>
       </button>
@@ -115,10 +115,10 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { ListChecks } from '@lucide/vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, type Component } from 'vue'
+import { Bot, Hash, ListChecks } from '@lucide/vue'
 import { useMobile } from '../../composables/useMobile'
-import { chatRowMarks, type ChatRow, type ChatRowLine, type ChatRowState, type ChatRowTag } from '../../utils/chatsView'
+import { chatRowMarks, type ChatRow, type ChatRowGlyph, type ChatRowLine, type ChatRowState } from '../../utils/chatsView'
 import type { InboxState } from '../../utils/notificationActivity'
 import BackgroundWorkMark from '../content/BackgroundWorkMark.vue'
 import DictationField from '../content/DictationField.vue'
@@ -133,8 +133,10 @@ import SidebarMenuRow from './SidebarMenuRow.vue'
 /**
  * One chat in the Chats list: its state's mark, its title with what kind of chat it is, and a line
  * in Duet's words ("Needs your OK · Run the tests", "Running a command", "Finished 2 h ago · web-app").
- * A started task's chat has the Tasks tab's small checklist mark; a channel's chat and a helper say
- * so in a word; and a Codex chat says Codex, since chats are Claude's unless they say otherwise.
+ * What sets a chat apart is a small quiet glyph after its title, which a screen reader reads as a
+ * word: a started task's chat has the Tasks tab's checklist, a channel's chat the # of its tag in
+ * Tasks ("#holiday-plans"), and a helper the robot helpers have under their chat. A Codex chat says
+ * Codex, since chats are Claude's unless they say otherwise.
  * With a mouse, rename, archive and pin show on hover. On a phone, a long press opens its actions
  * (rename, pin, archive, delete), a swipe to the right pins it, and a swipe to the left archives it
  * at once: the row slides away, and the list offers Undo (SidebarThreadTree).
@@ -187,17 +189,18 @@ const GLYPHS: Record<ChatRowState, InboxState> = {
 
 const LIVE_STATES: ReadonlySet<ChatRowState> = new Set(['needs_ok', 'needs_answer', 'decision', 'working', 'background'])
 
-const TASK_TITLE = 'A started task’s chat'
-const TAG_TITLES: Record<ChatRowTag, string> = {
-  Channel: 'The channel’s chat',
-  Helper: 'A helper of another chat',
-  Codex: 'Codex chat',
+/** Each kind's glyph, the word a screen reader says for it, and its tooltip. */
+const GLYPHS_BY_KIND: Record<ChatRowGlyph, { icon: Component; word: string; title: string }> = {
+  task: { icon: ListChecks, word: 'Task', title: 'A started task’s chat' },
+  channel: { icon: Hash, word: 'Channel', title: 'The channel’s chat' },
+  helper: { icon: Bot, word: 'Helper', title: 'A helper of another chat' },
 }
+const CODEX_TITLE = 'Codex chat'
 
 const marks = computed(() => chatRowMarks(props.row))
-const isTask = computed(() => marks.value.task)
-const tags = computed(() => marks.value.tags)
-const hasMarks = computed(() => isTask.value || tags.value.length > 0)
+const glyph = computed(() => marks.value.glyph)
+const codex = computed(() => marks.value.codex)
+const hasMarks = computed(() => glyph.value !== null || codex.value)
 
 /** Read aloud as "Ship the payments cache, Needs your OK: Run the tests, payments-api, Task". */
 const accessibleName = computed(() => [
@@ -206,8 +209,8 @@ const accessibleName = computed(() => [
   props.row.pinned ? 'pinned' : '',
   [props.line.state, props.line.detail].filter(Boolean).join(': '),
   props.where,
-  isTask.value ? 'Task' : '',
-  ...tags.value,
+  glyph.value ? GLYPHS_BY_KIND[glyph.value].word : '',
+  codex.value ? 'Codex' : '',
 ].filter(Boolean).join(', '))
 
 const tooltip = computed(() => {
@@ -221,7 +224,7 @@ const tagsWidth = ref(0)
 function measureTags(): void {
   tagsWidth.value = tagsRef.value?.offsetWidth ?? 0
 }
-watch([tagsRef, isTask, () => tags.value.join('|')], () => void nextTick(measureTags), { flush: 'post' })
+watch([tagsRef, glyph, codex], () => void nextTick(measureTags), { flush: 'post' })
 onMounted(() => { void document.fonts?.ready.then(measureTags) })
 
 const canSwipe = computed(() => isMobile.value && props.actions && !props.renaming)
@@ -405,7 +408,7 @@ span.thread-status-indicator.is-background {
   color: var(--text-tertiary);
 }
 
-/* The state line, then what kind of chat it is (a task's checklist mark, Channel, Helper) and Codex for a Codex chat. */
+/* The state line, then what kind of chat it is (a task's checklist, a channel's #, a helper's robot) and Codex for a Codex chat. */
 .thread-row-sub {
   @apply flex min-w-0 items-center gap-1.5;
 }
@@ -423,7 +426,7 @@ span.thread-status-indicator.is-background {
   color: var(--text-faint);
 }
 
-/* A started task's chat: the Tasks tab's checklist, small and quiet. */
+/* What kind of chat it is: a small quiet glyph. */
 .thread-row-kind {
   @apply inline-flex shrink-0 items-center;
   color: var(--text-faint);
@@ -610,12 +613,11 @@ span.thread-status-indicator.is-background {
   white-space: nowrap;
 }
 
-.thread-row-tags .thread-row-tag + .thread-row-tag,
 .thread-row-tags .thread-row-kind + .thread-row-tag {
   margin-left: 8px;
 }
 
-/* Over the room, on the title's first line, as the tags sit. */
+/* Over the room, on the title's first line, as the Codex tag sits. */
 .thread-row-tags .thread-row-kind {
   vertical-align: top;
   height: 22px;

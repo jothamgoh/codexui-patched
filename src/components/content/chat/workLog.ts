@@ -1,6 +1,7 @@
 import type { ReviewChangesData, ToolCallData, UiMessage, UiTodoToolCall } from '../../../types/codex'
 import { describeFinishedCommand, summarizeShellCommand } from '../../../api/toolCallPresentation'
 import { itemStep, WORKING_STEP } from '../../../utils/liveSteps'
+import { isPlumbingToolCall, toolCallWords } from '../../../utils/toolWords'
 import { browserStep, mcpCall, spanLabel } from './browserSteps'
 
 /**
@@ -162,7 +163,7 @@ function toolLabel(message: UiMessage, category: WorkStepCategory, running: bool
     case 'read':
       if (name === 'list files') return `${running ? 'Listing' : 'Listed'} ${detail ? baseName(detail) : 'files'}`
       if (name === 'read file' || name === 'read notebook') return `${running ? 'Reading' : 'Read'} ${detail ? baseName(detail) : 'a file'}`
-      return detail ? `${toolCall.label} · ${detail}` : toolCall.label
+      return plainToolLabel(message, running)
     case 'search': {
       const [pattern, where] = detail.split(/ in (?=[^ ]+$)/u)
       if (name === 'find files') return `${running ? 'Finding' : 'Found'} files matching ${pattern || 'a pattern'}`
@@ -181,8 +182,25 @@ function toolLabel(message: UiMessage, category: WorkStepCategory, running: bool
       return detail ? `${toolCall.label} · ${detail}` : toolCall.label
     }
     default:
-      return channelsCallLabel(message, running) || (detail ? `${toolCall.label} · ${detail}` : toolCall.label)
+      return channelsCallLabel(message, running) || plainToolLabel(message, running)
   }
+}
+
+/**
+ * Any other tool by what it did, in the words the live step uses while it runs (toolWords.ts):
+ * "Searched Gmail", "Checked Google Calendar", "Used the unslop skill", "Messaged a helper"; "Used
+ * a tool" when only its name would say more. Never a tool's or its server's own name, such as
+ * "Search threads · claude ai Gmail": the step's sheet keeps those.
+ */
+function plainToolLabel(message: UiMessage, running: boolean): string {
+  const item = sourceItem(message)
+  const words = toolCallWords(textOf(item?.server), textOf(item?.tool))
+  if (words) return running ? words.running : words.done
+  return running ? 'Using a tool' : 'Used a tool'
+}
+
+function textOf(value: unknown): string {
+  return typeof value === 'string' ? value.trim() : ''
 }
 
 /**
@@ -306,16 +324,21 @@ function retriedCallStep(message: UiMessage): WorkStep {
 }
 
 /**
- * Claude loading a tool's definition before it calls it (its ToolSearch, "Load tools"): plumbing
- * with a machine query ("select:mcp__codexui__todo_update"), never a step of the work.
+ * A call that is never a step of the work: Claude loading a tool's definition (its ToolSearch,
+ * "Load tools", with a machine query such as "select:mcp__codexui__todo_update"), and the retired
+ * automation_update, which older chats still call and which does nothing but answer that it is
+ * retired.
  */
-export function isToolLoading(message: UiMessage): boolean {
-  return message.toolCall?.label.trim().toLowerCase() === 'load tools'
+export function isPlumbingCall(message: UiMessage): boolean {
+  if (!message.toolCall) return false
+  if (message.toolCall.label.trim().toLowerCase() === 'load tools') return true
+  const item = sourceItem(message)
+  return isPlumbingToolCall(textOf(item?.server), textOf(item?.tool))
 }
 
 /** The step a tool message stands for, or null for messages that are not steps. */
 export function workStepFor(message: UiMessage): WorkStep | null {
-  if (isToolLoading(message)) return null
+  if (isPlumbingCall(message)) return null
   if (message.todoTool) return taskCallStep(message)
   if (message.commandExecution) {
     const { label, code } = commandLabel(message)
@@ -576,8 +599,8 @@ export function buildFoldedConversation(input: FoldedConversationInput): FoldedC
       else toolRows.push(message)
       continue
     }
-    // Plan updates show as the plan pill and in the chat details, not as steps; loading a tool is no step at all.
-    if (message.planUpdate || (message.toolCall && (toolCategory(message) === 'plan' || isToolLoading(message)))) continue
+    // Plan updates show as the plan pill and in the chat details, not as steps; loading a tool and the retired automation_update are no step at all.
+    if (message.planUpdate || (message.toolCall && (toolCategory(message) === 'plan' || isPlumbingCall(message)))) continue
     if (message.messageType === 'worked') {
       if (message.turnId) durationByTurn.set(message.turnId, message.text.trim())
       continue
@@ -695,7 +718,7 @@ function sourceItem(message: UiMessage): Record<string, unknown> | null {
 
 /**
  * What a running command or tool is doing, as the Chats list says it (liveSteps.ts): Claude's
- * description of a command ("Running the test suite"), or what a tool does ("Using Gmail",
+ * description of a command ("Running the test suite"), or what a tool does ("Searching Gmail",
  * "Posting a card"); never the command's text or the tool's own name.
  */
 function plainRunningStep(message: UiMessage): string | null {

@@ -290,7 +290,7 @@ test("a new reply in a task's chat puts it back to work: its line and its wait f
   assert.equal((await find(job.id)).headline.text, 'Reading new postings')
 })
 
-test('a reply that wrote the line alerts with it; one that wrote none leaves its first plain sentence, skipping headings and list markers', async (t) => {
+test('a reply that wrote the line alerts with it; a task with no line gets its first plain sentence, skipping headings and list markers', async (t) => {
   const { todos, lifecycle, task, find, started, replied, completed } = await lineSetUp(t)
   const job = await task('Job radar daily summary')
   await lifecycle.start()
@@ -300,24 +300,55 @@ test('a reply that wrote the line alerts with it; one that wrote none leaves its
   const tagged = completed()
   assert.equal(tagged.codexuiTaskLine, 'Your job list for Sun 13 Dec: 2 roles worth applying to', 'the alert says the line the chat wrote')
 
-  started()
-  await eventually(async () => assert.equal((await find(job.id)).headline, undefined))
-  replied('## Job radar, Mon 14 Dec\n\n**New today**\n\n- Six new roles came in overnight. Two fit your brief.\n- One closes on Friday.')
-  const untagged = completed()
+  const fresh = await task('Job radar weekly summary', { threadId: 'chat-f' })
+  started('chat-f')
+  replied('## Job radar, Mon 14 Dec\n\n**New today**\n\n- Six new roles came in overnight. Two fit your brief.\n- One closes on Friday.', 'chat-f')
+  const untagged = completed({}, 'chat-f')
   assert.equal(untagged.codexuiTaskLine, undefined, 'a line taken from the reply is no news for the alert')
-  await eventually(async () => assert.equal((await find(job.id)).headline?.text, 'Six new roles came in overnight.'))
-
-  // A failed or interrupted reply, or one that only answered [Task] notes, leaves no line.
-  for (const [extra, status] of [[{}, 'failed'], [{}, 'interrupted'], [{ codexuiFollowUp: true }, 'completed']]) {
-    started()
-    await eventually(async () => assert.equal((await find(job.id)).headline, undefined))
-    replied('Something else happened.')
-    completed(extra, 'chat-t', status)
-    await delay(20)
-    assert.equal((await find(job.id)).headline, undefined, JSON.stringify([extra, status]))
-  }
+  await eventually(async () => assert.equal((await find(fresh.id)).headline?.text, 'Six new roles came in overnight.'))
 
   // A chat with no open task of its own is left alone.
   replied('Hello there. All good.', 'chat-x')
   assert.equal(completed({}, 'chat-x').codexuiTaskLine, undefined)
+})
+
+test("a reply that flags nothing new keeps the task's line from before it, as Duet's Idle rows keep their last result", async (t) => {
+  const { todos, lifecycle, task, find, started, replied, completed } = await lineSetUp(t)
+  const beach = await task('Make a beach day packing list')
+  await todos.update(beach.id, { ready: true, headline: 'Your six-item list for Saturday is ready.' })
+  await lifecycle.start()
+
+  // The user thanks the chat of a task ready for review; it answers with small talk and flags nothing.
+  started()
+  await eventually(async () => assert.deepEqual([(await find(beach.id)).headline, (await find(beach.id)).readyAtIso], [undefined, undefined]), 'back at work meanwhile')
+  replied('Have a good day at the beach.')
+  completed()
+  await eventually(async () => assert.equal((await find(beach.id)).headline?.text, 'Your six-item list for Saturday is ready.'))
+  assert.equal((await find(beach.id)).readyAtIso, undefined, 'Idle: nothing new for the user')
+
+  // A reply that marks it ready again without a line leads with what's ready.
+  started()
+  await eventually(async () => assert.equal((await find(beach.id)).headline, undefined))
+  await todos.update(beach.id, { ready: true })
+  replied('Your seven-item list now has a hat. Here it is.')
+  completed()
+  await eventually(async () => assert.equal((await find(beach.id)).headline?.text, 'Your seven-item list now has a hat.'))
+
+  // A failed or interrupted reply, or one that only answered [Task] notes, keeps the line too.
+  for (const [extra, status] of [[{}, 'failed'], [{}, 'interrupted'], [{ codexuiFollowUp: true }, 'completed']]) {
+    started()
+    await eventually(async () => assert.equal((await find(beach.id)).headline, undefined))
+    replied('Something else happened.')
+    completed(extra, 'chat-t', status)
+    await eventually(async () => assert.equal((await find(beach.id)).headline?.text, 'Your seven-item list now has a hat.', JSON.stringify([extra, status])))
+  }
+
+  // Opening a done task again by writing to its chat keeps its last line for an answer that adds nothing.
+  await todos.update(beach.id, { completed: true }, 'chat-t')
+  await lifecycle.userWrote('chat-t')
+  await eventually(async () => assert.deepEqual([(await find(beach.id)).completedAtIso, (await find(beach.id)).headline], [null, undefined]))
+  started()
+  replied('Glad it helped.')
+  completed()
+  await eventually(async () => assert.equal((await find(beach.id)).headline?.text, 'Your seven-item list now has a hat.'))
 })

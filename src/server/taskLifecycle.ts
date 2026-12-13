@@ -16,6 +16,8 @@ type TaskLifecycleOptions = {
 /** Each chat's latest reply in its current turn is kept to this many characters, for this many chats. */
 const MAX_REMEMBERED_REPLY_LENGTH = 4_000
 const MAX_REMEMBERED_REPLIES = 200
+/** Lines a reply put aside are kept for this many tasks, the oldest forgotten first. */
+const MAX_REMEMBERED_LINES = 200
 
 function warn(error: unknown): void {
   console.warn('[task-lifecycle]', error instanceof Error ? error.message : error)
@@ -47,8 +49,10 @@ function turnReply(turn: Record<string, unknown> | null): string {
  *   handled.
  * - A new reply in the task's chat puts it back to work: the line it had for the user, and any
  *   result waiting for review, give way to what this reply writes.
- * - A reply that ends without writing a line leaves its first plain sentence as the task's line;
- *   one that wrote a line alerts with it (TASK_LINE_TAG).
+ * - A reply that ends without writing a line gives the task back the line it had before, as Duet's
+ *   Idle rows keep their last result ("Your six-item list for Saturday is ready"), however it ended;
+ *   only a task with no line yet, or one the reply marked ready without one, gets the reply's first
+ *   plain sentence. A reply that wrote a line alerts with it (TASK_LINE_TAG).
  * The user's own to-dos change only when ticked, and so do tasks a chat works on here, among other
  * things, since its cards, its replies and the user's messages there need not be about them.
  * Nothing here ever fails what the user or the chat did.
@@ -60,6 +64,8 @@ export class TaskLifecycle {
   private tasksByChat = new Map<string, TodoItem[]>()
   /** Each chat's latest reply in its current turn, for completions that don't repeat it. */
   private readonly replies = new Map<string, string>()
+  /** The line each task had before a reply put it aside (backToWork, userWrote), by task, until that reply ends. */
+  private readonly linesBefore = new Map<string, string>()
   private unsubscribe: (() => void) | null = null
 
   constructor(options: TaskLifecycleOptions) {
@@ -86,6 +92,8 @@ export class TaskLifecycle {
       const own = (await this.todos.list()).filter((todo) => todo.threadId === threadId && isSuggestedTodo(todo) && !todo.runHere)
       if (own.length === 0 || own.some((todo) => !todo.completedAtIso)) return
       const latest = own.reduce((last, todo) => (Date.parse(todo.completedAtIso ?? '') || 0) > (Date.parse(last.completedAtIso ?? '') || 0) ? todo : last)
+      // Opening it again starts its line afresh; the reply to what the user wrote gives it back unless it writes a new one.
+      if (latest.headline) this.putLineAside(latest.id, latest.headline.text)
       await this.change(latest.id, { completed: false })
     } catch (error) {
       warn(error)
@@ -125,40 +133,66 @@ export class TaskLifecycle {
     }
   }
 
-  /** A new reply in a task's chat: the task's line and its wait for review give way to it. */
+  /**
+   * A new reply in a task's chat: the task's line and its wait for review give way to it. The line
+   * is put aside for the reply's end (replyEnded).
+   */
   private backToWork(threadId: string): void {
     for (const task of this.tasksByChat.get(threadId) ?? []) {
       if (!task.headline && !task.readyAtIso) continue
       // Worked out from the task as it is when the store gets to it, so a line this reply writes stays.
-      void this.change(task.id, (current) => (
-        current.threadId === threadId && !current.completedAtIso ? { headline: null, ready: false } : {}
-      )).catch(warn)
+      void this.change(task.id, (current) => {
+        if (current.threadId !== threadId || current.completedAtIso) return {}
+        if (current.headline) this.putLineAside(current.id, current.headline.text)
+        return { headline: null, ready: false }
+      }).catch(warn)
     }
   }
 
   /**
-   * A task's chat ended a reply. A line it wrote goes with its alert, as is; with none, the reply's
-   * first plain sentence becomes the line. An interrupted or failed reply, or one that only answered
-   * [Task] notes, says nothing about the task.
+   * A task's chat ended a reply. A line it wrote goes with its alert, as is. With none, the task
+   * gets back the line it had before the reply, as Duet's Idle rows keep their last result, so
+   * small talk ("Have a good day at the beach.") never becomes its line. The reply's first plain
+   * sentence becomes the line only for a task that had none, or that the reply marked ready
+   * without one, as complete asks it to lead with what's ready. An interrupted or failed reply, or
+   * one that only answered [Task] notes, writes nothing from its words.
    */
   private replyEnded(threadId: string, params: Record<string, unknown>): void {
     const tasks = this.tasksByChat.get(threadId) ?? []
     const turn = asRecord(params.turn)
     const reply = this.replies.get(threadId) || turnReply(turn)
     this.replies.delete(threadId)
-    if (tasks.length === 0 || readString(turn?.status || 'completed') !== 'completed' || isFollowUpTurn(params)) return
+    if (tasks.length === 0) return
     const written = tasks.find((task) => task.headline)?.headline?.text
     if (written) {
+      for (const task of tasks) this.takeLineAside(task.id)
       params[TASK_LINE_TAG] = written
       return
     }
-    const line = firstPlainSentence(reply)
-    if (!line) return
+    const said = readString(turn?.status || 'completed') === 'completed' && !isFollowUpTurn(params) ? firstPlainSentence(reply) : ''
     for (const task of tasks) {
-      void this.change(task.id, (current) => (
-        current.threadId === threadId && !current.completedAtIso && !current.headline ? { headline: line } : {}
-      )).catch(warn)
+      // Taken as the store gets to it, after the line backToWork put aside as the reply started.
+      void this.change(task.id, (current) => {
+        const kept = this.takeLineAside(task.id)
+        if (current.threadId !== threadId || current.completedAtIso || current.headline) return {}
+        const line = (current.readyAtIso && said) || kept || said
+        return line ? { headline: line } : {}
+      }).catch(warn)
     }
+  }
+
+  private putLineAside(todoId: string, line: string): void {
+    this.linesBefore.delete(todoId)
+    this.linesBefore.set(todoId, line)
+    const oldest = this.linesBefore.keys().next().value
+    if (this.linesBefore.size > MAX_REMEMBERED_LINES && oldest !== undefined) this.linesBefore.delete(oldest)
+  }
+
+  /** The line put aside for a task, once: '' when none was. */
+  private takeLineAside(todoId: string): string {
+    const line = this.linesBefore.get(todoId) ?? ''
+    this.linesBefore.delete(todoId)
+    return line
   }
 
   private rememberReply(threadId: string, params: Record<string, unknown>): void {

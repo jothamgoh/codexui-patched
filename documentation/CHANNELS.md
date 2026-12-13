@@ -154,10 +154,13 @@ of adding another.
 Each task keeps one line for the user (`headline`), which its row, its page and
 its alerts show. The chat working on it sets it with `update` or `complete`
 whenever where it stands changes: what it's doing, what it needs, what's ready.
-A new reply in the task's chat starts the line afresh; a reply that ends
-without writing one leaves its first plain sentence, skipping headings, labels,
-code and list markers; a reply that wrote one alerts with it on Web Push and
-Telegram. Rows never name a chat or a tool: a working task says its line or its
+A new reply in the task's chat starts the line afresh. A reply that ends
+without writing one gives the task back the line it had before, as Duet's Idle
+rows keep their last result ("Idle · Your six-item list for Saturday is
+ready."), so small talk never becomes the line. Only a task with no line yet,
+or one the reply marked ready without one, takes the reply's first plain
+sentence, skipping headings, labels, code and list markers. A reply that wrote
+a line alerts with it on Web Push and Telegram. Rows never name a chat or a tool: a working task says its line or its
 latest update, one waiting on the user says the exact question or approval (its
 chat's newest open decision card folds into its row), a queued one why it waits.
 

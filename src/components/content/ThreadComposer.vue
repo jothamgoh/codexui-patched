@@ -396,11 +396,26 @@
               >
                 Take photo
               </button>
+              <div v-if="settingsEntry" class="thread-composer-attach-settings">
+                <button
+                  class="thread-composer-attach-item thread-composer-attach-item--settings"
+                  type="button"
+                  :disabled="settingsEntry.disabled"
+                  :aria-label="`Model and effort: ${settingsEntry.summary}`"
+                  @click="openModelSheet"
+                >
+                  <span>Model and effort</span>
+                  <span class="thread-composer-attach-item-detail">{{ settingsEntry.summary }}</span>
+                </button>
+                <p v-if="settingsEntry.note" class="thread-composer-attach-note" :class="`is-${settingsEntry.tone}`">
+                  {{ settingsEntry.note }}
+                </p>
+              </div>
             </div>
           </div>
 
           <ComposerDropdown
-            v-if="!isPhone"
+            v-if="!isPhone && settingsLayout.chips"
             class="thread-composer-control thread-composer-control--model"
             :model-value="selectedModel"
             :options="modelChoiceOptions"
@@ -424,7 +439,7 @@
           />
 
           <ComposerDropdown
-            v-if="reasoningOptions.length > 0 && !isPhone"
+            v-if="reasoningOptions.length > 0 && !isPhone && settingsLayout.chips"
             class="thread-composer-control thread-composer-control--reasoning"
             :model-value="selectedReasoningEffort"
             :options="effortChoiceOptions"
@@ -436,7 +451,7 @@
         </div>
 
         <div
-          v-if="contextUsageChip && !isPhone"
+          v-if="contextUsageChip && !isPhone && settingsLayout.chips"
           class="thread-composer-context-usage"
           role="img"
           :aria-label="contextUsageAriaLabel"
@@ -1104,7 +1119,7 @@ const settingsLayout = computed(() => composerSettingsLayout({
   isChannel: props.channelChat === true,
   contextPercent: contextUsageChip.value ? contextUsage.value?.roundedPercent ?? null : null,
 }))
-/** A channel's "Model and effort" entry in the "+" sheet, when the chat has a model or effort to pick. */
+/** A channel's "Model and effort" entry in the "+" sheet or menu, when the chat has a model or effort to pick. */
 const settingsEntry = computed<ComposerSettingsEntry | null>(() => {
   if (settingsLayout.value.chips) return null
   if (modelChoiceOptions.value.length === 0 && effortChoiceOptions.value.length === 0) return null
@@ -1362,9 +1377,10 @@ function openSkillsSheet(): void {
   isSkillsSheetOpen.value = true
 }
 
-/** A channel's "Model and effort", from its "+" sheet. */
+/** A channel's "Model and effort", from the "+" sheet or a wide composer's "+" menu. */
 function openModelSheet(): void {
   isAddSheetOpen.value = false
+  isAttachMenuOpen.value = false
   isModelSheetOpen.value = true
 }
 
@@ -2556,6 +2572,36 @@ watch(
 
 .thread-composer-attach-item:disabled {
   color: var(--text-faint);
+}
+
+/* A channel's model and effort, under the attachments. */
+.thread-composer-attach-settings {
+  @apply mt-1.5 border-t pt-1.5;
+  border-color: var(--border-soft);
+}
+
+.thread-composer-attach-item--settings {
+  @apply flex flex-col items-start gap-0.5;
+}
+
+.thread-composer-attach-item-detail {
+  @apply text-xs;
+  color: var(--text-tertiary);
+}
+
+/* Wide enough to keep the note to two lines; the menu grows to fit it. */
+.thread-composer-attach-note {
+  @apply m-0 px-3 pb-1.5 pt-0.5 text-xs leading-snug;
+  width: 16rem;
+  color: var(--text-tertiary);
+}
+
+.thread-composer-attach-note.is-warning {
+  color: var(--status-attention);
+}
+
+.thread-composer-attach-note.is-critical {
+  color: var(--status-danger);
 }
 
 .thread-composer-attach-item--plugins {

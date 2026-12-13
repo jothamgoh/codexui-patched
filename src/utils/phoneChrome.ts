@@ -26,8 +26,8 @@ export const CONTEXT_NOTE_PERCENT = 70
 
 export type ComposerSettingsLayout = {
   /**
-   * The model and effort chips with the context ring, above a phone's pill. Without them, a
-   * "Model and effort" entry in the "+" sheet offers both.
+   * The model and effort chips with the context ring: above a phone's pill, in a wide card's
+   * bottom row. Without them, a "Model and effort" entry in the "+" sheet (or menu) offers both.
    */
   chips: boolean
   /** Context use as a note under that entry. */

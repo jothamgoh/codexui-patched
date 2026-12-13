@@ -27,11 +27,12 @@ import type { PhoneTab } from '../../../utils/appRoutes'
 /**
  * Duet's tab bar: a floating pill with Chat (the channel's conversation), Tasks, and Chats (the
  * Mac mini's chats). A small dot on a tab says it has news: amber when something needs Jo,
- * orange when something is unread.
+ * orange when something is unread, and Duet's working blue, softly pulsing, while a channel works
+ * (the Chat tab, since Chats doesn't list a channel's chat).
  */
 const props = withDefaults(defineProps<{
   active: PhoneTab | null
-  dots?: Partial<Record<PhoneTab, 'attention' | 'unread'>>
+  dots?: Partial<Record<PhoneTab, 'attention' | 'unread' | 'working'>>
 }>(), { dots: () => ({}) })
 
 const emit = defineEmits<{ (event: 'select', tab: PhoneTab): void }>()
@@ -42,7 +43,7 @@ const TABS: Array<{ id: PhoneTab; label: string; icon: Component }> = [
   { id: 'chats', label: 'Chats', icon: LaptopMinimal },
 ]
 
-const DOT_WORDS = { attention: 'needs you', unread: 'unread' } as const
+const DOT_WORDS = { attention: 'needs you', unread: 'unread', working: 'working' } as const
 
 function labelFor(tab: { id: PhoneTab; label: string }): string {
   const dot = props.dots[tab.id]
@@ -130,5 +131,31 @@ function labelFor(tab: { id: PhoneTab; label: string }): string {
 
 .phone-tab-dot.is-attention {
   background: var(--status-attention);
+}
+
+/* The header's working dot: blue, with a ring that softly grows and fades. */
+.phone-tab-dot.is-working {
+  background: var(--status-working);
+}
+
+.phone-tab-dot.is-working::after {
+  position: absolute;
+  inset: -3px;
+  border: 1.5px solid var(--status-working);
+  border-radius: inherit;
+  content: '';
+  opacity: 0;
+  animation: phone-tab-dot-pulse 2s ease-out infinite;
+}
+
+@keyframes phone-tab-dot-pulse {
+  0% { opacity: 0.7; transform: scale(0.6); }
+  80%, 100% { opacity: 0; transform: scale(1.4); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .phone-tab-dot.is-working::after {
+    animation: none;
+  }
 }
 </style>

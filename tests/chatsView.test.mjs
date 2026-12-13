@@ -17,6 +17,7 @@ async function loadModule(path) {
 
 const { buildChatsView, chatRowLine, chatRowMarks, chatsTabDot, filterChatRows, folderCountsLine, mergeSubsetOrder, nextRecentLimit, RECENT_CHAT_LIMIT } = await loadModule('../src/utils/chatsView.ts')
 const { selectNotificationActivity } = await loadModule('../src/utils/notificationActivity.ts')
+const { channelActivity, chatTabDot } = await loadModule('../src/utils/channelActivity.ts')
 const { formatTimeAgo } = await loadModule('../src/utils/relativeTime.ts')
 
 const NOW = Date.UTC(2026, 11, 12, 9, 0, 0)
@@ -39,9 +40,9 @@ function thread(id, folder, minutes, overrides = {}) {
 }
 
 /**
- * The scenario the screenshots use: two chats replying (one a channel's chat), one waiting on an
- * approval, one with an open decision, a pinned chat, unread chats, task chats, a chat that failed,
- * and two helpers of a running chat, across five folders.
+ * The scenario the screenshots use: two chats replying (one a channel's chat, which Chats leaves to
+ * its channel), one waiting on an approval, one with an open decision, a pinned chat, unread chats,
+ * task chats, a chat that failed, and two helpers of a running chat, across five folders.
  */
 function scenario(changes = {}) {
   const threads = {
@@ -106,7 +107,7 @@ const ids = (rows) => rows.map((row) => row.threadId)
 test('sections come in Duet order: needs you, running, pinned, recent, then folders', () => {
   const view = buildChatsView(scenario().input)
   assert.deepEqual(ids(view.needsYou), ['payments', 'weekly'])
-  assert.deepEqual(ids(view.running), ['vue', 'everything'])
+  assert.deepEqual(ids(view.running), ['vue'])
   assert.deepEqual(ids(view.pinned), ['macos'])
   assert.equal(RECENT_CHAT_LIMIT, 6)
   assert.deepEqual(ids(view.recent), ['release', 'newsletters', 'rental', 'login', 'blog', 'disk'])
@@ -120,14 +121,41 @@ test('sections come in Duet order: needs you, running, pinned, recent, then fold
   ])
 })
 
-test('each chat is listed in one place; helpers sit under their parent and an idle channel chat stays in its channel', () => {
+test("each chat is listed in one place; helpers sit under their parent and a channel's chat stays in its channel", () => {
   const { threads, input } = scenario()
   const view = buildChatsView(input)
   const listed = [...view.needsYou, ...view.running, ...view.pinned, ...view.recent, ...view.folders.flatMap((folder) => folder.rows)].map((row) => row.threadId)
   assert.equal(new Set(listed).size, listed.length, `listed twice: ${listed.filter((id, index) => listed.indexOf(id) !== index).join(', ')}`)
-  const expected = Object.keys(threads).filter((id) => !['tripChannel', 'helper1', 'helper2'].includes(id))
+  const expected = Object.keys(threads).filter((id) => !['everything', 'tripChannel', 'helper1', 'helper2'].includes(id))
   assert.deepEqual([...listed].sort(), expected.sort())
   assert.deepEqual(view.running[0].helpers.map((helper) => helper.id), ['helper1', 'helper2'])
+})
+
+test("a channel's chat is never listed, not even while it replies, waits on Jo, has a decision open or is pinned", () => {
+  const resting = { everything: thread('everything', 'home', 3, { title: 'Everything' }) }
+  const approval = { id: 1, method: 'item/commandExecution/requestApproval', threadId: 'payments', receivedAtIso: minutesAgo(3), params: { command: 'npm test' } }
+  const cases = {
+    replying: {},
+    'waiting on its OK': { threads: resting, pendingRequests: [approval, { id: 4, method: 'item/fileChange/requestApproval', threadId: 'everything', receivedAtIso: minutesAgo(2), params: {} }] },
+    'asking a question': { threads: resting, pendingRequests: [approval, { id: 5, method: 'item/tool/requestUserInput', threadId: 'everything', receivedAtIso: minutesAgo(2), params: { questions: [{ question: 'Which inbox should I clear first?' }] } }] },
+    'with a decision open': { threads: resting, decisions: { everything: { title: 'Which card should I pay first?', at: minutesAgo(1) } } },
+    pinned: { threads: resting, input: { pinnedThreadIds: ['vue', 'macos', 'everything'] } },
+  }
+  for (const [name, changes] of Object.entries(cases)) {
+    const { threads, input } = scenario(changes)
+    // Even when the folders hand them in, they stay out.
+    const channelChats = [threads.everything, threads.tripChannel]
+    const groups = input.groups.map((group) => ({ ...group, threads: [...group.threads, ...channelChats.filter((entry) => entry.projectName === group.projectName)] }))
+    for (const organize of ['folders', 'newest']) {
+      const view = buildChatsView({ ...input, groups, organize })
+      const listed = [...view.needsYou, ...view.running, ...view.pinned, ...view.recent, ...view.folders.flatMap((folder) => folder.rows)].map((row) => row.threadId)
+      assert.deepEqual(listed.filter((id) => id === 'everything' || id === 'tripChannel'), [], `Everything ${name} is listed (${organize})`)
+      assert.deepEqual(ids(view.needsYou), ['payments', 'weekly'], `${name} (${organize})`)
+      assert.deepEqual(ids(filterChatRows(view, 'running')), ['vue'], `${name} (${organize})`)
+    }
+    const home = buildChatsView({ ...input, groups }).folders.find((folder) => folder.projectName === 'home')
+    assert.deepEqual({ ...home.counts, total: home.total }, { needsYou: 0, running: 0, unread: 1, total: 4 }, `${name}: a folder counts only the chats Chats lists`)
+  }
 })
 
 test('folder counts cover every chat in the folder, wherever it is listed', () => {
@@ -145,27 +173,24 @@ test('folder counts cover every chat in the folder, wherever it is listed', () =
   assert.equal(folderCountsLine({ needsYou: 0, running: 0, unread: 0 }), '')
 })
 
-test('rows say what they wait on or do, label task, channel and helper chats, and keep the unread mark', () => {
+test('rows say what they wait on or do, label task and helper chats, and keep the unread mark', () => {
   const view = buildChatsView(scenario().input)
   const byId = new Map([...view.needsYou, ...view.running, ...view.pinned, ...view.recent, ...view.folders.flatMap((folder) => folder.rows)].map((row) => [row.threadId, row]))
   const pick = (id) => { const row = byId.get(id); return { state: row.state, detail: row.detail, kind: row.kind, title: row.title, unread: row.unread, pinned: row.pinned } }
   assert.deepEqual(pick('payments'), { state: 'needs_ok', detail: 'Run the tests after adding the cache.', kind: 'task', title: 'Chat payments', unread: false, pinned: false })
   assert.deepEqual(pick('weekly'), { state: 'decision', detail: 'Which day should the weekly report go out?', kind: 'chat', title: 'Chat weekly', unread: false, pinned: false })
   assert.deepEqual(pick('vue'), { state: 'working', detail: 'Running wc -l', kind: 'chat', title: 'Chat vue', unread: false, pinned: true })
-  assert.deepEqual(pick('everything'), { state: 'working', detail: 'Searching the web', kind: 'channel', title: 'Everything', unread: false, pinned: false })
-  assert.equal(byId.get('everything').projectName, '')
   assert.deepEqual(pick('release'), { state: 'finished', detail: '', kind: 'chat', title: 'Chat release', unread: true, pinned: false })
   assert.deepEqual(pick('rental'), { state: 'finished', detail: '', kind: 'task', title: 'Chat rental', unread: true, pinned: false })
   assert.deepEqual(pick('disk'), { state: 'failed', detail: '', kind: 'chat', title: 'Chat disk', unread: false, pinned: false })
   assert.deepEqual(pick('login'), { state: 'finished', detail: '', kind: 'chat', title: 'Chat login', unread: false, pinned: false })
 })
 
-test("a row marks only what sets a chat apart: a glyph for a task's chat, a channel's chat or a helper, and Codex in a word, never Claude", () => {
+test("a row marks only what sets a chat apart: a glyph for a task's chat or a helper, and Codex in a word, never Claude", () => {
   const claude = (name) => `claude-${name}-0000-4000-8000-000000000000`
   const codex = '019b1e2f-3a4b-7c5d-8e6f-7a8b9c0d1e2f'
   assert.deepEqual(chatRowMarks({ threadId: claude('a'), kind: 'chat' }), { glyph: null, codex: false }, 'a Claude chat of his own carries no mark')
   assert.deepEqual(chatRowMarks({ threadId: claude('b'), kind: 'task' }), { glyph: 'task', codex: false }, "a task's chat has the checklist glyph, not a word")
-  assert.deepEqual(chatRowMarks({ threadId: claude('c'), kind: 'channel' }), { glyph: 'channel', codex: false }, "a channel's chat has a glyph, not the word CHANNEL")
   assert.deepEqual(chatRowMarks({ threadId: claude('d'), kind: 'helper' }), { glyph: 'helper', codex: false }, 'a helper has a glyph, not the word HELPER')
   assert.deepEqual(chatRowMarks({ threadId: codex, kind: 'chat' }), { glyph: null, codex: true }, 'Codex is the exception, so it says so')
   assert.deepEqual(chatRowMarks({ threadId: codex, kind: 'task' }), { glyph: 'task', codex: true })
@@ -312,7 +337,7 @@ test('newest first lists every chat at rest under Recent, with no Show more or S
 
 test('filters keep the chats replying now, or the unread ones newest first with those read meanwhile', () => {
   const view = buildChatsView(scenario().input)
-  assert.deepEqual(ids(filterChatRows(view, 'running')), ['vue', 'everything'])
+  assert.deepEqual(ids(filterChatRows(view, 'running')), ['vue'])
   assert.deepEqual(ids(filterChatRows(view, 'unread')), ['release', 'rental', 'radar'])
   assert.deepEqual(ids(filterChatRows(view, 'unread', new Set(['login']))), ['release', 'rental', 'login', 'radar'])
 })
@@ -366,7 +391,7 @@ test('a chat archived with a swipe offers Undo, which brings it back pinned wher
   assert.deepEqual(after(archivedChat(8, 'claude-b', 'B', pinned), []).steps, { pin: { threadId: 'claude-b', pinned: true }, order: null }, 'the only pin left')
 })
 
-test("the Chats tab's dot is amber while a chat needs Jo or the Mac can't run chats, orange for news in his own chats", () => {
+test("the Chats tab's dot is amber while one of his chats needs Jo or the Mac can't run chats, orange for news in his own chats", () => {
   const channels = new Set(['channel-chat'])
   const dot = (fields) => chatsTabDot({ needsYou: [], unread: [], channelThreadIds: channels, healthProblems: 0, ...fields })
   assert.equal(dot({}), null)
@@ -374,4 +399,51 @@ test("the Chats tab's dot is amber while a chat needs Jo or the Mac can't run ch
   assert.equal(dot({ healthProblems: 1, unread: ['b'] }), 'attention', 'Claude signed out outweighs news')
   assert.equal(dot({ unread: ['b'] }), 'unread')
   assert.equal(dot({ unread: ['channel-chat'] }), null, "a channel's chat with news shows on the Chat tab")
+  assert.equal(dot({ needsYou: ['channel-chat'] }), null, "a channel's chat waiting on Jo is not in Chats, so it shows on the Chat tab")
+  assert.equal(dot({ needsYou: ['channel-chat'], unread: ['b'] }), 'unread')
+})
+
+/** The scenario's channels as the channels list has them, and one whose chat isn't made yet. */
+const CHANNELS = [
+  { id: 'everything', threadId: 'everything' },
+  { id: 'ch_trip', threadId: 'tripChannel' },
+  { id: 'ch_new', threadId: null },
+]
+
+function liveChannels(changes) {
+  const { input } = scenario(changes)
+  return channelActivity(CHANNELS, input.chats, input.decisions)
+}
+
+test("a channel says where it lives what its chat is doing: its step while it works, what it needs while it waits on Jo, nothing at rest", () => {
+  assert.deepEqual(liveChannels(), { everything: { state: 'working', label: 'Searching the web' } }, 'Everything replying says its step; Japan trip at rest and a channel with no chat yet say nothing')
+  assert.deepEqual(liveChannels({ liveSteps: { everything: '' } }).everything, { state: 'working', label: 'Working' }, 'no step known yet')
+  assert.deepEqual(liveChannels({ threads: { tripChannel: thread('tripChannel', 'trip', 1, { title: 'Japan trip', hasBackgroundTasks: true }) } }).ch_trip, { state: 'working', label: 'Background task running' })
+
+  const approval = { id: 11, method: 'item/commandExecution/requestApproval', threadId: 'tripChannel', receivedAtIso: minutesAgo(1), params: { command: 'npm test' } }
+  const question = { id: 12, method: 'item/tool/requestUserInput', threadId: 'everything', receivedAtIso: minutesAgo(1), params: { questions: [{ question: 'Which inbox should I clear first?' }] } }
+  assert.deepEqual(liveChannels({ pendingRequests: [approval] }).ch_trip, { state: 'needs_ok', label: 'Needs your OK' })
+  assert.deepEqual(liveChannels({ pendingRequests: [question] }).everything, { state: 'needs_answer', label: 'Needs your answer' }, 'a question outweighs its reply still running')
+  assert.deepEqual(liveChannels({ decisions: { tripChannel: { title: 'Which car should I book?', at: minutesAgo(1) } } }).ch_trip, { state: 'needs_answer', label: 'Needs your answer' }, 'an open decision once its reply has ended')
+  assert.deepEqual(liveChannels({ decisions: { everything: { title: 'Which card should I pay first?', at: minutesAgo(1) } } }).everything, { state: 'working', label: 'Searching the web' }, 'a decision posted mid-reply waits until the reply ends')
+
+  // A channel resting while its helper works is at work, as the parent of a helper is in Chats.
+  const threads = [thread('everything', 'home', 3, { title: 'Everything' }), thread('reader', 'home', 1, { title: 'Read the inbox', inProgress: true, parentThreadId: 'everything', isInternalSubagent: true })]
+  const activity = selectNotificationActivity({ threads, threadSources: { reader: { isInternalSubagent: true, parentThreadId: 'everything' } }, pendingRequests: [], history: [], dismissedActivityByThreadId: {} })
+  assert.deepEqual(channelActivity(CHANNELS, { activity, threads, liveSteps: {} }), { everything: { state: 'working', label: 'Waiting on 1 helper' } })
+})
+
+test("the Chat tab's dot is amber while a channel needs Jo, orange while the channel it opens has news, blue while a channel works, and none on the Chat tab", () => {
+  const working = { state: 'working', label: 'Searching Gmail' }
+  const asking = { state: 'needs_ok', label: 'Needs your OK' }
+  const dot = (fields) => chatTabDot({ activity: {}, currentUnread: false, onChatTab: false, ...fields })
+  assert.equal(dot({}), null)
+  assert.equal(dot({ activity: { everything: working } }), 'working', 'Everything checking the mail while Jo is in Chats')
+  assert.equal(dot({ activity: { everything: working, ch_trip: asking } }), 'attention', 'a channel waiting on Jo outweighs one at work')
+  assert.equal(dot({ activity: { ch_trip: { state: 'needs_answer', label: 'Needs your answer' } }, currentUnread: true }), 'attention', 'and news')
+  assert.equal(dot({ currentUnread: true }), 'unread')
+  assert.equal(dot({ activity: { ch_trip: working }, currentUnread: true }), 'unread', 'news is for Jo to read; work elsewhere needs nothing from him')
+  for (const fields of [{ activity: { everything: working } }, { activity: { ch_trip: asking } }, { currentUnread: true }]) {
+    assert.equal(dot({ ...fields, onChatTab: true }), null, "on the Chat tab its channel says its own state, and the drawer the others'")
+  }
 })

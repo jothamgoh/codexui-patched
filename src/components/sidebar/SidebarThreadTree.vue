@@ -307,7 +307,7 @@ const props = defineProps<{
   chatActivity: ChatActivityInput
   /** Each chat's open decision card. */
   decisions: Record<string, { title: string; at: string }>
-  /** Channels' chats, by the channel's name. */
+  /** Channels' chats, by the channel's name: Chats never lists them. */
   channelNames: Record<string, string>
   /** Started tasks' chats. */
   taskThreadIds: string[]
@@ -718,7 +718,7 @@ function normalizeThreadLabel(value: string): string {
 /** Where a row's chat lives, after its line: its folder, or a helper's parent. Nothing inside its own folder. */
 function rowWhere(row: ChatRow, inFolder: boolean): string {
   if (row.kind === 'helper') return row.parentTitle
-  if (inFolder || row.kind === 'channel' || !row.projectName) return ''
+  if (inFolder || !row.projectName) return ''
   return getProjectDisplayName(row.projectName)
 }
 
@@ -732,7 +732,7 @@ function rowProps(row: ChatRow, scope: ThreadDragScope | null, projectName = '',
     where: rowWhere(row, scope === 'project'),
     active: threadId === props.selectedThreadId,
     shortcut: props.showShortcutHints ? getShortcutLabel(threadId) : '',
-    actions: row.thread !== null && row.kind !== 'channel' && row.kind !== 'helper',
+    actions: row.thread !== null && row.kind !== 'helper',
     renaming: renamingThreadId.value === threadId,
     renameDraft: threadRenameDraft.value,
     'onUpdate:renameDraft': (value: string) => { threadRenameDraft.value = value },

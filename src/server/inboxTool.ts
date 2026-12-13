@@ -151,7 +151,7 @@ export function createInboxTool(inbox: Pick<InboxService, 'post'>) {
     const replaced = replacedId
       ? ` It replaces ${replacedId}.`
       : request.replacesItemId ? ` ${request.replacesItemId} was not an open card from this chat, so nothing was replaced.` : ''
-    return `Posted to the user's Tasks list as ${item.id}.${replaced}${shortenedNote(shortened)} Their answer will arrive later as a message in this chat starting with [Inbox]; don't wait or poll for it.`
+    return `Posted the card as ${item.id}.${replaced}${shortenedNote(shortened)} Their answer will arrive later as a message in this chat starting with [Inbox]; don't wait or poll for it.`
   }
 
   /** The item/tool/call handler: { threadId, arguments } in, a dynamic tool result out. */

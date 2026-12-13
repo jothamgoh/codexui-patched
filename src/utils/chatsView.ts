@@ -17,7 +17,7 @@ import { formatTimeAgo } from './relativeTime'
  * ones replying now, his pinned chats, the latest chats across folders, then the rest in their
  * folders. Each chat is listed once. The phone's Chats tab and the desktop sidebar both show it.
  * Like Duet's Sessions, it holds only Jo's own chats: a channel's chat is never listed, even while
- * it replies or needs him, since its channel shows that.
+ * it replies or needs him, since its channel shows that (channelActivity.ts).
  */
 
 /** How many chats Recent lists before the rest go into their folders. */
@@ -317,7 +317,7 @@ export type ChatsTabDot = 'attention' | 'unread'
 /**
  * The Chats tab's dot, Duet's way: amber while one of Jo's chats waits on him or the Mac can't run
  * chats, orange while one of his chats has news; none otherwise. A channel's chat is not one of the
- * chats Chats lists, so it never marks this tab.
+ * chats Chats lists, so it never marks this tab: it marks the Chat tab (chatTabDot).
  */
 export function chatsTabDot(input: {
   /** Chats waiting on Jo's OK, answer or decision. */

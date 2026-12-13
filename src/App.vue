@@ -7,6 +7,7 @@
           :channels="channelList"
           :selected-id="currentChannel.id"
           :dots="channelDots"
+          :activity="channelActivityById"
           @select="openChannel"
           @edit="editChannel"
           @create="createChannelSheet"
@@ -605,6 +606,7 @@ import { chatStatusReader, shownInboxCards } from './utils/notificationActivity'
 import { refreshProviderHealth, useProviderHealth } from './composables/useProviderHealth'
 import MacHealthBanner from './components/sidebar/MacHealthBanner.vue'
 import MacStatus from './components/sidebar/MacStatus.vue'
+import { channelActivity, chatTabDot } from './utils/channelActivity'
 import { chatsTabDot } from './utils/chatsView'
 import BottomSheet from './components/ui/sheet/BottomSheet.vue'
 import MoreSheet, { type MoreAction } from './components/content/chrome/MoreSheet.vue'
@@ -1130,6 +1132,8 @@ const channelDots = computed(() => channelDotsFor(
   channelList.value,
   new Set(notificationThreads.value.filter((thread) => thread.unread).map((thread) => thread.id)),
 ))
+/** What each channel's chat is doing while it works or waits on Jo: its row in the drawer, and the Chat tab, say it. */
+const channelActivityById = computed(() => channelActivity(channelList.value, taskStates.chatActivity.value, openDecisionByThreadId.value))
 const chatStatusForTasks = computed(() => chatStatusReader(taskStates.chatActivity.value))
 const tasksBase = computed(() => ({
   todos: todosForTasks.value,
@@ -1160,11 +1164,12 @@ const macHealth = useProviderHealth({
   })),
 })
 const tabDots = computed(() => {
-  const dots: Partial<Record<PhoneTab, 'attention' | 'unread'>> = {}
+  const dots: Partial<Record<PhoneTab, 'attention' | 'unread' | 'working'>> = {}
   if (tasksNeedYou.value > 0) dots.tasks = 'attention'
   else if (everythingTasks.value.sections.some((section) => section.rows.some((row) => row.unread))) dots.tasks = 'unread'
   const channelThread = currentChannel.value.threadId ? notificationThreads.value.find((thread) => thread.id === currentChannel.value.threadId) : null
-  if (channelThread?.unread && phoneTab.value !== 'chat') dots.chat = 'unread'
+  const chat = chatTabDot({ activity: channelActivityById.value, currentUnread: channelThread?.unread === true, onChatTab: phoneTab.value === 'chat' })
+  if (chat) dots.chat = chat
   const chats = chatsTabDot({
     needsYou: chatsNeedYouIds.value,
     unread: taskStates.activity.value.unreadActivity.map((item) => item.threadId),

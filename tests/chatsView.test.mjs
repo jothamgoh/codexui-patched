@@ -17,6 +17,7 @@ async function loadModule(path) {
 
 const { buildChatsView, chatRowLine, chatRowMarks, chatsTabDot, filterChatRows, folderCountsLine, mergeSubsetOrder, nextRecentLimit, RECENT_CHAT_LIMIT } = await loadModule('../src/utils/chatsView.ts')
 const { selectNotificationActivity } = await loadModule('../src/utils/notificationActivity.ts')
+const { channelActivity, chatTabDot } = await loadModule('../src/utils/channelActivity.ts')
 const { formatTimeAgo } = await loadModule('../src/utils/relativeTime.ts')
 
 const NOW = Date.UTC(2026, 11, 12, 9, 0, 0)
@@ -400,4 +401,49 @@ test("the Chats tab's dot is amber while one of his chats needs Jo or the Mac ca
   assert.equal(dot({ unread: ['channel-chat'] }), null, "a channel's chat with news shows on the Chat tab")
   assert.equal(dot({ needsYou: ['channel-chat'] }), null, "a channel's chat waiting on Jo is not in Chats, so it shows on the Chat tab")
   assert.equal(dot({ needsYou: ['channel-chat'], unread: ['b'] }), 'unread')
+})
+
+/** The scenario's channels as the channels list has them, and one whose chat isn't made yet. */
+const CHANNELS = [
+  { id: 'everything', threadId: 'everything' },
+  { id: 'ch_trip', threadId: 'tripChannel' },
+  { id: 'ch_new', threadId: null },
+]
+
+function liveChannels(changes) {
+  const { input } = scenario(changes)
+  return channelActivity(CHANNELS, input.chats, input.decisions)
+}
+
+test("a channel says where it lives what its chat is doing: its step while it works, what it needs while it waits on Jo, nothing at rest", () => {
+  assert.deepEqual(liveChannels(), { everything: { state: 'working', label: 'Searching the web' } }, 'Everything replying says its step; Japan trip at rest and a channel with no chat yet say nothing')
+  assert.deepEqual(liveChannels({ liveSteps: { everything: '' } }).everything, { state: 'working', label: 'Working' }, 'no step known yet')
+  assert.deepEqual(liveChannels({ threads: { tripChannel: thread('tripChannel', 'trip', 1, { title: 'Japan trip', hasBackgroundTasks: true }) } }).ch_trip, { state: 'working', label: 'Background task running' })
+
+  const approval = { id: 11, method: 'item/commandExecution/requestApproval', threadId: 'tripChannel', receivedAtIso: minutesAgo(1), params: { command: 'npm test' } }
+  const question = { id: 12, method: 'item/tool/requestUserInput', threadId: 'everything', receivedAtIso: minutesAgo(1), params: { questions: [{ question: 'Which inbox should I clear first?' }] } }
+  assert.deepEqual(liveChannels({ pendingRequests: [approval] }).ch_trip, { state: 'needs_ok', label: 'Needs your OK' })
+  assert.deepEqual(liveChannels({ pendingRequests: [question] }).everything, { state: 'needs_answer', label: 'Needs your answer' }, 'a question outweighs its reply still running')
+  assert.deepEqual(liveChannels({ decisions: { tripChannel: { title: 'Which car should I book?', at: minutesAgo(1) } } }).ch_trip, { state: 'needs_answer', label: 'Needs your answer' }, 'an open decision once its reply has ended')
+  assert.deepEqual(liveChannels({ decisions: { everything: { title: 'Which card should I pay first?', at: minutesAgo(1) } } }).everything, { state: 'working', label: 'Searching the web' }, 'a decision posted mid-reply waits until the reply ends')
+
+  // A channel resting while its helper works is at work, as the parent of a helper is in Chats.
+  const threads = [thread('everything', 'home', 3, { title: 'Everything' }), thread('reader', 'home', 1, { title: 'Read the inbox', inProgress: true, parentThreadId: 'everything', isInternalSubagent: true })]
+  const activity = selectNotificationActivity({ threads, threadSources: { reader: { isInternalSubagent: true, parentThreadId: 'everything' } }, pendingRequests: [], history: [], dismissedActivityByThreadId: {} })
+  assert.deepEqual(channelActivity(CHANNELS, { activity, threads, liveSteps: {} }), { everything: { state: 'working', label: 'Waiting on 1 helper' } })
+})
+
+test("the Chat tab's dot is amber while a channel needs Jo, orange while the channel it opens has news, blue while a channel works, and none on the Chat tab", () => {
+  const working = { state: 'working', label: 'Searching Gmail' }
+  const asking = { state: 'needs_ok', label: 'Needs your OK' }
+  const dot = (fields) => chatTabDot({ activity: {}, currentUnread: false, onChatTab: false, ...fields })
+  assert.equal(dot({}), null)
+  assert.equal(dot({ activity: { everything: working } }), 'working', 'Everything checking the mail while Jo is in Chats')
+  assert.equal(dot({ activity: { everything: working, ch_trip: asking } }), 'attention', 'a channel waiting on Jo outweighs one at work')
+  assert.equal(dot({ activity: { ch_trip: { state: 'needs_answer', label: 'Needs your answer' } }, currentUnread: true }), 'attention', 'and news')
+  assert.equal(dot({ currentUnread: true }), 'unread')
+  assert.equal(dot({ activity: { ch_trip: working }, currentUnread: true }), 'unread', 'news is for Jo to read; work elsewhere needs nothing from him')
+  for (const fields of [{ activity: { everything: working } }, { activity: { ch_trip: asking } }, { currentUnread: true }]) {
+    assert.equal(dot({ ...fields, onChatTab: true }), null, "on the Chat tab its channel says its own state, and the drawer the others'")
+  }
 })

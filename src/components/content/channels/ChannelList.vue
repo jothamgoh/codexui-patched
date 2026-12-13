@@ -14,9 +14,9 @@
             <ChannelIcon :icon="root.icon" :color="root.color" :size="variant === 'sidebar' ? 'small' : 'medium'" :tile="variant !== 'sidebar'" />
             <span class="channel-list-text">
               <span class="channel-list-name">{{ root.name }}</span>
-              <span class="channel-list-note">Your main channel</span>
+              <ChannelRowLine class="channel-list-note" :activity="activity[root.id]" note="Your main channel" />
             </span>
-            <span v-if="dots[root.id]" class="channel-list-dot" :class="`is-${dots[root.id]}`" role="img" :aria-label="DOT_LABELS[dots[root.id]!]" />
+            <span v-if="dotOf(root.id)" class="channel-list-dot" :class="`is-${dotOf(root.id)}`" role="img" :aria-label="DOT_LABELS[dotOf(root.id)!]" />
           </button>
           <button
             v-if="!picking"
@@ -49,9 +49,9 @@
                 <ChannelIcon :icon="channel.icon" :color="channel.color" :size="variant === 'sidebar' ? 'small' : 'medium'" :tile="variant !== 'sidebar'" />
                 <span class="channel-list-text">
                   <span class="channel-list-name">{{ channel.name }}</span>
-                  <span v-if="purposeOf(channel)" class="channel-list-note">{{ purposeOf(channel) }}</span>
+                  <ChannelRowLine v-if="activity[channel.id] || purposeOf(channel)" class="channel-list-note" :activity="activity[channel.id]" :note="purposeOf(channel)" />
                 </span>
-                <span v-if="dots[channel.id]" class="channel-list-dot" :class="`is-${dots[channel.id]}`" role="img" :aria-label="DOT_LABELS[dots[channel.id]!]" />
+                <span v-if="dotOf(channel.id)" class="channel-list-dot" :class="`is-${dotOf(channel.id)}`" role="img" :aria-label="DOT_LABELS[dotOf(channel.id)!]" />
               </button>
               <button
                 v-if="!picking"
@@ -81,16 +81,20 @@
 import { computed } from 'vue'
 import { Ellipsis, Plus } from '@lucide/vue'
 import type { Channel } from '../../../types/channels'
+import type { ChannelActivity } from '../../../utils/channelActivity'
 import { isRootChannel, subChannels } from '../../../utils/channelTree'
 import type { ChannelDot } from '../../../utils/tasksView'
 import ChannelIcon from './ChannelIcon.vue'
+import ChannelRowLine from './ChannelRowLine.vue'
 
 /**
  * The channels as Duet's drawer draws them: Everything on top, "Your main channel", and every other
  * channel under it on a thin └ line, with its purpose and a dot when something there needs Jo or
- * has news, then "New channel", which makes one under Everything. Each one can be edited, or
- * deleted from its edit sheet. The phone drawer, the desktop sidebar and the desktop picker use it;
- * a task's "Move to another channel" picks from it (`picking`), without edit buttons or New channel.
+ * has news, then "New channel", which makes one under Everything. While a channel's chat works or
+ * waits on Jo, its row says so in place of its purpose (ChannelRowLine), since Chats doesn't list
+ * a channel's chat. Each one can be edited, or deleted from its edit sheet. The phone drawer, the
+ * desktop sidebar and the desktop picker use it; a task's "Move to another channel" picks from it
+ * (`picking`), without edit buttons or New channel.
  */
 const props = withDefaults(defineProps<{
   channels: Channel[]
@@ -99,9 +103,11 @@ const props = withDefaults(defineProps<{
   variant?: 'drawer' | 'sidebar' | 'sheet'
   /** Each channel's dot, by id: something in it needs Jo, or it has news; a channel with neither has none. */
   dots?: Record<string, ChannelDot>
+  /** What each channel's chat is doing while it works or waits on Jo, by id (channelActivity). */
+  activity?: Record<string, ChannelActivity>
   /** Only picks a channel: no edit buttons, and no New channel. */
   picking?: boolean
-}>(), { variant: 'drawer', dots: () => ({}), picking: false })
+}>(), { variant: 'drawer', dots: () => ({}), activity: () => ({}), picking: false })
 
 const emit = defineEmits<{
   (event: 'select', channelId: string): void
@@ -116,6 +122,12 @@ const subs = computed(() => subChannels(props.channels))
 
 function purposeOf(channel: Channel): string {
   return channel.purpose.replace(/\s+/gu, ' ').trim()
+}
+
+/** A channel whose chat waits on Jo needs him, whatever its tasks say; else its dot as given. */
+function dotOf(channelId: string): ChannelDot | undefined {
+  const live = props.activity[channelId]
+  return live && live.state !== 'working' ? 'attention' : props.dots[channelId]
 }
 </script>
 

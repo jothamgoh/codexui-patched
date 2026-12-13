@@ -4,8 +4,11 @@ import { INBOX_TOOL_NAME } from '../api/inbox'
 import { INBOX_KINDS, INBOX_PRIORITIES, type InboxEvidence } from '../types/inbox'
 import { clipAtWord, shortenedNote, type Shortening } from '../utils/clipText'
 import type { InboxPostRequest, InboxService } from './inboxService'
+import { InboxRequestError, type InboxCloseResult } from './inboxStore'
 
 const MAX_TITLE_LENGTH = 120
+/** A closed card's reason: a few words, as its row shows them after "Closed by …". */
+const MAX_CLOSE_REASON_LENGTH = 120
 const MAX_SUMMARY_LENGTH = 8_000
 const MAX_RECOMMENDATION_LENGTH = 1_000
 const MAX_LABEL_LENGTH = 200
@@ -15,21 +18,20 @@ const MAX_EVIDENCE = 12
 export const INBOX_DYNAMIC_TOOL_SPEC = {
   name: INBOX_TOOL_NAME,
   description:
-    "Post a card on the user's Tasks list in CodexUI, which they answer from any device, often their phone. Their answer comes back later as a new message in this chat starting with [Inbox]. The call returns at once: don't wait or poll for the answer; carry on with other work, or end your turn if you can't.",
+    "Post a card on the user's Tasks list in CodexUI, which they answer from any device, often their phone. Their answer comes back later as a new message in this chat starting with [Inbox]. The call returns at once: don't wait or poll for the answer; carry on with other work, or end your turn if you can't. To close a card this chat posted, give only closeItemId and closeReason.",
   inputSchema: {
     type: 'object',
     additionalProperties: false,
-    required: ['kind', 'title', 'summary'],
     properties: {
       kind: {
         type: 'string',
         enum: [...INBOX_KINDS],
-        description: 'decision: a choice only the user can make. review: finished work that needs sign-off, with proof. fyi: news, no answer needed.',
+        description: 'decision: a choice only the user can make. review: finished work that needs sign-off, with proof. fyi: news, no answer needed. Required to post a card.',
       },
-      title: { type: 'string', description: 'The question or the outcome in plain words, under 80 characters: "Which car should I book for 23 to 30 Jan?", "Release notes for 2.4 are ready to publish".' },
+      title: { type: 'string', description: 'The question or the outcome in plain words, under 80 characters: "Which car should I book for 23 to 30 Jan?", "Release notes for 2.4 are ready to publish". Required to post a card.' },
       summary: {
         type: 'string',
-        description: 'Markdown the user can decide from on a phone, without opening this chat. Lead with the outcome in one sentence, then one item per line as "Topic: plain sentence" with the real numbers and dates: what you ask or what changed, how you checked it, the trade-offs, and what you didn\'t do or couldn\'t check.',
+        description: 'Markdown the user can decide from on a phone, without opening this chat. Lead with the outcome in one sentence, then one item per line as "Topic: plain sentence" with the real numbers and dates: what you ask or what changed, how you checked it, the trade-offs, and what you didn\'t do or couldn\'t check. Required to post a card.',
       },
       recommendation: { type: 'string', description: 'What you suggest and why, in a sentence: "I suggest the JR Fit, since its counter is inside the station."' },
       options: { type: 'array', items: { type: 'string' }, description: 'For a decision: 2 to 6 short choices. Leave it out to ask for a typed answer.' },
@@ -52,6 +54,14 @@ export const INBOX_DYNAMIC_TOOL_SPEC = {
         description: "normal unless set. urgent only when work is blocked or something is broken for users; low for what can wait days. Low cards and fyis don't alert the user's devices.",
       },
       replacesItemId: { type: 'string', description: 'The id of an open card this chat posted earlier, to replace it with this one.' },
+      closeItemId: {
+        type: 'string',
+        description: 'The id of an open card this chat posted, to close it without posting a new one: when the user answered its question in chat, or it no longer applies. No alert goes out and no answer comes back.',
+      },
+      closeReason: {
+        type: 'string',
+        description: 'With closeItemId: a few words why, as the user reads them on the card: "You answered in chat", "No longer needed: the trip is cancelled".',
+      },
     },
   },
 } satisfies Record<string, unknown>
@@ -133,15 +143,75 @@ export function parseInboxPostArguments(value: unknown, shortened: Shortening[] 
   }
 }
 
+/** What one call asks for: a card to post, or a card this chat posted to close, with why. */
+export type InboxToolRequest =
+  | { action: 'post'; card: InboxPostRequest }
+  | { action: 'close'; itemId: string; reason: string }
+
+/** The arguments that describe a card to post, which a call that closes one leaves out. */
+const POST_FIELDS = ['kind', 'title', 'summary', 'recommendation', 'options', 'evidence', 'priority', 'replacesItemId'] as const
+
+function isGiven(value: unknown): boolean {
+  if (typeof value === 'string') return value.trim() !== ''
+  if (Array.isArray(value)) return value.length > 0
+  return value !== undefined && value !== null
+}
+
+/**
+ * What a call asks for: with closeItemId, closing that card, else posting one
+ * (parseInboxPostArguments). A call does one or the other; each error says how to fix it.
+ */
+export function parseInboxToolArguments(value: unknown, shortened: Shortening[] = []): InboxToolRequest {
+  const args = asRecord(value) ?? {}
+  const itemId = readText(args.closeItemId)
+  if (!itemId) {
+    if (isGiven(args.closeReason)) throw new Error('closeReason goes with closeItemId, the id of the card to close.')
+    return { action: 'post', card: parseInboxPostArguments(args, shortened) }
+  }
+  const posting = POST_FIELDS.filter((field) => isGiven(args[field]))
+  if (posting.length > 0) {
+    throw new Error(`A call closes a card or posts one: to close ${itemId}, give only closeItemId and closeReason, and leave out ${posting.join(', ')}. To swap a card for a new one, post the new card with replacesItemId.`)
+  }
+  const reason = readLine(args.closeReason).replace(/\.$/u, '')
+  if (!reason) throw new Error('closeReason is required: a few words why, as the user reads them, such as "You answered in chat".')
+  return { action: 'close', itemId, reason: fit(reason, 'closeReason', MAX_CLOSE_REASON_LENGTH, shortened) }
+}
+
+/** What closing a card did, for the model: closed, or why nothing changed. */
+function closeResultText(result: InboxCloseResult, shortened: readonly Shortening[]): string {
+  const { item } = result
+  const card = `${item.id} (“${item.title}”)`
+  if (result.closed) return `Closed ${card}.${shortenedNote(shortened)} No alert goes out, and no answer will come.`
+  switch (item.status) {
+    case 'closed':
+      return `${card} was already closed (“${item.reason}”), so nothing changed.`
+    case 'withdrawn':
+      return `${card} was replaced by ${item.replacedById}, so nothing changed. Close ${item.replacedById} instead if it no longer applies.`
+    case 'resolved':
+      return `${card} was already answered, so nothing changed.${item.delivery.state === 'waiting' ? ' The answer will arrive as a message in this chat starting with [Inbox].' : ''}`
+  }
+}
+
 export type InboxTool = ReturnType<typeof createInboxTool>
 
 /** The inbox_post tool, for Codex chats as a dynamic tool and for Claude chats through claudeInboxTool.ts. */
-export function createInboxTool(inbox: Pick<InboxService, 'post'>) {
+export function createInboxTool(inbox: Pick<InboxService, 'post' | 'close'>) {
+  const closeCard = async (threadId: string, itemId: string, reason: string): Promise<InboxCloseResult> => {
+    try {
+      return await inbox.close(threadId, itemId, reason)
+    } catch (error) {
+      if (error instanceof InboxRequestError && error.status === 404) throw new Error(`No card has the id ${itemId}: use the id inbox_post answered with when it posted the card.`)
+      throw error
+    }
+  }
+
   /** Carries out one call from the chat `threadId` and answers with what to tell the model. */
   const run = async (threadId: string, args: Record<string, unknown>): Promise<string> => {
     if (!threadId) throw new Error('inbox_post could not tell which chat called it.')
     const shortened: Shortening[] = []
-    const request = parseInboxPostArguments(args, shortened)
+    const parsed = parseInboxToolArguments(args, shortened)
+    if (parsed.action === 'close') return closeResultText(await closeCard(threadId, parsed.itemId, parsed.reason), shortened)
+    const request = parsed.card
     const missing: string[] = []
     for (const entry of request.evidence) {
       if ('path' in entry) await access(entry.path).catch(() => missing.push(entry.path))

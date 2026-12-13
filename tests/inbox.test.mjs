@@ -34,6 +34,7 @@ const {
   InboxService,
   createInboxTool,
   parseInboxPostArguments,
+  parseInboxToolArguments,
   INBOX_DYNAMIC_TOOL_SPEC,
   INBOX_TOOL_INSTRUCTIONS,
   createClaudeInboxTool,
@@ -388,7 +389,7 @@ test('the tool tells agents when to post, how cards differ from to-dos and repli
   assert.match(text, /\[Inbox\]/u)
   assert.match(text, /don't wait or poll/u)
   assert.match(text, /Post a review when a \[Task\] note shows finished work the user should sign off\./u)
-  assert.ok(text.length < 1_000, `keep it short (${String(text.length)} characters)`)
+  assert.ok(text.length < 1_100, `keep it short (${String(text.length)} characters)`)
   const { summary, title, recommendation } = INBOX_DYNAMIC_TOOL_SPEC.inputSchema.properties
   assert.match(summary.description, /Lead with the outcome in one sentence, then one item per line as "Topic: plain sentence" with the real numbers and dates/u)
   assert.match(summary.description, /what you didn't do or couldn't check/u)
@@ -402,7 +403,7 @@ test('Claude chats get the same tool, with the instructions in its description',
   const claudeTool = createClaudeInboxTool(createInboxTool(service))
   assert.equal(claudeTool.name, 'inbox_post')
   assert.ok(claudeTool.description.endsWith(INBOX_TOOL_INSTRUCTIONS))
-  assert.deepEqual(Object.keys(claudeTool.shape), ['kind', 'title', 'summary', 'recommendation', 'options', 'evidence', 'priority', 'replacesItemId'])
+  assert.deepEqual(Object.keys(claudeTool.shape), ['kind', 'title', 'summary', 'recommendation', 'options', 'evidence', 'priority', 'replacesItemId', 'closeItemId', 'closeReason'])
   assert.equal(claudeTool.shape.kind.safeParse('review').success, true)
   assert.equal(claudeTool.shape.kind.safeParse('memo').success, false)
   assert.equal(claudeTool.shape.evidence.safeParse([{ url: 'https://example.com' }]).success, true)
@@ -588,6 +589,63 @@ test("a chat closing its card sends nothing back to the chat and alerts nobody; 
   published.length = 0
   assert.equal((await service.close('thread-a', item.id, 'You answered in chat')).closed, false)
   assert.deepEqual(published, [], 'closing it again changes nothing, so nothing is published')
+})
+
+test('a call that closes a card gives only its id and a few words why; a call that mixes it with a card to post is refused, saying how to fix it', () => {
+  assert.deepEqual(parseInboxToolArguments({ closeItemId: ' ibx_0123456789ab ', closeReason: ' You answered\nin chat. ' }), { action: 'close', itemId: 'ibx_0123456789ab', reason: 'You answered in chat' })
+  assert.deepEqual(parseInboxToolArguments({ closeItemId: 'ibx_0123456789ab', closeReason: 'No longer needed', title: '', options: [], evidence: [] }).action, 'close', 'empty card fields are not a card')
+  assert.deepEqual(parseInboxToolArguments({ kind: 'fyi', title: 'Backup done', summary: 'Nothing failed.' }), { action: 'post', card: parseInboxPostArguments({ kind: 'fyi', title: 'Backup done', summary: 'Nothing failed.' }) })
+
+  const shortened = []
+  const long = parseInboxToolArguments({ closeItemId: 'ibx_0123456789ab', closeReason: 'No longer needed now that the trip is off, '.repeat(4) }, shortened)
+  assert.ok(long.reason.length <= 120 && long.reason.endsWith('…'), long.reason)
+  assert.deepEqual(shortened, [{ field: 'closeReason', limit: 120 }])
+
+  assert.throws(() => parseInboxToolArguments({ closeItemId: 'ibx_0123456789ab', closeReason: 'x', kind: 'decision', title: 'Which?', summary: 's' }),
+    /^Error: A call closes a card or posts one: to close ibx_0123456789ab, give only closeItemId and closeReason, and leave out kind, title, summary\. To swap a card for a new one, post the new card with replacesItemId\.$/u)
+  assert.throws(() => parseInboxToolArguments({ closeItemId: 'ibx_0123456789ab', closeReason: 'x', priority: 'low' }), /leave out priority\./u)
+  assert.throws(() => parseInboxToolArguments({ closeItemId: 'ibx_0123456789ab' }), /closeReason is required: a few words why, as the user reads them, such as "You answered in chat"\./u)
+  assert.throws(() => parseInboxToolArguments({ closeItemId: 'ibx_0123456789ab', closeReason: ' . ' }), /closeReason is required/u)
+  assert.throws(() => parseInboxToolArguments({ closeReason: 'You answered in chat' }), /closeReason goes with closeItemId, the id of the card to close\./u)
+  assert.throws(() => parseInboxToolArguments({}), /kind must be one of/u, 'with nothing to close, a call posts a card, which needs one')
+})
+
+test('a chat closes its card through the tool, as Codex and Claude call it: nothing is posted, and the answer says what happened', async (t) => {
+  const { store } = await setUpStore(t)
+  const { service, chats, published } = setUpService(store)
+  const tool = createInboxTool(service)
+  const asked = (await service.post('thread-a', draft({ kind: 'decision', title: 'Which change next?', options: ['Calm task page', 'Not yet'] }))).item
+  published.length = 0
+
+  const result = await tool.handleDynamicToolCall({ threadId: 'thread-a', turnId: 'turn-2', arguments: { closeItemId: asked.id, closeReason: 'You answered in chat' } })
+  assert.deepEqual(result, { contentItems: [{ type: 'inputText', text: `Closed ${asked.id} (“Which change next?”). No alert goes out, and no answer will come.` }], success: true })
+  const [only] = (await store.read()).items
+  assert.deepEqual([(await store.read()).items.length, only.status, only.reason], [1, 'closed', 'You answered in chat'], 'closed, and no card posted')
+  assert.deepEqual(published.map((entry) => entry.method), [INBOX_UPDATED_METHOD])
+  assert.equal(await tool.run('thread-a', { closeItemId: asked.id, closeReason: 'Never mind' }), `${asked.id} (“Which change next?”) was already closed (“You answered in chat”), so nothing changed.`)
+
+  const review = (await service.post('thread-a', draft({ title: 'Login fix' }))).item
+  chats.replying.add('thread-a')
+  await service.answer(review.id, { verdict: 'approve' })
+  assert.equal(await tool.run('thread-a', { closeItemId: review.id, closeReason: 'You answered in chat' }),
+    `${review.id} (“Login fix”) was already answered, so nothing changed. The answer will arrive as a message in this chat starting with [Inbox].`)
+  assert.equal((await itemById(store, review.id)).status, 'resolved', 'the answer stands')
+  const first = (await service.post('thread-a', draft({ title: 'Budget v1' }))).item
+  const second = (await service.post('thread-a', { ...draft({ title: 'Budget v2' }), replacesItemId: first.id })).item
+  assert.equal(await tool.run('thread-a', { closeItemId: first.id, closeReason: 'No longer needed' }),
+    `${first.id} (“Budget v1”) was replaced by ${second.id}, so nothing changed. Close ${second.id} instead if it no longer applies.`)
+
+  const theirs = (await service.post('thread-b', draft({ title: 'Theirs' }))).item
+  await assert.rejects(tool.run('thread-a', { closeItemId: theirs.id, closeReason: 'You answered in chat' }), /Only the chat that posted a card can close it, and another chat posted this one\./u)
+  assert.equal((await itemById(store, theirs.id)).status, 'open')
+  await assert.rejects(tool.run('thread-a', { closeItemId: 'ibx_000000000000', closeReason: 'You answered in chat' }), /^Error: No card has the id ibx_000000000000: use the id inbox_post answered with when it posted the card\.$/u)
+
+  const claudeTool = createClaudeInboxTool(tool)
+  for (const field of ['kind', 'title', 'summary']) assert.equal(claudeTool.shape[field].safeParse(undefined).success, true, `closing leaves ${field} out`)
+  const hotel = (await service.post('claude-session-1', draft({ kind: 'decision', title: 'Which hotel?', options: ['Hilton', 'Marriott'] }))).item
+  const answer = await claudeTool.handler({ threadId: 'claude-session-1', turnId: 'turn-1', model: 'claude-opus-5-5' }, { closeItemId: hotel.id, closeReason: 'No longer needed: the trip is cancelled' })
+  assert.equal(answer, `Closed ${hotel.id} (“Which hotel?”). No alert goes out, and no answer will come.`)
+  assert.equal((await itemById(store, hotel.id)).reason, 'No longer needed: the trip is cancelled')
 })
 
 // ── HTTP routes ──

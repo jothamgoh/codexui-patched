@@ -907,8 +907,8 @@ function onArchiveClick(row: ChatRow): void {
 }
 
 /**
- * Phones: a row's ⋯ (or a long press) opens Rename, Pin, Archive and Delete in a sheet; archiving
- * and deleting take a second tap there.
+ * Phones: a long press on a row opens Rename, Pin, Archive and Delete in a sheet; archiving and
+ * deleting take a second tap there.
  */
 const rowMenuRow = ref<ChatRow | null>(null)
 const rowMenuArchiveConfirm = ref(false)

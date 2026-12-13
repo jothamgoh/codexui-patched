@@ -1,4 +1,5 @@
 import type { UiProjectGroup, UiThread } from '../types/codex'
+import { isClaudeThreadId } from './chatProvider'
 import {
   activityThreadTitle,
   chatStatusReader,
@@ -251,6 +252,23 @@ export function filterChatRows(view: ChatsView, filter: Exclude<ChatsFilter, 'al
   return [...view.pinned, ...view.recent, ...view.folders.flatMap((folder) => folder.rows)]
     .filter((entry) => entry.unread || keepIds.has(entry.threadId))
     .sort(newestFirst)
+}
+
+/** A word after a chat's title, for what sets it apart: a channel's chat, a helper, a Codex chat. */
+export type ChatRowTag = 'Channel' | 'Helper' | 'Codex'
+
+/**
+ * What a Chats row says of the kind of chat it is. Only what sets a chat apart is marked, as Duet's
+ * rows carry no tags: a started task's chat has the Tasks tab's small checklist (`task`), a
+ * channel's chat and a helper say so in a word, and a Codex chat says Codex, since chats are
+ * Claude's unless they say otherwise.
+ */
+export function chatRowMarks(row: Pick<ChatRow, 'threadId' | 'kind'>): { task: boolean; tags: ChatRowTag[] } {
+  const tags: ChatRowTag[] = []
+  if (row.kind === 'channel') tags.push('Channel')
+  if (row.kind === 'helper') tags.push('Helper')
+  if (!isClaudeThreadId(row.threadId)) tags.push('Codex')
+  return { task: row.kind === 'task', tags }
 }
 
 export type ChatRowLine = { state: string; tone: InboxTone; detail: string }

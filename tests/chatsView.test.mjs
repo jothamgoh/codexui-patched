@@ -15,7 +15,7 @@ async function loadModule(path) {
   return import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].contents).toString('base64')}`)
 }
 
-const { buildChatsView, chatRowLine, chatsTabDot, filterChatRows, folderCountsLine, mergeSubsetOrder, nextRecentLimit, RECENT_CHAT_LIMIT } = await loadModule('../src/utils/chatsView.ts')
+const { buildChatsView, chatRowLine, chatRowMarks, chatsTabDot, filterChatRows, folderCountsLine, mergeSubsetOrder, nextRecentLimit, RECENT_CHAT_LIMIT } = await loadModule('../src/utils/chatsView.ts')
 const { selectNotificationActivity } = await loadModule('../src/utils/notificationActivity.ts')
 const { formatTimeAgo } = await loadModule('../src/utils/relativeTime.ts')
 
@@ -158,6 +158,17 @@ test('rows say what they wait on or do, label task, channel and helper chats, an
   assert.deepEqual(pick('rental'), { state: 'finished', detail: '', kind: 'task', title: 'Chat rental', unread: true, pinned: false })
   assert.deepEqual(pick('disk'), { state: 'failed', detail: '', kind: 'chat', title: 'Chat disk', unread: false, pinned: false })
   assert.deepEqual(pick('login'), { state: 'finished', detail: '', kind: 'chat', title: 'Chat login', unread: false, pinned: false })
+})
+
+test("a row marks only what sets a chat apart: a task's checklist, a channel's chat or a helper, and Codex, never Claude", () => {
+  const claude = (name) => `claude-${name}-0000-4000-8000-000000000000`
+  const codex = '019b1e2f-3a4b-7c5d-8e6f-7a8b9c0d1e2f'
+  assert.deepEqual(chatRowMarks({ threadId: claude('a'), kind: 'chat' }), { task: false, tags: [] }, 'a Claude chat of his own carries no tag')
+  assert.deepEqual(chatRowMarks({ threadId: claude('b'), kind: 'task' }), { task: true, tags: [] }, "a task's chat has the checklist mark, not a word")
+  assert.deepEqual(chatRowMarks({ threadId: claude('c'), kind: 'channel' }), { task: false, tags: ['Channel'] })
+  assert.deepEqual(chatRowMarks({ threadId: claude('d'), kind: 'helper' }), { task: false, tags: ['Helper'] })
+  assert.deepEqual(chatRowMarks({ threadId: codex, kind: 'chat' }), { task: false, tags: ['Codex'] }, 'Codex is the exception, so it says so')
+  assert.deepEqual(chatRowMarks({ threadId: codex, kind: 'task' }), { task: true, tags: ['Codex'] })
 })
 
 test('Chats lists only live states: no Done group, and a chat at rest says when it finished or failed, never Ready for review or Done', () => {

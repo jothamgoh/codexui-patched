@@ -61,12 +61,12 @@
           <!--
             Phones: what kind of chat it is sits at the end of the title's first line, as a Tasks row's
             time does: an empty float keeps its room there, so the title's second line and the state
-            line keep the row's width, and the tags are placed over that room from outside the
+            line keep the row's width, and the marks are placed over that room from outside the
             line-clamped title (inside it, WebKit adds a stray ellipsis once the row is laid out again).
           -->
           <span v-if="isMobile" class="thread-row-title-box">
-            <span class="thread-row-title"><span class="thread-row-title-text"><span v-if="tags.length > 0" class="thread-row-tags-room" :style="{ width: `${tagsWidth}px` }" />{{ row.title }}</span></span>
-            <span v-if="tags.length > 0" ref="tagsRef" class="thread-row-tags" data-thread-row-tags><span v-for="tag in tags" :key="tag" class="thread-row-tag" :title="TAG_TITLES[tag]">{{ tag }}</span></span>
+            <span class="thread-row-title"><span class="thread-row-title-text"><span v-if="hasMarks" class="thread-row-tags-room" :style="{ width: `${tagsWidth}px` }" />{{ row.title }}</span></span>
+            <span v-if="hasMarks" ref="tagsRef" class="thread-row-tags" data-thread-row-tags><span v-if="isTask" class="thread-row-kind" data-thread-kind="task" :title="TASK_TITLE"><ListChecks aria-hidden="true" /></span><span v-for="tag in tags" :key="tag" class="thread-row-tag" :title="TAG_TITLES[tag]">{{ tag }}</span></span>
           </span>
           <span v-else class="thread-row-title">{{ row.title }}</span>
           <!-- A pinned chat listed under Needs you or Running says it is still pinned. -->
@@ -80,6 +80,7 @@
             <template v-if="where"><span class="thread-row-sep" aria-hidden="true"> · </span><span class="thread-row-where">{{ where }}</span></template>
           </span>
           <template v-if="!isMobile">
+            <span v-if="isTask" class="thread-row-kind" data-thread-kind="task" :title="TASK_TITLE"><ListChecks aria-hidden="true" /></span>
             <span v-for="tag in tags" :key="tag" class="thread-row-tag" :title="TAG_TITLES[tag]">{{ tag }}</span>
           </template>
         </span>
@@ -87,10 +88,10 @@
       <template #right>
         <kbd v-if="shortcut" class="thread-shortcut-hint">{{ shortcut }}</kbd>
         <span v-else-if="row.unread" class="thread-unread-dot" aria-label="Unread" />
-        <button v-if="isMobile && actions" type="button" class="thread-row-more" :aria-label="`Actions for ${row.title}`" @click.stop="emit('menu')">
-          <IconTablerDots class="thread-icon" />
-        </button>
-        <span v-else-if="isMobile" class="thread-row-more" aria-hidden="true" />
+        <!-- Phones keep the dot's room on every row, so the marks after the titles line up. -->
+        <span v-else-if="isMobile" class="thread-unread-dot is-room" aria-hidden="true" />
+        <!-- Phones show no ⋯: a long press opens the actions. A screen reader still finds them as a button. -->
+        <button v-if="isMobile && actions" type="button" class="sr-only" :aria-label="`Actions for ${row.title}`" @click.stop="emit('menu')" />
       </template>
       <template v-if="!isMobile && actions" #right-hover>
         <span class="thread-row-actions">
@@ -115,16 +116,15 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { ListChecks } from '@lucide/vue'
 import { useMobile } from '../../composables/useMobile'
-import type { ChatRow, ChatRowLine, ChatRowState } from '../../utils/chatsView'
-import { isClaudeThreadId } from '../../utils/chatProvider'
+import { chatRowMarks, type ChatRow, type ChatRowLine, type ChatRowState, type ChatRowTag } from '../../utils/chatsView'
 import type { InboxState } from '../../utils/notificationActivity'
 import BackgroundWorkMark from '../content/BackgroundWorkMark.vue'
 import DictationField from '../content/DictationField.vue'
 import InboxGlyph from '../content/inbox/InboxGlyph.vue'
 import { useRowGestures } from '../content/inbox/useRowGestures'
 import IconTablerArchive from '../icons/IconTablerArchive.vue'
-import IconTablerDots from '../icons/IconTablerDots.vue'
 import IconTablerFilePencil from '../icons/IconTablerFilePencil.vue'
 import IconTablerGitFork from '../icons/IconTablerGitFork.vue'
 import IconTablerPin from '../icons/IconTablerPin.vue'
@@ -132,10 +132,12 @@ import SidebarMenuRow from './SidebarMenuRow.vue'
 
 /**
  * One chat in the Chats list: its state's mark, its title with what kind of chat it is, and a line
- * in Duet's words ("Needs your OK · Run the tests", "Running wc -l", "Finished 2 h ago · web-app").
- * With a mouse, rename, archive and pin show on hover. On a phone, the ⋯ button or a long press
- * opens its actions, a swipe to the right pins it, and a swipe to the left archives it at once: the
- * row slides away, and the list offers Undo (SidebarThreadTree).
+ * in Duet's words ("Needs your OK · Run the tests", "Running a command", "Finished 2 h ago · web-app").
+ * A started task's chat has the Tasks tab's small checklist mark; a channel's chat and a helper say
+ * so in a word; and a Codex chat says Codex, since chats are Claude's unless they say otherwise.
+ * With a mouse, rename, archive and pin show on hover. On a phone, a long press opens its actions
+ * (rename, pin, archive, delete), a swipe to the right pins it, and a swipe to the left archives it
+ * at once: the row slides away, and the list offers Undo (SidebarThreadTree).
  */
 defineOptions({ inheritAttrs: false })
 
@@ -185,25 +187,26 @@ const GLYPHS: Record<ChatRowState, InboxState> = {
 
 const LIVE_STATES: ReadonlySet<ChatRowState> = new Set(['needs_ok', 'needs_answer', 'decision', 'working', 'background'])
 
-const TAG_TITLES: Record<string, string> = {
-  Task: 'A started task’s chat',
+const TASK_TITLE = 'A started task’s chat'
+const TAG_TITLES: Record<ChatRowTag, string> = {
   Channel: 'The channel’s chat',
   Helper: 'A helper of another chat',
-  Claude: 'Claude Code chat',
+  Codex: 'Codex chat',
 }
 
-const tags = computed(() => [
-  props.row.kind === 'task' ? 'Task' : props.row.kind === 'channel' ? 'Channel' : props.row.kind === 'helper' ? 'Helper' : '',
-  isClaudeThreadId(props.row.threadId) ? 'Claude' : '',
-].filter(Boolean))
+const marks = computed(() => chatRowMarks(props.row))
+const isTask = computed(() => marks.value.task)
+const tags = computed(() => marks.value.tags)
+const hasMarks = computed(() => isTask.value || tags.value.length > 0)
 
-/** Read aloud as "Ship the payments cache, Needs your OK: Run the tests, payments-api, Task, Claude". */
+/** Read aloud as "Ship the payments cache, Needs your OK: Run the tests, payments-api, Task". */
 const accessibleName = computed(() => [
   props.row.title,
   props.row.unread ? 'unread' : '',
   props.row.pinned ? 'pinned' : '',
   [props.line.state, props.line.detail].filter(Boolean).join(': '),
   props.where,
+  isTask.value ? 'Task' : '',
   ...tags.value,
 ].filter(Boolean).join(', '))
 
@@ -212,13 +215,13 @@ const tooltip = computed(() => {
   return preview && preview !== props.row.title ? `${props.row.title}\n${preview}` : props.row.title
 })
 
-/** The tags' width on a phone, for the room the title's first line keeps for them; measured, as fonts differ. */
+/** The marks' width on a phone, for the room the title's first line keeps for them; measured, as fonts differ. */
 const tagsRef = ref<HTMLElement | null>(null)
 const tagsWidth = ref(0)
 function measureTags(): void {
   tagsWidth.value = tagsRef.value?.offsetWidth ?? 0
 }
-watch([tagsRef, () => tags.value.join('|')], () => void nextTick(measureTags), { flush: 'post' })
+watch([tagsRef, isTask, () => tags.value.join('|')], () => void nextTick(measureTags), { flush: 'post' })
 onMounted(() => { void document.fonts?.ready.then(measureTags) })
 
 const canSwipe = computed(() => isMobile.value && props.actions && !props.renaming)
@@ -402,7 +405,7 @@ span.thread-status-indicator.is-background {
   color: var(--text-tertiary);
 }
 
-/* The state line, then what kind of chat it is (Task, Channel, Helper) and who runs it (Claude). */
+/* The state line, then what kind of chat it is (a task's checklist mark, Channel, Helper) and Codex for a Codex chat. */
 .thread-row-sub {
   @apply flex min-w-0 items-center gap-1.5;
 }
@@ -418,6 +421,17 @@ span.thread-status-indicator.is-background {
 .thread-row-tag {
   @apply shrink-0 text-[9px] font-medium uppercase leading-[14px] tracking-wide;
   color: var(--text-faint);
+}
+
+/* A started task's chat: the Tasks tab's checklist, small and quiet. */
+.thread-row-kind {
+  @apply inline-flex shrink-0 items-center;
+  color: var(--text-faint);
+}
+
+.thread-row-kind svg {
+  width: 12px;
+  height: 12px;
 }
 
 .thread-row-state[data-tone='attention'] {
@@ -442,6 +456,10 @@ span.thread-status-indicator.is-background {
 .thread-unread-dot {
   @apply inline-block size-2 shrink-0 rounded-full;
   background: var(--status-unread);
+}
+
+.thread-unread-dot.is-room {
+  visibility: hidden;
 }
 
 .thread-row-actions {
@@ -503,16 +521,6 @@ span.thread-status-indicator.is-background {
   }
 }
 
-.thread-row-more {
-  @apply flex h-8 w-8 shrink-0 items-center justify-center rounded-full;
-  margin-left: 2px;
-  color: var(--text-faint);
-}
-
-.thread-row-more:active {
-  background: var(--surface-hover);
-}
-
 .thread-row :deep(.sidebar-menu-row-right-default) {
   display: flex;
   align-items: center;
@@ -566,6 +574,7 @@ span.thread-status-indicator.is-background {
   -webkit-line-clamp: 2;
   line-clamp: 2;
   font-size: 16px;
+  font-weight: 600;
   line-height: 22px;
   overflow-wrap: anywhere;
 }
@@ -601,8 +610,20 @@ span.thread-status-indicator.is-background {
   white-space: nowrap;
 }
 
-.thread-row-tags .thread-row-tag + .thread-row-tag {
+.thread-row-tags .thread-row-tag + .thread-row-tag,
+.thread-row-tags .thread-row-kind + .thread-row-tag {
   margin-left: 8px;
+}
+
+/* Over the room, on the title's first line, as the tags sit. */
+.thread-row-tags .thread-row-kind {
+  vertical-align: top;
+  height: 22px;
+}
+
+.chat-row.is-phone .thread-row-kind svg {
+  width: 14px;
+  height: 14px;
 }
 
 .chat-row.is-phone .thread-row-tag {

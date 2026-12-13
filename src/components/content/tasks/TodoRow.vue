@@ -40,9 +40,9 @@
         :disabled="saving"
         @click="emit('toggle')"
       >
-        <span class="todo-row-box" aria-hidden="true">
-          <svg v-if="completed" viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 10.4l3.2 3.1L15 6.8" /></svg>
-        </span>
+        <!-- Resolved, as Duet: a quiet grey check circle, never a bright filled box. -->
+        <svg v-if="completed" class="todo-row-resolved" viewBox="0 0 20 20" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10" cy="10" r="8.25" /><path d="M6.6 10.2l2.4 2.4 4.5-4.8" /></svg>
+        <span v-else class="todo-row-box" aria-hidden="true" />
       </button>
       <button
         class="todo-row-main"
@@ -104,7 +104,8 @@ import { useRowGestures } from '../inbox/useRowGestures'
  * - Queued: an hourglass and why it waits ("Starts once the current work is done").
  * - Started: its state's glyph, its state word and its line ("Ready for review · Your unsubscribe
  *   reply to Citibank is ready to send").
- * - Done: who ticked it off when it was Jo ("Done by you"), else "Done".
+ * - Done: a quiet grey check circle and who ticked it off when it was Jo ("Done by you"), else
+ *   "Done", then the line it ended with; the title stays as it was, never struck through.
  * - Repeating, between runs: a repeat glyph, its last run's line, and when it runs next under it
  *   (only that, before its first result); while a run is live or its result waits for review, its
  *   state's row with a small repeat mark.
@@ -148,8 +149,8 @@ type LinePart = { text: string; tone?: InboxTone | 'overdue' }
 const lineParts = computed<LinePart[]>(() => {
   // Its last run's line, if one has run with a result; when it runs next goes under it.
   if (resting.value) return props.row.update ? [{ text: props.row.update }] : []
-  // "Done by you", or "Done".
-  if (completed.value) return props.row.update ? [{ text: props.row.update }] : []
+  // "Done by you · Your unsubscribe reply to Citibank is ready to send", or "Done", quiet.
+  if (completed.value) return [{ text: props.row.stateLabel }, ...(props.row.update ? [{ text: props.row.update }] : [])].filter((part) => part.text)
   const due = todo.value.due
   const dueParts: LinePart[] = due ? [{ text: due.label, tone: due.overdue ? 'overdue' : undefined }] : []
   // An idea's why takes two lines of its own, under any due date.
@@ -317,18 +318,24 @@ function onClick(): void {
   transition: background-color 140ms ease, box-shadow 140ms ease;
 }
 
-.todo-row.is-completed .todo-row-box {
-  background: var(--status-ready);
-  box-shadow: none;
+.todo-row-resolved {
+  flex: none;
+  margin-top: -1px;
+  color: var(--text-tertiary);
 }
 
 .todo-row-check:focus-visible {
   outline: none;
 }
 
-.todo-row-check:focus-visible .todo-row-box {
+.todo-row-check:focus-visible .todo-row-box,
+.todo-row-check:focus-visible .todo-row-resolved {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
+}
+
+.todo-row-check:focus-visible .todo-row-resolved {
+  border-radius: var(--radius-pill);
 }
 
 .todo-row-main {
@@ -367,10 +374,7 @@ function onClick(): void {
 }
 
 .todo-row.is-completed .todo-row-title {
-  color: var(--text-tertiary);
-  font-weight: 500;
-  text-decoration: line-through;
-  text-decoration-color: var(--text-faint);
+  color: var(--text-secondary);
 }
 
 .todo-row-when {

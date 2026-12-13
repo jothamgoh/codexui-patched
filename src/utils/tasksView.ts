@@ -195,7 +195,7 @@ export function taskDoneByLabel(todo: Pick<TodoItem, 'completedBy' | 'threadId' 
   return `Done by ${chatTitle(by.threadId) || 'another chat'}`
 }
 
-/** A done task's line on its row: "Done by you" when the user ticked it, else "Done". */
+/** A done task's state word on its row: "Done by you" when the user ticked it, else "Done". */
 export function doneLine(todo: Pick<TodoItem, 'completedBy'>): string {
   return todo.completedBy?.kind === 'user' ? 'Done by you' : 'Done'
 }
@@ -252,7 +252,7 @@ function justStarted(todo: TodoItem, line: string, now: number | undefined): boo
  * - idle, its chat at rest with nothing new flagged: its line, else its chat's last reply. Opening a
  *   result leaves it Ready for review, as Duet keeps unopened results for days; Jo replying puts it
  *   back to work, and an answer that flags nothing new leaves it Idle;
- * - done: "Done by you" or "Done".
+ * - done: "Done by you" or "Done", then the line it ended with, as Duet's "Resolved · <line>".
  * `now` lets a task started a moment ago, whose chat isn't listed yet, say "Just started".
  */
 export function todoRowFacts(todo: TodoItem, chat: ChatStatus | null, question: TaskQuestion | null = null, now?: number): TodoRowFacts {
@@ -261,7 +261,7 @@ export function todoRowFacts(todo: TodoItem, chat: ChatStatus | null, question: 
   const quiet = { at: '', unread: false }
   switch (taskStage(todo)) {
     case 'done':
-      return { state: 'done', stateLabel: INBOX_STATE_LABELS.done, update: doneLine(todo), at: todo.completedAtIso ?? '', unread: false, resolvedAt: todo.completedAtIso ?? '' }
+      return { state: 'done', stateLabel: doneLine(todo), update: line, at: todo.completedAtIso ?? '', unread: false, resolvedAt: todo.completedAtIso ?? '' }
     case 'todo':
       return { state: 'todo', stateLabel: INBOX_STATE_LABELS.todo, update: line, ...quiet }
     case 'suggested':
@@ -285,7 +285,7 @@ export function todoRowFacts(todo: TodoItem, chat: ChatStatus | null, question: 
       return { state: 'working', stateLabel: INBOX_STATE_LABELS.working, update: working, at: status.at, unread: false }
     case 'done':
       // Its chat was marked done: the task is over too.
-      return { state: 'done', stateLabel: INBOX_STATE_LABELS.done, update: doneLine(todo), at: status.at, unread: false, resolvedAt: status.at }
+      return { state: 'done', stateLabel: doneLine(todo), update: line, at: status.at, unread: false, resolvedAt: status.at }
     default:
       break
   }

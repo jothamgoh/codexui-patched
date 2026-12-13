@@ -208,6 +208,7 @@ test('answers are checked against the card they answer', async (t) => {
   await assert.rejects(store.resolve(review.id, { verdict: 'changes', comment: '  ' }), /Say what should change first/u)
   await assert.rejects(store.resolve(decision.id, { verdict: 'choose', choice: 'MySQL' }), rejectsWith(400))
   await assert.rejects(store.resolve(openQuestion.id, { verdict: 'choose' }), /Type an answer first/u)
+  await assert.rejects(store.resolve(decision.id, { verdict: 'choose', comment: '  ' }), /Pick an option or type your answer first/u, 'neither an option nor words')
   await assert.rejects(store.resolve('ibx_missing', { verdict: 'approve' }), rejectsWith(404))
 
   const approved = await store.resolve(review.id, { verdict: 'approve', comment: ' ship it ' })
@@ -217,6 +218,10 @@ test('answers are checked against the card they answer', async (t) => {
   await assert.rejects(store.resolve(review.id, { verdict: 'approve' }), rejectsWith(409))
 
   assert.equal((await store.resolve(decision.id, { verdict: 'choose', choice: ' SQLite ' })).item.resolution.choice, 'SQLite')
+  const askedBack = (await store.post(draft({ kind: 'decision', options: ['Calm task page', 'Not yet'] }))).item
+  assert.deepEqual((await store.resolve(askedBack.id, { verdict: 'choose', comment: ' What is the calm task page? ' })).item.resolution,
+    { verdict: 'choose', choice: '', comment: 'What is the calm task page?', resolvedAtIso: (await store.read()).items.find((item) => item.id === askedBack.id).updatedAtIso },
+    'words alone answer a card that has options: a question back, or an answer the options miss')
   assert.equal((await store.resolve(openQuestion.id, { verdict: 'choose', comment: 'Use the cache' })).item.resolution.comment, 'Use the cache')
   assert.deepEqual((await store.resolve(fyi.id, { verdict: 'ack' })).item.delivery, { state: 'none' }, 'a plain "got it" sends nothing')
   assert.equal((await store.resolve(fyiWithReply.id, { verdict: 'ack', comment: 'Thanks, keep me posted.' })).item.delivery.state, 'waiting')

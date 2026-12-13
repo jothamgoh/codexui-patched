@@ -143,6 +143,14 @@ export function inboxCardThumbnail(item: Pick<InboxItem, 'kind' | 'evidence'>): 
 
 // --- Outcome -------------------------------------------------------------------------
 
+/**
+ * Whether a decision's Send can go: once it has an option, words, or both. Words alone answer it
+ * as typed, even on a card with options: a question back, or an answer the options miss.
+ */
+export function decisionCanSend(choice: string, note: string): boolean {
+  return choice !== '' || note.trim() !== ''
+}
+
 /** What the answer was, in a few words: "You chose: Postgres", "Approved", "Changes requested". */
 export function inboxAnswerSummary(item: Pick<ResolvedInboxItem, 'kind' | 'resolution'>): string {
   const { verdict, choice } = item.resolution

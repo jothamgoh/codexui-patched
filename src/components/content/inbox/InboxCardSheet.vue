@@ -214,6 +214,7 @@ import type { InboxAnswer } from '../../../types/inbox'
 import type { UiThread } from '../../../types/codex'
 import { inboxSnoozeChoices } from '../../../utils/inbox'
 import {
+  decisionCanSend,
   inboxAnswerSummary,
   inboxDeliveryView,
   inboxEvidenceViews,
@@ -300,13 +301,13 @@ const replacementId = computed(() => {
 })
 const delivery = computed(() => item.value?.status === 'resolved' ? inboxDeliveryView(item.value.delivery) : { tone: 'none' as const, text: '', detail: '' })
 const snoozeChoices = computed(() => inboxSnoozeChoices(new Date(now.value)))
-/** A decision takes a note; one without options is answered in words. A review's note asks what should change. */
+/** A decision takes a note with its option, or words alone in place of one. A review's note asks what should change. */
 const notePlaceholder = computed(() => {
   if (item.value?.kind === 'review') return 'What should change?'
   if (item.value?.kind === 'fyi') return 'Reply to the chat (optional)'
-  return options.value.length > 0 ? 'Add a note (optional)' : 'Type your answer'
+  return options.value.length > 0 ? 'Add a note, or type your own answer' : 'Type your answer'
 })
-const canSendDecision = computed(() => options.value.length > 0 ? choice.value !== '' : note.value.trim() !== '')
+const canSendDecision = computed(() => decisionCanSend(choice.value, note.value))
 
 /** "12 min ago", as Chats rows say it. */
 function ago(iso: string): string {
@@ -370,7 +371,7 @@ async function send(answer: InboxAnswer): Promise<void> {
 
 function sendDecision(): Promise<void> {
   if (!canSendDecision.value) return Promise.resolve()
-  return options.value.length > 0
+  return choice.value
     ? send({ verdict: 'choose', choice: choice.value, comment: note.value })
     : send({ verdict: 'choose', comment: note.value })
 }

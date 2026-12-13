@@ -148,7 +148,11 @@ function parseState(raw: string): InboxSnapshot | null {
   }
 }
 
-/** Checks an answer against the card it answers. A typed answer to a decision without options is its comment. */
+/**
+ * Checks an answer against the card it answers. A decision is answered with one of its options, in
+ * the user's own words, or both: words alone (a question back, or an answer the options miss) are
+ * its comment.
+ */
 function readResolution(item: OpenInboxItem, answer: InboxAnswer, resolvedAtIso: string): InboxResolution {
   const { verdict } = answer
   if (!INBOX_VERDICTS_BY_KIND[item.kind].includes(verdict)) {
@@ -157,12 +161,9 @@ function readResolution(item: OpenInboxItem, answer: InboxAnswer, resolvedAtIso:
   const comment = (answer.comment ?? '').trim().slice(0, MAX_COMMENT_LENGTH)
   let choice = ''
   if (verdict === 'choose') {
-    if (item.options.length > 0) {
-      choice = (answer.choice ?? '').trim()
-      if (!item.options.includes(choice)) throw new InboxRequestError("Pick one of the card's options.", 400)
-    } else if (!comment) {
-      throw new InboxRequestError('Type an answer first.', 400)
-    }
+    if (item.options.length > 0) choice = (answer.choice ?? '').trim()
+    if (choice && !item.options.includes(choice)) throw new InboxRequestError("Pick one of the card's options.", 400)
+    if (!choice && !comment) throw new InboxRequestError(item.options.length > 0 ? 'Pick an option or type your answer first.' : 'Type an answer first.', 400)
   }
   if (verdict === 'changes' && !comment) throw new InboxRequestError('Say what should change first.', 400)
   return { verdict, choice, comment, resolvedAtIso }

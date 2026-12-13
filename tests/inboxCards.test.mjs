@@ -19,6 +19,7 @@ async function loadModule(path) {
 
 const {
   createDeferredSender,
+  decisionCanSend,
   inboxCardLine,
   inboxCardStatus,
   inboxDeliveryView,
@@ -214,4 +215,12 @@ test('the inbox sends a chip’s choice five seconds after the tap, and Undo sen
   t.mock.timers.tick(10_000)
   await new Promise((resolve) => setImmediate(resolve))
   assert.equal(requests.length, 1, 'Undo sent nothing')
+})
+
+test("a decision's Send goes with an option, with words alone, or with both; never empty", () => {
+  assert.equal(decisionCanSend('Calm task page', ''), true)
+  assert.equal(decisionCanSend('', 'what is calm task page?'), true, 'typed words alone send, even on a card with options')
+  assert.equal(decisionCanSend('Not yet', 'after dinner'), true)
+  assert.equal(decisionCanSend('', '   '), false)
+  assert.equal(decisionCanSend('', ''), false)
 })

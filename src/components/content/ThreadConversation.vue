@@ -105,6 +105,7 @@
               link-label="Open task"
               @link="openTask(ownTask.id)"
             />
+            <QuietLine v-else-if="quietNotes.has(message.id)" :text="quietNotes.get(message.id) ?? ''" />
             <article
               v-else
               class="message-body"
@@ -965,6 +966,7 @@ import TaskNotificationNote from './chat/TaskNotificationNote.vue'
 import TaskLiveRow from './chat/TaskLiveRow.vue'
 import ChatMailNote from './chat/ChatMailNote.vue'
 import StreamMark from './chat/StreamMark.vue'
+import QuietLine from './chat/QuietLine.vue'
 import PlanPill from './chat/PlanPill.vue'
 import ChatDetailsSheet from './chat/ChatDetailsSheet.vue'
 import type { AvailableModel } from '../../api/codexGateway'
@@ -974,6 +976,7 @@ import InboxReplyNote from './chat/InboxReplyNote.vue'
 import { useInboxCards } from '../../composables/useInboxCards'
 import { parseChatMail, type ChatMailPart } from '../../utils/chatMail'
 import { formatWhen } from '../../utils/relativeTime'
+import { continueNote, limitStopNote } from '../../utils/continueNotes'
 import type { InboxReply } from '../../utils/inbox'
 import { useChatTodos } from './chat/useChatTodos'
 import { withTaskLinkStates } from './chat/appLinks'
@@ -1509,6 +1512,22 @@ const streamMessages = computed(() => {
 })
 
 /**
+ * What CodexUI sent by itself, and Claude's notice that it stopped at a usage limit, as one quiet
+ * line each instead of Jo's bubble or a reply card: "Continued after a restart", "Stopped at the
+ * 5-hour limit · resets 4:10 PM".
+ */
+const quietNotes = computed(() => {
+  const notes = new Map<string, string>()
+  for (const row of streamMessages.value) {
+    const note = row.role === 'user'
+      ? continueNote(row.text)
+      : row.role === 'assistant' ? limitStopNote(row.text, { nowMs: row.turnStartedAtMs ?? Date.now() }) : null
+    if (note) notes.set(row.id, note)
+  }
+  return notes
+})
+
+/**
  * The answers the chat's last reply offers, as chips under it, when it ends by asking Jo to pick
  * (replyOptions.ts) and nothing has happened since: no reply running, no request waiting, nothing
  * sent after it. A tap sends the answer as Jo's message.
@@ -1796,10 +1815,11 @@ const messageTap = useMessageTap({
   selectionShown: () => capturedResponseSelection.value !== null || responseAnnotationEditor.value !== null,
 })
 
-/** Jo's messages and the agent's replies get the "⋯" menu; background task notes, task updates and a task's brief do not. */
+/** Jo's messages and the agent's replies get the "⋯" menu; background task notes, task updates, a task's brief and quiet lines do not. */
 function hasMessageActions(message: UiMessage): boolean {
   if (message.role !== 'user' && message.role !== 'assistant') return false
   if (isTaskNotification(message) || taskMailFor(message).length > 0 || message.asyncQuestions?.length || message.id === briefMarkerId.value) return false
+  if (quietNotes.value.has(message.id)) return false
   return messageMenu.actionsFor(message).length > 0
 }
 

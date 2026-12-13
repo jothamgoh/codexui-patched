@@ -22,6 +22,7 @@ import type {
   SpawnOptions,
 } from '@anthropic-ai/claude-agent-sdk'
 import type { TurnContinuation } from '../utils/turnContinuation'
+import { LIMIT_CONTINUE_TEXT } from '../utils/continueNotes'
 import { getCodexUiChildEnv } from './envFile'
 import { claudeComputerUseNeedsApproval, loadClaudeComputerUseMcpConfig } from './claudeComputerUse'
 import { CLAUDE_HOST_DOWN_MESSAGE, isClaudeHostReachable, spawnThroughHost } from './claudeProcessHost'
@@ -116,7 +117,6 @@ const TRANSCRIPT_CACHE_BYTES = 96 * 1024 * 1024
 /** A transcript written this recently by another Claude Code process is busy. */
 const EXTERNAL_ACTIVITY_MS = 30_000
 const CLAUDE_SESSION_POLL_MS = 5_000
-const CLAUDE_LIMIT_CONTINUATION = 'Continue where you left off. Do not redo work that is already done.'
 /** How long a limit continuation waits for the Claude process CodexUI retired to exit. */
 const LIMIT_CONTINUATION_WAIT_MS = 30_000
 const LIMIT_CONTINUATION_POLL_MS = 1_000
@@ -2602,7 +2602,7 @@ export class ClaudeBackend {
       try {
         await this.startTurn({
           threadId: turn.threadId,
-          input: [{ type: 'text', text: CLAUDE_LIMIT_CONTINUATION }],
+          input: [{ type: 'text', text: LIMIT_CONTINUE_TEXT }],
         }, { limitRecoveryAccountNumbers: attemptedAccountNumbers })
         return
       } catch (error) {
@@ -2659,7 +2659,7 @@ export class ClaudeBackend {
         try {
           await this.startTurn({
             threadId: toThreadId(sessionId),
-            input: [{ type: 'text', text: CLAUDE_LIMIT_CONTINUATION }],
+            input: [{ type: 'text', text: LIMIT_CONTINUE_TEXT }],
           }, { limitRecoveryAccountNumbers: [] })
         } catch (error) {
           if (error instanceof ClaudeSessionAlreadyResumedError) continue

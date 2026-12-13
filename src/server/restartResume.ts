@@ -1,14 +1,13 @@
 import { readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { isInternalSubagentThread } from '../utils/codexThreadSource'
+import { RESTART_CONTINUE_TEXT } from '../utils/continueNotes'
 
 /**
  * Chats that were mid-reply, or whose Claude background tasks were running, when
  * the server stopped get one "continue" message after it starts again, so a
- * restart does not silently end their work.
+ * restart does not silently end their work. Its words (RESTART_CONTINUE_TEXT) live
+ * with the quiet line the chat page shows for it, in utils/continueNotes.
  */
-export const RESTART_CONTINUE_TEXT =
-  // Names no app: the chat is usually working in another project, so "CodexUI" would mislead it.
-  'Continue where you left off. A restart interrupted this session; restart any background task that is still needed.'
 
 /** Ignore a file older than this: the stop was not a restart. */
 const MAX_RECORD_AGE_MS = 10 * 60_000

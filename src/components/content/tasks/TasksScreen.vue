@@ -59,7 +59,8 @@
 
     <!-- Wide screens: the composer heads the list, as in Duet's panel. -->
     <div v-if="mode !== 'page' && !searching" class="tasks-top-add">
-      <AddTodoField placement="top" :now="now" :channel-id="addChannelId" @added="onAdded" />
+      <Plus class="tasks-top-add-plus" aria-hidden="true" />
+      <AddTodoField placement="top" :now="now" :channel-id="addChannelId" :placeholder="taskComposerPlaceholder(true)" @added="onAdded" />
     </div>
 
     <div ref="listRef" class="tasks-list" :class="{ 'is-searching': searching }">
@@ -163,7 +164,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Check, ChevronDown, ChevronRight, LoaderCircle, Search, X } from '@lucide/vue'
+import { Check, ChevronDown, ChevronRight, LoaderCircle, Plus, Search, X } from '@lucide/vue'
 import BottomSheet from '@/components/ui/sheet/BottomSheet.vue'
 import { useChannels } from '../../../composables/useChannels'
 import { useChatActivityFeed } from '../../../composables/useChatActivityFeed'
@@ -196,6 +197,7 @@ import InboxCardThumb from '../inbox/InboxCardThumb.vue'
 import InboxRow from '../inbox/InboxRow.vue'
 import InboxUndoToast from '../inbox/InboxUndoToast.vue'
 import AddTodoField from './AddTodoField.vue'
+import { taskComposerPlaceholder } from './taskComposer'
 import TodoRow from './TodoRow.vue'
 
 /**
@@ -1052,10 +1054,22 @@ void inboxCards.refresh()
   font-size: 13.5px;
 }
 
-/* Duet's composer at the head of the panel: a 40 px box with square-ish corners, the mic kept. */
+/* Duet's composer at the head of the panel: "+ Add a task and Claude starts on it" in a 42 px box, the mic kept. */
 .tasks-top-add {
+  position: relative;
   flex: none;
   padding: 6px 10px 8px;
+}
+
+.tasks-top-add-plus {
+  position: absolute;
+  z-index: 1;
+  top: 19px;
+  left: 22px;
+  width: 16px;
+  height: 16px;
+  color: var(--text-tertiary);
+  pointer-events: none;
 }
 
 .tasks-top-add :deep(.add-todo-field .dictation-field-input),
@@ -1065,7 +1079,7 @@ void inboxCards.refresh()
 
 .tasks-top-add :deep(.add-todo-field [data-dictation-target]) {
   height: 42px;
-  padding-left: 14px;
+  padding-left: 38px;
   font-size: 14px;
 }
 

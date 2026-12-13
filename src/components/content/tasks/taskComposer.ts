@@ -19,6 +19,14 @@ export type TaskComposerDeps = {
 
 export type ComposerMode = 'start' | 'add'
 
+/**
+ * What the empty composer says. A wide screen says what sending does, in Duet's words; a phone's
+ * Tasks tab keeps its short "Add a task…".
+ */
+export function taskComposerPlaceholder(wide: boolean): string {
+  return wide ? 'Add a task and Claude starts on it' : 'Add a task…'
+}
+
 export function createTaskComposer(deps: TaskComposerDeps) {
   const text = ref('')
   const dueAtIso = ref<string | null>(null)

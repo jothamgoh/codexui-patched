@@ -15,7 +15,7 @@ async function loadModule(path) {
   return import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].contents).toString('base64')}`)
 }
 
-const { createTaskComposer } = await loadModule('../src/components/content/tasks/taskComposer.ts')
+const { createTaskComposer, taskComposerPlaceholder } = await loadModule('../src/components/content/tasks/taskComposer.ts')
 
 /** A composer over fakes: starts and adds are recorded, and a start fails while `refuse` says why. */
 function composerFor({ channelId = null, refuse = '' } = {}) {
@@ -76,3 +76,9 @@ test('blank words send nothing, and a second send waits for the first', async ()
   await first
   assert.equal(calls.length, 1)
 })
+
+test("on a wide screen the empty composer says what sending does, in Duet's words; a phone keeps its short hint", () => {
+  assert.equal(taskComposerPlaceholder(true), 'Add a task and Claude starts on it')
+  assert.equal(taskComposerPlaceholder(false), 'Add a task…')
+})
+

@@ -36,7 +36,7 @@ const {
   ChannelRequestError, ChannelStore, MAX_CHANNEL_NAME_LENGTH, MAX_CHANNEL_PURPOSE_LENGTH,
   ChannelService, channelInstructions, createChannelRoutes,
   CLAUDE_SIGNED_OUT_MESSAGE, ClaudeUnavailableError, checkHostFolder, TodoStore,
-  FILE_NAMES_RULE, TASK_BRIEF_LIFECYCLE,
+  FILE_NAMES_RULE, TASK_BRIEF_LIFECYCLE, CLOSE_CARD_RULE, INBOX_TOOL_INSTRUCTIONS,
 } = await loadModules(
   '../src/server/channelStore.ts',
   '../src/server/channelService.ts',
@@ -45,6 +45,7 @@ const {
   '../src/server/hostFolders.ts',
   '../src/server/todoStore.ts',
   '../src/utils/inboxTasks.ts',
+  '../src/server/inboxTool.ts',
 )
 
 const NOW = '2026-12-12T09:00:00.000Z'
@@ -383,7 +384,7 @@ test("a channel's instructions name it, carry its purpose, and say how it coordi
     "- Route the user's follow-ups about a started task to its chat with todo_update message, instead of doing that work here.",
     "- Add an idea with todo_update add only for work nobody asked for that the user would want. When something needs the user's explicit permission (spending money, sending messages for them, anything that can't be undone), suggest it and say why in its note, or post a decision card.",
     "- todo_update list shows each task's channel; tasks you add or start here belong to this channel.",
-    '- Post decisions and reviews with inbox_post.',
+    "- Post decisions and reviews with inbox_post. When the user answers a card's question in chat, or it no longer applies, close the card with a few words why instead of leaving it open. Never close a card the user still has to decide, and never answer a card for them.",
     "- A [Task] note shows the user the task's reply as a card in this chat, so never restate it, re-check the task's work, or say that you checked it. Write only to add what the card doesn't give, such as a decision, a review card or a next step; otherwise reply with only NO_REPLY, which the user never sees.",
     "- Reply with the result, not the bookkeeping: when you start or add a task, say so in one line with its link; never describe the Tasks list, task states (Working, Ready for review) or clearing a task.",
     '- Keep replies short and easy to read on a phone, in plain everyday words. Lead with the outcome in one sentence ("Your list for today is ready, led by the insurance deal that ends Monday."), then give one item per line as "Topic: plain sentence" with the real numbers, dates and deadlines.',
@@ -410,6 +411,14 @@ test('channel chats and task chats are told the same one rule for files: name th
   }
   assert.ok(TASK_BRIEF_LIFECYCLE.includes(` ${FILE_NAMES_RULE} `), "a task's brief")
   assert.match(FILE_NAMES_RULE, /^[^.!?]+"heat-pump\.md"[^.!?]+\.$/u, 'one sentence, with a file name and no path')
+})
+
+test('channel chats and every chat with the card tool are told the same rule for closing a card the user settled in chat', () => {
+  for (const channel of [{ id: 'everything', name: 'Everything', purpose: '' }, { id: 'ch_0123456789ab', name: 'Japan trip', purpose: '' }]) {
+    assert.ok(channelInstructions(channel).includes(`\n- Post decisions and reviews with inbox_post. ${CLOSE_CARD_RULE}\n`), channel.name)
+  }
+  assert.ok(INBOX_TOOL_INSTRUCTIONS.includes(` ${CLOSE_CARD_RULE} `), "the card tool's own instructions")
+  assert.match(CLOSE_CARD_RULE, /^When the user answers a card's question in chat, or it no longer applies, close the card[^.]*\. Never close a card the user still has to decide, and never answer a card for them\.$/u, 'two sentences: when to close, and what never to do')
 })
 
 test("a channel's chat is told its place in the tree: Everything's over the others, each other one part of Everything by the name it has", async (t) => {

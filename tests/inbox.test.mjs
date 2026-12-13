@@ -37,6 +37,7 @@ const {
   parseInboxToolArguments,
   INBOX_DYNAMIC_TOOL_SPEC,
   INBOX_TOOL_INSTRUCTIONS,
+  CLOSE_CARD_RULE,
   createClaudeInboxTool,
   createInboxRoutes,
   INBOX_ALERT_METHOD,
@@ -389,12 +390,21 @@ test('the tool tells agents when to post, how cards differ from to-dos and repli
   assert.match(text, /\[Inbox\]/u)
   assert.match(text, /don't wait or poll/u)
   assert.match(text, /Post a review when a \[Task\] note shows finished work the user should sign off\./u)
-  assert.ok(text.length < 1_100, `keep it short (${String(text.length)} characters)`)
+  assert.ok(text.length < 1_300, `keep it short (${String(text.length)} characters)`)
   const { summary, title, recommendation } = INBOX_DYNAMIC_TOOL_SPEC.inputSchema.properties
   assert.match(summary.description, /Lead with the outcome in one sentence, then one item per line as "Topic: plain sentence" with the real numbers and dates/u)
   assert.match(summary.description, /what you didn't do or couldn't check/u)
   assert.match(title.description, /The question or the outcome in plain words/u)
   assert.match(recommendation.description, /I suggest the JR Fit, since/u)
+})
+
+test('the tool tells agents to close a card once the user answers it in chat or it no longer applies, and never to decide one for the user', () => {
+  assert.equal(CLOSE_CARD_RULE, "When the user answers a card's question in chat, or it no longer applies, close the card with a few words why instead of leaving it open. Never close a card the user still has to decide, and never answer a card for them.")
+  assert.ok(INBOX_TOOL_INSTRUCTIONS.includes(` ${CLOSE_CARD_RULE} `), 'every chat with the tool reads it')
+  assert.match(INBOX_DYNAMIC_TOOL_SPEC.description, /To close a card this chat posted, give only closeItemId and closeReason\.$/u)
+  const { closeItemId, closeReason } = INBOX_DYNAMIC_TOOL_SPEC.inputSchema.properties
+  assert.match(closeItemId.description, /when the user answered its question in chat, or it no longer applies\. No alert goes out and no answer comes back\./u)
+  assert.match(closeReason.description, /"You answered in chat", "No longer needed: the trip is cancelled"/u)
 })
 
 test('Claude chats get the same tool, with the instructions in its description', async (t) => {

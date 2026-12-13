@@ -128,6 +128,20 @@ test("a completion without text takes the chat's last reply, and only then", asy
   assert.deepEqual(globalThis.__recordedPushes.map((push) => push.body).sort(), data.items.map((item) => item.body).sort(), 'the device alert says the same')
 })
 
+test("a reply that said nothing to the user is no chat's latest reply, and alerts no device", async (t) => {
+  const { open } = await setUp(t)
+  const { notifier, settle } = open()
+
+  notifier.handleNotification(completed('channel', 1, reply('Your toast is ready.')))
+  notifier.handleNotification(completed('channel', 2, reply('NO_REPLY'), { codexuiSilent: true }))
+  notifier.handleNotification(completed('other', 3, reply('Fixed the login bug.')))
+  const data = await settle((current) => Object.keys(current.latestByThreadId ?? {}).length === 2)
+  assert.deepEqual(data.latestByThreadId.channel, { body: 'Your toast is ready.', completedAt: at(1) })
+  assert.deepEqual(data.items.map((item) => item.body).sort(), ['Fixed the login bug.', 'Your toast is ready.'])
+  await waitFor(() => globalThis.__recordedPushes.length === 2)
+  assert.ok(!globalThis.__recordedPushes.some((push) => push.body.includes('NO_REPLY')))
+})
+
 test("a task's chat that wrote the task's line alerts with it in place of its reply", async (t) => {
   const { open } = await setUp(t)
   const { notifier, settle } = open()

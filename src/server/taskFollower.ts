@@ -2,6 +2,7 @@ import { isFollowedTodo, type TodoItem } from '../api/chatTasks'
 import type { ThreadOutcome } from '../api/threadOutcomes'
 import { isSuggestedTodo } from '../utils/inboxTasks'
 import { compactNotificationText, replySummary } from '../utils/notificationText'
+import { isSilentTurn } from '../utils/silentReplies'
 import { taskNoteExcerpt, taskNoteText, taskNoteTitle } from '../utils/taskNotes'
 import { isFollowUpTurn } from '../utils/turnAlerts'
 import { readTurnContinuation } from '../utils/turnContinuation'
@@ -247,11 +248,12 @@ export class TaskFollower {
     if (!this.tasksByChat.has(chatId) && !this.holdingChats.has(chatId)) return
     const turn = asRecord(params?.turn)
     const status = readString(turn?.status)
+    const reply = this.replies.get(chatId) || turnReply(turn)
     // An interrupted reply is not news: the user stopped it. Nor is T's own reply to [Task] notes
-    // about its tasks, which keeps two chats that follow each other from trading notes forever.
-    // A finish noted earlier still goes.
-    if ((status === 'completed' || status === 'failed') && !isFollowUpTurn(params)) {
-      const reply = this.replies.get(chatId) || turnReply(turn)
+    // about its tasks, which keeps two chats that follow each other from trading notes forever, nor
+    // one that said only NO_REPLY, which told the user nothing. A finish noted earlier still goes.
+    const ended = status === 'failed' || (status === 'completed' && !isSilentTurn(reply, false))
+    if (ended && !isFollowUpTurn(params)) {
       const error = readString(asRecord(turn?.error)?.message).trim()
       const finish: Finish = {
         status,

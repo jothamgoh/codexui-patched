@@ -50,13 +50,17 @@ const inboxAlertSource = (await readFile(new URL('../src/server/inboxAlert.ts', 
 const inboxAlertModuleUrl = `data:text/javascript;base64,${Buffer.from(ts.transpileModule(inboxAlertSource, {
   compilerOptions: { module: ts.ModuleKind.ES2022, target: ts.ScriptTarget.ES2022 },
 }).outputText).toString('base64')}`
+const silentRepliesSource = await readFile(new URL('../src/utils/silentReplies.ts', import.meta.url), 'utf8')
+const silentRepliesModuleUrl = `data:text/javascript;base64,${Buffer.from(ts.transpileModule(silentRepliesSource, {
+  compilerOptions: { module: ts.ModuleKind.ES2022, target: ts.ScriptTarget.ES2022 },
+}).outputText).toString('base64')}`
 const scheduleAlertSource = await readFile(new URL('../src/server/scheduleAlert.ts', import.meta.url), 'utf8')
 const scheduleAlertModuleUrl = `data:text/javascript;base64,${Buffer.from(ts.transpileModule(scheduleAlertSource, {
   compilerOptions: { module: ts.ModuleKind.ES2022, target: ts.ScriptTarget.ES2022 },
 }).outputText).toString('base64')}`
 const { createTurnNotificationRouter } = await importTypeScriptModule(
   '../src/server/turnNotificationRouter.ts',
-  [['../utils/codexThreadSource.js', threadSourceModuleUrl], ['../utils/inputRequestNotifications', inputRequestModuleUrl], ['../utils/turnContinuation', turnContinuationModuleUrl], ['./claudeSignInAlert.js', signInAlertModuleUrl], ['./inboxAlert.js', inboxAlertModuleUrl], ['./scheduleAlert.js', scheduleAlertModuleUrl]],
+  [['../utils/codexThreadSource.js', threadSourceModuleUrl], ['../utils/inputRequestNotifications', inputRequestModuleUrl], ['../utils/silentReplies', silentRepliesModuleUrl], ['../utils/turnContinuation', turnContinuationModuleUrl], ['./claudeSignInAlert.js', signInAlertModuleUrl], ['./inboxAlert.js', inboxAlertModuleUrl], ['./scheduleAlert.js', scheduleAlertModuleUrl]],
 )
 
 const delay = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds))
@@ -395,12 +399,13 @@ test("web push gets each chat's last streamed reply with its completion; Telegra
   harness.emit(item('chat', { type: 'agentMessage', id: 'a2', text: '  Final answer  ' }))
   harness.emit(item('chat', { type: 'commandExecution', id: 'c1', command: 'npm test', aggregatedOutput: 'ok' }))
   harness.emit(item('chat', { type: 'agentMessage', id: 'a3', text: '   ' }))
+  harness.emit(item('chat', { type: 'agentMessage', id: 'a4', text: '`NO_REPLY`' }))
   harness.emit(completedNotification('chat'))
   harness.emit(completedNotification('quiet-chat'))
   await delay(15)
 
   const sent = Object.fromEntries(harness.webPush.map((notification) => [notification.params.threadId, notification]))
-  assert.equal(sent.chat.params.codexuiLastReply, 'Final answer')
+  assert.equal(sent.chat.params.codexuiLastReply, 'Final answer', 'never NO_REPLY, which said nothing')
   assert.deepEqual(sent['quiet-chat'], completedNotification('quiet-chat'), 'a chat with no streamed reply passes through unchanged')
   assert.deepEqual(harness.telegram.map((notification) => notification.params.codexuiLastReply), [undefined, undefined])
   harness.router.dispose()

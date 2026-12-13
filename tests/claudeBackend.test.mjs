@@ -344,6 +344,20 @@ test('finds the first message that mentions a search term, ignoring tool output 
   }
 })
 
+test("a task's note is searched without the reminder it carries for its chat alone", async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'codexui-transcript-search-'))
+  try {
+    const file = join(directory, 'chat.jsonl')
+    const note = '[Task] “Write a birthday toast” finished a reply (task td1, chat claude-t1):\nYour toast is ready.\n(The user sees this note as a card. If you have nothing to add, reply with only NO_REPLY.)'
+    await writeFile(file, `${JSON.stringify({ type: 'user', message: { content: note } })}\n`)
+    assert.equal(await findTranscriptSnippet(file, 'toast is ready'), '[Task] “Write a birthday toast” finished a reply (task td1, chat claude-t1): Your toast is ready.')
+    assert.equal(await findTranscriptSnippet(file, 'no_reply'), '', 'its reminder is no part of the chat')
+    assert.equal(await findTranscriptSnippet(file, 'as a card'), '')
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
 test('searches the text of saved Claude chats', async () => {
   const configDir = await mkdtemp(join(tmpdir(), 'codexui-claude-search-'))
   try {
@@ -405,6 +419,51 @@ test('a chat was last active at its newest entry, not when its idle session clos
     }]
     const [moved] = await backend.listThreads({})
     assert.equal(moved.updatedAt, Math.floor((lastEntryMs + 9 * 60_000) / 1000), 'a new entry still counts')
+    backend.dispose()
+  } finally {
+    if (previous === undefined) delete process.env.CLAUDE_CONFIG_DIR
+    else process.env.CLAUDE_CONFIG_DIR = previous
+    await rm(configDir, { recursive: true, force: true })
+  }
+})
+
+test("a reply that said nothing leaves a Claude chat's time where it was; one that said something moves it", async () => {
+  const configDir = await mkdtemp(join(tmpdir(), 'codexui-claude-config-'))
+  const previous = process.env.CLAUDE_CONFIG_DIR
+  process.env.CLAUDE_CONFIG_DIR = configDir
+  try {
+    const sessionId = '77777777-8888-4999-aaaa-bbbbbbbbbbbb'
+    const projectDir = join(configDir, 'projects', '-work-project')
+    await mkdir(projectDir, { recursive: true })
+    const file = join(projectDir, `${sessionId}.jsonl`)
+    const line = (value) => `${JSON.stringify(value)}\n`
+    const lastEntryMs = Math.max(...fixture.map((value) => Date.parse(value.timestamp ?? '')).filter(Number.isFinite))
+    const minutesOn = (minutes) => new Date(lastEntryMs + minutes * 60_000).toISOString()
+    const note = '[Task] “Write a birthday toast” finished a reply (task td1, chat claude-t1):\nYour toast is ready.\n(The user sees this note as a card. If you have nothing to add, reply with only NO_REPLY.)'
+    /** One reply: what started it, at `minutes` past the fixture's last entry, then what Claude wrote. */
+    const reply = (id, minutes, prompt, words) => [
+      entry(`${id}-u`, null, { type: 'user', timestamp: minutesOn(minutes), message: { role: 'user', content: prompt } }),
+      ...(words === null ? [] : [entry(`${id}-a`, `${id}-u`, { type: 'assistant', timestamp: minutesOn(minutes + 0.1), message: { id: `msg-${id}`, role: 'assistant', content: [{ type: 'text', text: words }] } })]),
+      entry(`${id}-s`, `${id}-a`, { type: 'system', subtype: 'stop_hook_summary', timestamp: minutesOn(minutes + 0.2) }),
+    ]
+    await writeFile(file, [...fixture, ...reply('n1', 10, note, 'NO_REPLY'), ...reply('n2', 20, note, null), ...reply('q1', 30, 'Anything to add?', '`NO_REPLY`.')].map(line).join(''))
+
+    const backend = new ClaudeBackend(join(configDir, 'threads.json'))
+    backend.refreshClaudeSessionStates = async () => ({ states: new Map() })
+    const listed = async () => {
+      backend.listAllSessions = async () => [{ sessionId, summary: 'Notes work', firstPrompt: 'Create notes.txt then edit it', cwd, lastModified: Date.now(), fileSize: (await stat(file)).size }]
+      return (await backend.listThreads({}))[0].updatedAt
+    }
+    const read = async () => (await backend.rpc('thread/read', { threadId: `claude-${sessionId}`, includeTurns: false })).thread.updatedAt
+    const expected = Math.floor(lastEntryMs / 1000)
+    assert.deepEqual([await read(), await listed()], [expected, expected], 'NO_REPLY to a note, no words to a note, and NO_REPLY to anything else')
+
+    await appendFile(file, reply('n3', 40, note, 'I suggest sending it tonight, since the party is tomorrow.').map(line).join(''))
+    const moved = Math.floor(Date.parse(minutesOn(40.2)) / 1000)
+    assert.deepEqual([await read(), await listed()], [moved, moved], 'a reply to a note that adds something')
+    await appendFile(file, reply('u4', 50, 'Thanks', null).map(line).join(''))
+    const wordless = Math.floor(Date.parse(minutesOn(50.2)) / 1000)
+    assert.deepEqual([await read(), await listed()], [wordless, wordless], 'an ordinary reply without words still counts')
     backend.dispose()
   } finally {
     if (previous === undefined) delete process.env.CLAUDE_CONFIG_DIR

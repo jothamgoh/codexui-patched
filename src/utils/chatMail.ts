@@ -3,7 +3,7 @@ import { parseCheckIn, type CheckInPart } from './checkIns'
 import { parseInboxReply, type InboxReply } from './inbox'
 import { parseRepeatPart, type RepeatNote } from './scheduleParts'
 import { parseTaskMessage, type TaskMessage } from './taskMessages'
-import { parseTaskNote, type TaskNote } from './taskNotes'
+import { parseTaskNote, withoutTaskNoteReminders, type TaskNote } from './taskNotes'
 
 /**
  * Messages CodexUI writes to a chat: the user's inbox answers ([Inbox] parts), notes about the
@@ -61,20 +61,31 @@ export function parseChatMail(text: string): ChatMailPart[] {
   return parts
 }
 
+/** Whether a message is made only of [Task] notes: CodexUI sent it, and nobody asked the chat anything. */
+export function isTaskNotesOnly(text: string): boolean {
+  const parts = parseChatMail(text)
+  return parts.length > 0 && parts.every((part) => part.kind === 'task')
+}
+
 /** A [Repeat] head at the start of a preview whose lines were run together: its title and run. */
 const REPEAT_PREVIEW = /^\[Repeat\] “(.+?)” repeats .+?; this is run ([1-9]\d*) \(task [^\s,()]+\):/u
 /** A [Check-in] head at the start of a preview whose lines were run together: its day and time. */
 const CHECK_IN_PREVIEW = /^\[Check-in\] ([A-Z][a-z]{2} \d{1,2} [A-Z][a-z]{2}, \d{1,2}:\d{2} [AP]M)(?:\s|$)/u
+/** A [Task] note's head at the start of a preview whose lines were run together: the task's title. */
+const TASK_NOTE_PREVIEW = /^\[Task\] “(.+?)” (?:finished a reply|stopped with an error|was marked done|was deleted) \(task /u
 
 /**
  * A chat's first message as its row says it, in the sidebar and the Chats tab: a run
  * CodexUI started as "Repeat run 3 · Check the job boards" or "Check-in · Mon 14 Dec, 8:00 AM",
- * rather than the head of what it sent the chat; any other message as it is. Previews come cut
- * short, and some with their lines run together, so only the head has to be there.
+ * and a task's note as "Task update · Book the car", rather than the head of what it sent the
+ * chat; any other message as it is, without a note's reminder. Previews and search snippets come
+ * cut short, and some with their lines run together, so only the head has to be there.
  */
 export function chatPreviewText(preview: string): string {
   const text = preview.trimStart()
   const [first = ''] = text.split('\n')
+  const noteTitle = parseTaskNote(first)?.title ?? TASK_NOTE_PREVIEW.exec(text)?.[1]
+  if (noteTitle) return `Task update · ${noteTitle}`
   if (text.startsWith(`${RUN_PART_HEADS.task} `)) {
     const repeat = parseRepeatPart(first)
     if (repeat) return `Repeat run ${repeat.run.toString()} · ${repeat.title}`
@@ -85,6 +96,6 @@ export function chatPreviewText(preview: string): string {
     const when = parseCheckIn(first)?.when ?? CHECK_IN_PREVIEW.exec(text)?.[1]
     if (when) return `Check-in · ${when}`
   }
-  return preview
+  return withoutTaskNoteReminders(preview)
 }
 

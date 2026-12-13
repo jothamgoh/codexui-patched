@@ -76,7 +76,8 @@ never in new tasks.
   "All that's left is to clear the task"). The tool's answers, the brief and every chat's
   instructions say so, and say nothing of the list's states themselves, since chats echo them.
   A chat that follows a task never restates its `[Task]` note, which already shows you the
-  task's reply as a card: it writes only to add something, else nothing.
+  task's reply as a card: it writes only to add something, else replies with only `NO_REPLY`,
+  which no screen shows.
 
 ## Words to use
 

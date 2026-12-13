@@ -3,6 +3,7 @@ import type { ResolvedInboxItem } from '../types/inbox'
 import { isSuggestedTodo } from '../utils/inboxTasks'
 import { firstPlainSentence } from '../utils/notificationText'
 import { taskNoteTitle } from '../utils/taskNotes'
+import { isSilentReply } from '../utils/silentReplies'
 import { isFollowUpTurn, TASK_LINE_TAG } from '../utils/turnAlerts'
 import type { TodoStore, TodoStoreChange } from './todoStore'
 
@@ -163,8 +164,8 @@ export class TaskLifecycle {
    * gets back the line it had before the reply, as Duet's Idle rows keep their last result, so
    * small talk ("Have a good day at the beach.") never becomes its line. The reply's first plain
    * sentence becomes the line only for a task that had none, or that the reply marked ready
-   * without one, as complete asks it to lead with what's ready. An interrupted or failed reply, or
-   * one that only answered [Task] notes, writes nothing from its words.
+   * without one, as complete asks it to lead with what's ready. An interrupted or failed reply, one
+   * that only answered [Task] notes, or one that said only NO_REPLY, writes nothing from its words.
    */
   private replyEnded(threadId: string, params: Record<string, unknown>): void {
     const tasks = this.tasksByChat.get(threadId) ?? []
@@ -178,7 +179,7 @@ export class TaskLifecycle {
       params[TASK_LINE_TAG] = written
       return
     }
-    const said = readString(turn?.status || 'completed') === 'completed' && !isFollowUpTurn(params) ? firstPlainSentence(reply) : ''
+    const said = readString(turn?.status || 'completed') === 'completed' && !isFollowUpTurn(params) && !isSilentReply(reply) ? firstPlainSentence(reply) : ''
     for (const task of tasks) {
       // Taken as the store gets to it, after the line backToWork put aside as the reply started.
       void this.change(task.id, (current) => {

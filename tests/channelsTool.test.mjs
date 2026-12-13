@@ -196,6 +196,17 @@ test("Everything reads a channel's recent replies as text, newest first, saying 
   assert.doesNotMatch(long, /End 29\./u, 'each reply cut at a word')
   assert.equal(recentReplies(turns[HOLIDAY_CHAT], 3, ZONE).shown.length, 3)
 
+  // A reply that said only NO_REPLY told the user nothing, so Everything never reads it.
+  const note = '[Task] “Write a birthday toast” finished a reply (task td1, chat claude-t1):\nYour toast is ready.\n(The user sees this note as a card. If you have nothing to add, reply with only NO_REPLY.)'
+  turns[HOLIDAY_CHAT] = [
+    userTurn('s1', note, 'I suggest sending it tonight.', at('2026-12-13T01:00:00.000Z')),
+    userTurn('s2', note, '`NO_REPLY`', at('2026-12-13T02:00:00.000Z')),
+  ]
+  assert.equal(await tool.run(EVERYTHING_CHAT, { action: 'read', channel: HOLIDAY }), [
+    'Recent replies in "holiday plans", newest first (1 of 1):',
+    'Sun 13 Dec, 9:00 AM, after a note on the task “Write a birthday toast”:\nI suggest sending it tonight.',
+  ].join('\n\n'))
+
   assert.equal(await tool.run(EVERYTHING_CHAT, { action: 'read', channel: 'work' }), '"work" has no replies yet: its chat hasn\'t been opened.')
   await assert.rejects(tool.run(EVERYTHING_CHAT, { action: 'read', channel: 'Everything' }), /That is Everything itself, this chat\./u)
   await assert.rejects(tool.run(EVERYTHING_CHAT, { action: 'read', channel: 'garden' }), { message: 'No channel is called "garden". The channels under Everything are "holiday plans" and "work".' })

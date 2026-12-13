@@ -1,7 +1,8 @@
 import type { ReviewChangesData, ToolCallData, UiMessage, UiTodoToolCall } from '../../../types/codex'
 import { describeFinishedCommand, summarizeShellCommand } from '../../../api/toolCallPresentation'
-import { parseChatMail } from '../../../utils/chatMail'
+import { isTaskNotesOnly, parseChatMail } from '../../../utils/chatMail'
 import { itemStep, WORKING_STEP } from '../../../utils/liveSteps'
+import { isSilentReply, mayBeSilentReply } from '../../../utils/silentReplies'
 import { isPlumbingToolCall, toolCallWords } from '../../../utils/toolWords'
 import { browserStep, mcpCall, spanLabel } from './browserSteps'
 
@@ -657,9 +658,11 @@ export function buildFoldedConversation(input: FoldedConversationInput): FoldedC
       continue
     }
     if (message.role === 'assistant') {
+      // NO_REPLY never shows, as an answer or along the way, nor while the live reply may still become it.
+      if (isSilentReply(message.text) || (message.turnId === liveTurnId && mayBeSilentReply(message.text))) continue
       if (answerIds.has(message.id)) {
         if (isShown(message)) standalone(message)
-      } else if (message.text.trim()) {
+      } else {
         fold(message, { kind: 'narration', message })
       }
       continue
@@ -709,19 +712,25 @@ export function buildFoldedConversation(input: FoldedConversationInput): FoldedC
   return { rows: withToolRows(rows, toolRows), runs: new Map(runs.map((run) => [run.key, run])), unplacedApprovals }
 }
 
-/** A message CodexUI sent made only of [Task] notes. */
-function isTaskNotesOnly(message: UiMessage): boolean {
-  if (message.role !== 'user') return false
-  const parts = parseChatMail(message.text)
-  return parts.length > 0 && parts.every((part) => part.kind === 'task')
+/**
+ * Whether [Task] notes bring the user news that stays in the feed as a card: a task's reply, or
+ * the error its chat stopped with. A note that only says a task was marked done or deleted
+ * doesn't.
+ */
+function notesWithNews(text: string): boolean {
+  return parseChatMail(text).some((part) => part.kind === 'task'
+    && (part.note.event === 'failed' || (part.note.event === 'finished' && part.note.excerpt !== '')))
 }
 
 /**
- * The conversation without the replies to [Task] notes that wrote nothing: a chat may answer a note
- * that brings nothing the user needs by ending its turn in silence (todoTool.ts), and the feed then
- * shows neither the notes nor that reply's work. A reply that wrote anything, posted a card, added
- * or started a task, changed files or hit a failure, a question or an approval stays, as does the
- * reply still running (`liveTurnId`).
+ * The conversation without the replies to [Task] notes that said nothing: a chat answers a note
+ * that brings nothing the user needs with only NO_REPLY (silentReplies.ts), which the folded
+ * conversation never shows, or now and then with no words at all, and the feed then drops that
+ * reply's work. The notes stay as cards when they bring news (notesWithNews), as Duet shows a
+ * task's result in its channel; notes that only say a task was marked done or deleted leave with
+ * the reply. A reply that wrote anything else, posted a card, added or started a task, changed
+ * files or hit a failure, a question or an approval stays, as does the reply still running
+ * (`liveTurnId`).
  */
 export function withoutSilentNoteReplies(folded: FoldedConversation, liveTurnId: string | null): FoldedConversation {
   const rowsByTurn = new Map<string, UiMessage[]>()
@@ -729,14 +738,17 @@ export function withoutSilentNoteReplies(folded: FoldedConversation, liveTurnId:
     if (row.turnId) rowsByTurn.set(row.turnId, [...rowsByTurn.get(row.turnId) ?? [], row])
   }
   const silent = new Set<string>()
+  const cards = new Set<string>()
   for (const [turnId, [first, ...rest]] of rowsByTurn) {
-    if (turnId === liveTurnId || !first || !isTaskNotesOnly(first)) continue
+    if (turnId === liveTurnId || first?.role !== 'user' || !isTaskNotesOnly(first.text)) continue
     const quiet = rest.every((row) => row.messageType === WORK_LOG_MESSAGE_TYPE
       && !(folded.runs.get(row.id)?.parts.some((part) => part.kind === 'pill') ?? true))
-    if (quiet) silent.add(turnId)
+    if (!quiet) continue
+    silent.add(turnId)
+    if (notesWithNews(first.text)) cards.add(first.id)
   }
   if (silent.size === 0) return folded
-  return { ...folded, rows: folded.rows.filter((row) => !row.turnId || !silent.has(row.turnId)) }
+  return { ...folded, rows: folded.rows.filter((row) => !row.turnId || !silent.has(row.turnId) || cards.has(row.id)) }
 }
 
 /** Puts each to-do or inbox tool call after its turn's last row (its reply), before the turn's changes card. */

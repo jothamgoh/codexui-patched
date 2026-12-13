@@ -7,6 +7,7 @@ import { parseChatMail } from '../utils/chatMail'
 import { checkInWhen } from '../utils/checkIns'
 import { clipAtWord } from '../utils/clipText'
 import { isSuggestedTodo } from '../utils/inboxTasks'
+import { isSilentReply } from '../utils/silentReplies'
 import { taskMessageText } from '../utils/taskMessages'
 import type { TaskProgress, TaskState } from './taskFollower'
 import { MAX_TASK_MESSAGE_LENGTH } from './todoTool'
@@ -164,8 +165,9 @@ export function askedWords(message: string): string {
 export function recentReplies(turns: readonly unknown[], limit: number, timeZone: string): { shown: string[]; total: number } {
   const replies = turns.map(asRecord).flatMap((turn) => {
     if (!turn) return []
-    const reply = textsOf(turn, 'agentMessage').at(-1)
-    if (!reply) return []
+    const reply = textsOf(turn, 'agentMessage').at(-1) ?? ''
+    // A reply that said only NO_REPLY told the user nothing (silentReplies.ts).
+    if (isSilentReply(reply)) return []
     const seconds = typeof turn.completedAt === 'number' ? turn.completedAt : typeof turn.startedAt === 'number' ? turn.startedAt : null
     const when = seconds === null ? 'At a time not recorded' : checkInWhen(seconds * 1000, timeZone)
     const failed = turn.status === 'failed' ? ' It stopped with an error.' : ''

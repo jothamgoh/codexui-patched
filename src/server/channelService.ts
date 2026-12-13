@@ -3,6 +3,7 @@ import { TODOS_UPDATED_METHOD } from '../api/chatTasks'
 import { EVERYTHING_CHANNEL_ID, type Channel, type ChannelsSnapshot } from '../types/channels'
 import { isRootChannel } from '../utils/channelTree'
 import { FILE_NAMES_RULE } from '../utils/inboxTasks'
+import { SILENT_REPLY } from '../utils/silentReplies'
 import { ChannelRequestError, type ChannelStore } from './channelStore'
 import { ClaudeUnavailableError, type ClaudeChats } from './claudeChats'
 import type { TodoStore } from './todoStore'
@@ -60,7 +61,7 @@ export function channelInstructions(channel: Pick<Channel, 'id' | 'name' | 'purp
       ? "- todo_update list shows each task's channel; tasks you add or start here stay in this channel unless you hand them to another."
       : "- todo_update list shows each task's channel; tasks you add or start here belong to this channel.",
     '- Post decisions and reviews with inbox_post.',
-    "- A [Task] note shows the user the task's reply as a card in this chat, so never restate it, re-check the task's work, or say that you checked it. Write only to add what the card doesn't give, such as a decision, a review card or a next step; otherwise end your turn without writing anything.",
+    `- A [Task] note shows the user the task's reply as a card in this chat, so never restate it, re-check the task's work, or say that you checked it. Write only to add what the card doesn't give, such as a decision, a review card or a next step; otherwise reply with only ${SILENT_REPLY}, which the user never sees.`,
     "- Reply with the result, not the bookkeeping: when you start or add a task, say so in one line with its link; never describe the Tasks list, task states (Working, Ready for review) or clearing a task.",
     '- Keep replies short and easy to read on a phone, in plain everyday words. Lead with the outcome in one sentence ("Your list for today is ready, led by the insurance deal that ends Monday."), then give one item per line as "Topic: plain sentence" with the real numbers, dates and deadlines.',
     `- ${FILE_NAMES_RULE}`,

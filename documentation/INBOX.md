@@ -99,7 +99,10 @@ hears how the task's chat (T) is doing through `[Task]` notes:
 ```text
 [Task] “Book the Nagano rental car” finished a reply (task 6f1c…, chat 019a…):
 Booked a 4WD at Iiyama station. Pickup 23 Jan, 10:00.
+(The user sees this note as a card. If you have nothing to add, reply with only NO_REPLY.)
+
 [Task] “Book the Nagano rental car” was marked done (task 6f1c…).
+(The user sees this note as a card. If you have nothing to add, reply with only NO_REPLY.)
 ```
 
 - T finishing a reply sends a note with the first 600 or so characters of the
@@ -134,11 +137,38 @@ Booked a 4WD at Iiyama station. Pickup 23 Jan, 10:00.
   as usual.
 - The note already shows in C's feed as a card with T's reply, so C never
   restates it. C writes only to add something the user needs (a decision, a
-  review card, a next step or question); otherwise it ends its turn without
-  writing anything (the `todo_update` description says so). The feed
-  then hides that reply and the notes that started it (`withoutSilentNoteReplies`
-  in `src/components/content/chat/workLog.ts`), unless the reply posted a card,
-  added or started a task, changed files, or hit a failure or a question.
+  review card, a next step or question); otherwise it replies with only
+  `NO_REPLY`. Claude almost never ends a turn without text, but it follows a
+  crisp "reply with only NO_REPLY" well, so the channel instructions, the
+  `todo_update` description and each note's last line all ask for it. That
+  line is for C alone: `parseTaskNote` drops it, so the card's excerpt is T's
+  words, and `withoutTaskNoteReminders` keeps it out of search snippets,
+  previews and the watch. A chat whose first message is a note previews as
+  "Task update · Book the Nagano rental car".
+- A silent reply never shows: `NO_REPLY` (in any case, wrapped in backticks,
+  asterisks or quotes, with or without a full stop), or, to notes alone, no
+  words at all (`isSilentReply` and `isSilentTurn` in
+  `src/utils/silentReplies.ts`, which every reader below shares). The feed
+  never shows `NO_REPLY`, not even while it streams in, and then hides that
+  reply and its work (`withoutSilentNoteReplies` in
+  `src/components/content/chat/workLog.ts`). Notes that bring news (a task's
+  reply, or the error it stopped with) stay as cards, as Duet shows a task's
+  result in its channel; a note that only says a task was marked done or
+  deleted leaves with the reply. All of it stays when the reply posted a card,
+  added or started a task, changed files, or hit a failure or a question. In
+  any other reply, `NO_REPLY` renders nothing and the message it answered
+  stays.
+- A silent reply is silent everywhere else too. `SilentReplyMarker`
+  (`src/server/silentReplyMarker.ts`) marks its completion (`codexuiSilent`),
+  so it sends no push or Telegram message unless it fails, even when the
+  message also carried an inbox answer. The page marks no chat unread for it
+  and gives the chat back the time it had; a Claude chat's activity time skips
+  it and the notes it answered, so the chat keeps its place in lists. It is no
+  chat's latest reply: not for Chats, thread outcomes, the `channels` tool,
+  the morning brief, `todo_update` `list`, a task's line, the chat details or
+  the watch, which all use the last reply that said something. A task chat's
+  own `NO_REPLY` sends its follower no note. A Codex chat keeps its own time,
+  so after the next refresh one can still show as unread.
 - A chat is never told about itself, nor about T's own replies to `[Task]`
   notes, so two chats that follow each other's tasks cannot trade notes.
 - Suggested tasks are followed unless the chat passes `follow: false`; the

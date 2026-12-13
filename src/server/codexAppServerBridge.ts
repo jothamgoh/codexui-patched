@@ -53,6 +53,7 @@ import { createTaskSchedules, type TaskRepeatPage } from './taskSchedules'
 import { TODO_TOOL_NAME, TODOS_UPDATED_METHOD } from '../api/chatTasks'
 import { ChatMailbox } from './chatMailbox'
 import { createUserMessageSender, type SendUserMessage } from './userMessage'
+import { SilentReplyMarker } from './silentReplyMarker'
 import { TaskFollower } from './taskFollower'
 import { TaskLifecycle } from './taskLifecycle'
 import { TaskNoteStore } from './taskNoteStore'
@@ -1956,6 +1957,10 @@ function getSharedBridgeState(): SharedBridgeState {
   // After the turn tracker, so a finished reply already counts as over.
   claude.onNotification((notification) => mailbox.handleNotification(notification))
   appServer.onNotification((notification) => mailbox.handleNotification(notification))
+  // After the mailbox marks a reply only notes started, before anyone reads whether a reply was silent.
+  const silentReplies = new SilentReplyMarker()
+  claude.onNotification((notification) => silentReplies.handleNotification(notification))
+  appServer.onNotification((notification) => silentReplies.handleNotification(notification))
   claude.onNotification((notification) => taskFollower.handleNotification(notification))
   appServer.onNotification((notification) => taskFollower.handleNotification(notification))
   void mailbox.start().catch((error) => {

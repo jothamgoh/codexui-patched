@@ -228,6 +228,7 @@ test('the details sheet reads the outcome, changes and a tool summary from the m
   ]
   const times = new Map([['a', { startedAtMs: 0, completedAtMs: 120_000 }], ['b', { startedAtMs: 200_000, completedAtMs: 260_000 }]])
   assert.equal(goalFrom(messages[0].text), 'Fix the finance job.')
+  assert.equal(goalFrom('[Task] “Write a birthday toast” was marked done (task td1).\n(The user sees this note as a card. If you have nothing to add, reply with only NO_REPLY.)'), 'Task update · Write a birthday toast', 'a first message CodexUI sent, as Chats says it')
   // A reply's first sentence is no decision ("Stopped."): only what a chat noted on its task is.
   const now = new Date(2026, 11, 13, 16, 30).getTime()
   assert.deepEqual(taskUpdatesFrom([
@@ -241,6 +242,12 @@ test('the details sheet reads the outcome, changes and a tool summary from the m
   assert.deepEqual(['xhigh', 'high', 'max', 'turbo'].map(effortLabel), ['Extra high', 'High', 'Max', 'Turbo'], "the composer's effort words")
   assert.equal(displayFolderPath('/Users/you/workspace/repos/gp-ai', '/Users/you'), '~/workspace/repos/gp-ai')
   assert.equal(outcomeFrom(messages, null), 'The new launcher is written and tested. Installing it is yours.')
+  const quiet = [
+    ...messages,
+    { id: 'u3', role: 'user', text: '[Task] “Install the launcher” was marked done (task td1).', turnId: 'c' },
+    { id: 'r3', role: 'assistant', text: '`NO_REPLY`', phase: 'final_answer', turnId: 'c' },
+  ]
+  assert.equal(outcomeFrom(quiet, null), 'The new launcher is written and tested. Installing it is yours.', 'NO_REPLY is no outcome')
   const changes = changesFrom(messages)
   assert.deepEqual(changes.files.map((file) => [file.path, file.additions, file.deletions, file.messageId]), [['x/run.sh', 7, 4, 'b:turn-diff'], ['y.md', 1, 0, 'b:turn-diff']])
   assert.deepEqual([changes.additions, changes.deletions], [8, 4])

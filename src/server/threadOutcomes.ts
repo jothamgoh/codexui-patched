@@ -3,6 +3,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { MAX_THREAD_OUTCOME_IDS, type ThreadOutcome } from '../api/threadOutcomes'
 import { isClaudeThreadId } from '../utils/chatProvider'
 import { replySummary } from '../utils/notificationText'
+import { isSilentReply } from '../utils/silentReplies'
 import { asRecord, GOAL_CONTINUATION_TAG, isInterruptMarker, normalizeCommandText, readString } from './claudeTranscript'
 
 /**
@@ -98,7 +99,8 @@ function readChainEntry(line: string): ChainEntry | null {
 /**
  * Follows a conversation from its newest entry back through parent links, as resolveMainChain
  * does, and stops at the final reply of the newest turn that finished: one Claude ended itself,
- * not interrupted, not failed, and not stopped mid tool call. Takes lines newest first.
+ * not interrupted, not failed, not stopped mid tool call, and not one whose last words were only
+ * NO_REPLY (silentReplies.ts). Takes lines newest first.
  */
 class LastReplyWalk {
   outcome: ThreadOutcome | null = null
@@ -162,6 +164,11 @@ class LastReplyWalk {
         return null
       }
     }
+    // A turn whose last words were only NO_REPLY said nothing: the reply before it is the chat's last.
+    if (step.text.trim() && isSilentReply(step.text)) {
+      this.turn.skipped = true
+      return null
+    }
     const body = replySummary(step.text)
     if (!body) return null
     return { body, completedAt: this.turn.latestAt === null ? '' : new Date(this.turn.latestAt).toISOString() }
@@ -218,7 +225,7 @@ type Rpc = (method: string, params: unknown) => Promise<unknown>
 const CODEX_TURNS_PAGE = 5
 const CODEX_TURN_PAGES = 2
 
-/** A Codex turn's final reply, from a `summary` view of it; null when it did not finish or said nothing. */
+/** A Codex turn's final reply, from a `summary` view of it; null when it did not finish or said nothing, or only NO_REPLY. */
 export function codexTurnOutcome(value: unknown): ThreadOutcome | null {
   const turn = asRecord(value)
   if (readString(turn?.status) !== 'completed') return null
@@ -228,7 +235,7 @@ export function codexTurnOutcome(value: unknown): ThreadOutcome | null {
     if (item?.type !== 'agentMessage' || !readString(item.text).trim()) continue
     if (item.phase === 'final_answer' || !reply) reply = readString(item.text)
   }
-  const body = reply ? replySummary(reply) : ''
+  const body = isSilentReply(reply) ? '' : replySummary(reply)
   if (!body) return null
   const completedAt = typeof turn?.completedAt === 'number' ? new Date(turn.completedAt * 1000).toISOString() : ''
   return { body, completedAt }

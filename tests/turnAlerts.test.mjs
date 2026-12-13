@@ -18,8 +18,9 @@ async function loadModule(path) {
   return import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].contents).toString('base64')}`)
 }
 
-const { turnAlerts, isFollowUpTurn, FOLLOW_UP_TURN_FLAG, RUN_TURN_TAG, readRunTag, runAlertTitle, runAlertBody, TASK_LINE_TAG, taskAlertLine } = await loadModule('../src/utils/turnAlerts.ts')
+const { turnAlerts, isFollowUpTurn, isSilentCompletion, FOLLOW_UP_TURN_FLAG, RUN_TURN_TAG, SILENT_TURN_FLAG, readRunTag, runAlertTitle, runAlertBody, TASK_LINE_TAG, taskAlertLine } = await loadModule('../src/utils/turnAlerts.ts')
 const { createTelegramTurnNotifier } = await loadModule('../src/server/telegramTurnNotifier.ts')
+const { SilentReplyMarker } = await loadModule('../src/server/silentReplyMarker.ts')
 
 test('a reply to [Task] notes alerts only when it fails; others always alert', () => {
   const followUp = { [FOLLOW_UP_TURN_FLAG]: true }
@@ -28,6 +29,41 @@ test('a reply to [Task] notes alerts only when it fails; others always alert', (
   assert.deepEqual(['completed', 'failed'].map((status) => turnAlerts(followUp, status)), [false, true])
   assert.deepEqual(['completed', 'failed'].map((status) => turnAlerts({}, status)), [true, true])
   assert.deepEqual(['completed', 'failed'].map((status) => turnAlerts(null, status)), [true, true])
+})
+
+test('a reply that said nothing to the user alerts no device unless it failed, whatever its schedule says', () => {
+  const silent = { [SILENT_TURN_FLAG]: true }
+  assert.equal(isSilentCompletion(silent), true)
+  assert.equal(isSilentCompletion({}), false)
+  assert.deepEqual(['completed', 'failed'].map((status) => turnAlerts(silent, status)), [false, true])
+  assert.deepEqual(['completed', 'failed'].map((status) => turnAlerts({ ...silent, [RUN_TURN_TAG]: { notify: 'always', title: 'Check-in · Work' } }, status)), [false, true])
+})
+
+test('the marker marks a reply that said only NO_REPLY, or nothing in answer to notes alone, and no other', () => {
+  const marker = new SilentReplyMarker()
+  const silentAfter = (threadId, status, items, extra = {}) => {
+    const params = { threadId, turn: { id: `turn-${threadId}`, status, items }, ...extra }
+    marker.handleNotification({ method: 'turn/completed', params })
+    return isSilentCompletion(params)
+  }
+  const said = (text) => [{ type: 'agentMessage', id: 'a', text, phase: 'final_answer' }]
+  // Claude sends a reply's last words with its completion.
+  assert.equal(silentAfter('note', 'completed', said('NO_REPLY'), { [FOLLOW_UP_TURN_FLAG]: true }), true)
+  assert.equal(silentAfter('note-wordless', 'completed', [], { [FOLLOW_UP_TURN_FLAG]: true }), true)
+  assert.equal(silentAfter('mixed', 'completed', said('**`no_reply`.**')), true, 'NO_REPLY to a message that also carried an inbox answer')
+  assert.equal(silentAfter('wordless', 'completed', []), false, 'an ordinary reply without words still did its work')
+  assert.equal(silentAfter('note-said', 'completed', said('I suggest sending it tonight.'), { [FOLLOW_UP_TURN_FLAG]: true }), false)
+  assert.equal(silentAfter('note-failed', 'failed', said('NO_REPLY'), { [FOLLOW_UP_TURN_FLAG]: true }), false, 'a failure alerts as before')
+
+  // Codex sends them as finished items before its completion.
+  const codexReply = (texts) => {
+    marker.handleNotification({ method: 'turn/started', params: { threadId: 'codex-1', turn: { id: 't' } } })
+    for (const text of texts) marker.handleNotification({ method: 'item/completed', params: { threadId: 'codex-1', item: { type: 'agentMessage', id: text, text } } })
+    return silentAfter('codex-1', 'completed', [])
+  }
+  assert.equal(codexReply(['Checking the task.', 'NO_REPLY']), true)
+  assert.equal(codexReply(['NO_REPLY', 'Actually, the toast needs a date.']), false)
+  assert.equal(codexReply([]), false, "a new reply forgets the last one's words")
 })
 
 test("a scheduled run's reply alerts as its schedule says, ahead of the [Task] flag", () => {
@@ -89,6 +125,18 @@ test("Telegram sends nothing for a chat's reply to [Task] notes, unless that rep
   await settle(sent, 2)
   assert.deepEqual(sent.map((text) => text.split('/#/thread/')[1]).sort(), ['chat-broken', 'chat-ordinary'])
   assert.deepEqual(sent.map((text) => text.split('\n')[0]).sort(), ['A chat finished its reply', 'A reply failed'], 'an untitled chat is named plainly, never "codex complete"')
+})
+
+test('Telegram sends nothing for a reply that said only NO_REPLY, even to a message the user answered a card in', async (t) => {
+  const { telegram, sent } = await setUpTelegram(t)
+  const marker = new SilentReplyMarker()
+  for (const [threadId, text] of [['chat-silent', 'NO_REPLY'], ['chat-said', 'Your toast needs a date.']]) {
+    const notification = { method: 'turn/completed', params: { threadId, turn: { id: 'turn-1', status: 'completed', items: [{ type: 'agentMessage', id: 'a', text }] } }, atIso: '2026-12-12T09:00:00.000Z' }
+    marker.handleNotification(notification)
+    telegram.handleNotification(notification)
+  }
+  await settle(sent, 1)
+  assert.deepEqual(sent.map((text) => text.split('/#/thread/')[1]), ['chat-said'])
 })
 
 test('Telegram names the chat a reply finished or failed in by its title, as its push does, never "Ready for review"', async (t) => {

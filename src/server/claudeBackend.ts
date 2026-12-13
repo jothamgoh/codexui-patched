@@ -23,6 +23,9 @@ import type {
 } from '@anthropic-ai/claude-agent-sdk'
 import type { TurnContinuation } from '../utils/turnContinuation'
 import { LIMIT_CONTINUE_TEXT } from '../utils/continueNotes'
+import { isTaskNotesOnly } from '../utils/chatMail'
+import { isSilentTurn } from '../utils/silentReplies'
+import { withoutTaskNoteReminders } from '../utils/taskNotes'
 import { getCodexUiChildEnv } from './envFile'
 import { claudeComputerUseNeedsApproval, loadClaudeComputerUseMcpConfig } from './claudeComputerUse'
 import { CLAUDE_HOST_DOWN_MESSAGE, isClaudeHostReachable, spawnThroughHost } from './claudeProcessHost'
@@ -47,6 +50,8 @@ import {
   readApiUsage,
   readString,
   readUserContent,
+  isInterruptMarker,
+  normalizeCommandText,
   reasoningItemId,
   resolveMainChain,
   rewindPointForRollback,
@@ -509,7 +514,7 @@ function readTitle(entries: TranscriptEntry[]): { title: string; firstPrompt: st
         : Array.isArray(content)
           ? content.map((block) => readString(asRecord(block)?.text)).filter(Boolean).join('\n')
           : ''
-      const request = text.split(MY_REQUEST_MARKER).at(-1) ?? text
+      const request = withoutTaskNoteReminders(text.split(MY_REQUEST_MARKER).at(-1) ?? text)
       if (request.trim() && !request.includes('<local-command')) firstPrompt = request.trim().slice(0, 300)
     }
   }
@@ -564,19 +569,51 @@ async function forEachLine(
   }
 }
 
+/** The words of a person's message that starts a reply, as buildTurnsFromChain reads one; null for any other entry. */
+function promptText(entry: TranscriptEntry): string | null {
+  if (entry.type !== 'user' || entry.isMeta === true || entry.isCompactSummary === true || entry.isSidechain === true) return null
+  const content = readUserContent(asRecord(entry.message)?.content)
+  return content && !isInterruptMarker(content.text) ? normalizeCommandText(content.text) : null
+}
+
 /**
- * The newest entry time among `entries`, or `since` when none is newer. About
- * five minutes after a reply the idle session closes and Claude Code appends
- * closing lines (last-prompt, ai-title, cost-state) without timestamps. They
- * move the file's own time, which would turn a chat already read unread again,
- * so a chat's activity is its newest timestamped entry instead.
+ * When a chat last had activity: the newest entry time among `entries`, outside replies that said
+ * nothing. About five minutes after a reply the idle session closes and Claude Code appends
+ * closing lines (last-prompt, ai-title, cost-state) without timestamps. They move the file's own
+ * time, which would turn a chat already read unread again, so a chat's activity is its newest
+ * timestamped entry instead. A silent reply (isSilentTurn: only NO_REPLY, or no words in answer
+ * to [Task] notes alone) is no activity either: it and the notes it answered leave the chat's time,
+ * its unread mark and its place in lists as they were. Entries before the first message read, as
+ * at the start of a file's tail, count; so does a reply that failed or was stopped, or one the
+ * user wrote into.
  */
-export function latestEntryMs(entries: Iterable<TranscriptEntry>, since: number | null = null): number | null {
-  let latest = since
-  for (const entry of entries) {
-    const at = Date.parse(readString(entry.timestamp))
-    if (Number.isFinite(at) && (latest === null || at > latest)) latest = at
+export function latestEntryMs(entries: Iterable<TranscriptEntry>): number | null {
+  let latest: number | null = null
+  let reply = { atMs: null as number | null, notesOnly: false, words: '', counts: true }
+  const close = () => {
+    const { atMs } = reply
+    if (atMs !== null && (reply.counts || !isSilentTurn(reply.words, reply.notesOnly)) && (latest === null || atMs > latest)) latest = atMs
   }
+  for (const entry of entries) {
+    const prompt = promptText(entry)
+    if (prompt !== null) {
+      close()
+      reply = { atMs: null, notesOnly: isTaskNotesOnly(prompt), words: '', counts: false }
+    } else if (entry.isSidechain !== true) {
+      const content = asRecord(entry.message)?.content
+      if (entry.type === 'assistant' && Array.isArray(content)) {
+        for (const block of content.map(asRecord)) if (block?.type === 'text' && readString(block.text).trim()) reply.words = readString(block.text)
+        if (entry.isApiErrorMessage === true) reply.counts = true
+      } else if (entry.type === 'user' && isInterruptMarker(readUserContent(content)?.text ?? '')) {
+        reply.counts = true
+      } else if (entry.type === 'attachment' && asRecord(entry.attachment)?.type === 'queued_command') {
+        reply.notesOnly = false
+      }
+    }
+    const at = Date.parse(readString(entry.timestamp))
+    if (Number.isFinite(at) && (reply.atMs === null || at > reply.atMs)) reply.atMs = at
+  }
+  close()
   return latest
 }
 
@@ -664,18 +701,21 @@ export async function forgetKeptToolDefinitions(path: string, toolPrefix: string
   }
 }
 
-/** Text around `term` (lowercase) in a message a person or Claude wrote, or '' if it has none. */
+/**
+ * Text around `term` (lowercase) in a message a person or Claude wrote, or '' if it has none. A
+ * task's note is searched without the reminder it carries for its chat alone.
+ */
 function searchSnippet(entry: TranscriptEntry | null, term: string): string {
   if (!entry || (entry.type !== 'user' && entry.type !== 'assistant') || entry.isMeta === true) return ''
   const content = asRecord(entry.message)?.content
-  const text = typeof content === 'string'
+  const text = withoutTaskNoteReminders(typeof content === 'string'
     ? content
     : Array.isArray(content)
       ? content.map((block) => {
         const record = asRecord(block)
         return record?.type === 'text' ? readString(record.text) : ''
       }).join('\n')
-      : ''
+      : '')
   const index = text.toLowerCase().indexOf(term)
   if (index < 0) return ''
   const start = Math.max(0, index - 100)
@@ -1686,7 +1726,8 @@ export class ClaudeBackend {
       title,
       firstPrompt,
       createdAtMs,
-      lastEntryMs: latestEntryMs(delta.entries, appended && cached ? cached.lastEntryMs : null),
+      // From the whole chat: whether a reply said nothing is known only once it ends, maybe in a later read.
+      lastEntryMs: latestEntryMs(entries),
     }
     this.transcriptCache.delete(path)
     this.transcriptCache.set(path, parsed)

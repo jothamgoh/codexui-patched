@@ -3,11 +3,18 @@
  * scheduled run's reply follows its schedule's setting and alerts under the run's title. A reply a
  * chat gave only because CodexUI handed it [Task] notes alerts only when it fails: the task's own
  * chat already alerted the user, and a chat that needs them posts an inbox card, which alerts by
- * itself.
+ * itself. Nor does a reply that said nothing to the user (silentReplies.ts) alert, unless it failed.
  */
 
 /** Set on the `turn/completed` of a reply that only [Task] notes started (see chatMailbox.ts). */
 export const FOLLOW_UP_TURN_FLAG = 'codexuiFollowUp'
+
+/**
+ * Set on the `turn/completed` of a reply that said nothing to the user: only NO_REPLY, or, answering
+ * [Task] notes alone, no words at all (silentReplyMarker.ts). It alerts no device, and the page
+ * marks no chat unread for it.
+ */
+export const SILENT_TURN_FLAG = 'codexuiSilent'
 
 /**
  * Set on the `turn/completed` of the reply a scheduled run started, matched by turn id: when it
@@ -40,6 +47,10 @@ export function isFollowUpTurn(params: unknown): boolean {
   return asRecord(params)?.[FOLLOW_UP_TURN_FLAG] === true
 }
 
+export function isSilentCompletion(params: unknown): boolean {
+  return asRecord(params)?.[SILENT_TURN_FLAG] === true
+}
+
 /** A completion's run tag; null when it has none, or one without a known `notify`. */
 export function readRunTag(params: unknown): RunTurnTag | null {
   const tag = asRecord(asRecord(params)?.[RUN_TURN_TAG])
@@ -63,5 +74,6 @@ export function runAlertBody(params: unknown): string {
 export function turnAlerts(params: unknown, status: string): boolean {
   const policy = readRunTag(params)?.notify ?? (isFollowUpTurn(params) ? 'failure' : 'always')
   if (policy === 'never') return false
-  return policy !== 'failure' || status === 'failed'
+  if (status === 'failed') return true
+  return policy === 'always' && !isSilentCompletion(params)
 }

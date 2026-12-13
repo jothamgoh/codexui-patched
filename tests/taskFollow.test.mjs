@@ -30,10 +30,12 @@ const {
   TaskFollower,
   TaskMessageStore,
   TaskNoteStore,
+  TASK_NOTE_REMINDER,
   TodoStore,
   createTodoTool,
   parseChatMail,
   taskMessageMail,
+  withoutTaskNoteReminders,
 } = await loadModules(
   '../src/server/chatMailbox.ts',
   '../src/server/inboxService.ts',
@@ -44,9 +46,13 @@ const {
   '../src/server/todoStore.ts',
   '../src/server/todoTool.ts',
   '../src/utils/chatMail.ts',
+  '../src/utils/taskNotes.ts',
 )
 
 const SETTLE_MS = 40
+
+/** A message as the chat that follows the task shows it: without the reminder each note carries for that chat. */
+const shown = (text) => withoutTaskNoteReminders(text).replace(/\n+$/u, '')
 
 /** Chats behind a fake rpc: turn/start takes messages until told to fail. */
 function fakeChats() {
@@ -166,7 +172,7 @@ test("a started task's chat finishing a reply sends the suggesting chat one note
   assert.deepEqual(chats.sent(), [], 'nothing before the chat has stayed idle')
   await eventually(() => assert.equal(chats.sent().length, 1))
   assert.deepEqual(chats.sent('chat-c'), [
-    `[Task] “Book the Nagano rental car” finished a reply (task ${todo.id}, chat chat-t):\nBooked a 4WD at Iiyama station.\nPickup 23 Jan, 10:00.`,
+    `[Task] “Book the Nagano rental car” finished a reply (task ${todo.id}, chat chat-t):\nBooked a 4WD at Iiyama station.\nPickup 23 Jan, 10:00.\n${TASK_NOTE_REMINDER}`,
   ])
   await delay(SETTLE_MS * 2)
   assert.equal(chats.sent().length, 1, 'one note per finished reply')
@@ -184,7 +190,22 @@ test('replies in a row make one note, carrying the last one, even when together 
   await eventually(() => assert.equal(chats.sent().length, 1))
   await delay(settleMs * 2)
   assert.equal(chats.sent().length, 1)
-  assert.match(chats.sent()[0], /finished a reply \(task [^)]+, chat chat-t\):\nBooked the Tabirai 4WD\.$/u)
+  assert.match(shown(chats.sent()[0]), /finished a reply \(task [^)]+, chat chat-t\):\nBooked the Tabirai 4WD\.$/u)
+})
+
+test("a task chat's reply that said only NO_REPLY sends no note, even with news, and its last reply stays the one before", async (t) => {
+  const { chats, emit, follower, reply, startTask, todos } = await setUp(t)
+  const todo = await startTask()
+  await reply('chat-t', 'Booked a 4WD at Iiyama station.')
+  await eventually(() => assert.equal(chats.sent('chat-c').length, 1))
+  emit('turn/started', { threadId: 'chat-t', turn: { id: 'quiet' } })
+  await todos.update(todo.id, { steps: [{ text: 'Book the car', status: 'done', result: 'Booked the 4WD' }] }, 'chat-t')
+  emit('item/completed', { threadId: 'chat-t', turnId: 'quiet', item: { type: 'agentMessage', id: 'm-quiet', text: '`NO_REPLY`' } })
+  emit('turn/completed', { threadId: 'chat-t', turn: { id: 'quiet', status: 'completed', items: [], error: null } })
+  await delay(SETTLE_MS * 3)
+  assert.equal(chats.sent('chat-c').length, 1, 'NO_REPLY told nobody anything')
+  const [progress] = (await follower.progress([(await todos.list()).find((entry) => entry.id === todo.id)])).values()
+  assert.deepEqual([progress.state, progress.outcome], ['finished', 'Booked a 4WD at Iiyama station.'])
 })
 
 test('a failed reply says it stopped with an error', async (t) => {
@@ -192,7 +213,7 @@ test('a failed reply says it stopped with an error', async (t) => {
   const todo = await startTask()
   await reply('chat-t', 'Half way.', { status: 'failed', error: 'Claude hit its usage limit.' })
   await eventually(() => assert.equal(chats.sent().length, 1))
-  assert.equal(chats.sent()[0], `[Task] “Book the Nagano rental car” stopped with an error (task ${todo.id}, chat chat-t):\nClaude hit its usage limit.`)
+  assert.equal(shown(chats.sent()[0]), `[Task] “Book the Nagano rental car” stopped with an error (task ${todo.id}, chat chat-t):\nClaude hit its usage limit.`)
 })
 
 test("a reply that changes nothing on its task sends no note, even one whose start put the task's line and review aside and whose end gave the line back", async (t) => {
@@ -237,7 +258,7 @@ test('each reply that changes its task tells: a new line, a step, something made
     await replyChanging('Still on it.', null)
     await replyChanging(text, change)
   }
-  assert.deepEqual(chats.sent('chat-c').map((sent) => sent.split('\n').at(-1)), changes.map(([text]) => text))
+  assert.deepEqual(chats.sent('chat-c').map((sent) => shown(sent).split('\n').at(-1)), changes.map(([text]) => text))
 })
 
 test("a follow-up's answer comes back to the chat that sent it even when it changes nothing", async (t) => {
@@ -255,7 +276,7 @@ test("a follow-up's answer comes back to the chat that sent it even when it chan
   await eventually(async () => assert.equal((await messages.waiting()).length, 0))
   await reply('chat-t', 'Yes, the JR Fit comes with snow tyres.', { news: false })
   await eventually(() => assert.equal(chats.sent('chat-c').length, 1))
-  assert.match(chats.sent('chat-c')[0], /finished a reply \(task [^)]+, chat chat-t\):\nYes, the JR Fit comes with snow tyres\.$/u)
+  assert.match(shown(chats.sent('chat-c')[0]), /finished a reply \(task [^)]+, chat chat-t\):\nYes, the JR Fit comes with snow tyres\.$/u)
   await reply('chat-t', 'Anything else?', { news: false })
   await delay(SETTLE_MS * 3)
   assert.equal(chats.sent('chat-c').length, 1, 'only the reply that answered it')
@@ -295,7 +316,7 @@ test('no note while the chat waits on the user or still works, nor for a reply t
   background.delete('chat-t')
   emit('thread/backgroundTasks/updated', { threadId: 'chat-t', tasks: [] })
   await eventually(() => assert.equal(chats.sent().length, 1))
-  assert.match(chats.sent()[0], /\nStarted the price check in the background\.$/u)
+  assert.match(shown(chats.sent()[0]), /\nStarted the price check in the background\.$/u)
 
   await reply('chat-t', 'Stopped half way', { status: 'interrupted' })
   await delay(SETTLE_MS * 3)
@@ -338,7 +359,7 @@ test('done by another chat sends the done note at once while the task chat is id
   const { chats, reply, startTask, todos } = await setUp(t)
   const todo = await startTask()
   await todos.update(todo.id, { completed: true }, 'chat-x')
-  await eventually(() => assert.deepEqual(chats.sent('chat-c'), [`[Task] “Book the Nagano rental car” was marked done (task ${todo.id}).`]))
+  await eventually(() => assert.deepEqual(chats.sent('chat-c').map(shown), [`[Task] “Book the Nagano rental car” was marked done (task ${todo.id}).`]))
   await reply('chat-t', 'One more thing about the car.')
   await delay(SETTLE_MS * 3)
   assert.equal(chats.sent().length, 1, 'no notes once done')
@@ -372,7 +393,7 @@ test('another chat marking it done while its chat replies tells the following ch
   const todo = await startTask()
   emit('turn/started', { threadId: 'chat-t', turn: { id: 'working' } })
   await todos.update(todo.id, { completed: true }, 'chat-x')
-  await eventually(() => assert.deepEqual(chats.sent('chat-c'), [`[Task] “Book the Nagano rental car” was marked done (task ${todo.id}).`]))
+  await eventually(() => assert.deepEqual(chats.sent('chat-c').map(shown), [`[Task] “Book the Nagano rental car” was marked done (task ${todo.id}).`]))
   emit('item/completed', { threadId: 'chat-t', item: { type: 'agentMessage', text: 'Booked the JR Fit.' } })
   emit('turn/completed', { threadId: 'chat-t', turn: { id: 'working', status: 'completed' } })
   await reply('chat-t', 'Anything else?')
@@ -411,7 +432,7 @@ test("the user's own tick tells the following chat only while it has queued work
   const car = await startTask('Book the Nagano rental car', { threadId: 'chat-t' })
   await todos.create({ text: 'Plan the drive to Madarao', note: null, cwd: null, dueAtIso: null, suggestedByThreadId: 'chat-c', queued: { byThreadId: 'chat-c', reason: 'once the car is booked' } })
   await todos.update(car.id, { completed: true })
-  await eventually(() => assert.deepEqual(chats.sent('chat-c'), [`[Task] “Book the Nagano rental car” was marked done (task ${car.id}).`]))
+  await eventually(() => assert.deepEqual(chats.sent('chat-c').map(shown), [`[Task] “Book the Nagano rental car” was marked done (task ${car.id}).`]))
 
   const passport = await startTask('Renew the passport', { threadId: 'chat-p', suggestedByThreadId: 'chat-e' })
   await reply('chat-p', 'Your appointment is booked for Mon 14 Dec at 9:30 AM.')
@@ -535,7 +556,7 @@ test("a chat's reply to [Task] notes is not news to the chat that follows it, so
 
   await reply('chat-c', 'Planned the route over the pass.')
   await eventually(() => assert.equal(chats.sent('chat-t').length, 1), 1_000)
-  assert.match(chats.sent('chat-t')[0], /Planned the route over the pass\.$/u, 'its own work still is')
+  assert.match(shown(chats.sent('chat-t')[0]), /Planned the route over the pass\.$/u, 'its own work still is')
 })
 
 test('progress tells how each task is going, from its chat when the follower saw it, else from its transcript', async (t) => {

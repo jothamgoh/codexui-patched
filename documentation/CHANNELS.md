@@ -76,7 +76,11 @@ make one chat.
 
 The chat's instructions are its system prompt: who it is, the channel's name
 and purpose, how it coordinates the work, and how it writes for a phone, in
-the voice [WRITING.md](WRITING.md) sets out. Everything's chat is also told
+the voice [WRITING.md](WRITING.md) sets out. A channel's feed shows task
+results and questions, not chatter: the chat never restates a task's note,
+whose card already shows the task's reply, and when it has nothing to add it
+replies with only `NO_REPLY`, which no screen shows and which alerts nobody
+and marks nothing unread (see [Task follow-ups](INBOX.md#task-follow-ups)). Everything's chat is also told
 that every other channel sits under it: it answers quick things itself, hands
 a topic that has its own channel to that channel and says so in one line ("I've
 handed this to holiday plans."), and suggests a channel for a new topic that
@@ -102,7 +106,8 @@ Reading flows up and work stays where it belongs:
   activity (the newest of its chat's last reply and its tasks' results) and
   its own check-in when that is on; `read` gives a channel's recent replies as
   text, newest first, each with what it answered, 5 unless asked for up to 10,
-  each cut at 1,500 characters and all of them at about 8,000; `message` sends
+  each cut at 1,500 characters and all of them at about 8,000. Neither counts
+  a reply that said only `NO_REPLY`. `message` sends
   a channel's chat a request or a note through the chat mailbox, headed
   `[From channel “Everything”]`, as a task's chat gets a follow-up, and the
   answer stays in that channel. The tool loads with every request, so its
@@ -218,7 +223,8 @@ without writing one gives the task back the line it had before, as Duet's Idle
 rows keep their last result ("Idle · Your six-item list for Saturday is
 ready."), so small talk never becomes the line. Only a task with no line yet,
 or one the reply marked ready without one, takes the reply's first plain
-sentence, skipping headings, labels, code and list markers. A reply that wrote
+sentence, skipping headings, labels, code and list markers; `NO_REPLY` is
+never one. A reply that wrote
 a line alerts with it on Web Push and Telegram. Rows never name a chat or a tool: a working task says its line or its
 latest update, one waiting on the user says the exact question or approval (its
 chat's newest open decision card folds into its row), a queued one why it waits.

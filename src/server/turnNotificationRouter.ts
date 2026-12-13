@@ -6,6 +6,7 @@ import {
   type CodexThreadAudience,
 } from '../utils/codexThreadSource.js'
 import { readInputRequestNotification, type InputRequestNotification } from '../utils/inputRequestNotifications'
+import { isSilentReply } from '../utils/silentReplies'
 import { readTurnContinuation, type TurnContinuation } from '../utils/turnContinuation'
 import { CLAUDE_SIGN_IN_EXPIRED_METHOD, claudeSignInExpiredPush, type ClaudeSignInExpired } from './claudeSignInAlert.js'
 import { INBOX_ALERT_METHOD, inboxCardPush } from './inboxAlert.js'
@@ -195,11 +196,12 @@ export function createTurnNotificationRouter(
     })
   }
 
+  /** A reply that said only NO_REPLY is no chat's latest reply (silentReplies.ts). */
   const rememberReply = (notification: BridgeNotification): void => {
     const item = asRecord(asRecord(notification.params)?.item)
     const threadId = readCodexNotificationThreadId(notification)
     const text = typeof item?.text === 'string' ? item.text.trim() : ''
-    if (item?.type !== 'agentMessage' || !threadId || !text) return
+    if (item?.type !== 'agentMessage' || !threadId || isSilentReply(text)) return
     lastReplyByThreadId.delete(threadId)
     lastReplyByThreadId.set(threadId, text.slice(0, MAX_REMEMBERED_REPLY_LENGTH))
     const oldest = lastReplyByThreadId.keys().next().value

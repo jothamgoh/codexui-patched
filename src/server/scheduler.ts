@@ -1,3 +1,4 @@
+import type { ReasoningEffort } from '../types/codex'
 import { RUN_PART_HEADS, SCHEDULES_UPDATED_METHOD, type Schedule, type ScheduleOwner, type ScheduleRun, type SchedulesData, type SchedulesSnapshot } from '../types/schedules'
 import { failedReplyTitle } from '../utils/notificationText'
 import { plainErrorText } from '../utils/plainErrors'
@@ -33,7 +34,8 @@ import type { TodoStore, TodoStoreChange } from './todoStore'
  * the one process holding the scheduler's lease. A due occurrence is claimed, written to the run log,
  * before anything runs, so no occurrence runs twice, restart or not. A run either messages a chat that
  * exists, through the chat mailbox, which waits for the chat to be idle and starts the reply on the
- * chat's own model and effort; or starts the task in a new chat. The reply is followed by its turn
+ * chat's own model and effort, or at its owner's effort when that is more (a check-in's); or starts
+ * the task in a new chat. The reply is followed by its turn
  * id: its completion alone carries the run's tag (codexuiRun), so the reply alerts under the run's
  * title and notify setting. A run with no reply to alert for, a failed start, alerts on its own.
  */
@@ -82,6 +84,11 @@ export type ScheduleOwnerAdapter = {
   kind: ScheduleOwner['kind']
   /** How late a run may start (TASK_GRACE_MS, CHECK_IN_GRACE_MS); later, it is missed, or skipped while waiting. */
   graceMs: number
+  /**
+   * At least this effort for a run's reply in a chat that exists, as the chat mailbox applies it: the
+   * chat's next message brings its own effort back. Left out, the reply runs on the chat's own.
+   */
+  effort?: ReasoningEffort
   describe: (schedule: Schedule) => Promise<RunLabel>
   /** Where a due run goes. Throws, with a message for Jo, when it can't go: the run fails and alerts. */
   target: (schedule: Schedule, run: ScheduleRun) => Promise<RunTarget>
@@ -668,7 +675,7 @@ export class Scheduler {
         if (text === null) continue
         await this.labelOf(schedule, run.id)
         this.sending.set(run.id, schedule)
-        parts.push({ id: run.id, threadId: run.threadId, text: `${RUN_PART_HEADS[schedule.owner.kind]} ${text}`, atIso: run.createdAtIso })
+        parts.push({ id: run.id, threadId: run.threadId, text: `${RUN_PART_HEADS[schedule.owner.kind]} ${text}`, atIso: run.createdAtIso, ...(owner.effort ? { effort: owner.effort } : {}) })
       }
       return parts
     },

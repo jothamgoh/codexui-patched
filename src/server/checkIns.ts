@@ -1,4 +1,5 @@
 import type { TodoItem } from '../api/chatTasks'
+import type { ReasoningEffort } from '../types/codex'
 import { EVERYTHING_CHANNEL_ID, type Channel } from '../types/channels'
 import type { ChannelCheckIn } from '../types/checkIns'
 import type { OpenInboxItem } from '../types/inbox'
@@ -39,6 +40,12 @@ import type { CustomNotification } from './webPushTurnNotifier'
 
 /** A check-in never set is off, every day at 8:00 AM. */
 export const DEFAULT_CHECK_IN_RULE: ScheduleRule = { kind: 'repeat', rrule: 'FREQ=DAILY;BYHOUR=8;BYMINUTE=0' }
+/**
+ * Every check-in's reply, the morning brief's among them, runs at least at this effort, as Duet puts
+ * more effort into its brief and check-ins so they come out clearer and shorter. The channel's chat
+ * gets its own effort back with its next message (chatMailbox.ts).
+ */
+export const CHECK_IN_EFFORT: ReasoningEffort = 'high'
 /** What the morning brief's alerts are titled when they aren't its greeting, such as when it failed. */
 export const MORNING_BRIEF_TITLE = 'Morning brief'
 /** The brief stands in for quiet hours' summary when it sends its message within this long. */
@@ -552,6 +559,7 @@ export function createCheckIns(options: CheckInsOptions) {
   const owner: ScheduleOwnerAdapter = {
     kind: 'checkIn',
     graceMs: CHECK_IN_GRACE_MS,
+    effort: CHECK_IN_EFFORT,
     describe: async (schedule) => {
       const channelId = channelIdOf(schedule)
       const url = `/#/channel/${encodeURIComponent(channelId)}`

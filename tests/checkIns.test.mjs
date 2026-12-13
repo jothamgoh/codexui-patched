@@ -53,7 +53,7 @@ const {
   Scheduler, ScheduleStore, createProcessLease, ChatMailbox, TodoStore, createTodoTool,
   InboxService, InboxStore, INBOX_ALERT_METHOD, ChannelStore, ChannelService, createChannelRoutes,
   createTurnNotificationRouter, createWebPushTurnNotifier, RUN_TURN_TAG, turnAlerts, SCHEDULES_UPDATED_METHOD,
-  CHECK_IN_GRACE_MS, taskNoteText, inboxReplyText, FINDINGS_RULE, LEGWORK_RULE, DRAFT_RULE, CALENDAR_RULE, checkInMessage,
+  CHECK_IN_GRACE_MS, taskNoteText, inboxReplyText, FINDINGS_RULE, LEGWORK_RULE, DRAFT_RULE, CALENDAR_RULE, checkInMessage, CHECK_IN_EFFORT,
 } = await loadModules(
   '../src/server/checkIns.ts',
   '../src/server/checkInRoutes.ts',
@@ -146,9 +146,13 @@ async function setUp(t, { retryIntervalMs = 60_000 } = {}) {
   const calls = []
   const replying = new Set()
   let turns = 0
+  /** Each chat's effort, as Claude chats keep it: medium until a message brings another. */
+  const efforts = new Map()
   const rpc = async (method, params) => {
     calls.push({ method, params })
+    if (method === 'thread/resume') return { reasoningEffort: efforts.get(params.threadId) ?? 'medium' }
     if (method !== 'turn/start') return {}
+    if (params.effort) efforts.set(params.threadId, params.effort)
     turns += 1
     return { turn: { id: `turn-${String(turns)}` } }
   }
@@ -260,7 +264,7 @@ async function setUp(t, { retryIntervalMs = 60_000 } = {}) {
     return params
   }
   const alerts = () => published.filter((entry) => entry.method === INBOX_ALERT_METHOD).map((entry) => entry.params.item.title)
-  return { directory, files, clock, todos, channels, channelStore, mailbox, scheduler, inbox, inboxStore, cards, checkIns, follower, quiet, away, listeners, published, calls, replying, logs, cleanups, emit, tickAt, runs, sent, channel, finish, alerts }
+  return { directory, files, clock, todos, channels, channelStore, mailbox, scheduler, inbox, inboxStore, cards, checkIns, follower, quiet, away, listeners, published, calls, replying, efforts, logs, cleanups, emit, tickAt, runs, sent, channel, finish, alerts }
 }
 
 /**
@@ -360,7 +364,8 @@ test("a check-in sends its channel's chat what the channel has now: its tasks by
   await env.tickAt('2026-12-14T08:00:00.050')
   await eventually(() => assert.equal(env.sent().length, 2))
   const message = env.sent()[1]
-  assert.deepEqual([message.threadId, message.effort, message.model], [work.threadId, undefined, undefined], "the channel's own chat, on its own model and effort")
+  assert.deepEqual([message.threadId, message.model], [work.threadId, undefined], "the channel's own chat, on its own model")
+  assert.deepEqual([env.sent()[0].effort, message.effort, env.efforts.get(work.threadId)], ['high', undefined, 'high'], 'at high effort: Sunday\'s check-in raised it, and nothing since brought its own back')
   assert.equal(message.text, `[Check-in] Mon 14 Dec, 8:00 AM
 This is the scheduled check-in for “Work”, sent by CodexUI, not typed by the user. Their phone shows the first line of your reply as the alert. The last check-in ran on Sun 13 Dec at 6:00 PM.
 
@@ -567,6 +572,28 @@ async function openRouter(env, t) {
   const history = async () => (await webPush.readHistory()).items.map((item) => [item.title, item.body])
   return { quiet, held, pushes, history }
 }
+
+test("every check-in's reply runs at high effort, or the chat's own when that is more; the chat's next message brings its own effort back", async (t) => {
+  const env = await setUp(t)
+  await env.channel('Everything')
+  const work = await env.channel('Work')
+  assert.equal(CHECK_IN_EFFORT, 'high')
+  await env.checkIns.runNow('everything')
+  await eventually(() => assert.equal(env.sent().length, 1))
+  assert.equal(env.sent()[0].effort, 'high', 'the morning brief')
+  await env.finish(BRIEF_CHAT)
+
+  // A card's answer, the next message to Everything's chat, brings its medium back.
+  const { item } = await env.inboxStore.post(card({ title: 'Lift passes', threadId: BRIEF_CHAT, threadTitle: 'Everything' }))
+  await env.inbox.answer(item.id, { verdict: 'approve' })
+  await eventually(() => assert.equal(env.sent().length, 2))
+  assert.deepEqual([env.sent()[1].effort, env.efforts.get(BRIEF_CHAT)], ['medium', 'medium'])
+
+  env.efforts.set(work.threadId, 'max')
+  await env.checkIns.runNow(work.id)
+  await eventually(() => assert.equal(env.sent().length, 3))
+  assert.deepEqual([env.sent()[2].threadId, env.sent()[2].effort], [work.threadId, undefined], 'a chat at max keeps it')
+})
 
 test("a check-in's reply alerts once, as \"Check-in · <channel>\" with its first line; a card it posts doesn't alert unless urgent", async (t) => {
   const env = await setUp(t)

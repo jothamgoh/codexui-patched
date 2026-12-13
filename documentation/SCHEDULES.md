@@ -52,6 +52,12 @@ radar") are its prompt, and its digest passes them on as his wishes, which
 win where they differ from its own steps. When something Jo said he'd do comes due,
 the check-in reminds him, with a draft ready when one helps.
 
+A check-in's reply runs at high effort (`CHECK_IN_EFFORT`), or at the chat's
+own when that is more, as Duet spends more on its brief and check-ins so they
+come out clearer and shorter. A Claude chat keeps the effort a message brings,
+so the chat mailbox brings the chat's own effort back with the next message it
+sends there, unless Jo picked another effort in between, which stays.
+
 ## The morning brief
 
 Everything's check-in is the morning brief, as in Duet. It is set in

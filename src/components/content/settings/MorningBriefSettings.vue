@@ -142,11 +142,14 @@ const time = computed(() => (atQuietHoursEnd.value ? quietHoursEnd(quiet.value) 
 
 const quietEndDetail = computed(() => (quiet.value?.enabled ? clockLabel(quiet.value.to) : `${clockLabel(quietHoursEnd(quiet.value))} while they're off`))
 
-/** "Every day at 8:00 AM, when quiet hours end · next tomorrow", or plainly that it's off. */
+/**
+ * "Every day at 7:00 AM, when quiet hours end · next tomorrow", or "Every day at 8:00 AM · next
+ * tomorrow" while quiet hours are off, or plainly that it's off.
+ */
 const statusLine = computed(() => {
   if (!ready.value) return 'Loading…'
   if (!enabled.value) return 'Off. Switch it on for what needs you each morning, in one alert.'
-  const when = `${daysWords(shownForm.value.days)} at ${clockLabel(time.value)}${atQuietHoursEnd.value ? ', when quiet hours end' : ''}`
+  const when = `${daysWords(shownForm.value.days)} at ${clockLabel(time.value)}${atQuietHoursEnd.value && quiet.value?.enabled ? ', when quiet hours end' : ''}`
   return nextIso.value ? `${when} · next ${nextRunWords(nextIso.value, now.value, timeZone.value, `at ${clockLabel(time.value)}`)}` : when
 })
 

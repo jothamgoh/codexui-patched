@@ -4292,6 +4292,12 @@ html[data-theme='dark'] .tool-call-row--warning .tool-call-status {
   padding: 12px 15px;
   border-radius: 18px;
   background: var(--bubble-assistant-bg);
+  /* White on cream needs an edge; grey on black doesn't, as the pinned cards above the reply bar. */
+  box-shadow: inset 0 0 0 1px var(--border-subtle);
+}
+
+html[data-theme='dark'] .conversation-root[data-look='conversation'] .message-card[data-role='assistant'] > [data-response-selection-surface] {
+  box-shadow: none;
 }
 
 /* The card's padding is the only space around its words: its first and last blocks lose their outer margins. */

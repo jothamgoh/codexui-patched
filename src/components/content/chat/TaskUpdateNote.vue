@@ -192,9 +192,14 @@ a.task-update-head:hover .task-update-title {
   padding: 12px 15px;
   border-radius: 18px;
   background: var(--bubble-assistant-bg);
+  box-shadow: inset 0 0 0 1px var(--border-subtle);
   color: var(--text-primary);
   font-size: 16px;
   line-height: 1.5;
+}
+
+html[data-theme='dark'] .task-update-bubble {
+  box-shadow: none;
 }
 
 .task-update-excerpt {

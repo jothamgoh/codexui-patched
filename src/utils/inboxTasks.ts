@@ -172,14 +172,28 @@ function linkMarkdown(link: TodoLink, label: string): string {
   return link.kind === 'chat' ? `[${name || 'chat'}](${chatPageHref(link.target)})` : link.target
 }
 
-type TodoBrief = Pick<TodoItem, 'text' | 'note'> & Partial<Pick<TodoItem, 'suggestedByThreadId' | 'steps' | 'updates' | 'resources'>>
+type TodoBrief = Pick<TodoItem, 'text' | 'note'> & Partial<Pick<TodoItem, 'suggestedByThreadId' | 'steps' | 'updates' | 'resources' | 'instructions'>>
 
 /**
- * The first message of a chat started from a to-do: its whole brief, so the chat picks up where
- * the suggestion left off. A plain to-do is its text, then its note. `chatTitle` names the chats
- * the brief links to.
+ * A task's brief in its two parts. `shown` is what the user reads on the task's page, and may edit
+ * before starting it from there: its text, note, steps, decisions and updates, and resources.
+ * `told` is for its chat only: the instructions the chat that wrote the task left, and, for a task
+ * a chat suggested, how a chat runs a task to the end. '' when there is none.
+ */
+export type TodoBriefParts = { shown: string; told: string }
+
+/**
+ * The first message of a chat started from a to-do: its whole brief, the user's part and then its
+ * chat's, so the chat picks up where the suggestion left off. A plain to-do is its text, then its
+ * note. `chatTitle` names the chats the brief links to.
  */
 export function todoChatMessage(todo: TodoBrief, chatTitle: (threadId: string) => string = () => ''): string {
+  const { shown, told } = todoBriefParts(todo, chatTitle)
+  return told ? `${shown}\n\n${told}` : shown
+}
+
+/** A task's brief, as the user reads it and as only its chat is told it (TodoBriefParts). */
+export function todoBriefParts(todo: TodoBrief, chatTitle: (threadId: string) => string = () => ''): TodoBriefParts {
   const text = todo.text.trim()
   const note = (todo.note ?? '').trim()
   const parts = [note && note !== text ? `${text}\n\n${note}` : text]
@@ -201,8 +215,12 @@ export function todoChatMessage(todo: TodoBrief, chatTitle: (threadId: string) =
       return `- ${label ? `${label}: ` : ''}${resource.link.target}`
     })].join('\n'))
   }
-  if (isSuggestedTodo({ suggestedByThreadId: todo.suggestedByThreadId ?? null })) parts.push(TASK_BRIEF_LIFECYCLE)
-  return parts.join('\n\n')
+  const instructions = (todo.instructions ?? '').trim()
+  const told = [
+    instructions ? `Instructions:\n${instructions}` : '',
+    isSuggestedTodo({ suggestedByThreadId: todo.suggestedByThreadId ?? null }) ? TASK_BRIEF_LIFECYCLE : '',
+  ].filter(Boolean)
+  return { shown: parts.join('\n\n'), told: told.join('\n\n') }
 }
 
 /** How a chat started as a task runs it to the end: the brief's last lines. */

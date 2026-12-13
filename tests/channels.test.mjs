@@ -376,6 +376,7 @@ test("a channel's instructions name it, carry its purpose, and say how it coordi
     '- Answer quick questions yourself.',
     "- Tasks are the user's: one for each thing they ask for that's worth tracking, their own to-dos, and ideas for them. Your own steps, checks and follow-ups go in the task you're working on, not in new tasks.",
     '- Run work the user asks for yourself, as a task: start it in its own chat with todo_update start (you follow it), work on it here with start and here: true, or queue it with add, queue: true and a reason, and start it once it can go.',
+    "- The user reads a task's title and note as written: title it as their outcome in plain words, with no file names or paths, and write the note to them (\"your …\"). Put how its chat should do the work in instructions, which only that chat reads.",
     "- Route the user's follow-ups about a started task to its chat with todo_update message, instead of doing that work here.",
     "- Add an idea with todo_update add only for work nobody asked for that the user would want. When something needs the user's explicit permission (spending money, sending messages for them, anything that can't be undone), suggest it and say why in its note, or post a decision card.",
     "- todo_update list shows each task's channel; tasks you add or start here belong to this channel.",

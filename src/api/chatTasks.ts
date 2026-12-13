@@ -87,10 +87,15 @@ export type TodoItem = {
   id: string
   text: string
   /**
-   * Context, often written by the chat that added it: for a suggested task, why it matters now
-   * and what the chat will do once Jo starts it.
+   * Context, shown on the task's page as written: for a suggested task, why it matters now, what
+   * the chat will do once Jo starts it and what stays his, written to him ("your …").
    */
   note: string | null
+  /**
+   * Guidance for the task's chat only, from the chat that wrote the task: files to write, how to
+   * finish. It joins the brief the task's chat starts with, after Jo's part; no page shows it.
+   */
+  instructions?: string
   createdAtIso: string
   updatedAtIso: string
   /** Set when the to-do was ticked off. */

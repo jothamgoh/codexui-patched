@@ -11,7 +11,8 @@ import { taskNoteTitle } from '../utils/taskNotes'
 import type { StartedChat } from './claudeChats'
 import type { TaskProgress } from './taskFollower'
 import { REPEAT_INPUT_SCHEMA, type RepeatSummary, type TaskRepeats } from './taskSchedules'
-import { parseHeadline, parseMade, parseNewTodo, parseResources, parseTodoPatch, parseUpdates, sameMadeLink, type NewTodo, type TodoChange, type TodoStore, type TodoStorePatch } from './todoStore'
+import { voiceRefusal } from './taskVoice'
+import { parseHeadline, parseInstructions, parseMade, parseNewTodo, parseResources, parseTodoPatch, parseUpdates, sameMadeLink, type NewTodo, type TodoChange, type TodoStore, type TodoStorePatch } from './todoStore'
 
 export const TODO_ACTIONS = ['add', 'list', 'complete', 'reopen', 'update', 'delete', 'start', 'message', 'repeat'] as const
 
@@ -27,7 +28,7 @@ export const TODO_DYNAMIC_TOOL_SPEC = {
   name: TODO_TOOL_NAME,
   description:
     "Manage the user's Tasks list in CodexUI. Every task is the user's: work they asked for (one task per ask), something only they can do, or an idea they'd want for their own life or work. Never add one for your own steps, fixes, tests, checks or follow-ups: those go in the steps and updates of the task you're working on. "
-    + "Write to the user in plain words, with the real numbers and dates. text is their outcome as one action (\"Book the Nagano rental car\", not \"Car booking\" or \"Run the car search\"); the note says why it matters now, what you'll do, and what stays theirs (\"…Once you start, I'll compare winter cars and pickup points, and leave the booking to you.\"). "
+    + "Write to the user in plain words, with the real numbers and dates: they read text, note and steps as written. text is their outcome as one plain action, with no file names or paths (\"Book the Nagano rental car\", not \"Car booking\" or \"Run the car search\"); the note speaks to them about why it matters now, what you'll do, and what stays theirs (\"Your Madarao stay runs 23 to 30 Jan. Once you start, I'll compare winter cars and pickup points, and leave the booking to you.\"). How the task's chat should do the work, such as files to write or how to finish, goes in instructions, which only that chat reads. "
     + 'add puts an idea on their list for them to start, or with userDoes: true their own to-do (paying a bill, signing in on their phone, a reminder they asked for). start runs work the user asked for in a new Claude chat whose first message is the task\'s brief; with here: true, you work on it in this chat; add with queue: true and a queueReason starts it later. message sends a follow-up to a started task\'s chat once it is not replying. repeat runs a task again on a schedule the user asks for. '
     + "While you work on a task, keep its headline current: one line on their list about what matters now, such as what you're doing (\"Comparing winter cars for 23 to 30 Jan\"), what you need from them (\"Which car should I book, the JR Fit or the Toyota?\"), or what's ready (\"Your unsubscribe reply to Citibank is ready to send\"). Add decisions and updates with update. "
     + "Finish with complete. Work that leaves the user something to look at, such as a report, draft, answer, file or list, waits as Ready for review with its headline saying what's ready, until they clear it. A chore with nothing for them to see, such as a restart or a clean-up, completes with review: false and leaves their list. "
@@ -43,10 +44,14 @@ export const TODO_DYNAMIC_TOOL_SPEC = {
         type: 'string',
         description: 'The task to complete, reopen, update, delete, start, message or repeat, as add or list returned it. complete, reopen, update and repeat can leave it out to act on the task this chat was started as; start can leave it out to create the task first.',
       },
-      text: { type: 'string', description: 'The user\'s outcome as one short action that names the real thing: "Book the Nagano rental car", not "Car booking" or "Run the car search".' },
+      text: { type: 'string', description: 'The user\'s outcome as one short, plain action that names the real thing, as their list shows it: "Book the Nagano rental car", not "Car booking", "Run the car search" or a title with a file name or path.' },
       note: {
         type: 'string',
-        description: 'Their own to-do: one short line of context, such as "The ICA appointment is Mon 14 Dec at 9:30 AM." An idea or work for you to run: why it matters now, with the real numbers and dates, then what you will do and what stays theirs, in two to four plain sentences, under 1000 characters. An empty string clears it.',
+        description: 'Shown on the task\'s page exactly as written, so write it to the user ("your …"), never about them. Their own to-do: one short line of context, such as "The ICA appointment is Mon 14 Dec at 9:30 AM." An idea or work for you to run: why it matters now, with the real numbers and dates, then what you will do and what stays theirs, in two to four plain sentences, under 1000 characters. How to do the work goes in instructions. An empty string clears it.',
+      },
+      instructions: {
+        type: 'string',
+        description: "For add, start or update: guidance for the task's chat only, such as files to write, tools to use or how to finish. It joins the brief that chat starts with, after the user's part, and their task page never shows it. An empty string clears it.",
       },
       headline: {
         type: 'string',
@@ -299,6 +304,7 @@ function describeTodos(todos: TodoItem[], progress: Map<string, TaskProgress>, t
         id: todo.id,
         text: todo.text,
         note: todo.note,
+        ...(todo.instructions ? { instructions: todo.instructions } : {}),
         state,
         ...(todo.headline ? { line: todo.headline.text } : {}),
         ...(todo.userDoes ? { userDoes: true } : {}),
@@ -345,6 +351,19 @@ export function newTaskGuard(workingOn: readonly TodoItem[], args: Record<string
 
 function readTodoId(args: Record<string, unknown>): string {
   return typeof args.todoId === 'string' ? args.todoId.trim() : ''
+}
+
+/** Throws why the title, note or steps a chat gave can't be shown to the user as written (voiceRefusal). */
+function checkVoice(args: Record<string, unknown>): void {
+  const refusal = voiceRefusal({ text: args.text, note: args.note, steps: args.steps })
+  if (refusal) throw new Error(refusal)
+}
+
+/** A new task's fields as a chat's add or start gives them: written to the user, with instructions for its chat. */
+function newTodoFrom(args: Record<string, unknown>, shortened: Shortening[] = []): NewTodo {
+  checkVoice(args)
+  const fields = parseNewTodo(args, shortened)
+  return args.instructions === undefined ? fields : { ...fields, instructions: parseInstructions(args.instructions) }
 }
 
 /** A queue for the chat `threadId`, from add's or update's queue and queueReason; undefined when neither is given. */
@@ -523,7 +542,7 @@ export function createTodoTool(options: TodoToolOptions) {
     let duplicate = false
     if (!todo) {
       await checkNewTask(threadId, args)
-      const created = await store.createUnlessDuplicate({ ...parseNewTodo(args), suggestedByThreadId: threadId, channelId }, threadId)
+      const created = await store.createUnlessDuplicate({ ...newTodoFrom(args), suggestedByThreadId: threadId, channelId }, threadId)
       if (created.duplicate && created.todo.threadId) {
         throw new Error(`"${created.todo.text}" is a task already (to-do id ${created.todo.id}), with a chat of its own, ${created.todo.threadId}. Send it what to do with message instead of starting it again.`)
       }
@@ -556,7 +575,7 @@ export function createTodoTool(options: TodoToolOptions) {
     const todoId = readTodoId(args)
     const shortened: Shortening[] = []
     if (!todoId) await checkNewTask(threadId, args)
-    const { todo, threadId: chatId, duplicate } = await startTask({ threadId, ...(todoId ? { todoId } : { create: parseNewTodo(args, shortened) }), toolCall: { turnId } })
+    const { todo, threadId: chatId, duplicate } = await startTask({ threadId, ...(todoId ? { todoId } : { create: newTodoFrom(args, shortened) }), toolCall: { turnId } })
     return (duplicate ? `"${todo.text}" was open already (to-do id ${todo.id}), so no new task was added: that one started. ` : '')
       + `Started "${todo.text}" in a new Claude chat, ${chatId}, with its brief as the first message.${shortenedNote(shortened)} You follow it: a [Task] note comes each time its chat finishes a reply. Send it follow-ups with message. `
       + `Its task page is ${todoPageHref(todo.id)}; link it in your reply as ${todoMarkdownLink(todo.text, todo.id)}`
@@ -623,7 +642,7 @@ export function createTodoTool(options: TodoToolOptions) {
     }
     if (action === 'add') {
       const shortened: Shortening[] = []
-      const input = parseNewTodo(args, shortened)
+      const input = newTodoFrom(args, shortened)
       const headline = args.headline === undefined ? null : parseHeadline(args.headline, shortened)
       await checkNewTask(threadId, args)
       const made = args.made === undefined ? [] : parseMade(args.made, threadId || null, shortened)
@@ -654,17 +673,19 @@ export function createTodoTool(options: TodoToolOptions) {
     if (action === 'complete') return complete(threadId, todoId, args)
     if (action === 'reopen') return reopen(threadId, todoId)
     const shortened: Shortening[] = []
+    checkVoice(args)
     const patch: TodoStorePatch = {
       ...parseTodoPatch({ text: args.text, note: args.note, dueAtIso: args.dueAtIso, cwd: args.cwd, steps: args.steps, follow: args.follow }, shortened),
       ...(args.headline === undefined ? {} : { headline: parseHeadline(args.headline, shortened) }),
       ...(args.userDoes === undefined ? {} : { userDoes: readUserDoes(args.userDoes) }),
+      ...(args.instructions === undefined ? {} : { instructions: parseInstructions(args.instructions) }),
     }
     const updates = args.updates === undefined ? [] : parseUpdates(args.updates, shortened)
     const resources = args.resources === undefined ? [] : parseResources(args.resources, shortened)
     const made = args.made === undefined ? [] : parseMade(args.made, threadId || null, shortened)
     const queued = readQueue(args, threadId)
     if (Object.keys(patch).length === 0 && updates.length === 0 && resources.length === 0 && made.length === 0 && queued === undefined) {
-      throw new Error('Give text, note, headline, dueAtIso, cwd, steps, updates, resources, made, follow or queue to update.')
+      throw new Error('Give text, note, instructions, headline, dueAtIso, cwd, steps, updates, resources, made, follow or queue to update.')
     }
     if (queued) {
       const current = await findTodo(todoId)

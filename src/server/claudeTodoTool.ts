@@ -25,6 +25,7 @@ export function createClaudeTodoTool(tool: TodoTool): ClaudeHostTool {
       todoId: z.string().optional().describe(properties.todoId.description),
       text: z.string().optional().describe(properties.text.description),
       note: z.string().optional().describe(properties.note.description),
+      instructions: z.string().optional().describe(properties.instructions.description),
       headline: z.string().optional().describe(properties.headline.description),
       review: z.boolean().optional().describe(properties.review.description),
       userDoes: z.boolean().optional().describe(properties.userDoes.description),

@@ -28,6 +28,14 @@ function warn(error: unknown): void {
 }
 
 /**
+ * What a chat does with what it finds on its own, such as in the user's mail: what they clearly
+ * have to do by a date becomes their own to-do, one per goal; only what's optional or uncertain is
+ * a suggestion. The morning brief (checkIns.ts) says the same.
+ */
+export const FINDINGS_RULE =
+  "Use judgment with what you find on your own: add what the user clearly has to do by a date (a deadline, a payment, a booking at risk, a reply they owe) as their own to-do (todo_update add with userDoes: true), grouping several that serve one goal into one to-do with steps, and suggest (add without userDoes) only what's optional or what you're unsure they want. Ask only for a real choice between options, or before anything that spends, sends or can't be undone; put what matters now first, say in one line what you added, and don't repeat what's already on their list."
+
+/**
  * What Everything's chat is told beyond any channel's: every other channel sits under it, it reads
  * them with the channels tool, and hands a topic with its own channel to that channel.
  */

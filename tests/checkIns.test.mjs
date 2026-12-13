@@ -53,7 +53,7 @@ const {
   Scheduler, ScheduleStore, createProcessLease, ChatMailbox, TodoStore, createTodoTool,
   InboxService, InboxStore, INBOX_ALERT_METHOD, ChannelStore, ChannelService, createChannelRoutes,
   createTurnNotificationRouter, createWebPushTurnNotifier, RUN_TURN_TAG, turnAlerts, SCHEDULES_UPDATED_METHOD,
-  CHECK_IN_GRACE_MS, taskNoteText, inboxReplyText,
+  CHECK_IN_GRACE_MS, taskNoteText, inboxReplyText, FINDINGS_RULE,
 } = await loadModules(
   '../src/server/checkIns.ts',
   '../src/server/checkInRoutes.ts',
@@ -267,7 +267,8 @@ async function setUp(t, { retryIntervalMs = 60_000 } = {}) {
  * Channels Work and Travel, and their tasks and cards as they stand on Mon 14 Dec at 8 AM (Sunday's
  * check-in of Work, by hand at 6 PM, is set up by the test that needs it):
  * - Work: waiting on the user, finished before and after 6 PM Sunday, overdue, working, suggested,
- *   the user's own to-do not due, done on Sunday evening and done on Friday.
+ *   the user's own to-do not due, an idea and an own to-do due later in the week, done on Sunday
+ *   evening and done on Friday.
  * - Travel: a task waiting on the user. Everything: a bill due Monday.
  * - Cards from Work's chat (one snoozed, one answered), from a Work task's chat, from Travel's chat
  *   and from a chat that is no channel's.
@@ -288,6 +289,8 @@ async function seed(env) {
     newsletter: await task('Draft the newsletter', { channelId: work.id }, { threadId: 'claude-task-newsletter' }),
     tyres: await task('Compare winter tyres', { channelId: work.id, suggestedByThreadId: work.threadId }),
     plants: await task('Water the plants', { channelId: work.id }),
+    lessons: await task('Book the ski lessons', { channelId: work.id, userDoes: true, dueAtIso: sgtIso('2026-12-20T12:00:00') }),
+    insurance: await task('Compare travel insurance', { channelId: work.id, suggestedByThreadId: work.threadId, dueAtIso: sgtIso('2026-12-17T12:00:00') }),
     kyoto: await task('Book the Kyoto hotel', { channelId: travel.id }, { threadId: 'claude-task-kyoto' }),
     bill: await task('Pay the phone bill', { dueAtIso: sgtIso('2026-12-14T12:00:00') }),
   }
@@ -328,10 +331,21 @@ const REPLY_RULES = `How to reply:
 - Post a decision card with inbox_post only for a choice only the user can make.
 - If you have mail or calendar tools, use them to find what needs the user today.
 - If nothing needs the user, reply exactly: Nothing needs you right now.`
+/** What every morning brief does as it reads mail and the calendar. */
+const MAIL_RULES = `If a search fails, try a simpler query; if it still fails, your reply's first line says what you couldn't check. Write down facts worth keeping, such as flight times, in the user's notes: add to an existing note on the topic; don't start a new one. Never send, reply to, archive or delete anything.`
+/** The morning brief's mail and calendar part before any brief ran: the first look. */
+const FIRST_LOOK = `Mail and calendar: take a first look with your mail and calendar tools, in every account you can reach:
+- the last 6 months of mail, for anything still ahead: bookings, itineraries, tickets, reservations, renewals, bills, deadlines and appointments. Search by kind of mail, such as "booking confirmation" or "itinerary", not only by date;
+- the last 4 weeks of mail from people, for any still waiting for the user's reply;
+- the next 3 months of the calendar.
+${MAIL_RULES}`
+/** The morning brief's mail and calendar part after that: only what's new, then what's coming up. */
+const LATER_LOOK = `Mail and calendar: with your mail and calendar tools, in every account you can reach, read only what's new since the last check-in. Then remind the user of what's coming up, from their calendar, the tasks due later and their notes, such as "Japan trip in 40 days; the rental car isn't booked yet".
+${MAIL_RULES}`
 
 // ── The digest ──────────────────────────────────────────────────────────────
 
-test("a check-in sends its channel's chat what the channel has now: its tasks by state, its open cards, what finished since the last check-in", async (t) => {
+test("a check-in sends its channel's chat what the channel has now: its tasks by state, its open cards, what finished since the last check-in, what's due later", async (t) => {
   const env = await setUp(t)
   const { work, ids } = await seed(env)
   // Sunday's check-in, run by hand at 6 PM, is the last one that finished.
@@ -370,6 +384,10 @@ Working or queued (1):
 Ideas, not started (1):
 - ${link(ids.tyres)}: an idea, waiting for the user to start it.
 
+Due later (2):
+- ${link(ids.insurance)}: due Thu 17 Dec; an idea, waiting for the user to start it.
+- ${link(ids.lessons)}: due Sun 20 Dec; not started.
+
 ${REPLY_RULES}`)
   // The page reads it back as one check-in, however many blank lines it holds.
   assert.deepEqual(parseChatMail(message.text).map((part) => [part.kind, part.checkIn?.time]), [['checkIn', '8:00 AM']])
@@ -388,7 +406,7 @@ test("Everything's check-in, the morning brief, covers every channel grouped by 
   const [message] = env.sent()
   assert.equal(message.threadId, 'claude-everything-chat')
   assert.equal(message.text, `[Check-in] Mon 14 Dec, 8:00 AM
-This is the scheduled check-in for “Everything”, sent by CodexUI, not typed by the user. Their phone shows the first line of your reply as the alert. It covers every channel, grouped by channel, this one first. No check-in has run before, so this covers the last 24 hours.
+This is the scheduled check-in for “Everything”, sent by CodexUI, not typed by the user. Their phone shows the first line of your reply as the alert. It covers every channel, grouped by channel, this one first. No check-in has run before, so this one takes a first look at mail and the calendar.
 
 Channel “Everything”, the main channel, this chat:
 
@@ -408,16 +426,17 @@ Open cards (1):
 
 “Work” checks in by itself daily at 8:00 AM, so what it has isn't listed here.
 
+${FIRST_LOOK}
+
 How to reply:
 - Make any tool calls first, then write your reply.
 - Start with one line of at most 80 characters on what needs the user, such as "Two things need you: the hotel choice and the visa form."
 - Then at most 5 bullets in all, one task each, with the task's link as written above, grouped by channel: each group under its channel's name, linked as written above, this channel's first. Leave out a channel with nothing for the user.
 - Unless nothing needs the user, end with one line naming each channel that checks in by itself, and when, as written above.
 - Say what each has ready or needs in plain words ("Your heat pump note is ready to read"), never its state on the list ("Ready for review") or how to clear it.
-- Suggest at most 3 new ideas for the user with todo_update add, each about their own life or work, never your own steps or checks. You can't start tasks during a check-in.
+- Use judgment with what you find on your own: add what the user clearly has to do by a date (a deadline, a payment, a booking at risk, a reply they owe) as their own to-do (todo_update add with userDoes: true), grouping several that serve one goal into one to-do with steps, and suggest (add without userDoes) only what's optional or what you're unsure they want. Ask only for a real choice between options, or before anything that spends, sends or can't be undone; put what matters now first, say in one line what you added, and don't repeat what's already on their list. Never add your own steps or checks; you can't start tasks during a check-in.
 - Post a decision card with inbox_post only for a choice only the user can make.
-- If you have mail or calendar tools, use them to find what needs the user today.
-- If nothing needs the user, reply exactly: Nothing needs you right now.`, "Travel's check-in is off, so its tasks are here under its name; Work's is on, so it gets one line")
+- If nothing needs the user and every search worked, reply exactly: Nothing needs you right now.`, "Travel's check-in is off, so its tasks are here under its name; Work's is on, so it gets one line")
   for (const left of [ids.waiting, ids.flights, ids.passport, ids.newsletter, ids.tyres, ids.deposit]) assert.equal(message.text.includes(left.id), false, `${left.text} is Work's`)
   assert.deepEqual(parseChatMail(message.text).map((part) => part.kind), ['checkIn'], 'still one part')
 })
@@ -447,7 +466,7 @@ test("Everything's brief names the channels with nothing open in one line, links
   const text = env.sent()[0].text
   assert.ok(text.includes('Channel “Everything”, the main channel, this chat:\n\nNothing is open here.\n\nChannel “Home”:\n\n'), 'a channel without a chat has no link')
   assert.ok(text.includes(`[Fix the gate](#/?todo=${todo.id})`))
-  assert.ok(text.includes('\n\nNothing is open in “Garden”.\n\nHow to reply:'))
+  assert.ok(text.includes(`\n\nNothing is open in “Garden”.\n\n${FIRST_LOOK}\n\nHow to reply:`))
   assert.equal(text.includes('checks in by itself'), false)
 
   await env.todos.delete(todo.id)
@@ -455,7 +474,7 @@ test("Everything's brief names the channels with nothing open in one line, links
   env.clock.now = sgt('2026-12-14T09:30:00')
   await env.checkIns.runNow('everything')
   await eventually(() => assert.equal(env.sent().length, 2))
-  assert.ok(env.sent()[1].text.includes('\n\nNothing is open in any channel: no task is waiting, due, working or suggested, and no card is open.\n\nHow to reply:'))
+  assert.ok(env.sent()[1].text.includes(`\n\nNothing is open in any channel: no task is waiting, due, working or suggested, and no card is open.\n\n${LATER_LOOK}\n\nHow to reply:`))
   assert.equal(garden.threadId.length > 0, true)
 })
 
@@ -915,6 +934,39 @@ test("the user's own wishes for a check-in reach its [Check-in] part, which stay
   await env.checkIns.runNow(work.id)
   await eventually(() => assert.equal(env.sent().length, 2))
   assert.equal(env.sent()[1].text.includes('wishes'), false)
+})
+
+test("the morning brief takes a first look at mail and the calendar, then reads only what's new and says what's coming up; the user's wishes still win", async (t) => {
+  const env = await setUp(t)
+  await env.channel('Everything')
+  const work = await env.channel('Work')
+  await env.checkIns.set('everything', { prompt: 'Leave out my work mail.' })
+  env.clock.now = sgt('2026-12-14T08:00:00')
+  await env.checkIns.runNow('everything')
+  await eventually(() => assert.equal(env.sent().length, 1))
+  const first = env.sent()[0].text
+  assert.ok(first.includes(' No check-in has run before, so this one takes a first look at mail and the calendar. The user\'s own wishes for this check-in, in their words: “Leave out my work mail.” Follow them over the steps below where the two differ.\n'), first)
+  assert.ok(first.includes(`\n\n${FIRST_LOOK}\n\nHow to reply:\n`), 'the first look comes before how to reply, so its searches come first')
+  assert.ok(first.includes(`\n- ${FINDINGS_RULE} Never add your own steps or checks; you can't start tasks during a check-in.\n`), "the judgment a channel's instructions give, word for word")
+  assert.equal(first.includes('the last 24 hours'), false, 'mail and the calendar get the first look, not the last day')
+  await env.finish(BRIEF_CHAT)
+
+  env.clock.now = sgt('2026-12-15T08:00:00')
+  await env.checkIns.runNow('everything')
+  await eventually(() => assert.equal(env.sent().length, 2))
+  const later = env.sent()[1].text
+  assert.ok(later.includes(' The last check-in ran on Mon 14 Dec at 8:00 AM. '), later)
+  assert.ok(later.includes(`\n\n${LATER_LOOK}\n\nHow to reply:\n`), later)
+  assert.equal(later.includes('first look'), false)
+  assert.ok(later.endsWith('\n- If nothing needs the user and every search worked, reply exactly: Nothing needs you right now.'), 'a search that failed is never hidden behind "nothing"')
+  assert.deepEqual(parseChatMail(later).map((part) => part.kind), ['checkIn'], 'still one part')
+
+  // A channel's own check-in doesn't read mail by itself: it keeps the one line it had.
+  await env.checkIns.runNow(work.id)
+  await eventually(() => assert.equal(env.sent().length, 3))
+  const own = env.sent()[2].text
+  assert.equal(own.includes('Mail and calendar:'), false, own)
+  assert.ok(own.endsWith(`\n${REPLY_RULES.split('\n').slice(-4).join('\n')}`), own)
 })
 
 test("the morning brief tells what quiet hours held back in place of their summary, when it comes as they end", async (t) => {

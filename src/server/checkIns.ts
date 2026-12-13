@@ -12,7 +12,7 @@ import { cardHome, homesByChat, isRootChannel, subChannels, taskHome } from '../
 import { chatPageHref, todoMarkdownLink } from '../utils/taskLinks'
 import { taskNoteTitle } from '../utils/taskNotes'
 import type { RunTurnTag } from '../utils/turnAlerts'
-import type { ChannelService } from './channelService'
+import { FINDINGS_RULE, type ChannelService } from './channelService'
 import { ChannelRequestError } from './channelStore'
 import type { InboxService } from './inboxService'
 import { CHECK_IN_GRACE_MS } from './scheduleRules'
@@ -33,7 +33,8 @@ import type { CustomNotification } from './webPushTurnNotifier'
  *
  * Everything's check-in is the morning brief: on once by default (applyBriefDefault), daily when
  * quiet hours end, its push titled with a greeting ("Good morning"), and telling what quiet hours
- * held back in place of their own summary when both would come at once (takesAway).
+ * held back in place of their own summary when both would come at once (takesAway). It also has
+ * the chat read the user's mail and calendar: a first look the first time, then only what's new.
  */
 
 /** A check-in never set is off, every day at 8:00 AM. */
@@ -51,6 +52,18 @@ const FIRST_CHECK_IN_WINDOW_MS = 24 * 60 * 60_000
 /** Rows one group of the digest lists; the rest are counted. */
 const GROUP_ROWS = 8
 const REPLY_EXCERPT_LENGTH = 300
+
+/** The morning brief's first look at mail and the calendar, before any brief has run. */
+const FIRST_LOOK = [
+  'Mail and calendar: take a first look with your mail and calendar tools, in every account you can reach:',
+  '- the last 6 months of mail, for anything still ahead: bookings, itineraries, tickets, reservations, renewals, bills, deadlines and appointments. Search by kind of mail, such as "booking confirmation" or "itinerary", not only by date;',
+  "- the last 4 weeks of mail from people, for any still waiting for the user's reply;",
+  '- the next 3 months of the calendar.',
+].join('\n')
+/** Every later brief's look: only what's new since the last, then what's coming up. */
+const LATER_LOOK = 'Mail and calendar: with your mail and calendar tools, in every account you can reach, read only what\'s new since the last check-in. Then remind the user of what\'s coming up, from their calendar, the tasks due later and their notes, such as "Japan trip in 40 days; the rental car isn\'t booked yet".'
+/** What every brief does as it reads mail and the calendar. */
+const MAIL_RULES = "If a search fails, try a simpler query; if it still fails, your reply's first line says what you couldn't check. Write down facts worth keeping, such as flight times, in the user's notes: add to an existing note on the topic; don't start a new one. Never send, reply to, archive or delete anything."
 
 export type CheckInsOptions = {
   scheduler: Pick<Scheduler, 'read' | 'create' | 'update' | 'runNow' | 'deleteOwnedBy' | 'addDefaultOnce' | 'runsSoon'>
@@ -174,7 +187,7 @@ function plainProgress(todo: TodoItem): TaskProgress {
   return { state, atIso: todo.completedAtIso, outcome: '' }
 }
 
-type GroupKey = 'waiting' | 'due' | 'cards' | 'ready' | 'since' | 'working' | 'suggested'
+type GroupKey = 'waiting' | 'due' | 'cards' | 'ready' | 'since' | 'working' | 'suggested' | 'later'
 
 /** A row of the digest and where it sorts in its group: by each number in turn, smallest first. */
 type Row = { sortBy: number[]; line: string }
@@ -192,7 +205,9 @@ function bySortKeys(left: Row, right: Row): number {
  * groups by what each needs from the user (each task in one group, linked as a reply links it),
  * then how to reply. Everything's, the morning brief, tells every channel, grouped by channel:
  * its own first, then each channel under it, one line for a channel that checks in by itself.
- * Kept free of blank lines followed by a mail head, so it stays one part.
+ * It also has the chat read mail and the calendar, a first look when no check-in has run before
+ * and only what's new after that, and use judgment with what it finds (FINDINGS_RULE). Kept free
+ * of blank lines followed by a mail head, so it stays one part.
  */
 export function checkInMessage(digest: CheckInDigest): string {
   const { timeZone, nowMs } = digest
@@ -210,6 +225,11 @@ export function checkInMessage(digest: CheckInDigest): string {
     const day = dayKey(dueMs, timeZone)
     if (day > today) return ''
     return day === today ? 'due today' : `overdue since ${checkInDay(dueMs, timeZone)}`
+  }
+  /** "due Fri 15 Jan" for an open task due after today, which shows under Due later; '' for any other. */
+  const dueLaterNote = (todo: TodoItem): string => {
+    const dueMs = Date.parse(todo.dueAtIso ?? '')
+    return todo.completedAtIso || !Number.isFinite(dueMs) || dayKey(dueMs, timeZone) <= today ? '' : `due ${checkInDay(dueMs, timeZone)}`
   }
   const state = (todo: TodoItem, progress: TaskProgress): string => {
     switch (progress.state) {
@@ -244,15 +264,17 @@ export function checkInMessage(digest: CheckInDigest): string {
     since: `Finished or failed ${since}`,
     working: 'Working or queued',
     suggested: 'Ideas, not started',
+    later: 'Due later',
   }
 
   /** One channel's tasks and cards in groups by what each needs from the user; [] when nothing is open. */
   const sectionsFor = (tasks: CheckInDigest['tasks'], cards: OpenInboxItem[]): string[] => {
     // Each task shows once, in the first group that fits it; most recent first, soonest due first.
-    const groups: Record<GroupKey, Row[]> = { waiting: [], due: [], cards: [], ready: [], since: [], working: [], suggested: [] }
+    const groups: Record<GroupKey, Row[]> = { waiting: [], due: [], cards: [], ready: [], since: [], working: [], suggested: [], later: [] }
     for (const { todo, progress } of tasks) {
       const link = todoMarkdownLink(taskNoteTitle(todo.text), todo.id)
       const due = dueNote(todo)
+      const dueLater = dueLaterNote(todo)
       const row = (text: string, sortBy: number[]): Row => ({ sortBy, line: `- ${link}: ${sentence([text, due].filter(Boolean).join('; '))}` })
       const recent = [-Date.parse(todo.updatedAtIso)]
       const ended = (progress.state === 'finished' || progress.state === 'failed' || progress.state === 'done') && atOf(progress) >= sinceMs
@@ -261,6 +283,7 @@ export function checkInMessage(digest: CheckInDigest): string {
       else if (ended) groups.since.push(row(sinceLine(progress), [-atOf(progress)]))
       else if (progress.state === 'done' || progress.state === 'finished' || progress.state === 'failed') continue
       else if (due) groups.due.push({ sortBy: [Date.parse(todo.dueAtIso ?? '')], line: `- ${link}: ${sentence(`${due}; ${state(todo, progress)}`)}` })
+      else if (dueLater) groups.later.push({ sortBy: [Date.parse(todo.dueAtIso ?? '')], line: `- ${link}: ${sentence(`${dueLater}; ${state(todo, progress)}`)}` })
       else if (progress.state === 'suggested') groups.suggested.push(row(state(todo, progress), recent))
       else if (progress.state !== 'not started') groups.working.push(row(state(todo, progress), recent))
     }
@@ -295,7 +318,9 @@ export function checkInMessage(digest: CheckInDigest): string {
   const about = [
     `This is the scheduled check-in for ${named(digest.channel.name)}, sent by CodexUI, not typed by the user. Their phone shows the first line of your reply as the alert.`,
     ...(everything && digest.subChannels.length > 0 ? ['It covers every channel, grouped by channel, this one first.'] : []),
-    digest.lastCheckInMs === null ? 'No check-in has run before, so this covers the last 24 hours.' : `The last check-in ran ${when(digest.lastCheckInMs)}.`,
+    digest.lastCheckInMs !== null ? `The last check-in ran ${when(digest.lastCheckInMs)}.`
+      : everything ? 'No check-in has run before, so this one takes a first look at mail and the calendar.'
+      : 'No check-in has run before, so this covers the last 24 hours.',
     ...digest.gaps,
     ...(digest.wishes ? [`The user's own wishes for this check-in, in their words: “${oneLine(digest.wishes, 1000)}” Follow them over the steps below where the two differ.`] : []),
     ...(digest.away ? [`The user's quiet hours just ended. Instead of a separate summary, this check-in tells them what happened while they were away: ${sentence(oneLine(digest.away, 400))}`] : []),
@@ -317,6 +342,8 @@ export function checkInMessage(digest: CheckInDigest): string {
     ]
   })()
   const grouped = everything && digest.subChannels.length > 0
+  // The morning brief also reads mail and the calendar: deep the first time, then only what's new.
+  const mail = everything ? [`${digest.lastCheckInMs === null ? FIRST_LOOK : LATER_LOOK}\n${MAIL_RULES}`] : []
   const reply = [
     'How to reply:',
     '- Make any tool calls first, then write your reply.',
@@ -327,12 +354,14 @@ export function checkInMessage(digest: CheckInDigest): string {
     ...(grouped && digest.subChannels.some((part) => part.checksIn) ? ['- Unless nothing needs the user, end with one line naming each channel that checks in by itself, and when, as written above.'] : []),
     '- Say what each has ready or needs in plain words ("Your heat pump note is ready to read"), never its state on the list ("Ready for review") or how to clear it.',
     ...(digest.away ? ['- Mention what happened while they were away only where it needs them.'] : []),
-    "- Suggest at most 3 new ideas for the user with todo_update add, each about their own life or work, never your own steps or checks. You can't start tasks during a check-in.",
+    everything
+      ? `- ${FINDINGS_RULE} Never add your own steps or checks; you can't start tasks during a check-in.`
+      : "- Suggest at most 3 new ideas for the user with todo_update add, each about their own life or work, never your own steps or checks. You can't start tasks during a check-in.",
     '- Post a decision card with inbox_post only for a choice only the user can make.',
-    '- If you have mail or calendar tools, use them to find what needs the user today.',
-    `- If nothing needs the user, reply exactly: ${CHECK_IN_NOTHING_REPLY}`,
+    ...(everything ? [] : ['- If you have mail or calendar tools, use them to find what needs the user today.']),
+    `- If nothing needs the user${everything ? ' and every search worked' : ''}, reply exactly: ${CHECK_IN_NOTHING_REPLY}`,
   ].join('\n')
-  return [checkInWhen(digest.atMs, timeZone), about, '', ...have.flatMap((block) => [block, '']), reply].join('\n')
+  return [checkInWhen(digest.atMs, timeZone), about, '', ...[...have, ...mail].flatMap((block) => [block, '']), reply].join('\n')
 }
 
 // ── The service ─────────────────────────────────────────────────────────

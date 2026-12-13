@@ -54,6 +54,15 @@ Settings → Notifications → Morning brief and in Everything's sheet: on or
 off, when quiet hours end or at a set time, every day, weekdays or chosen
 days, and what it should cover.
 
+- **Every channel, grouped by channel.** Its digest tells Everything's own
+  tasks and cards first, then each channel under it with its name (linked to
+  the channel when it has a chat), each grouped by what it needs from Jo with
+  the tasks linked. A channel whose own check-in is on gets one line instead
+  ("“holiday plans” checks in by itself daily at 9:00 AM"), and the channels
+  with nothing open share one more. The reply groups its bullets the same way
+  and ends with that one line. Still one push: channels' own check-ins ship
+  off.
+
 - **On by default, once.** The first start of this version switches it on,
   daily when quiet hours end, unless Everything's check-in was set before.
   The schedules file marks the default as applied (`defaultsApplied`), so

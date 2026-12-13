@@ -8,9 +8,9 @@ import { ruleWords } from '../utils/scheduleParts'
 import { waitingInboxItems } from '../utils/inbox'
 import { isSuggestedTodo } from '../utils/inboxTasks'
 import { BRIEF_DEFAULT_NAME, greetingForHour, hourIn, quietHoursEnd, ruleAtTime, type QuietHours } from '../utils/morningBrief'
-import { todoMarkdownLink } from '../utils/taskLinks'
+import { cardHome, homesByChat, isRootChannel, subChannels, taskHome } from '../utils/channelTree'
+import { chatPageHref, todoMarkdownLink } from '../utils/taskLinks'
 import { taskNoteTitle } from '../utils/taskNotes'
-import { cardInScope, todoChannelId, todoInScope, type TaskScope } from '../utils/tasksView'
 import type { RunTurnTag } from '../utils/turnAlerts'
 import type { ChannelService } from './channelService'
 import { ChannelRequestError } from './channelStore'
@@ -103,13 +103,28 @@ export function checkInReplyTag(tag: RunTurnTag, reply: string, greeting = ''): 
 
 // ── The digest ──────────────────────────────────────────────────────────
 
+/**
+ * A channel under Everything as Everything's check-in, the morning brief, tells it: its tasks and
+ * cards, or, while its own check-in is on, when that comes (`checksIn`, "daily at 9:00 AM") in
+ * place of what it has.
+ */
+export type SubChannelDigest = {
+  channel: Pick<Channel, 'id' | 'name' | 'threadId'>
+  checksIn: string | null
+  tasks: Array<{ todo: TodoItem; progress: TaskProgress }>
+  cards: OpenInboxItem[]
+}
+
 /** What a check-in's message says: what the channel has now, as CodexUI read it. */
 export type CheckInDigest = {
   channel: Pick<Channel, 'id' | 'name'>
   /** The chat the check-in runs in, which may itself work on a task. */
   chatThreadId: string
-  /** The channels Everything's check-in leaves out, since each has its own; [] for any other. */
-  leftOut: string[]
+  /**
+   * For Everything's check-in, the channels under it, each told after Everything's own tasks and
+   * cards (`tasks`, `cards`); [] for any other check-in, which tells its own channel alone.
+   */
+  subChannels: SubChannelDigest[]
   /** When it was due. */
   atMs: number
   nowMs: number
@@ -175,7 +190,9 @@ function bySortKeys(left: Row, right: Row): number {
 /**
  * The check-in's message after its [Check-in] head: when it was due, what the channel has now, in
  * groups by what each needs from the user (each task in one group, linked as a reply links it),
- * then how to reply. Kept free of blank lines followed by a mail head, so it stays one part.
+ * then how to reply. Everything's, the morning brief, tells every channel, grouped by channel:
+ * its own first, then each channel under it, one line for a channel that checks in by itself.
+ * Kept free of blank lines followed by a mail head, so it stays one part.
  */
 export function checkInMessage(digest: CheckInDigest): string {
   const { timeZone, nowMs } = digest
@@ -218,34 +235,6 @@ export function checkInMessage(digest: CheckInDigest): string {
     return `finished ${at}${excerpt ? `. Its last reply: “${excerpt}”` : ''}`
   }
 
-  // Each task shows once, in the first group that fits it; most recent first, soonest due first.
-  const groups: Record<GroupKey, Row[]> = { waiting: [], due: [], cards: [], ready: [], since: [], working: [], suggested: [] }
-  for (const { todo, progress } of digest.tasks) {
-    const link = todoMarkdownLink(taskNoteTitle(todo.text), todo.id)
-    const due = dueNote(todo)
-    const row = (text: string, sortBy: number[]): Row => ({ sortBy, line: `- ${link}: ${sentence([text, due].filter(Boolean).join('; '))}` })
-    const recent = [-Date.parse(todo.updatedAtIso)]
-    const ended = (progress.state === 'finished' || progress.state === 'failed' || progress.state === 'done') && atOf(progress) >= sinceMs
-    if (progress.state === 'waiting on the user') groups.waiting.push(row(state(todo, progress), recent))
-    else if (progress.state === 'ready for review') groups.ready.push(row(state(todo, progress), [-atOf(progress)]))
-    else if (ended) groups.since.push(row(sinceLine(progress), [-atOf(progress)]))
-    else if (progress.state === 'done' || progress.state === 'finished' || progress.state === 'failed') continue
-    else if (due) groups.due.push({ sortBy: [Date.parse(todo.dueAtIso ?? '')], line: `- ${link}: ${sentence(`${due}; ${state(todo, progress)}`)}` })
-    else if (progress.state === 'suggested') groups.suggested.push(row(state(todo, progress), recent))
-    else if (progress.state !== 'not started') groups.working.push(row(state(todo, progress), recent))
-  }
-  // Urgent and high-priority cards first, then the newest.
-  const pressing = (card: OpenInboxItem) => card.priority === 'urgent' || card.priority === 'high'
-  for (const card of digest.cards) {
-    const need = card.kind === 'decision' ? "needs the user's answer" : card.kind === 'review' ? "is ready for the user's review" : 'is a note, no reply needed'
-    const parts = [
-      `- “${oneLine(card.title, 120)}” ${need}, from “${oneLine(card.threadTitle, 80) || 'a chat'}”, posted ${when(Date.parse(card.createdAtIso))}${pressing(card) ? `, ${card.priority}` : ''}.`,
-      ...(card.kind === 'decision' && card.options.length > 0 ? [`Options: ${card.options.map((option) => oneLine(option, 80)).join('; ')}.`] : []),
-      ...(card.recommendation.trim() ? [sentence(`Recommended: ${oneLine(card.recommendation, 160)}`)] : []),
-    ]
-    groups.cards.push({ sortBy: [pressing(card) ? 0 : 1, -Date.parse(card.createdAtIso)], line: parts.join(' ') })
-  }
-
   const since = digest.lastCheckInMs === null ? 'in the last 24 hours' : 'since the last check-in'
   const titles: Record<GroupKey, string> = {
     waiting: 'Waiting on the user',
@@ -256,32 +245,86 @@ export function checkInMessage(digest: CheckInDigest): string {
     working: 'Working or queued',
     suggested: 'Ideas, not started',
   }
-  const sections = (Object.keys(titles) as GroupKey[]).flatMap((key) => {
-    const rows = groups[key].sort(bySortKeys)
-    if (rows.length === 0) return []
-    const more = rows.length - GROUP_ROWS
-    return [[`${titles[key]} (${String(rows.length)}):`, ...rows.slice(0, GROUP_ROWS).map((row) => row.line), ...(more > 0 ? [`- and ${String(more)} more.`] : [])].join('\n')]
-  })
 
-  const everything = digest.channel.id === EVERYTHING_CHANNEL_ID
+  /** One channel's tasks and cards in groups by what each needs from the user; [] when nothing is open. */
+  const sectionsFor = (tasks: CheckInDigest['tasks'], cards: OpenInboxItem[]): string[] => {
+    // Each task shows once, in the first group that fits it; most recent first, soonest due first.
+    const groups: Record<GroupKey, Row[]> = { waiting: [], due: [], cards: [], ready: [], since: [], working: [], suggested: [] }
+    for (const { todo, progress } of tasks) {
+      const link = todoMarkdownLink(taskNoteTitle(todo.text), todo.id)
+      const due = dueNote(todo)
+      const row = (text: string, sortBy: number[]): Row => ({ sortBy, line: `- ${link}: ${sentence([text, due].filter(Boolean).join('; '))}` })
+      const recent = [-Date.parse(todo.updatedAtIso)]
+      const ended = (progress.state === 'finished' || progress.state === 'failed' || progress.state === 'done') && atOf(progress) >= sinceMs
+      if (progress.state === 'waiting on the user') groups.waiting.push(row(state(todo, progress), recent))
+      else if (progress.state === 'ready for review') groups.ready.push(row(state(todo, progress), [-atOf(progress)]))
+      else if (ended) groups.since.push(row(sinceLine(progress), [-atOf(progress)]))
+      else if (progress.state === 'done' || progress.state === 'finished' || progress.state === 'failed') continue
+      else if (due) groups.due.push({ sortBy: [Date.parse(todo.dueAtIso ?? '')], line: `- ${link}: ${sentence(`${due}; ${state(todo, progress)}`)}` })
+      else if (progress.state === 'suggested') groups.suggested.push(row(state(todo, progress), recent))
+      else if (progress.state !== 'not started') groups.working.push(row(state(todo, progress), recent))
+    }
+    // Urgent and high-priority cards first, then the newest.
+    const pressing = (card: OpenInboxItem) => card.priority === 'urgent' || card.priority === 'high'
+    for (const card of cards) {
+      const need = card.kind === 'decision' ? "needs the user's answer" : card.kind === 'review' ? "is ready for the user's review" : 'is a note, no reply needed'
+      const parts = [
+        `- “${oneLine(card.title, 120)}” ${need}, from “${oneLine(card.threadTitle, 80) || 'a chat'}”, posted ${when(Date.parse(card.createdAtIso))}${pressing(card) ? `, ${card.priority}` : ''}.`,
+        ...(card.kind === 'decision' && card.options.length > 0 ? [`Options: ${card.options.map((option) => oneLine(option, 80)).join('; ')}.`] : []),
+        ...(card.recommendation.trim() ? [sentence(`Recommended: ${oneLine(card.recommendation, 160)}`)] : []),
+      ]
+      groups.cards.push({ sortBy: [pressing(card) ? 0 : 1, -Date.parse(card.createdAtIso)], line: parts.join(' ') })
+    }
+
+    return (Object.keys(titles) as GroupKey[]).flatMap((key) => {
+      const rows = groups[key].sort(bySortKeys)
+      if (rows.length === 0) return []
+      const more = rows.length - GROUP_ROWS
+      return [[`${titles[key]} (${String(rows.length)}):`, ...rows.slice(0, GROUP_ROWS).map((row) => row.line), ...(more > 0 ? [`- and ${String(more)} more.`] : [])].join('\n')]
+    })
+  }
+
+  const everything = isRootChannel(digest.channel)
+  const named = (name: string) => `“${oneLine(name, 80)}”`
+  /** A channel under Everything as a heading, with the link a reply gives its name when it has a chat to open. */
+  const heading = (channel: Pick<Channel, 'name' | 'threadId'>) => {
+    const label = oneLine(channel.name, 80).replace(/([\\[\]])/gu, '\\$1')
+    const link = channel.threadId ? `, linked as [${label}](${chatPageHref(channel.threadId)})` : ''
+    return `Channel ${named(channel.name)}${link}:`
+  }
   const about = [
-    `This is the scheduled check-in for “${oneLine(digest.channel.name, 80)}”, sent by CodexUI, not typed by the user. Their phone shows the first line of your reply as the alert.`,
-    ...(everything && digest.leftOut.length > 0
-      ? [`It covers every channel except ${digest.leftOut.map((name) => `“${oneLine(name, 80)}”`).join(', ')}, which ${digest.leftOut.length === 1 ? 'has a check-in of its own' : 'have check-ins of their own'}.`]
-      : []),
+    `This is the scheduled check-in for ${named(digest.channel.name)}, sent by CodexUI, not typed by the user. Their phone shows the first line of your reply as the alert.`,
+    ...(everything && digest.subChannels.length > 0 ? ['It covers every channel, grouped by channel, this one first.'] : []),
     digest.lastCheckInMs === null ? 'No check-in has run before, so this covers the last 24 hours.' : `The last check-in ran ${when(digest.lastCheckInMs)}.`,
     ...digest.gaps,
     ...(digest.wishes ? [`The user's own wishes for this check-in, in their words: “${oneLine(digest.wishes, 1000)}” Follow them over the steps below where the two differ.`] : []),
     ...(digest.away ? [`The user's quiet hours just ended. Instead of a separate summary, this check-in tells them what happened while they were away: ${sentence(oneLine(digest.away, 400))}`] : []),
   ].join(' ')
-  const have = sections.length > 0
-    ? [`What the channel has now:`, ...sections]
-    : ['Nothing is open in the channel: no task is waiting, due, working or suggested, and no card is open.']
+  const own = sectionsFor(digest.tasks, digest.cards)
+  const nothingOpen = 'no task is waiting, due, working or suggested, and no card is open.'
+  const have = (() => {
+    if (!everything || digest.subChannels.length === 0) return own.length > 0 ? ['What the channel has now:', ...own] : [`Nothing is open in the channel: ${nothingOpen}`]
+    const parts = digest.subChannels.map((part) => ({ part, sections: part.checksIn ? [] : sectionsFor(part.tasks, part.cards) }))
+    const quiet = parts.filter(({ part, sections }) => !part.checksIn && sections.length === 0).map(({ part }) => named(part.channel.name))
+    const selfChecked = parts.filter(({ part }) => part.checksIn)
+    if (own.length === 0 && quiet.length === parts.length) return [`Nothing is open in any channel: ${nothingOpen}`]
+    return [
+      `Channel ${named(digest.channel.name)}, the main channel, this chat:`,
+      ...(own.length > 0 ? own : ['Nothing is open here.']),
+      ...parts.flatMap(({ part, sections }) => (sections.length > 0 ? [heading(part.channel), ...sections] : [])),
+      ...selfChecked.map(({ part }) => `${named(part.channel.name)} checks in by itself ${part.checksIn ?? ''}, so what it has isn't listed here.`),
+      ...(quiet.length > 0 ? [`Nothing is open in ${quiet.length === 1 ? quiet[0] : `${quiet.slice(0, -1).join(', ')} or ${quiet.at(-1) ?? ''}`}.`] : []),
+    ]
+  })()
+  const grouped = everything && digest.subChannels.length > 0
   const reply = [
     'How to reply:',
     '- Make any tool calls first, then write your reply.',
     '- Start with one line of at most 80 characters on what needs the user, such as "Two things need you: the hotel choice and the visa form."',
-    "- Then at most 5 bullets, one task each, with the task's link as written above.",
+    grouped
+      ? "- Then at most 5 bullets in all, one task each, with the task's link as written above, grouped by channel: each group under its channel's name, linked as written above, this channel's first. Leave out a channel with nothing for the user."
+      : "- Then at most 5 bullets, one task each, with the task's link as written above.",
+    ...(grouped && digest.subChannels.some((part) => part.checksIn) ? ['- Unless nothing needs the user, end with one line naming each channel that checks in by itself, and when, as written above.'] : []),
     '- Say what each has ready or needs in plain words ("Your heat pump note is ready to read"), never its state on the list ("Ready for review") or how to clear it.',
     ...(digest.away ? ['- Mention what happened while they were away only where it needs them.'] : []),
     "- Suggest at most 3 new ideas for the user with todo_update add, each about their own life or work, never your own steps or checks. You can't start tasks during a check-in.",
@@ -389,20 +432,16 @@ export function createCheckIns(options: CheckInsOptions) {
     if (!channel) throw new Error('Its channel was deleted.')
     const gaps: string[] = []
     const couldNotRead = (what: string, error: unknown, so: string) => gaps.push(`CodexUI couldn't read ${what} (${oneLine(errorMessage(error), 160)}), so ${so}.`)
-    const scope: TaskScope = { channelId, channelThreadId: channel.threadId }
-    // Everything's check-in leaves the channels that check in by themselves to them.
-    const leftOut = channelId === EVERYTHING_CHANNEL_ID
-      ? all.filter((entry) => entry.id !== EVERYTHING_CHANNEL_ID && checkInOf(snapshot, entry.id)?.enabled === true)
-      : []
-    const leftOutIds = new Set(leftOut.map((entry) => entry.id))
+    const root = isRootChannel(channel)
     const todos = await options.todos.list().catch((error: unknown) => {
       couldNotRead('the tasks', error, 'none are listed')
       return [] as TodoItem[]
     })
     const lastMs = lastCheckInMs(snapshot, schedule.id, run.id)
     const sinceMs = lastMs ?? nowMs - FIRST_CHECK_IN_WINDOW_MS
-    const scoped = todos.filter((todo) => todoInScope(todo, scope) && !leftOutIds.has(todoChannelId(todo)))
-    const shown = scoped.filter((todo) => !todo.completedAtIso || Date.parse(todo.completedAtIso) >= sinceMs)
+    // Each task and card lives in one channel: Everything's check-in tells each channel's apart.
+    const tellable = todos.filter((todo) => !todo.completedAtIso || Date.parse(todo.completedAtIso) >= sinceMs)
+    const shown = root ? tellable : tellable.filter((todo) => taskHome(todo, all) === channelId)
     const progress = await options.progress(shown).catch((error: unknown) => {
       couldNotRead("how the tasks' chats are going", error, 'a started task shows only as started')
       return new Map<string, TaskProgress>()
@@ -411,26 +450,30 @@ export function createCheckIns(options: CheckInsOptions) {
       couldNotRead('the cards', error, 'none are listed')
       return []
     })
-    const threadsOf = (todosIn: TodoItem[]) => new Set(todosIn.flatMap((todo) => (todo.threadId ? [todo.threadId] : [])))
-    const taskThreads = threadsOf(scoped)
-    const otherScopes = leftOut.map((entry) => {
-      const otherScope: TaskScope = { channelId: entry.id, channelThreadId: entry.threadId }
-      return { scope: otherScope, threads: threadsOf(todos.filter((todo) => todoInScope(todo, otherScope))) }
+    const homes = homesByChat(all, todos)
+    const waiting = waitingInboxItems(items, nowMs)
+    const partOf = (id: string) => ({
+      tasks: shown.filter((todo) => taskHome(todo, all) === id).map((todo) => ({ todo, progress: progress.get(todo.id) ?? plainProgress(todo) })),
+      cards: waiting.filter((card) => cardHome(card, homes) === id),
     })
-    const cards = waitingInboxItems(items, nowMs).filter((card) => (
-      cardInScope(card, scope, taskThreads) && !otherScopes.some((other) => cardInScope(card, other.scope, other.threads))
-    ))
-    const away = channelId === EVERYTHING_CHANNEL_ID ? await awayFor(run) : ''
+    // A channel that checks in by itself is named in Everything's, with when, in place of what it has.
+    const own = root ? new Map(subChannels(all).flatMap((entry) => {
+      const checkIn = checkInOf(snapshot, entry.id)
+      return checkIn?.enabled ? [[entry.id, ruleWords(checkIn.rule, options.timeZone())] as const] : []
+    })) : new Map<string, string>()
+    const away = root ? await awayFor(run) : ''
     return checkInMessage({
       channel,
       chatThreadId: run.threadId ?? '',
-      leftOut: leftOut.map((entry) => entry.name),
+      subChannels: root ? subChannels(all).map((entry) => {
+        const checksIn = own.get(entry.id) ?? null
+        return { channel: entry, checksIn, ...(checksIn ? { tasks: [], cards: [] } : partOf(entry.id)) }
+      }) : [],
       atMs: Date.parse(run.occurrenceIso),
       nowMs,
       timeZone: options.timeZone(),
       lastCheckInMs: lastMs,
-      tasks: shown.map((todo) => ({ todo, progress: progress.get(todo.id) ?? plainProgress(todo) })),
-      cards,
+      ...partOf(channelId),
       gaps,
       wishes: schedule.prompt ?? '',
       away,

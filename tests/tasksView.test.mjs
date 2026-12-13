@@ -29,6 +29,7 @@ const {
   taskDoneByLabel,
   taskLiveState,
   taskRowsByTodoId,
+  tasksDot,
   tasksNeedingYou,
   todoChannelId,
   todoInScope,
@@ -344,7 +345,7 @@ test('one list, no modes: Important holds what needs Jo, what runs, what is read
   ], "today's order inside Important, Jo's to-dos by due date: due within a week, or added today whenever due; the rest of his to-dos, then yesterday's Idle task, wait in Later")
   assert.deepEqual(resolvedTitles(view), ['Which day should the movers come?', 'Renew the domain'], 'Resolved closes the list, with the card its chat closed')
   assert.deepEqual(rowFor(view, 'Keep or cancel DDD Hotel Tokyo').todo.due, { label: 'Wed 27 Jan 2027', overdue: false, inDays: 46 }, 'a row in Later still shows when it is due')
-  assert.equal(tasksNeedingYou(view), 2, 'the two questions put the attention dot on Tasks')
+  assert.deepEqual([tasksNeedingYou(view), tasksDot(view)], [2, 'attention'], 'the two questions put the attention dot on Tasks')
 })
 
 test('DUE_SOON_DAYS draws the line: a to-do due in a week is Important; one due later, added before today, waits in Later; overdue and undated ones are Important, and Resolved keeps what was resolved on any day', () => {
@@ -401,6 +402,16 @@ test('search looks through every group, folded ones too, and keeps each match in
   const yen = searchTasks(view, 'yen')
   assert.deepEqual([groupTitles(yen), resolvedTitles(yen)], [[['later', ['Change S$800 into yen']]], ['Find the old yen coins']], 'a match in Later stays in Later, which the screen shows unfolded')
   assert.deepEqual(groupTitles(searchTasks(view, 'each morning')), [['repeating', ['Job radar daily summary']]], 'and in Repeating, by its note')
+})
+
+test("the Tasks tab's dot still means something needs you; a reply Jo hasn't read, folded away in Later, still marks it as news", () => {
+  const threads = [thread('errands-chat', { updatedAtIso: minutesAgo(60 * 30), unread: true })]
+  const errands = todo('errands', { text: 'Plan Saturday’s errands', threadId: 'errands-chat', suggestedByThreadId: 'everything-chat', headline: { text: 'Your six-item list for Saturday is ready', atIso: minutesAgo(60 * 30) } })
+  const news = tasksFor({ threads, todos: [errands] })
+  assert.deepEqual([groupTitles(news), tasksDot(news)], [[['later', ['Plan Saturday’s errands']]], 'unread'])
+  const asking = tasksFor({ threads, todos: [errands], cards: [card('car', { title: 'Which car should I book?' })] })
+  assert.deepEqual([tasksNeedingYou(asking), tasksDot(asking)], [1, 'attention'], 'a question waiting on Jo outranks news')
+  assert.equal(tasksDot(tasksFor({ threads: [thread('errands-chat', { updatedAtIso: minutesAgo(60 * 30) })], todos: [errands, todo('later', { dueAtIso: dayAt(30), createdAtIso: daysAgo(3) })] })), null, 'nothing waiting and nothing new: no dot, whatever Later holds')
 })
 
 test('each group stays open or folded as Jo left it on this device: Important starts open, Later, Repeating and Resolved folded', () => {

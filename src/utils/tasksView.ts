@@ -653,6 +653,15 @@ export function tasksNeedingYou(view: TasksView): number {
 export type ChannelDot = 'attention' | 'unread'
 
 /**
+ * The dot a list puts on the Tasks tab, and on its channel in the drawer: `attention` while something
+ * in it needs Jo, else `unread` while one of its rows has news, folded away or not; null for neither.
+ */
+export function tasksDot(view: TasksView): ChannelDot | null {
+  if (tasksNeedingYou(view) > 0) return 'attention'
+  return view.groups.some((group) => group.rows.some((row) => row.unread)) ? 'unread' : null
+}
+
+/**
  * Each channel's dot in the channels drawer, by id: `attention` when one of its tasks or cards needs
  * Jo, else `unread` when its chat (`unreadChats`) or one of its rows has news; none for a channel
  * with neither. Each task and card counts in the one channel it lives in (taskHome, cardHome), so
@@ -668,8 +677,9 @@ export function channelDots(input: Omit<TasksInput, 'scope' | 'channels'>, chann
       cards: input.cards.filter((card) => cardHome(card, homes) === channel.id),
       scope: isRootChannel(channel) ? EVERYTHING_SCOPE : { channelId: channel.id, channelThreadId: channel.threadId },
     })
-    if (tasksNeedingYou(view) > 0) dots[channel.id] = 'attention'
-    else if ((channel.threadId !== null && unreadChats.has(channel.threadId)) || view.groups.some((group) => group.rows.some((row) => row.unread))) dots[channel.id] = 'unread'
+    const dot = tasksDot(view)
+    if (dot === 'attention') dots[channel.id] = 'attention'
+    else if (dot === 'unread' || (channel.threadId !== null && unreadChats.has(channel.threadId))) dots[channel.id] = 'unread'
   }
   return dots
 }

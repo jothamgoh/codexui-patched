@@ -600,7 +600,7 @@ import { useTodos } from './composables/useTodos'
 import { EVERYTHING_CHANNEL_ID, type Channel } from './types/channels'
 import { activityLinkLanding, backAction, chatRoute, phoneTabFor, type PhoneTab } from './utils/appRoutes'
 import { headName, type TaskMessageSender } from './utils/taskMessages'
-import { buildTasks, channelDots as channelDotsFor, EVERYTHING_SCOPE, restingRepeatLine, TASK_STATE_TONES, taskDoneByLabel, tasksNeedingYou } from './utils/tasksView'
+import { buildTasks, channelDots as channelDotsFor, EVERYTHING_SCOPE, restingRepeatLine, TASK_STATE_TONES, taskDoneByLabel, tasksDot, tasksNeedingYou } from './utils/tasksView'
 import { useSchedules } from './composables/useSchedules'
 import { useInboxCards } from './composables/useInboxCards'
 import { useRelativeTimeClock } from './composables/useRelativeTimeClock'
@@ -1166,8 +1166,8 @@ const macHealth = useProviderHealth({
 })
 const tabDots = computed(() => {
   const dots: Partial<Record<PhoneTab, 'attention' | 'unread' | 'working'>> = {}
-  if (tasksNeedYou.value > 0) dots.tasks = 'attention'
-  else if (everythingTasks.value.groups.some((group) => group.rows.some((row) => row.unread))) dots.tasks = 'unread'
+  const tasks = tasksDot(everythingTasks.value)
+  if (tasks) dots.tasks = tasks
   const channelThread = currentChannel.value.threadId ? notificationThreads.value.find((thread) => thread.id === currentChannel.value.threadId) : null
   const chat = chatTabDot({ activity: channelActivityById.value, currentUnread: channelThread?.unread === true, onChatTab: phoneTab.value === 'chat' })
   if (chat) dots.chat = chat

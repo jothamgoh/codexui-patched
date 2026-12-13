@@ -19,7 +19,7 @@ async function loadModule(path) {
 }
 
 const { TodoStore } = await loadModule('../src/server/todoStore.ts')
-const { createTodoTool, TODO_DYNAMIC_TOOL_SPEC, TODO_TOOL_INSTRUCTIONS } = await loadModule('../src/server/todoTool.ts')
+const { createTodoTool, TODO_DYNAMIC_TOOL_SPEC, TODO_TOOL_INSTRUCTIONS, ACTION_FIELDS } = await loadModule('../src/server/todoTool.ts')
 const { createClaudeTodoTool } = await loadModule('../src/server/claudeTodoTool.ts')
 const { withCodexChatTools } = await loadModule('../src/server/codexChatTools.ts')
 
@@ -301,7 +301,7 @@ test('Claude chats get the same tool, with the instructions in its description',
   assert.match(claudeTool.description, /Your replies give the result itself, never the bookkeeping: don't describe the Tasks list, task states or clearing a task\./u)
   assert.match(claudeTool.description, /Reply with the result itself in plain words, never with the task's state on their list or how to clear it\./u, 'and so do its instructions')
   assert.match(claudeTool.description, /follow: false stops the notes/u)
-  assert.deepEqual(Object.keys(claudeTool.shape), ['action', 'todoId', 'text', 'note', 'instructions', 'headline', 'review', 'userDoes', 'separate', 'dueAtIso', 'cwd', 'steps', 'updates', 'resources', 'made', 'queue', 'queueReason', 'reason', 'here', 'follow', 'message', 'repeat'])
+  assert.deepEqual(Object.keys(claudeTool.shape), ['action', 'todoId', 'text', 'note', 'instructions', 'headline', 'review', 'userDoes', 'separate', 'dueAtIso', 'cwd', 'steps', 'updates', 'resources', 'made', 'queue', 'queueReason', 'reason', 'here', 'follow', 'message', 'channel', 'repeat'])
   assert.match(claudeTool.description, /List what the work made with made when your file edits don't show it, such as renders, screenshots and pages you put online\./u)
   for (const field of ['review', 'userDoes', 'separate']) {
     assert.equal(claudeTool.shape[field].safeParse(true).success, true, field)
@@ -581,10 +581,10 @@ test('a field an action does not take is refused before anything is saved, sayin
   })
   await assert.rejects(tool.run('chat-1', { action: 'reopen', todoId: kept.id, headline: 'Back on it' }), /^Error: Nothing was saved: reopen doesn't take headline\. It takes todoId\. headline goes with add, complete or update\.$/u)
   await assert.rejects(tool.run('chat-1', { action: 'complete', todoId: kept.id, queue: true }), /complete doesn't take queue\. .+ queue goes with add or update\./u)
-  await assert.rejects(tool.run('chat-1', { action: 'list', todoId: kept.id }), /^Error: Nothing was saved: list doesn't take todoId\. It takes no other fields\./u)
+  await assert.rejects(tool.run('chat-1', { action: 'list', todoId: kept.id }), /^Error: Nothing was saved: list doesn't take todoId\. It takes channel\./u)
   await assert.rejects(tool.run('chat-1', { action: 'add', text: 'Plan the trip', here: true }), /add doesn't take here\. .+ here goes with start\./u)
   await assert.rejects(tool.run('chat-1', { action: 'start', todoId: kept.id, note: 'Use the cheaper registrar.' }), {
-    message: "Nothing was saved: start with a todoId doesn't take note. It takes todoId, here, instructions, follow and separate. To change the task, update it first, then start it.",
+    message: "Nothing was saved: start with a todoId doesn't take note. It takes todoId, here, instructions, follow, separate and channel. To change the task, update it first, then start it.",
   })
   await assert.rejects(tool.run('chat-1', { action: 'update', todoId: kept.id, title: 'Renew it' }), /update doesn't take title\./u, 'a field no action takes is refused too')
   assert.deepEqual(await store.list(), [kept], 'nothing changed')
@@ -599,4 +599,10 @@ test('start by id keeps the follow and instructions it is given, here or in a ch
   assert.match(await tool.run('chat-1', { action: 'start', todoId: task.id, here: true, instructions: 'Keep the originals.', follow: false }), /^You work on "Sort the photo library" here now/u)
   const started = (await store.list())[0]
   assert.deepEqual([started.instructions, started.follow, started.runHere], ['Keep the originals.', false, true])
+})
+
+test('every field an action takes is one the tool describes, and every field it describes some action takes', () => {
+  const described = Object.keys(TODO_DYNAMIC_TOOL_SPEC.inputSchema.properties).filter((field) => field !== 'action')
+  const taken = [...new Set(Object.values(ACTION_FIELDS).flat())]
+  assert.deepEqual([...taken].sort(), [...described].sort())
 })

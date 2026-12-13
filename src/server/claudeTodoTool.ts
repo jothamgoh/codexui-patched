@@ -61,6 +61,7 @@ export function createClaudeTodoTool(tool: TodoTool): ClaudeHostTool {
       here: z.boolean().optional().describe(properties.here.description),
       follow: z.boolean().optional().describe(properties.follow.description),
       message: z.string().optional().describe(properties.message.description),
+      channel: z.string().optional().describe(properties.channel.description),
       // Loose, so a field it doesn't know reaches the tool, which says which fields it takes.
       repeat: z.union([
         z.object({

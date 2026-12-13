@@ -73,6 +73,14 @@ A to-do's `channelId` names its channel; missing or null means Everything only.
 
 - `todo_update` `add` from a channel's chat puts the task in that channel.
   Everything's chat and every other chat add tasks to Everything.
+- Everything hands work down: its chat's `add` and `start` take a `channel`
+  (a name, as "holiday plans" or "#holiday-plans", or an id). The task goes in
+  that channel and runs in its folder, and that channel's chat follows it
+  (made first if the channel has none), so its `[Task]` notes go there alone;
+  Everything's chat stays linked from the task's page. Everything starting a
+  task that lives in a sub-channel hands it down the same way, unless it works
+  on it here. Any other chat may name only the channel its tasks go in anyway.
+- `todo_update` `list` with `channel` shows that channel's tasks alone.
 - `POST /codex-api/todos` takes an optional `channelId`, for "Add a task" in a
   channel's Tasks view. It must name an existing channel.
 - `todo_update` `list` shows each task's channel by name.

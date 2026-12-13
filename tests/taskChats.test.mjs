@@ -119,6 +119,14 @@ async function setUp(t) {
       },
       chatTitle: async (threadId) => titles[threadId] ?? '',
     },
+    // A channel without a chat gets one as a task is handed to it, as ChannelService.ensureChat makes it.
+    channelChat: async (channelId) => {
+      const channel = channels.find((entry) => entry.id === channelId)
+      if (!channel) throw new Error('This channel no longer exists.')
+      if (control.channelChatDown) throw new Error(control.channelChatDown)
+      channel.threadId ??= `claude-made-${channel.id}`
+      return channel.threadId
+    },
   })
   return { store, messages, mailbox, chats, channels, titles, started, control, published, tool, folders, files, directory, cleanups }
 }
@@ -592,4 +600,71 @@ test('a queue reason sent as plain `reason` is kept, as models often name it', a
   // Without queue, a stray reason queues nothing.
   await tool.run(TRAVEL_CHAT, { action: 'add', text: 'Pack the skis', reason: 'whenever' })
   assert.equal((await store.list()).find((item) => item.text === 'Pack the skis').queued ?? null, null)
+})
+
+test("Everything hands a task to a sub-channel with channel: it goes there, in that channel's folder, and that channel's chat follows it, not Everything", async (t) => {
+  const { store, tool, started, folders, chats, mailbox, files, cleanups } = await setUp(t)
+
+  const added = await tool.run(MAIN_CHAT, { action: 'add', text: 'Pick a ski school for Vivien', channel: 'travel' })
+  const idea = (await store.list()).find((todo) => todo.text === 'Pick a ski school for Vivien')
+  assert.match(added, /^Added "Pick a ski school for Vivien" as an idea for the user to start\. To-do id: .+\. It's in "Travel", whose chat follows it, not this one\./u)
+  assert.deepEqual(
+    { channelId: idea.channelId, suggestedByThreadId: idea.suggestedByThreadId, follow: idea.follow, cwd: idea.cwd, links: idea.resources.map((resource) => resource.link.target) },
+    { channelId: TRAVEL, suggestedByThreadId: TRAVEL_CHAT, follow: true, cwd: folders.travel, links: [MAIN_CHAT] },
+    "Everything's chat stays linked from the task's page",
+  )
+
+  const reply = await tool.run(MAIN_CHAT, { action: 'start', text: 'Book the Nagano rental car', channel: '#Travel' }, 'turn-1')
+  const car = (await store.list()).find((todo) => todo.text === 'Book the Nagano rental car')
+  assert.match(reply, /It's in "Travel", whose chat follows it, not this one: its \[Task\] notes go there\./u)
+  assert.doesNotMatch(reply, /You follow it/u)
+  assert.deepEqual(
+    { channelId: car.channelId, suggestedByThreadId: car.suggestedByThreadId, follow: car.follow, cwd: started[0].cwd },
+    { channelId: TRAVEL, suggestedByThreadId: TRAVEL_CHAT, follow: true, cwd: folders.travel },
+  )
+  assert.match(started[0].message, /Resources:\n- \[Travel\]\(#\/thread\/claude-2.+\n- \[Main\]\(#\/thread\/claude-1/u, 'its brief links the channel that follows it and Everything that handed it over')
+
+  // Its chat finishes a reply: the note goes to Travel's chat alone, never to Everything's.
+  const follower = new TaskFollower({ todos: store, notes: new TaskNoteStore({ stateFilePath: files.notes }), mailbox, isWorking: () => false, chatsWaitingOnUser: async () => new Set(), publishTodos() {}, settleMs: 0 })
+  await follower.start()
+  cleanups.push(() => follower.stop())
+  follower.handleNotification({ method: 'turn/completed', params: { threadId: car.threadId, turn: { id: 'turn-a', status: 'completed', items: [{ type: 'agentMessage', text: 'The JR Fit is cheapest.' }] } } })
+  await eventually(() => assert.deepEqual(chats.sent.map((sent) => sent.threadId), [TRAVEL_CHAT]))
+  await new Promise((resolve) => setTimeout(resolve, 30))
+  assert.deepEqual(chats.sent.map((sent) => sent.threadId), [TRAVEL_CHAT], 'no copy for Everything')
+
+  // Everything starting a task that lives in a sub-channel hands it down too; working on it here keeps it.
+  await tool.run(MAIN_CHAT, { action: 'start', todoId: idea.id }, 'turn-2')
+  assert.equal((await store.list()).find((todo) => todo.id === idea.id).suggestedByThreadId, TRAVEL_CHAT)
+  const itinerary = (await store.create({ text: 'Draft the ski itinerary', note: null, cwd: folders.travel, dueAtIso: null, suggestedByThreadId: TRAVEL_CHAT, channelId: TRAVEL })).todo
+  assert.match(await tool.run(MAIN_CHAT, { action: 'start', todoId: itinerary.id, here: true }), /^You work on "Draft the ski itinerary" here now/u)
+})
+
+test('only Everything hands tasks to other channels; channel names a channel by name or id, and list shows one channel', async (t) => {
+  const { store, tool, channels, control } = await setUp(t)
+
+  await assert.rejects(tool.run(TRAVEL_CHAT, { action: 'add', text: 'Water the plants', channel: 'Main' }), {
+    message: 'Nothing was saved: only Everything, the user\'s main channel, puts tasks in other channels. Tasks this chat adds go in "Travel", so leave channel out.',
+  })
+  await assert.rejects(tool.run(CODEX_CHAT, { action: 'start', text: 'Book flights', channel: TRAVEL }), /only Everything, the user's main channel, puts tasks in other channels\. Tasks this chat adds go in "Main"/u)
+  assert.match(await tool.run(TRAVEL_CHAT, { action: 'add', text: 'Pack the ski gloves', channel: 'travel' }), /^Added/u, 'a chat may name its own channel')
+  assert.match(await tool.run(CODEX_CHAT, { action: 'add', text: 'Fix the flaky test', channel: 'everything' }), /^Added/u, 'and an ordinary chat Everything')
+  await assert.rejects(tool.run(MAIN_CHAT, { action: 'add', text: 'Plant tulips', channel: 'Garden' }), { message: 'No channel is called "Garden". The channels are "Main" and "Travel".' })
+  await assert.rejects(tool.run(MAIN_CHAT, { action: 'add', text: 'Plant tulips', channel: 7 }), /channel must be a channel's name or id/u)
+  await assert.rejects(tool.run(MAIN_CHAT, { action: 'start', text: 'Plan the itinerary', here: true, channel: 'Travel' }), /here works on the task in this chat, so it can't go in "Travel"\. To hand it to that channel, start it without here\./u)
+  const gloves = (await store.list()).find((todo) => todo.text === 'Pack the ski gloves')
+  await assert.rejects(tool.run(MAIN_CHAT, { action: 'start', todoId: gloves.id, channel: 'Main' }), /"Pack the ski gloves" is in "Travel" already, so channel can only name that one/u)
+
+  // A channel with no chat yet gets one, which follows the task; one that can't open saves nothing.
+  channels.push({ id: 'ch_garden00000', name: 'Garden', icon: 'leaf', color: 'green', purpose: '', cwd: channels[0].cwd, threadId: null, createdAtIso: NOW, updatedAtIso: NOW })
+  await tool.run(MAIN_CHAT, { action: 'add', text: 'Plant tulips', channel: 'garden' })
+  assert.equal((await store.list()).find((todo) => todo.text === 'Plant tulips').suggestedByThreadId, 'claude-made-ch_garden00000')
+  control.channelChatDown = "Claude isn't signed in on this computer."
+  channels[2].threadId = null
+  await assert.rejects(tool.run(MAIN_CHAT, { action: 'add', text: 'Prune the roses', channel: 'Garden' }), /Nothing was saved: the chat of "Garden" couldn't open: Claude isn't signed in/u)
+  assert.equal((await store.list()).some((todo) => todo.text === 'Prune the roses'), false)
+
+  const listed = JSON.parse(await tool.run(MAIN_CHAT, { action: 'list', channel: 'travel' }))
+  assert.deepEqual(listed.todos.map((todo) => [todo.text, todo.channel]), [['Pack the ski gloves', 'Travel']])
+  assert.equal(await tool.run(MAIN_CHAT, { action: 'list', channel: 'Main' }).then((text) => JSON.parse(text).todos.map((todo) => todo.text).sort().join(', ')), 'Fix the flaky test')
 })

@@ -1834,6 +1834,8 @@ function getSharedBridgeState(): SharedBridgeState {
     },
     readProgress: (todos) => taskFollower.progress(todos),
     readChannels: async () => (await channelStore.read()).channels,
+    // Everything hands a task to a sub-channel, whose chat (made if need be) follows it.
+    channelChat: async (channelId) => (await channels.ensureChat(channelId)).threadId,
     taskChats: {
       ready: () => claudeChats.ready(),
       checkFolder: (cwd) => checkHostFolder(cwd),

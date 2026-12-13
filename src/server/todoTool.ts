@@ -1,5 +1,6 @@
 import { TODO_STEP_STATUSES, TODO_TOOL_NAME, todoPageHref, type TodoItem, type TodoMadeDraft, type TodoQueue, type TodoResource, type TodoUpdateDraft } from '../api/chatTasks'
 import { EVERYTHING_CHANNEL_ID, type Channel } from '../types/channels'
+import { findChannel, isRootChannel, taskHome } from '../utils/channelTree'
 import type { ReasoningEffort } from '../types/codex'
 import { DEFAULT_HOME_TIME_ZONE } from '../types/schedules'
 import { CHAT_MAIL_SEPARATOR } from '../utils/chatMail'
@@ -18,7 +19,7 @@ export const TODO_ACTIONS = ['add', 'list', 'complete', 'reopen', 'update', 'del
 export type TodoAction = (typeof TODO_ACTIONS)[number]
 
 /** What every new task takes, from add or start. */
-const NEW_TASK_FIELDS = ['text', 'note', 'instructions', 'userDoes', 'dueAtIso', 'cwd', 'steps', 'updates', 'resources', 'follow', 'separate'] as const
+const NEW_TASK_FIELDS = ['text', 'note', 'instructions', 'userDoes', 'dueAtIso', 'cwd', 'steps', 'updates', 'resources', 'follow', 'separate', 'channel'] as const
 /** What update writes on a task, and complete with it as it finishes the task. */
 const CHANGE_FIELDS = ['text', 'note', 'instructions', 'headline', 'userDoes', 'dueAtIso', 'cwd', 'steps', 'updates', 'resources', 'made', 'follow'] as const
 const QUEUE_FIELDS = ['queue', 'queueReason', 'reason'] as const
@@ -28,7 +29,7 @@ const QUEUE_FIELDS = ['queue', 'queueReason', 'reason'] as const
  * anything is saved (fieldRefusal), so nothing a chat wrote is ever dropped without a word.
  */
 export const ACTION_FIELDS: Readonly<Record<TodoAction, readonly string[]>> = {
-  list: [],
+  list: ['channel'],
   add: [...NEW_TASK_FIELDS, 'headline', 'made', ...QUEUE_FIELDS],
   start: [...NEW_TASK_FIELDS, 'todoId', 'here'],
   update: ['todoId', ...CHANGE_FIELDS, ...QUEUE_FIELDS],
@@ -39,7 +40,7 @@ export const ACTION_FIELDS: Readonly<Record<TodoAction, readonly string[]>> = {
   repeat: ['todoId', 'repeat'],
 }
 /** start with a todoId starts the task as it is: only these go with it. */
-const START_BY_ID_FIELDS = ['todoId', 'here', 'instructions', 'follow', 'separate'] as const
+const START_BY_ID_FIELDS = ['todoId', 'here', 'instructions', 'follow', 'separate', 'channel'] as const
 
 function isTodoAction(value: string): value is TodoAction {
   return (TODO_ACTIONS as readonly string[]).includes(value)
@@ -208,6 +209,10 @@ export const TODO_DYNAMIC_TOOL_SPEC = {
         type: 'string',
         description: "For message: what to tell the task's chat. It arrives headed with this chat's title, or its channel's name.",
       },
+      channel: {
+        type: 'string',
+        description: "A channel's name or id. For add and start from Everything, the user's main channel: the channel the task goes in, whose chat then follows it. For list: show that channel's tasks only.",
+      },
       repeat: REPEAT_INPUT_SCHEMA,
     },
   },
@@ -267,6 +272,11 @@ type TodoToolOptions = {
   readProgress?: (todos: TodoItem[]) => Promise<Map<string, TaskProgress>>
   /** The channels, so a channel's chat tags the tasks it adds and list names each task's channel. */
   readChannels?: () => Promise<Channel[]>
+  /**
+   * A channel's chat, made if it has none yet (ChannelService.ensureChat): the chat that follows a
+   * task Everything hands to that channel. Without it, Everything can't hand tasks down.
+   */
+  channelChat?: (channelId: string) => Promise<string>
   /** What start and message need; without it they fail. */
   taskChats?: TaskChats
   maxStartsPerTurn?: number
@@ -306,6 +316,12 @@ export type StartTaskInput = ({ todoId: string } | { create: NewTodo }) & {
   follow?: boolean
   /** The task's title is the user's words as they typed them: its chat gives it a short title first (TASK_BRIEF_RETITLE). */
   retitle?: boolean
+  /**
+   * Where the task goes and who follows it, as todo_update worked it out (placementFor). Left out,
+   * a task created goes in the starting chat's channel, else the one it names, and the chat that
+   * starts it follows it.
+   */
+  placement?: Placement
   /**
    * Where the task's chat runs when the task names no folder: its channel's, for a task the user
    * starts from Tasks, which no chat starts.
@@ -369,6 +385,21 @@ function channelOf(channels: Channel[], threadId: string): Channel | null {
 /** The channel a task gets from the chat that adds or starts it: null for Everything and every other chat. */
 function taskChannelId(channel: Channel | null): string | null {
   return channel && channel.id !== EVERYTHING_CHANNEL_ID ? channel.id : null
+}
+
+/**
+ * Where a task a chat adds or starts goes. `channelId`: its channel, null for Everything.
+ * `handedTo`: the sub-channel Everything hands it to, whose chat follows it in place of Everything's
+ * (work stays where it belongs, and its [Task] notes go there alone); null when the calling chat
+ * keeps it.
+ */
+export type Placement = { channelId: string | null; handedTo: Channel | null }
+
+/** A chat link for a task's resources, unless the list has it already. */
+function withChatLink(resources: readonly TodoResource[], threadId: string): TodoResource[] {
+  return resources.some((resource) => resource.link.kind === 'chat' && resource.link.target === threadId)
+    ? [...resources]
+    : [...resources, { label: null, detail: null, link: { kind: 'chat', target: threadId } }]
 }
 
 /** A task's channel by name; a task without one, or whose channel is gone, is in Everything. */
@@ -575,6 +606,52 @@ export function createTodoTool(options: TodoToolOptions) {
     return todo
   }
 
+  /** The channel a call names by name or id (`channel`); throws, naming the channels, when none matches. */
+  const namedChannel = (channels: Channel[], given: unknown): Channel => {
+    if (typeof given !== 'string' || !given.trim()) throw new Error("channel must be a channel's name or id.")
+    if (channels.length === 0) throw new Error("The channels can't be read right now, so channel can't be used. Leave it out, or try again.")
+    const found = findChannel(channels, given)
+    if (!found) throw new Error(`No channel is called "${given.trim()}". The channels are ${listed(channels.map((channel) => `"${channel.name}"`))}.`)
+    return found
+  }
+
+  /**
+   * Where a task the chat `threadId` adds or starts goes (Placement), from the channel the call
+   * names, by name or id, and the task it starts by id. Only Everything's chat hands tasks to other
+   * channels; any other chat may name only the channel its tasks go in anyway. Everything starting a
+   * task that lives in a sub-channel hands it to that channel too, unless it works on it here
+   * (`implicit: false`).
+   */
+  const placementFor = async (threadId: string, given: unknown, existing: TodoItem | null, implicit = true): Promise<Placement> => {
+    const channels = await channelsNow()
+    const caller = channelOf(channels, threadId)
+    const fromEverything = caller !== null && isRootChannel(caller)
+    const home = existing ? channels.find((channel) => channel.id === taskHome(existing, channels)) ?? null : null
+    if (given === undefined) {
+      const handedTo = implicit && fromEverything && home && !isRootChannel(home) ? home : null
+      return { channelId: existing ? existing.channelId ?? taskChannelId(caller) : taskChannelId(caller), handedTo }
+    }
+    const target = namedChannel(channels, given)
+    const own = caller && !isRootChannel(caller) ? caller : channels.find(isRootChannel) ?? target
+    if (!fromEverything && target.id !== own.id) {
+      throw new Error(`Nothing was saved: only Everything, the user's main channel, puts tasks in other channels. Tasks this chat adds go in "${own.name}", so leave channel out.`)
+    }
+    if (existing && home && !isRootChannel(home) && home.id !== target.id) {
+      throw new Error(`Nothing was saved: "${existing.text}" is in "${home.name}" already, so channel can only name that one.`)
+    }
+    return isRootChannel(target) ? { channelId: null, handedTo: null } : { channelId: target.id, handedTo: fromEverything ? target : null }
+  }
+
+  /** The chat of the channel a task is handed to, made if it has none yet: it follows the task. */
+  const chatOfChannel = async (channel: Channel): Promise<string> => {
+    if (!options.channelChat) throw new Error('Handing tasks to other channels is not available here.')
+    try {
+      return await options.channelChat(channel.id)
+    } catch (error) {
+      throw new Error(`Nothing was saved: the chat of "${channel.name}" couldn't open: ${errorMessage(error)}`)
+    }
+  }
+
   /** Throws why the chat `threadId` may not add or start a task now (newTaskGuard); check-ins may always suggest. */
   const checkNewTask = async (threadId: string, args: Record<string, unknown>): Promise<void> => {
     if (!threadId || isCheckInTurn(threadId)) return
@@ -613,7 +690,11 @@ export function createTodoTool(options: TodoToolOptions) {
     const giveBack = input.toolCall && threadId ? reserveStart(threadId, input.toolCall.turnId) : () => undefined
     try {
       const channel = threadId ? channelOf(await channelsNow(), threadId) : null
-      const folder = existing?.cwd ?? fields?.cwd ?? input.cwd ?? channel?.cwd ?? (threadId ? await readThreadCwd(threadId).catch(() => null) : null)
+      // A channel's chat puts the task in its channel; one the user starts from a channel's Tasks is in that channel.
+      const place: Placement = input.placement ?? { channelId: taskChannelId(channel) ?? fields?.channelId ?? existing?.channelId ?? null, handedTo: null }
+      // A task handed to a sub-channel is followed by that channel's chat, made first if need be.
+      const follower = place.handedTo ? await chatOfChannel(place.handedTo) : threadId
+      const folder = existing?.cwd ?? fields?.cwd ?? input.cwd ?? place.handedTo?.cwd ?? channel?.cwd ?? (threadId ? await readThreadCwd(threadId).catch(() => null) : null)
       if (!folder) throw new Error('Give the task a folder to run in with cwd.')
       const cwd = await taskChats.checkFolder(folder).catch((error: unknown) => {
         throw new Error(`The task's folder, ${folder}, can't be used: ${errorMessage(error)} Give it another with cwd.`)
@@ -622,8 +703,7 @@ export function createTodoTool(options: TodoToolOptions) {
       let todo = existing
       let duplicate = false
       if (!todo && fields) {
-        // A channel's chat puts the task in its channel; one the user starts from a channel's Tasks is in that channel.
-        const created = await store.createUnlessDuplicate({ ...fields, cwd, suggestedByThreadId: threadId, channelId: taskChannelId(channel) ?? fields.channelId ?? null }, threadId)
+        const created = await store.createUnlessDuplicate({ ...fields, cwd, suggestedByThreadId: follower, channelId: place.channelId }, threadId)
         if (created.duplicate && created.todo.threadId) {
           throw new Error(`"${created.todo.text}" is a task already (to-do id ${created.todo.id}), with a chat of its own, ${created.todo.threadId}. Send it what to do with message instead of starting it again.`)
         }
@@ -633,13 +713,13 @@ export function createTodoTool(options: TodoToolOptions) {
       }
       if (!todo) throw new Error('Give todoId, or text to create the task.')
       const before = todo.suggestedByThreadId
-      // A chat that starts the task follows it in place of the one that suggested it, which stays linked.
-      const resources: TodoResource[] = before && threadId && before !== threadId && !todo.resources.some((resource) => resource.link.kind === 'chat' && resource.link.target === before)
-        ? [...todo.resources, { label: null, detail: null, link: { kind: 'chat', target: before } }]
-        : todo.resources
+      // A chat that starts the task follows it in place of the one that suggested it, which stays
+      // linked, as Everything does when it hands the task to a sub-channel's chat.
+      const linked = [before, place.handedTo ? threadId : null].filter((id): id is string => Boolean(id) && Boolean(follower) && id !== follower)
+      const resources: TodoResource[] = linked.reduce<TodoResource[]>((list, id) => withChatLink(list, id), todo.resources)
       const { instructions: _kept, ...rest } = todo
       const instructions = input.instructions === undefined ? todo.instructions : input.instructions ?? undefined
-      const brief: TodoItem = { ...rest, ...(instructions ? { instructions } : {}), suggestedByThreadId: threadId ?? before, resources }
+      const brief: TodoItem = { ...rest, ...(instructions ? { instructions } : {}), suggestedByThreadId: follower ?? before, resources }
       const titles = new Map(await Promise.all(linkedChatIds(brief).map(async (id) => [id, await taskChats.chatTitle(id).catch(() => '')] as const)))
       let chat: StartedChat
       try {
@@ -654,15 +734,14 @@ export function createTodoTool(options: TodoToolOptions) {
         const added = existing || duplicate ? '' : `"${todo.text}" is saved as a suggested task (to-do id ${todo.id}), but `
         throw new Error(`${added}its chat could not start: ${errorMessage(error)}`)
       }
-      const channelId = taskChannelId(channel)
       const change = await store.update(todo.id, (current) => ({
         threadId: chat.threadId,
         cwd,
         ...(input.instructions === undefined ? {} : { instructions: input.instructions }),
-        ...(threadId ? { suggestedByThreadId: threadId, follow: input.follow ?? fields?.follow ?? true } : {}),
+        ...(follower ? { suggestedByThreadId: follower, follow: input.follow ?? fields?.follow ?? true } : {}),
         ...(input.reopen ? { completed: false } : {}),
         resources,
-        ...(current.channelId || !channelId ? {} : { channelId }),
+        ...(current.channelId || !place.channelId ? {} : { channelId: place.channelId }),
       }), threadId)
       return { todo: settle(change, todo.id), threadId: chat.threadId, turnId: chat.turnId, duplicate }
     } catch (error) {
@@ -687,7 +766,11 @@ export function createTodoTool(options: TodoToolOptions) {
       ...(args.instructions === undefined ? {} : { instructions: parseInstructions(args.instructions) }),
       ...(args.follow === undefined ? {} : { follow: readFlag(args.follow, 'follow') }),
     } : {}
-    const channelId = taskChannelId(channelOf(await channelsNow(), threadId))
+    const place = await placementFor(threadId, args.channel, todo, false)
+    if (place.handedTo) {
+      throw new Error(`Nothing was saved: here works on the task in this chat, so it can't go in "${place.handedTo.name}". To hand it to that channel, start it without here.`)
+    }
+    const { channelId } = place
     let duplicate = false
     if (!todo) {
       await checkNewTask(threadId, args)
@@ -725,16 +808,18 @@ export function createTodoTool(options: TodoToolOptions) {
     const todoId = readTodoId(args)
     const shortened: Shortening[] = []
     if (!todoId) await checkNewTask(threadId, args)
+    const placement = await placementFor(threadId, args.channel, todoId ? await findTodo(todoId) : null)
     // A task started by id may get its chat's instructions as it starts; a new one takes them with its fields.
     const given = {
       ...(todoId && args.instructions !== undefined ? { instructions: parseInstructions(args.instructions) } : {}),
       ...(todoId && args.follow !== undefined ? { follow: readFlag(args.follow, 'follow') } : {}),
     }
-    const { todo, threadId: chatId, duplicate } = await startTask({ threadId, ...(todoId ? { todoId } : { create: newTodoFrom(args, shortened) }), toolCall: { turnId }, ...given })
+    const { todo, threadId: chatId, duplicate } = await startTask({ threadId, ...(todoId ? { todoId } : { create: newTodoFrom(args, shortened) }), toolCall: { turnId }, ...given, placement })
     const follows = todo.follow && todo.suggestedByThreadId === threadId
+    const handed = placement.handedTo ? `It's in "${placement.handedTo.name}", whose chat follows it, not this one: its [Task] notes go there. ` : ''
     return (duplicate ? `"${todo.text}" was open already (to-do id ${todo.id}), so no new task was added: that one started. ` : '')
       + `Started "${todo.text}" in a new Claude chat, ${chatId}, with its brief as the first message.${shortenedNote(shortened)} `
-      + (follows ? 'You follow it: a [Task] note comes each time its chat finishes a reply. ' : "You don't follow it, so no [Task] notes come here. ")
+      + (handed || (follows ? 'You follow it: a [Task] note comes each time its chat finishes a reply. ' : "You don't follow it, so no [Task] notes come here. "))
       + 'Send it follow-ups with message. '
       + `Its task page is ${todoPageHref(todo.id)}; link it in your reply as ${todoMarkdownLink(todo.text, todo.id)}`
   }
@@ -797,8 +882,11 @@ export function createTodoTool(options: TodoToolOptions) {
     const refusal = fieldRefusal(action, args)
     if (refusal) throw new Error(refusal)
     if (action === 'list') {
-      const todos = await store.list()
+      const all = await store.list()
       const channels = readChannels ? await channelsNow() : null
+      const only = args.channel === undefined ? null : namedChannel(channels ?? [], args.channel)
+      const todos = only ? all.filter((todo) => taskHome(todo, channels ?? []) === only.id) : all
+      if (only && todos.length === 0) return `"${only.name}" has no tasks.`
       return describeTodos(todos, await readProgress?.(listedTodos(todos)) ?? new Map(), threadId, channels, await repeatsNow())
     }
     if (action === 'add') {
@@ -808,19 +896,23 @@ export function createTodoTool(options: TodoToolOptions) {
       await checkNewTask(threadId, args)
       const made = args.made === undefined ? [] : parseMade(args.made, threadId || null, shortened)
       const queued = readQueue(args, threadId) ?? undefined
-      const cwd = input.cwd ?? (threadId ? await readThreadCwd(threadId).catch(() => null) : null)
-      const channelId = taskChannelId(channelOf(await channelsNow(), threadId))
-      const { todo, todos, duplicate } = await store.createUnlessDuplicate({ ...input, cwd, suggestedByThreadId: threadId || null, channelId, made, ...(queued ? { queued } : {}), ...(headline ? { headline } : {}) }, threadId || null)
+      const { channelId, handedTo } = await placementFor(threadId, args.channel, null)
+      // Handed to a sub-channel, it runs in that channel's folder and its chat follows it; Everything's chat stays linked.
+      const follower = handedTo ? await chatOfChannel(handedTo) : threadId || null
+      const cwd = input.cwd ?? handedTo?.cwd ?? (threadId ? await readThreadCwd(threadId).catch(() => null) : null)
+      const resources = handedTo && threadId ? withChatLink(input.resources ?? [], threadId) : input.resources
+      const { todo, todos, duplicate } = await store.createUnlessDuplicate({ ...input, ...(resources ? { resources } : {}), cwd, suggestedByThreadId: follower, channelId, made, ...(queued ? { queued } : {}), ...(headline ? { headline } : {}) }, threadId || null)
       const link = `Its task page is ${todoPageHref(todo.id)}; link it in your reply as ${todoMarkdownLink(todo.text, todo.id)}`
       if (duplicate) {
         return `"${todo.text}" is open already (to-do id ${todo.id}), so nothing was added: change that one with update instead of adding another. ${link}`
       }
       publish(todos)
+      const handed = handedTo ? ` It's in "${handedTo.name}", whose chat follows it, not this one.` : ''
       if (queued) {
-        return `Queued "${todo.text}" for you to start yourself (to-do id ${todo.id}). Start it with start, or start and here: true to work on it here, once it can go.${shortenedNote(shortened)} ${link}`
+        return `Queued "${todo.text}" for you to start yourself (to-do id ${todo.id}). Start it with start, or start and here: true to work on it here, once it can go.${handed}${shortenedNote(shortened)} ${link}`
       }
       const kind = todo.userDoes ? "the user's own to-do" : 'an idea for the user to start'
-      return `Added "${todo.text}"${dueSuffix(todo)} as ${kind}. To-do id: ${todo.id}.${shortenedNote(shortened)} ${link}`
+      return `Added "${todo.text}"${dueSuffix(todo)} as ${kind}. To-do id: ${todo.id}.${handed}${shortenedNote(shortened)} ${link}`
     }
     if (action === 'start') return start(threadId, turnId, args)
     if (action === 'message') return message(threadId, args)

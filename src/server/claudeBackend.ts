@@ -583,9 +583,9 @@ function promptText(entry: TranscriptEntry): string | null {
  * time, which would turn a chat already read unread again, so a chat's activity is its newest
  * timestamped entry instead. A silent reply (isSilentTurn: only NO_REPLY, or no words in answer
  * to [Task] notes alone) is no activity either: it and the notes it answered leave the chat's time,
- * so its unread mark and its place in lists, where they were. Entries before the first message
- * read, as at the start of a file's tail, count; so does a reply that failed or was stopped, or one
- * the user wrote into.
+ * its unread mark and its place in lists as they were. Entries before the first message read, as
+ * at the start of a file's tail, count; so does a reply that failed or was stopped, or one the
+ * user wrote into.
  */
 export function latestEntryMs(entries: Iterable<TranscriptEntry>): number | null {
   let latest: number | null = null

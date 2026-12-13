@@ -33,6 +33,7 @@
             :channels="channelList"
             :selected-id="routeChannelId"
             :dots="channelDots"
+            :activity="channelActivityById"
             @select="openChannel($event, { fromSidebar: true })"
             @edit="editChannel"
             @create="createChannelSheet"
@@ -538,6 +539,7 @@
       :channels="channelList"
       :selected-id="currentChannel.id"
       :dots="channelDots"
+      :activity="channelActivityById"
       @select="openChannel"
       @edit="editChannel"
       @create="createChannelSheet"
@@ -1132,7 +1134,7 @@ const channelDots = computed(() => channelDotsFor(
   channelList.value,
   new Set(notificationThreads.value.filter((thread) => thread.unread).map((thread) => thread.id)),
 ))
-/** What each channel's chat is doing while it works or waits on Jo: its row in the drawer, and the Chat tab, say it. */
+/** What each channel's chat is doing while it works or waits on Jo: its row in the drawer and the sidebar, and the Chat tab, say it. */
 const channelActivityById = computed(() => channelActivity(channelList.value, taskStates.chatActivity.value, openDecisionByThreadId.value))
 const chatStatusForTasks = computed(() => chatStatusReader(taskStates.chatActivity.value))
 const tasksBase = computed(() => ({

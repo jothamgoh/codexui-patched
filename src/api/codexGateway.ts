@@ -1628,7 +1628,8 @@ export async function getWorkspaceRootsState(): Promise<WorkspaceRootsState> {
   return normalizeWorkspaceRootsState(envelope.data)
 }
 
-export async function getHomeDirectory(): Promise<string> {
+/** GET /codex-api/home-directory: the home folder, and the computer's own name ('' from older servers). */
+export async function getHostHome(): Promise<{ path: string; hostName: string }> {
   const response = await fetch('/codex-api/home-directory')
   const payload = (await response.json()) as unknown
   if (!response.ok) {
@@ -1642,7 +1643,14 @@ export async function getHomeDirectory(): Promise<string> {
     record.data && typeof record.data === 'object' && !Array.isArray(record.data)
       ? (record.data as Record<string, unknown>)
       : {}
-  return typeof data.path === 'string' ? data.path.trim() : ''
+  return {
+    path: typeof data.path === 'string' ? data.path.trim() : '',
+    hostName: typeof data.hostName === 'string' ? data.hostName.trim() : '',
+  }
+}
+
+export async function getHomeDirectory(): Promise<string> {
+  return (await getHostHome()).path
 }
 
 export async function setWorkspaceRootsState(nextState: WorkspaceRootsState): Promise<void> {

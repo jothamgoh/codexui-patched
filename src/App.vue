@@ -44,6 +44,10 @@
           <div class="sidebar-divider" aria-hidden="true" />
         </template>
 
+        <div v-if="showSidebarContent && macHealth.problems.value.length > 0" class="sidebar-health">
+          <MacHealthBanner v-for="problem in macHealth.problems.value" :key="problem.provider" :problem="problem" @open="showAccounts" />
+        </div>
+
         <nav v-if="showSidebarContent" class="sidebar-primary-nav" aria-label="Primary">
           <button class="sidebar-primary-link" :class="{ 'is-new-chat-card': isMobile }" type="button" @click="onStartNewThreadFromToolbar">
             <Plus v-if="isMobile" class="sidebar-primary-link-icon" aria-hidden="true" />
@@ -68,6 +72,18 @@
           @archive="onArchiveThread" @unarchive="onUnarchiveThread" @rename-thread="onRenameThread" @start-new-thread="onStartNewThread" @rename-project="onRenameProject"
           @remove-project="onRemoveProject" @reorder-project="onReorderProject"
           @reorder-thread="onReorderThread" />
+
+        <MacStatus
+          v-if="showSidebarContent"
+          class="sidebar-mac"
+          :host-name="hostName"
+          :problems="macHealth.problems.value"
+          :needs-you="chatsNeedYouIds.length"
+          :checked-at="macHealth.checkedAt.value"
+          :checking="macHealth.checking.value"
+          @open="showAccounts"
+          @check-again="void macHealth.checkAgain()"
+        />
 
         <div v-if="showSidebarContent" class="sidebar-bottom-stack">
           <section class="sidebar-tools" aria-label="Sidebar tools">
@@ -625,7 +641,10 @@ import { useThreadDone } from './composables/useThreadDone'
 import { useInboxCards } from './composables/useInboxCards'
 import { useRelativeTimeClock } from './composables/useRelativeTimeClock'
 import { chatStatusReader, INBOX_STATE_TONES, shownInboxCards } from './utils/notificationActivity'
-import { refreshProviderHealth } from './composables/useProviderHealth'
+import { refreshProviderHealth, useProviderHealth } from './composables/useProviderHealth'
+import MacHealthBanner from './components/sidebar/MacHealthBanner.vue'
+import MacStatus from './components/sidebar/MacStatus.vue'
+import { chatsTabDot } from './utils/chatsView'
 import BottomSheet from './components/ui/sheet/BottomSheet.vue'
 import { useChatDetailsSheet } from './composables/useChatDetailsSheet'
 import { chatHeaderStatus, isCalmChat } from './utils/phoneChrome'
@@ -650,7 +669,7 @@ import { activityLinkFromQuery, EXPIRED_VOICE_NOTE, queryWithoutActivityLink, vo
 import Button from './components/ui/button/Button.vue'
 import ChatSearchDialog from './components/content/ChatSearchDialog.vue'
 import UnifiedProviderStatus from './components/content/UnifiedProviderStatus.vue'
-import { providerForModelId, providerForThreadId, type ChatProvider } from './utils/chatProvider'
+import { isClaudeThreadId, providerForModelId, providerForThreadId, type ChatProvider } from './utils/chatProvider'
 import AppearanceSetting from './components/content/AppearanceSetting.vue'
 import UiFontSizeControl from './components/content/UiFontSizeControl.vue'
 import SpeedSettingControl from './components/content/SpeedSettingControl.vue'
@@ -677,6 +696,7 @@ import { useTheme } from './composables/useTheme'
 import { useUiFontSize } from './composables/useUiFontSize'
 import {
   getHomeDirectory,
+  getHostHome,
   getProjectRootSuggestion,
   openProjectRoot,
   getThreadSummary,
@@ -843,6 +863,8 @@ const isSidebarToolsOpen = ref(loadSidebarToolsOpen())
 const isChatSearchOpen = ref(false)
 const defaultNewProjectName = ref('New Project (1)')
 const homeDirectory = ref('')
+/** The computer's own name, for This Mac in Chats. */
+const hostName = ref('')
 const visibleThreadIdsForShortcuts = ref<string[]>([])
 const hasVisibleThreadShortcutOrder = ref(false)
 const isCommandKeyHeld = ref(false)
@@ -1163,12 +1185,32 @@ const tasksBase = computed(() => ({
 /** Everything's Tasks, for the tab's dot and the sidebar's count. */
 const everythingTasks = computed(() => buildTasks({ ...tasksBase.value, scope: EVERYTHING_SCOPE }))
 const tasksNeedYou = computed(() => tasksNeedingYou(everythingTasks.value))
+/** Chats waiting on Jo: an approval or a question, or a decision from a chat that has finished replying. */
+const chatsNeedYouIds = computed(() => [...new Set([
+  ...taskStates.activity.value.requestAttention.map((item) => item.threadId),
+  ...decisionCardThreadIds.value,
+])])
+/** Whether Codex and Claude can run chats: This Mac and its banner in Chats, read again while Chats shows. */
+const macHealth = useProviderHealth({
+  open: computed(() => (isMobile.value ? isChatsRoute.value : !isSidebarCollapsed.value)),
+  inUse: computed(() => ({
+    claude: notificationThreads.value.some((thread) => isClaudeThreadId(thread.id)),
+    codex: notificationThreads.value.some((thread) => !isClaudeThreadId(thread.id)),
+  })),
+})
 const tabDots = computed(() => {
   const dots: Partial<Record<PhoneTab, 'attention' | 'unread'>> = {}
   if (tasksNeedYou.value > 0) dots.tasks = 'attention'
   else if (everythingTasks.value.sections.some((section) => section.rows.some((row) => row.unread))) dots.tasks = 'unread'
   const channelThread = currentChannel.value.threadId ? notificationThreads.value.find((thread) => thread.id === currentChannel.value.threadId) : null
   if (channelThread?.unread && phoneTab.value !== 'chat') dots.chat = 'unread'
+  const chats = chatsTabDot({
+    needsYou: chatsNeedYouIds.value,
+    unread: taskStates.activity.value.unreadActivity.map((item) => item.threadId),
+    channelThreadIds: channelThreadIds.value,
+    healthProblems: macHealth.problems.value.length,
+  })
+  if (chats) dots.chats = chats
   return dots
 })
 const workspaceSummaryRef = ref<InstanceType<typeof WorkspaceSummaryButton> | null>(null)
@@ -1328,6 +1370,7 @@ function onAppResume(): void {
   void refreshThreadReadState()
   void refreshFastModePreference()
   void refreshPinnedThreads()
+  void refreshProviderHealth()
 }
 
 function onSkillsChanged(): void {
@@ -2180,7 +2223,9 @@ function getProjectBaseDirectory(): string {
 
 async function loadHomeDirectory(): Promise<void> {
   try {
-    homeDirectory.value = await getHomeDirectory()
+    const home = await getHostHome()
+    homeDirectory.value = home.path
+    hostName.value = home.hostName
   } catch {
     homeDirectory.value = ''
   }
@@ -2582,6 +2627,14 @@ async function submitFirstMessageForNewThread(
   @apply ml-auto min-w-5 rounded-full px-1.5 py-0.5 text-center text-[10.5px] font-semibold leading-none tabular-nums;
   background: var(--accent-soft);
   color: var(--accent-strong);
+}
+
+.sidebar-health {
+  @apply flex flex-col gap-2;
+}
+
+.sidebar-mac {
+  @apply mt-3;
 }
 
 .sidebar-bottom-stack {

@@ -4,25 +4,35 @@ import type { ClaudeAccountPool } from '../types/claudeAccounts'
 import { providerHealthProblems, type ProviderHealthInput } from '../utils/providerHealth'
 
 /**
- * Whether Codex and Claude can run chats, for the inbox's health card and the bell's amber mark.
- * Read once with the page, whenever the inbox opens, every few minutes while it stays open, and
- * after an account changes. Only the cheap reads: without `force` the server answers from its
- * caches. One copy for the page.
+ * Whether Codex and Claude can run chats, for This Mac in Chats and the Chats tab's amber dot. Read
+ * once with the page, whenever Chats shows, every few minutes while it does, as the app comes back
+ * to the front, and after an account changes. Only the cheap reads: without `force` the server
+ * answers from its caches; Check again forces a fresh one. One copy for the page.
  */
 
 const POLL_MS = 3 * 60_000
 
 const statuses = ref<ProviderStatuses | null>(null)
 const accounts = ref<ClaudeAccountPool | null>(null)
+/** When the providers last answered. */
+const checkedAt = ref<number | null>(null)
+const checking = ref(false)
 let reading: Promise<void> | null = null
 
 /** A read that fails keeps what was known: a phone that lost its connection learns nothing about the Mac. */
-export function refreshProviderHealth(): Promise<void> {
+export function refreshProviderHealth(force = false): Promise<void> {
   reading ??= (async () => {
-    const [nextStatuses, nextAccounts] = await Promise.allSettled([getProviderStatuses(), getClaudeAccounts()])
-    if (nextStatuses.status === 'fulfilled') statuses.value = nextStatuses.value
+    checking.value = true
+    const [nextStatuses, nextAccounts] = await Promise.allSettled([getProviderStatuses(force), getClaudeAccounts()])
+    if (nextStatuses.status === 'fulfilled') {
+      statuses.value = nextStatuses.value
+      checkedAt.value = Date.now()
+    }
     if (nextAccounts.status === 'fulfilled') accounts.value = nextAccounts.value
-  })().finally(() => { reading = null })
+  })().finally(() => {
+    reading = null
+    checking.value = false
+  })
   return reading
 }
 
@@ -47,12 +57,17 @@ export function useProviderHealth(options: { open: Ref<boolean>; inUse: Ref<Prov
     if (!open) return
     void refreshProviderHealth()
     timer = setInterval(() => { void refreshProviderHealth() }, POLL_MS)
-  })
+  }, { immediate: true })
   onBeforeUnmount(stop)
-  if (!statuses.value) void refreshProviderHealth()
+  if (!statuses.value && !options.open.value) void refreshProviderHealth()
 
   return {
     /** What is wrong, one entry per provider at most; empty when all is well. */
     problems: computed(() => providerHealthProblems({ statuses: statuses.value, accounts: accounts.value, inUse: options.inUse.value })),
+    /** When the providers last answered; null before they have. */
+    checkedAt: computed(() => checkedAt.value),
+    checking: computed(() => checking.value),
+    /** Check again: a fresh read, not the server's cached one. */
+    checkAgain: () => refreshProviderHealth(true),
   }
 }

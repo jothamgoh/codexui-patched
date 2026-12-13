@@ -246,7 +246,7 @@ import ThreadHelpers from '../ThreadHelpers.vue'
 import VoiceCommandMic from '../VoiceCommandMic.vue'
 import VoiceNote from '../VoiceNote.vue'
 import InboxAnswer from './InboxAnswer.vue'
-import InboxHealthCard from './InboxHealthCard.vue'
+import InboxHealthCard from '../../sidebar/MacHealthBanner.vue'
 import InboxRow from './InboxRow.vue'
 import InboxUndoToast from './InboxUndoToast.vue'
 

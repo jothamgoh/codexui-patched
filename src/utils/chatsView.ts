@@ -277,3 +277,22 @@ export function mergeSubsetOrder(full: readonly string[], subset: readonly strin
   const queue = [...subset]
   return full.map((threadId) => moved.has(threadId) ? queue.shift() ?? threadId : threadId)
 }
+
+export type ChatsTabDot = 'attention' | 'unread'
+
+/**
+ * The Chats tab's dot, Duet's way: amber while a chat waits on Jo or the Mac can't run chats, orange
+ * while one of his chats has news; none otherwise. A channel's chat with news shows on the Chat tab.
+ */
+export function chatsTabDot(input: {
+  /** Chats waiting on Jo's OK, answer or decision. */
+  needsYou: readonly string[]
+  /** Chats with news since Jo last read them. */
+  unread: readonly string[]
+  channelThreadIds: ReadonlySet<string>
+  /** What stops Codex or Claude from running chats on the Mac. */
+  healthProblems: number
+}): ChatsTabDot | null {
+  if (input.needsYou.length > 0 || input.healthProblems > 0) return 'attention'
+  return input.unread.some((threadId) => !input.channelThreadIds.has(threadId)) ? 'unread' : null
+}

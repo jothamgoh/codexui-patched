@@ -15,7 +15,7 @@ async function loadModule(path) {
   return import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].contents).toString('base64')}`)
 }
 
-const { buildChatsView, chatRowLine, filterChatRows, folderCountsLine, mergeSubsetOrder, RECENT_CHAT_LIMIT } = await loadModule('../src/utils/chatsView.ts')
+const { buildChatsView, chatRowLine, chatsTabDot, filterChatRows, folderCountsLine, mergeSubsetOrder, RECENT_CHAT_LIMIT } = await loadModule('../src/utils/chatsView.ts')
 const { selectNotificationActivity } = await loadModule('../src/utils/notificationActivity.ts')
 const { formatTimeAgo } = await loadModule('../src/utils/relativeTime.ts')
 
@@ -265,4 +265,14 @@ test('a chat archived with a swipe offers Undo, which brings it back pinned wher
   const first = archivedChat(7, 'claude-a', 'A', pinned)
   assert.deepEqual(after(first, ['claude-c']).order, ['claude-a', 'claude-c'], 'the chat it came before was unpinned meanwhile: before the next that is still there')
   assert.deepEqual(after(archivedChat(8, 'claude-b', 'B', pinned), []).steps, { pin: { threadId: 'claude-b', pinned: true }, order: null }, 'the only pin left')
+})
+
+test("the Chats tab's dot is amber while a chat needs Jo or the Mac can't run chats, orange for news in his own chats", () => {
+  const channels = new Set(['channel-chat'])
+  const dot = (fields) => chatsTabDot({ needsYou: [], unread: [], channelThreadIds: channels, healthProblems: 0, ...fields })
+  assert.equal(dot({}), null)
+  assert.equal(dot({ needsYou: ['a'] }), 'attention')
+  assert.equal(dot({ healthProblems: 1, unread: ['b'] }), 'attention', 'Claude signed out outweighs news')
+  assert.equal(dot({ unread: ['b'] }), 'unread')
+  assert.equal(dot({ unread: ['channel-chat'] }), null, "a channel's chat with news shows on the Chat tab")
 })

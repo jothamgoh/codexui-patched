@@ -10,13 +10,13 @@
 
 <script setup lang="ts">
 import { ChevronRight, CircleAlert } from '@lucide/vue'
-import type { ProviderHealthProblem } from '../../../utils/providerHealth'
+import type { ProviderHealthProblem } from '../../utils/providerHealth'
 
 /**
- * A slim card at the top of the inbox when Codex or Claude cannot run chats, as Duet's
- * Computers card shows "mac-mini · On": what is wrong, then "<why> · Accounts ›", or all on
- * one line when there is no why. It only shows when something is wrong; a tap opens the
- * Accounts card in the sidebar.
+ * A quiet banner at the top of Chats while Codex or Claude can't run chats: what is wrong, then
+ * "<why> · Accounts ›", or all on one line when there is no why. It shows only when something is
+ * wrong; This Mac at the end of the list says how the Mac is either way. A tap opens the Accounts
+ * card, where Jo signs in again.
  */
 defineProps<{ problem: ProviderHealthProblem }>()
 

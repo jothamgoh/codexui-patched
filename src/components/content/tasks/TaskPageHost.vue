@@ -9,6 +9,7 @@
     :plan="page.plan.value"
     :resources="page.resources.value"
     :followed-by="page.followedBy.value"
+    :by-chat="page.byChat.value"
     :action="action"
     :repeat-line="repeatLine"
     :running="running"

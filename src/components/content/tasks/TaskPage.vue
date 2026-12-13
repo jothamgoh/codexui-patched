@@ -48,6 +48,7 @@
               :plan="plan"
               :resources="resources"
               :followed-by="followedBy"
+              :by-chat="byChat"
               @save="emit('save', $event)"
               @open-thread="emit('openThread', $event)"
               @copy-path="emit('copyPath', $event)"
@@ -136,6 +137,8 @@ const props = withDefaults(defineProps<{
   resources?: TaskResourceView[]
   /** The chat that follows this started task and hears how it goes. */
   followedBy?: { threadId: string; title: string } | null
+  /** The chat it waits on or runs in: "Queued by Everything". */
+  byChat?: { words: string; threadId: string; title: string } | null
   /** What the wide button does. */
   action?: TaskPageAction
   /** For a task that repeats: "Next run tomorrow 8:45 AM", by its Run now. */
@@ -143,7 +146,7 @@ const props = withDefaults(defineProps<{
   /** Run now was tapped and its run is on its way. */
   running?: boolean
   error?: string
-}>(), { missing: false, chat: null, state: null, plan: null, resources: () => [], followedBy: null, action: 'start', repeatLine: '', running: false, error: '' })
+}>(), { missing: false, chat: null, state: null, plan: null, resources: () => [], followedBy: null, byChat: null, action: 'start', repeatLine: '', running: false, error: '' })
 
 const emit = defineEmits<{
   (event: 'close'): void

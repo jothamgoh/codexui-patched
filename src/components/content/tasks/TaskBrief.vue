@@ -30,6 +30,10 @@
     </div>
     <div class="task-meta">
       <span v-if="noticed">{{ suggested ? 'Noticed' : 'Added' }} {{ noticed }}</span>
+      <span v-if="byChat" class="task-followed" data-task-by-chat>
+        {{ byChat.words }}
+        <button type="button" class="task-followed-chat" :title="`Open ${byChat.title}`" @click="emit('openThread', byChat.threadId)">{{ byChat.title }}</button>
+      </span>
       <span v-if="followedBy" class="task-followed">
         Followed by
         <button type="button" class="task-followed-chat" :title="`Open ${followedBy.title}`" @click="emit('openThread', followedBy.threadId)">{{ followedBy.title }}</button>
@@ -171,9 +175,11 @@ const props = withDefaults(defineProps<{
   resources?: TaskResourceView[]
   /** The chat that follows this started task and hears how it goes. */
   followedBy?: { threadId: string; title: string } | null
+  /** The chat a task waits on or runs in, which its row doesn't name: "Queued by Everything". */
+  byChat?: { words: string; threadId: string; title: string } | null
   /** Show the editable title; a started task's header shows it instead. */
   showTitle?: boolean
-}>(), { chat: null, plan: null, resources: () => [], followedBy: null, showTitle: true })
+}>(), { chat: null, plan: null, resources: () => [], followedBy: null, byChat: null, showTitle: true })
 
 const emit = defineEmits<{
   (event: 'save', edit: TaskEdit): void

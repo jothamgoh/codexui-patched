@@ -15,6 +15,7 @@
         :plan="view.plan.value"
         :resources="view.resources.value"
         :followed-by="view.followedBy.value"
+        :by-chat="view.byChat.value"
         :show-title="false"
         @save="emit('save', $event)"
         @open-thread="emit('openThread', $event)"

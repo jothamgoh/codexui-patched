@@ -9,7 +9,7 @@ import { chatResourceDetail, todoResources } from '../../../utils/inboxTasks'
 import { INBOX_STATE_TONES, type InboxTone } from '../../../utils/notificationActivity'
 import { displayFolderPath } from '../../../utils/phoneChrome'
 import { linkFallbackLabel } from '../../../utils/taskLinks'
-import { restingRepeatLine } from '../../../utils/tasksView'
+import { restingRepeatLine, taskDoneByLabel, taskStage } from '../../../utils/tasksView'
 import type { TaskChatState, TaskResourceView } from './TaskBrief.vue'
 import { useTaskChatPlan } from './useTaskChatPlan'
 
@@ -52,9 +52,9 @@ export function useTaskView(todoId: Readonly<Ref<string | null>>, options: { thr
   })
 
   /**
-   * Where the task is, as its row in Tasks says it: "Suggested · waiting for you to start",
-   * "Queued · Everything starts it", its chat's state, "Working · in Everything", "Done by you",
-   * and for a task that repeats, between runs, "Repeats daily at 8:45 AM · next tomorrow".
+   * Where the task is, as its row in Tasks says it, with what rows leave to the page: "Not started"
+   * for an idea (its why is right below), who ticked it off by name ("Done by Everything"), and for
+   * a task that repeats, between runs, its schedule: "Repeats daily at 8:45 AM · next tomorrow".
    */
   const state = computed<TaskStateLine | null>(() => {
     const item = todo.value
@@ -63,8 +63,20 @@ export function useTaskView(todoId: Readonly<Ref<string | null>>, options: { thr
     const timing = schedules.repeatTimings.value.get(item.id)
     const resting = timing ? restingRepeatLine(item, row, timing, options.now.value, schedules.snapshot.value?.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone) : null
     if (resting) return { label: resting.label, tone: 'quiet', detail: resting.update }
-    if (row.state === 'done' && item.completedAtIso) return { label: row.update, tone: 'quiet', detail: '' }
+    if (row.state === 'done' && item.completedAtIso) return { label: taskDoneByLabel(item, chatTitle), tone: 'quiet', detail: '' }
+    if (taskStage(item) === 'suggested') return { label: 'Not started', tone: 'quiet', detail: '' }
     return { label: row.stateLabel, tone: INBOX_STATE_TONES[row.state], detail: row.update }
+  })
+
+  /**
+   * The chat a task waits on or runs in, which its row doesn't name: "Queued by Everything",
+   * "Worked on in Everything".
+   */
+  const byChat = computed(() => {
+    const item = todo.value
+    if (item?.queued) return { words: 'Queued by', threadId: item.queued.byThreadId, title: chatTitle(item.queued.byThreadId) || 'a chat' }
+    if (item?.runHere && item.threadId && !item.completedAtIso) return { words: 'Worked on in', threadId: item.threadId, title: chatTitle(item.threadId) || 'a chat' }
+    return null
   })
 
   /** A started task the chat that suggested it follows: that chat, by name. */
@@ -107,5 +119,5 @@ export function useTaskView(todoId: Readonly<Ref<string | null>>, options: { thr
     fetchedThreads.value = next
   }, { immediate: true })
 
-  return { todo, missing, chat, state, plan, followedBy, resources, chatTitle }
+  return { todo, missing, chat, state, plan, followedBy, byChat, resources, chatTitle }
 }

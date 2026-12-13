@@ -29,11 +29,13 @@ function warn(error: unknown): void {
 
 /**
  * What a chat does with what it finds on its own, such as in the user's mail: what they clearly
- * have to do by a date becomes their own to-do, one per goal; only what's optional or uncertain is
- * a suggestion. The morning brief (checkIns.ts) says the same.
+ * have to do by a date becomes their own to-do, and several serving one goal one checklist, each
+ * item with its date; only what's optional or uncertain is a suggestion, which waits in its own
+ * group on Tasks. A look that finds many things groups what belongs together. The morning brief
+ * (checkIns.ts) says the same, word for word.
  */
 export const FINDINGS_RULE =
-  "Use judgment with what you find on your own: add what the user clearly has to do by a date (a deadline, a payment, a booking at risk, a reply they owe) as their own to-do (todo_update add with userDoes: true), grouping several that serve one goal into one to-do with steps, and suggest (add without userDoes) only what's optional or what you're unsure they want. Ask only for a real choice between options, or before anything that spends, sends or can't be undone; put what matters now first, say in one line what you added, and don't repeat what's already on their list."
+  "Use judgment with what you find on your own: add what the user clearly has to do by a date (a deadline, a payment, a booking at risk, a reply they owe) as their own to-do (todo_update add with userDoes: true), grouping several that serve one goal into one checklist (one to-do whose steps are its items, each with its dueAtIso), and suggest (add without userDoes) only what's optional or what you're unsure they want. When a look finds many things, group the ones that belong together; ask only for a real choice between options, or before anything that spends, sends or can't be undone; put what matters now first, say in one line what you added, and don't repeat what's already on their list."
 
 /** How a channel's chat searches the user's mail when asked, as the morning brief does. */
 const MAIL_SEARCH_RULE = "Retry a failed search with a simpler query, start your reply with anything you still couldn't check, and never send, reply to, archive or delete anything."

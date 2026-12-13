@@ -86,7 +86,7 @@ export type TodoStoreChange = {
  * review (ready), say it is the user's own to-do (userDoes), and leave instructions for its chat
  * (null clears them).
  */
-export type TodoStorePatch = ParsedTodoPatch & {
+export type TodoStorePatch = Omit<ParsedTodoPatch, 'userDoes'> & {
   channelId?: string | null
   suggestedByThreadId?: string | null
   queued?: TodoQueue | null
@@ -365,10 +365,17 @@ export function parseTodoPatch(value: unknown, shortened: Shortening[] = []): Pa
     ...(record.cwd === undefined ? {} : { cwd: readOptionalString(record.cwd, 'cwd') }),
     ...(record.dueAtIso === undefined ? {} : { dueAtIso: readDueAt(record.dueAtIso) }),
     ...(record.follow === undefined ? {} : { follow: readFollow(record.follow) }),
+    ...(record.userDoes === undefined ? {} : { userDoes: readUserDoesPatch(record.userDoes) }),
     ...(record.steps === undefined ? {} : { steps: parseSteps(record.steps, shortened) }),
     ...(record.updates === undefined ? {} : { updates: parseUpdates(record.updates, shortened) }),
     ...(record.resources === undefined ? {} : { resources: parseResources(record.resources, shortened) }),
   }
+}
+
+/** A page makes an idea the user's own to-do ("Add to my list"); only a chat turns one back. */
+function readUserDoesPatch(value: unknown): true {
+  if (value !== true) throw new TodoInputError('userDoes can only be true: it makes the task the user’s own to-do.')
+  return true
 }
 
 function storedString(value: unknown): string | null {

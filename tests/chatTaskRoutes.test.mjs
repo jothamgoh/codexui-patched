@@ -382,3 +382,17 @@ test("PATCH /codex-api/todos/:id/steps/:index ticks one item of a checklist, or 
   assert.equal((await call('PATCH', `/codex-api/todos/${id}/steps/0`, { done: 'yes' })).status, 400, 'done is true or false')
   assert.equal((await call('PATCH', '/codex-api/todos/nope/steps/0', { done: true })).status, 404)
 })
+
+test("PATCH { userDoes: true } makes a chat's idea the user's own to-do, its steps their checklist; a page can't turn one back", async (t) => {
+  const { call, todos } = await startServer(t)
+  const { todo } = await todos.create({ text: 'Compare travel insurance', note: null, cwd: null, dueAtIso: null, suggestedByThreadId: 'claude-everything', steps: [{ text: 'Compare Income and AIG' }] })
+  const added = await call('PATCH', `/codex-api/todos/${todo.id}`, { userDoes: true })
+  assert.equal(added.status, 200)
+  assert.deepEqual([added.body.data.todo.userDoes, added.body.data.todo.threadId, added.body.data.todo.suggestedByThreadId], [true, null, 'claude-everything'], 'his to do, with no chat started; where it came from stays')
+  assert.equal((await call('PATCH', `/codex-api/todos/${todo.id}/steps/0`, { done: true })).body.data.todo.steps[0].status, 'done', 'he ticks its steps as his checklist')
+  for (const userDoes of [false, 'yes']) {
+    const refused = await call('PATCH', `/codex-api/todos/${todo.id}`, { userDoes })
+    assert.equal(refused.status, 400, JSON.stringify(userDoes))
+    assert.match(refused.body.error, /userDoes can only be true/u)
+  }
+})

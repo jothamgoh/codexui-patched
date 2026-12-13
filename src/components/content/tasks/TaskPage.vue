@@ -82,6 +82,11 @@
               <Trash2 aria-hidden="true" />
               <span v-if="confirmingDelete">Delete</span>
             </button>
+            <!-- A chat's idea: Start, or keep it as Jo's own to-do without starting a chat. -->
+            <button v-if="idea" type="button" class="task-secondary" title="Add to my list: yours to do, with no chat started" data-task-add-to-list @click="addToList">
+              <SquareCheck aria-hidden="true" />
+              Add to my list
+            </button>
             <div class="task-primary-place">
               <!-- A repeating task says when it runs next, by the button that runs it now. -->
               <p v-if="nextRun" class="task-next-run" data-task-next-run>
@@ -108,9 +113,9 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { DialogContent, DialogOverlay, DialogPortal, DialogRoot, DialogTitle } from 'reka-ui'
-import { Check, ChevronLeft, Ellipsis, Play, Repeat, TextAlignStart, Trash2, X } from '@lucide/vue'
+import { Check, ChevronLeft, Ellipsis, Play, Repeat, SquareCheck, TextAlignStart, Trash2, X } from '@lucide/vue'
 import type { TodoItem } from '../../../api/chatTasks'
-import { nextChecklistItem, stepsAreChecklist } from '../../../utils/inboxTasks'
+import { isSuggestedTodo, nextChecklistItem, stepsAreChecklist } from '../../../utils/inboxTasks'
 import { useCloseOnLeave } from '../../../composables/useCloseOnLeave'
 import { useMobile } from '../../../composables/useMobile'
 import { useSheetDrag } from '../../../composables/useSheetDrag'
@@ -128,7 +133,8 @@ import type { TaskStateLine } from './useTaskView'
  * (TaskBrief). A wide "Start task" stays pinned at the bottom beside a round Delete; a task a chat
  * queued offers a lesser "Start now", and a task that repeats offers "Run now", with when it runs
  * next above it (`action`, see taskPageAction). Once every item of Jo's checklist is ticked, the ✓
- * stands out and the wide button is "Mark done": ticking the last item never closes it for him. A started task opens as its conversation instead
+ * stands out and the wide button is "Mark done": ticking the last item never closes it for him. A
+ * chat's idea also offers "Add to my list", which makes it his own to-do without starting a chat. A started task opens as its conversation instead
  * (the task route); this page still shows one that a link names before its chat is known, and a
  * task a chat works on here, each with "Open chat". Full screen on a phone, a centred panel on a
  * wider screen. TaskPageHost gives it its data and carries out what it asks.
@@ -182,6 +188,16 @@ const briefRef = ref<InstanceType<typeof TaskBrief> | null>(null)
 let confirmTimer: ReturnType<typeof setTimeout> | null = null
 
 const done = computed(() => Boolean(props.todo?.completedAtIso))
+/** A chat's idea nobody started: "Add to my list" makes it Jo's own to-do, with no chat started. */
+const idea = computed(() => {
+  const todo = props.todo
+  return Boolean(todo && isSuggestedTodo(todo) && !todo.threadId && !todo.completedAtIso && !todo.queued)
+})
+
+function addToList(): void {
+  if (props.todo) emit('save', { todoId: props.todo.id, patch: { userDoes: true } })
+}
+
 /** Jo's open checklist with every item ticked, for him to close. */
 const checklistDone = computed(() => {
   const todo = props.todo
@@ -626,6 +642,38 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: flex-end;
   gap: 12px;
+}
+
+/* "Add to my list" on an idea: the lesser way, outlined, beside Start. */
+.task-secondary {
+  display: inline-flex;
+  min-height: 52px;
+  flex: none;
+  align-items: center;
+  gap: 8px;
+  padding: 0 18px;
+  border-radius: var(--radius-pill);
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+  background: var(--task-page-bg);
+  color: var(--text-primary);
+  font-size: 16px;
+  font-weight: 600;
+  white-space: nowrap;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.task-secondary svg {
+  width: 18px;
+  height: 18px;
+}
+
+.task-secondary:active {
+  background: var(--surface-hover);
+}
+
+.task-secondary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 .task-primary-place {

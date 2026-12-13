@@ -45,19 +45,21 @@ export const DUE_SOON_DAYS = 7
 /**
  * The list's groups, top to bottom, each under a header that folds it, as Duet's "Important · 9":
  * - Important: what needs Jo, what's at work, queued or ready for review, his to-dos due within
- *   DUE_SOON_DAYS (overdue, undated, or added today, whenever due), ideas he hasn't started, and Idle
- *   tasks that moved today. Open until he folds it.
+ *   DUE_SOON_DAYS (overdue, undated, or added today, whenever due), and Idle tasks that moved today.
+ *   Open until he folds it.
+ * - Suggested: ideas chats suggested that he hasn't started, as Duet's Suggested tab, so they never
+ *   push his own work down. Open until he folds it.
  * - Later: his to-dos due further out, and Idle tasks that last moved before today. Folded.
  * - Repeating: tasks that repeat, between runs. Folded.
  * A group with no rows is left out. Resolved closes the list, apart (TasksView.resolved).
  */
-export type TaskGroupId = 'important' | 'later' | 'repeating'
-export const TASK_GROUPS: readonly TaskGroupId[] = ['important', 'later', 'repeating']
+export type TaskGroupId = 'important' | 'suggested' | 'later' | 'repeating'
+export const TASK_GROUPS: readonly TaskGroupId[] = ['important', 'suggested', 'later', 'repeating']
 export type TaskGroup = { id: TaskGroupId; rows: TaskRow[] }
 
-/** Each fold on the list, the groups and Resolved, and whether it starts open: only Important does. */
+/** Each fold on the list, the groups and Resolved, and whether it starts open: Important and Suggested do. */
 export type TaskFold = TaskGroupId | 'resolved'
-export const TASK_FOLDS_OPEN: Readonly<Record<TaskFold, boolean>> = { important: true, later: false, repeating: false, resolved: false }
+export const TASK_FOLDS_OPEN: Readonly<Record<TaskFold, boolean>> = { important: true, suggested: true, later: false, repeating: false, resolved: false }
 
 /**
  * Which folds are open, from what this device saved (`{"later":true}`): each one as Jo last left it,
@@ -75,7 +77,7 @@ export function openTaskFolds(saved: string | null): Record<TaskFold, boolean> {
     const value = record[fold]
     return typeof value === 'boolean' ? value : TASK_FOLDS_OPEN[fold]
   }
-  return { important: open('important'), later: open('later'), repeating: open('repeating'), resolved: open('resolved') }
+  return { important: open('important'), suggested: open('suggested'), later: open('later'), repeating: open('repeating'), resolved: open('resolved') }
 }
 
 /**
@@ -482,12 +484,14 @@ function sameRankOrder(left: Ranked, right: Ranked): number {
 
 /**
  * Where an open row waits (TaskGroupId): a repeat between runs in Repeating, unless its last run
- * failed, which needs Jo and so stays in Important; Jo's own to-do due more than DUE_SOON_DAYS out,
- * added before today, and an Idle task that last moved before today, in Later; everything else in
- * Important. A checklist is due when its next item is, so it comes up by itself as that nears.
+ * failed, which needs Jo and so stays in Important; a chat's idea he hasn't started in Suggested,
+ * whenever it's due; Jo's own to-do due more than DUE_SOON_DAYS out, added before today, and an Idle
+ * task that last moved before today, in Later; everything else in Important. A checklist is due when
+ * its next item is, so it comes up by itself as that nears.
  */
 function groupOf(entry: Ranked, today: number): TaskGroupId {
   if (entry.rank === 'repeating') return entry.row.todo?.repeat?.failed ? 'important' : 'repeating'
+  if (entry.rank === 'suggested') return 'suggested'
   if (entry.rank === 'todo') return (entry.row.todo?.due?.inDays ?? 0) > DUE_SOON_DAYS && localDay(entry.addedAt ?? 0) < today ? 'later' : 'important'
   if (entry.rank === 'idle') return localDay(timeOrZero(entry.row.at)) < today ? 'later' : 'important'
   return 'important'

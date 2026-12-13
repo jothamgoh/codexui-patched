@@ -164,6 +164,14 @@ export function inboxAnswerSummary(item: Pick<ResolvedInboxItem, 'kind' | 'resol
 }
 
 /**
+ * Who closed a card, as Tasks and the card's sheet say it before why: the chat that posted it, by
+ * name ("Closed by Everything"), or "Closed by its chat" when it has none.
+ */
+export function inboxClosedBy(chatTitle: string): string {
+  return `Closed by ${chatTitle.trim() || 'its chat'}`
+}
+
+/**
  * A card's state in a few words, as the chat shows it under the card it posted: what it needs, how
  * it was answered, or that the chat closed it and why ("Closed · You answered in chat").
  */

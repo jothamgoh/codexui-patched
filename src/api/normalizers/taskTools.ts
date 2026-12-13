@@ -153,13 +153,19 @@ export function readTodoToolCall(item: Record<string, unknown>): UiTodoToolCall 
   }
 }
 
-/** A call of the inbox tool, or undefined for any other item. Its answer names the card, as in "Posted … as ibx_3f9a…". */
+/**
+ * A call of the inbox tool, or undefined for any other item. A post's answer names its card, as in
+ * "Posted … as ibx_3f9a…"; a close names the card in its arguments (closeItemId).
+ */
 export function readInboxPostCall(item: Record<string, unknown>): UiInboxPostCall | undefined {
   if (!isCodexuiTool(item, INBOX_TOOL_NAME)) return undefined
   const args = readArguments(item)
   const resultText = readResultText(item)
   const status = readStatus(item)
+  const closes = readText(args.closeItemId)
+  if (closes) return { action: 'close', cardId: status === 'failed' ? '' : closes, kind: '', title: '', status, resultText }
   return {
+    action: 'post',
     cardId: status === 'completed' ? /\b(ibx_[a-z0-9]+)\b/u.exec(resultText)?.[1] ?? '' : '',
     kind: readText(args.kind).toLowerCase(),
     title: readText(args.title),

@@ -11,7 +11,8 @@ import InboxGlyph from '../inbox/InboxGlyph.vue'
 /**
  * A card the chat posted for Jo, where the chat posted it: its title, and what it needs now, how
  * it was answered or why the chat closed it ("Needs your answer", "You chose: Postgres", "Closed ·
- * You answered in chat"), kept live from Tasks. A tap opens the card's sheet.
+ * You answered in chat"), kept live from Tasks. The chat closing a card shows as a row of its own,
+ * where it closed it. A tap opens the card's sheet.
  */
 const props = defineProps<{ call: UiInboxPostCall }>()
 const emit = defineEmits<{ open: [cardId: string] }>()
@@ -19,14 +20,15 @@ const emit = defineEmits<{ open: [cardId: string] }>()
 const inbox = useInboxCards()
 const now = useRelativeTimeClock()
 const item = computed(() => props.call.cardId ? inbox.itemById(props.call.cardId) : undefined)
-const title = computed(() => item.value?.title || props.call.title || 'A card for you')
+const closing = computed(() => props.call.action === 'close')
+const title = computed(() => item.value?.title || props.call.title || (closing.value ? 'A card' : 'A card for you'))
 
 const presentation = computed((): { state: InboxState; status: string } => {
   const call = props.call
-  if (call.status === 'inProgress') return { state: 'working', status: 'Posting a card…' }
-  if (call.status === 'failed') return { state: 'failed', status: `Couldn't post the card${call.resultText ? `: ${call.resultText}` : ''}` }
+  if (call.status === 'inProgress') return { state: 'working', status: closing.value ? 'Closing the card…' : 'Posting a card…' }
+  if (call.status === 'failed') return { state: 'failed', status: `Couldn't ${closing.value ? 'close' : 'post'} the card${call.resultText ? `: ${call.resultText}` : ''}` }
   const card = item.value
-  if (!card) return { state: 'finished', status: inbox.loaded.value ? 'Posted to Tasks' : '' }
+  if (!card) return { state: closing.value ? 'done' : 'finished', status: inbox.loaded.value ? (closing.value ? 'Closed' : 'Posted to Tasks') : '' }
   const status = inboxCardStatus(card, now.value)
   if (card.status === 'resolved') return { state: card.delivery.state === 'failed' ? 'failed' : 'done', status }
   if (card.status === 'withdrawn') return { state: 'finished', status }

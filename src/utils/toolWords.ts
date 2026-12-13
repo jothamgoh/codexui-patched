@@ -60,6 +60,22 @@ const CODEXUI_TOOLS: Record<string, ToolWords> = {
   channels: words('Checked your channels', 'Checking your channels'),
 }
 
+/** inbox_post when it names a card to close rather than describing one to post. */
+const CLOSE_CARD_WORDS = words('Closed a card', 'Closing a card')
+
+/** A call's arguments, which arrive as an object, or as JSON text from some runtimes; {} when there are none. */
+export function toolArguments(item: Record<string, unknown> | null): Record<string, unknown> {
+  let value = item?.arguments
+  if (typeof value === 'string') {
+    try {
+      value = JSON.parse(value) as unknown
+    } catch {
+      return {}
+    }
+  }
+  return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
+}
+
 /**
  * Calls that are no step of the work: Claude loading a tool's definition (its ToolSearch, "Load
  * tools", with a machine query), and the retired automation_update, which does nothing but answer
@@ -150,16 +166,20 @@ function productToolWords(serverProduct: string, tool: string): ToolWords {
 
 /**
  * What one tool call did, by its item's server and tool: Claude's built-in tools by their own words,
- * CodexUI's tools by what they do, and a product's MCP tool by the product and what it did there.
- * Null for anything else: a call that drives the browser or the computer (drivenBy; browserSteps.ts
- * words each one), a server whose name is an identifier, which names no product, and another of
- * Claude's tools that has no words of its own here.
+ * CodexUI's tools by what they do (with `args`, the call's arguments: inbox_post closing a card is
+ * not posting one), and a product's MCP tool by the product and what it did there. Null for
+ * anything else: a call that drives the browser or the computer (drivenBy; browserSteps.ts words
+ * each one), a server whose name is an identifier, which names no product, and another of Claude's
+ * tools that has no words of its own here.
  */
-export function toolCallWords(server: string, tool: string): ToolWords | null {
+export function toolCallWords(server: string, tool: string, args: Record<string, unknown> = {}): ToolWords | null {
   const claude = CLAUDE_TOOLS[tool]
   if (claude) return claude(server)
   if (!tool) return null
-  if (serverWords(server) === 'codexui') return CODEXUI_TOOLS[tool] ?? null
+  if (serverWords(server) === 'codexui') {
+    if (tool === 'inbox_post' && typeof args.closeItemId === 'string' && args.closeItemId.trim()) return CLOSE_CARD_WORDS
+    return CODEXUI_TOOLS[tool] ?? null
+  }
   if (drivenBy(server)) return null
   // Claude's other built-in tools come by their own PascalCase name, with a detail where an MCP tool
   // has its server, so a name such as Xcode's "BuildProject" counts only from a product's server.

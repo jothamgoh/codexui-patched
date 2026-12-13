@@ -1,6 +1,6 @@
 import { describeRunningCommand } from '../api/toolCallPresentation'
 import { clipAtWord } from './clipText'
-import { drivenBy, isPlumbingToolCall, toolCallWords } from './toolWords'
+import { drivenBy, isPlumbingToolCall, toolArguments, toolCallWords } from './toolWords'
 
 /**
  * What a running reply is doing, in plain words, for the live step Chats rows and the floating
@@ -35,9 +35,9 @@ function fileName(path: string): string {
  * its name is an identifier. Null for loading a tool and the retired automation_update, which are
  * no step, so the step stays as it was.
  */
-function mcpStep(server: string, tool: string): string | null {
+function mcpStep(server: string, tool: string, item: Record<string, unknown> | null): string | null {
   if (isPlumbingToolCall(server, tool)) return null
-  const known = toolCallWords(server, tool)
+  const known = toolCallWords(server, tool, toolArguments(item))
   if (known) return known.running
   const driven = /^[A-Z][A-Za-z]*$/u.test(tool) ? null : drivenBy(server)
   return driven ? `Using the ${driven}` : WORKING_STEP
@@ -82,11 +82,11 @@ export function itemStep(item: Record<string, unknown> | null): string | null {
       const tool = readString(item?.tool)
       const server = readString(item?.server)
       if (!server && !tool) return null
-      return mcpStep(server, tool)
+      return mcpStep(server, tool, item)
     }
     case 'dynamicToolCall':
       // CodexUI's own tools, as a Codex chat calls them.
-      return mcpStep('codexui', readString(item?.tool))
+      return mcpStep('codexui', readString(item?.tool), item)
     case 'subAgentActivity':
     case 'collabAgentToolCall':
       return 'Working with helpers'

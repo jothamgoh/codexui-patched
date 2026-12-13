@@ -70,6 +70,11 @@ const { withCodexChatTools, TODO_TOOL_INSTRUCTIONS } = await loadModules(
   '../src/server/todoTool.ts',
 )
 const { createTurnNotificationRouter } = await loadModules('../src/server/turnNotificationRouter.ts')
+const { buildTasks, tasksNeedingYou, EVERYTHING_SCOPE, chatPipCandidates, shownInboxCards } = await loadModules(
+  '../src/utils/tasksView.ts',
+  '../src/utils/chatPip.ts',
+  '../src/utils/notificationActivity.ts',
+)
 const { BackendRouter } = await loadModules('../src/server/backendRouter.ts')
 
 const T0 = Date.parse('2026-12-12T02:00:00.000Z')
@@ -656,6 +661,34 @@ test('a chat closes its card through the tool, as Codex and Claude call it: noth
   const answer = await claudeTool.handler({ threadId: 'claude-session-1', turnId: 'turn-1', model: 'claude-opus-5-5' }, { closeItemId: hotel.id, closeReason: 'No longer needed: the trip is cancelled' })
   assert.equal(answer, `Closed ${hotel.id} (“Which hotel?”). No alert goes out, and no answer will come.`)
   assert.equal((await itemById(store, hotel.id)).reason, 'No longer needed: the trip is cancelled')
+})
+
+test("a decision its chat closes stops floating, leaves the Tasks tab's dot and the queue, and shows under Resolved", async (t) => {
+  const { store } = await setUpStore(t)
+  const tool = createInboxTool(setUpService(store).service)
+  await tool.run('claude-everything', { kind: 'decision', title: 'Which change next?', summary: 'Two ideas.', options: ['Calm task page', 'Not yet'] })
+  const [card] = (await store.read()).items
+  const nowMs = T0 + 60_000
+  // As App feeds the floating card and the Tasks tab: the open decisions, and the Tasks list's rows.
+  const floating = (items) => chatPipCandidates({ waiting: [], decisions: shownInboxCards(items, nowMs).filter((item) => item.kind === 'decision') })
+  const tasks = (items) => buildTasks({
+    todos: [],
+    cards: items,
+    chatStatus: () => ({ state: 'started', update: '', unread: false, at: '' }),
+    chatTitle: (threadId) => (threadId === 'claude-everything' ? 'Everything' : ''),
+    scope: EVERYTHING_SCOPE,
+    filter: 'all',
+    now: nowMs,
+  })
+  const open = (await store.read()).items
+  assert.deepEqual([floating(open).map((pip) => pip.cardId), tasksNeedingYou(tasks(open)), waitingInboxItems(open, nowMs).length], [[card.id], 1, 1])
+
+  await tool.run('claude-everything', { closeItemId: card.id, closeReason: 'You answered in chat' })
+  const closed = (await store.read()).items
+  assert.deepEqual(floating(closed), [], 'nothing floats')
+  assert.equal(tasksNeedingYou(tasks(closed)), 0, "the Tasks tab's dot has nothing to count")
+  assert.deepEqual(waitingInboxItems(closed, nowMs), [], 'nor does the queue')
+  assert.deepEqual(tasks(closed).resolved.map((row) => `${row.stateLabel} · ${row.update}`), ['Closed by Everything · You answered in chat'])
 })
 
 // ── HTTP routes ──

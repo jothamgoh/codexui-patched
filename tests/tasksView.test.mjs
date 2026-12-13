@@ -106,6 +106,12 @@ function answered(id, overrides = {}, resolution = {}, delivery = { state: 'deli
   return { ...fields, status: 'resolved', resolution: { verdict: 'approve', choice: '', comment: '', resolvedAtIso: minutesAgo(5), ...resolution }, delivery }
 }
 
+/** A card the chat that posted it closed, saying why. */
+function closed(id, overrides = {}, reason = 'You answered in chat', closedAtIso = minutesAgo(2)) {
+  const { status: _status, snoozedUntilIso: _snoozed, ...fields } = card(id, overrides)
+  return { ...fields, updatedAtIso: closedAtIso, status: 'closed', closedAtIso, reason }
+}
+
 /** How each chat is doing, as the app reads it from its chats, requests, push history and live steps. */
 function chatStatusFor({ threads = [], pendingRequests = [], history = [], liveSteps = {}, latestByThreadId = {} } = {}) {
   const activity = selectNotificationActivity({ threads, pendingRequests, history, dismissedActivityByThreadId: {} })
@@ -841,6 +847,26 @@ test("a started task's open question is its row's: its chat's newest decision ca
 
   const rows = taskRowsByTodoId(view.sections.flatMap((section) => section.rows).flatMap((row) => row.todo ? [row.todo.item] : []), chatStatusFor({ threads }), NOW, [card('newer', { title: 'Which car should I book for 23 to 30 Jan?', threadId: 'rental-chat' })])
   assert.equal(rows.get('rental').update, 'Which car should I book for 23 to 30 Jan?', 'its page and its chat say the same')
+})
+
+test('a card its chat closed leaves what needs Jo and shows under Resolved, quietly, as "Closed by <chat> · <why>"', () => {
+  const threads = [thread('rental-chat', { title: 'Book the Nagano rental car' }), thread('main-chat', { title: 'Everything' })]
+  const todos = [todo('rental', { text: 'Book the Nagano rental car', threadId: 'rental-chat', suggestedByThreadId: 'main-chat' })]
+  const question = { title: 'Which car should I book for 23 to 30 Jan?', threadId: 'rental-chat' }
+  const asking = tasksFor({ threads, todos, cards: [card('car', question), card('next', { title: 'Which change next?', threadId: 'main-chat' })] })
+  assert.deepEqual([rowFor(asking, 'Book the Nagano rental car').state, tasksNeedingYou(asking)], ['needs_answer', 2], 'while open, both need Jo')
+
+  const view = tasksFor({ threads, todos, cards: [closed('car', question), closed('next', { title: 'Which change next?', threadId: 'main-chat' }, 'No longer needed: you chose in chat', minutesAgo(1))] })
+  assert.deepEqual(openTitles(view), ['Book the Nagano rental car'])
+  assert.notEqual(rowFor(view, 'Book the Nagano rental car').state, 'needs_answer', "the task no longer asks its chat's closed question")
+  assert.equal(tasksNeedingYou(view), 0, "the Tasks tab's dot has nothing to count")
+  assert.deepEqual(view.resolved.map((row) => [row.title, row.state, row.stateLabel, row.context, row.update, row.unread, row.at, row.resolvedAt]), [
+    ['Which change next?', 'done', 'Closed by Everything', '', 'No longer needed: you chose in chat', false, minutesAgo(1), minutesAgo(1)],
+    ['Which car should I book for 23 to 30 Jan?', 'done', 'Closed by Book the Nagano rental car', '', 'You answered in chat', false, minutesAgo(2), minutesAgo(2)],
+  ], 'newest first, each naming the chat that closed it, and why')
+  assert.equal(rowFor(tasksFor({ cards: [closed('gone', { threadId: 'gone-chat', threadTitle: '' })] }), 'Card gone').stateLabel, 'Closed by its chat', 'a chat with no name')
+  assert.equal(rowFor(tasksFor({ cards: [closed('old', { threadId: 'old-chat', threadTitle: 'Holiday plans' })] }), 'Card old').stateLabel, 'Closed by Holiday plans', 'a chat the page no longer lists, by the name it had')
+  assert.deepEqual(resolvedTitles(tasksFor({ threads, todos, cards: [closed('car', question, 'You answered in chat', minutesAgo(60 * 30))] }, { filter: 'today' })), [], 'Today leaves out what was closed before today')
 })
 
 test("each channel's dot in the drawer: needs you over news, and Everything marked only for what is its own", () => {

@@ -17,8 +17,8 @@ async function loadModule(path) {
   return import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].contents).toString('base64')}`)
 }
 
-const { stepsFolded, stepsHeading, stepsPhase, stepViews } = await loadModule('../src/components/content/tasks/taskSteps.ts')
-const { mergeSteps, readSteps } = await loadModule('../src/utils/taskSteps.ts')
+const { checklistCountWords, checklistItemViews, stepsFolded, stepsHeading, stepsPhase, stepViews } = await loadModule('../src/components/content/tasks/taskSteps.ts')
+const { mergeSteps, readSteps, tickedSteps } = await loadModule('../src/utils/taskSteps.ts')
 
 const step = (text, status = 'todo', result) => ({ text, status, ...(result ? { result } : {}) })
 const plan = (...statuses) => ({ steps: statuses.map((status, index) => ({ text: `Plan step ${String(index + 1)}`, activeText: `Doing plan step ${String(index + 1)}`, status })), explanation: '', turnId: 't1' })
@@ -89,4 +89,36 @@ test('steps saved as their words alone read as still to do, and merge by their w
   assert.deepEqual(mergeSteps(current, [{ text: 'BOOK  it', status: 'doing' }]), [step('Compare cars', 'done', 'JR Fit'), step('Book it', 'doing')], 'one step alone changes alone')
   assert.deepEqual(mergeSteps(current, [{ text: 'Compare cars' }, { text: 'Pay the deposit' }]), [step('Compare cars', 'done', 'JR Fit'), step('Pay the deposit')], 'a new list keeps the status of steps with the same words')
   assert.deepEqual(mergeSteps(current, []), [], 'an empty list clears them')
+})
+
+const item = (text, dueAtIso, status = 'todo') => ({ text, status, ...(dueAtIso ? { dueAtIso } : {}) })
+
+test("a checklist item keeps its date when a list repeats it, a null date clears it, and of two items with the same words only the one ticked changes", () => {
+  const due = '2026-12-20T12:00:00.000Z'
+  assert.deepEqual(readSteps([{ text: 'Book the car', dueAtIso: '2026-12-20T20:00:00+08:00' }, { text: 'Pack', dueAtIso: 'soon' }]), [item('Book the car', due), item('Pack')], 'a date reads as its instant; one that is no date is left out')
+  const list = [item('Book the car', due), item('Milk'), item('Milk')]
+  assert.deepEqual(mergeSteps(list, [{ text: 'Book the car' }, { text: 'Milk' }, { text: 'Milk' }, { text: 'Eggs' }]), [...list, item('Eggs')], 'an item added at the end leaves the dates as they were')
+  assert.deepEqual(mergeSteps(list, [{ text: 'Book the car', dueAtIso: null }]), [item('Book the car'), item('Milk'), item('Milk')], 'a null date clears it')
+  assert.deepEqual(mergeSteps(list, [{ text: 'Book the car', dueAtIso: '2026-12-21T04:00:00.000Z' }]), [item('Book the car', '2026-12-21T04:00:00.000Z'), item('Milk'), item('Milk')], 'a new date replaces it')
+  const ticked = tickedSteps(list, 2, true)
+  assert.deepEqual(ticked, [item('Book the car', due), item('Milk'), item('Milk', null, 'done')], 'only the item ticked')
+  assert.deepEqual(mergeSteps(list, ticked), ticked, 'saved as given, in place: the other milk is still to buy')
+  assert.deepEqual(tickedSteps(ticked, 2, false), list, 'unticked, it is still to do')
+  assert.deepEqual(tickedSteps(list, 7, true), list, 'no such item: nothing changes')
+})
+
+test("the checklist on its to-do's page: each item with its date in words, amber once it has passed, done ones quiet, and how far it has got", () => {
+  const now = new Date(2026, 11, 14, 9)
+  const day = (offset) => new Date(2026, 11, 14 + offset, 12).toISOString()
+  const views = checklistItemViews([item('Check the flight time', day(-2)), item('Book the car', day(6)), item('Pay the bill', day(0)), item('Order the cake', day(1), 'done'), item('Skip the tour', day(3), 'skipped'), item('Pack')], now)
+  assert.deepEqual(views.map((view) => [view.index, view.text, view.done, view.due, view.overdue]), [
+    [0, 'Check the flight time', false, 'Was due Sat 12 Dec', true],
+    [1, 'Book the car', false, 'Due Sun 20 Dec', false],
+    [2, 'Pay the bill', false, 'Due today', false],
+    [3, 'Order the cake', true, 'Tue 15 Dec', false],
+    [4, 'Skip the tour', false, 'Skipped', false],
+    [5, 'Pack', false, '', false],
+  ])
+  assert.equal(checklistCountWords({ done: 1, total: 8, next: item('Book the car') }), '1 of 8 done')
+  assert.equal(checklistCountWords({ done: 8, total: 8, next: null }), 'All 8 done', 'every item ticked')
 })

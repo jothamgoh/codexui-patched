@@ -53,7 +53,7 @@ const {
   Scheduler, ScheduleStore, createProcessLease, ChatMailbox, TodoStore, createTodoTool,
   InboxService, InboxStore, INBOX_ALERT_METHOD, ChannelStore, ChannelService, createChannelRoutes,
   createTurnNotificationRouter, createWebPushTurnNotifier, RUN_TURN_TAG, turnAlerts, SCHEDULES_UPDATED_METHOD,
-  CHECK_IN_GRACE_MS, taskNoteText, inboxReplyText, FINDINGS_RULE,
+  CHECK_IN_GRACE_MS, taskNoteText, inboxReplyText, FINDINGS_RULE, checkInMessage,
 } = await loadModules(
   '../src/server/checkIns.ts',
   '../src/server/checkInRoutes.ts',
@@ -1064,4 +1064,19 @@ test('the bridge runs check-ins: their owner is added, start and card alerts ask
   const quiet = await readFile(new URL('../src/server/notificationScheduler.ts', import.meta.url), 'utf8')
   assert.match(quiet, /brief: bridge\.morningBrief,/u, 'quiet hours ask the brief before they send their summary')
   assert.match(quiet, /bridge\.morningBrief\.useQuietHours\(scheduler\)/u, 'and hand it their summary to take')
+})
+
+test("the brief brings up the user's checklist when its next item comes due, naming that item and how far the list has got", () => {
+  const at = Date.parse('2026-12-20T00:00:00.000Z')
+  const item = (text, dueAtIso, status = 'todo') => ({ text, status, ...(dueAtIso ? { dueAtIso } : {}) })
+  const todo = (id, text, steps) => ({ id, text, note: null, createdAtIso: '2026-12-13T14:33:00.000Z', updatedAtIso: '2026-12-13T14:33:00.000Z', completedAtIso: null, threadId: null, cwd: null, dueAtIso: null, suggestedByThreadId: 'claude-everything-chat', userDoes: true, follow: true, steps, updates: [], resources: [] })
+  const japan = todo('japan', 'Get ready for Japan', [item('Check the flight time', '2026-12-20T12:00:00.000Z', 'done'), item('Book the Nagano rental car', '2026-12-20T12:00:00.000Z'), item('Pay at check-in', '2027-01-23T06:00:00.000Z')])
+  const party = todo('party', "Plan Mum's dinner", [item('Book the room', '2027-01-24T04:00:00.000Z'), item('Order the cake')])
+  const progress = { state: 'not started', atIso: null, outcome: '' }
+  const text = checkInMessage({
+    channel: { id: 'everything', name: 'Everything' }, chatThreadId: 'claude-everything-chat', subChannels: [], atMs: at, nowMs: at, timeZone: 'Asia/Singapore',
+    lastCheckInMs: at - 24 * 3600_000, tasks: [{ todo: japan, progress }, { todo: party, progress }], cards: [], gaps: [], wishes: '', away: '',
+  })
+  assert.match(text, /\nDue today or overdue \(1\):\n- \[Get ready for Japan\]\(#\/\?todo=japan\): due today; not started; their checklist, 1 of 3 done, next “Book the Nagano rental car” \(due Sun 20 Dec\)\.\n/u)
+  assert.match(text, /\nDue later \(1\):\n- \[Plan Mum's dinner\]\(#\/\?todo=party\): due Sun 24 Jan; not started; their checklist, 0 of 2 done, next “Book the room” \(due Sun 24 Jan\)\.\n/u)
 })

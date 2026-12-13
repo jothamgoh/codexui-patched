@@ -57,7 +57,54 @@
       </span>
     </div>
 
-    <section v-if="shownSteps.length > 0" class="task-section" :aria-label="stepsTitle" data-task-steps :data-steps-phase="phase">
+    <!-- Jo's own to-do: its steps are his checklist, each item a box he ticks, with its date. -->
+    <section v-if="checklist" class="task-section" aria-label="Your checklist" data-task-checklist>
+      <h2 v-if="todo.steps.length > 0" class="task-section-title">
+        Your checklist<span class="task-checklist-count" :class="{ 'is-all-done': allDone }" data-checklist-count> · <Check v-if="allDone" class="task-checklist-count-tick" aria-hidden="true" />{{ countWords }}</span>
+      </h2>
+      <ol v-if="todo.steps.length > 0" class="task-checklist">
+        <li v-for="item in checklistItems" :key="item.key" class="task-checklist-item" :class="{ 'is-done': item.done, 'is-skipped': item.skipped }" data-checklist-item>
+          <button
+            type="button"
+            role="checkbox"
+            class="task-checklist-tick"
+            :aria-checked="item.done"
+            :aria-label="item.due ? `${item.text} (${item.due})` : item.text"
+            :disabled="isSaving(todo.id)"
+            @click="void tick(item)"
+          >
+            <span class="task-checklist-box" aria-hidden="true">
+              <svg v-if="item.done" viewBox="0 0 20 20"><path d="M5.6 10.4l2.9 2.8 5.9-6.2" /></svg>
+            </span>
+            <span class="task-checklist-body">
+              <span class="task-checklist-text">{{ item.text }}</span>
+              <span v-if="item.due" class="task-checklist-due" :class="{ 'is-overdue': item.overdue }">{{ item.due }}</span>
+            </span>
+          </button>
+        </li>
+      </ol>
+      <p v-if="checklistError" class="task-checklist-error" role="alert">{{ checklistError }}</p>
+      <!-- "Add an item" reads as text until tapped; then a field with its mic, which stays for the next item. -->
+      <form v-if="!todo.completedAtIso" class="task-checklist-add" @submit.prevent="addItem">
+        <Plus class="task-checklist-add-icon" aria-hidden="true" />
+        <DictationField
+          v-if="addingItem"
+          ref="itemField"
+          v-model="newItem"
+          label="Add an item to your checklist"
+          placeholder="Add an item"
+          enterkeyhint="done"
+          autocomplete="off"
+          maxlength="200"
+          data-checklist-add
+          @blur="onItemBlur"
+          @busy-change="onItemDictation"
+        />
+        <button v-else type="button" class="task-checklist-add-start" data-checklist-add-start @click="void startAdding()">Add an item</button>
+      </form>
+    </section>
+
+    <section v-else-if="shownSteps.length > 0" class="task-section" :aria-label="stepsTitle" data-task-steps :data-steps-phase="phase">
       <h2 class="task-section-title">{{ stepsTitle }}</h2>
       <ol class="task-steps">
         <li v-for="step in shownSteps" :key="step.key" class="task-step" :class="`is-${step.state}`">
@@ -77,7 +124,7 @@
       </ol>
     </section>
 
-    <div v-if="shownSteps.length > 0 && (todo.updates.length > 0 || resources.length > 0)" class="task-wave" aria-hidden="true" />
+    <div v-if="(checklist ? todo.steps.length > 0 : shownSteps.length > 0) && (todo.updates.length > 0 || resources.length > 0)" class="task-wave" aria-hidden="true" />
 
     <section v-if="todo.updates.length > 0" class="task-section" aria-label="Decisions and updates">
       <h2 class="task-section-title">Decisions and updates</h2>
@@ -151,12 +198,12 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
-import { ArrowUpRight, ChevronRight, FileText, Globe, MessageCircle } from '@lucide/vue'
+import { ArrowUpRight, Check, ChevronRight, FileText, Globe, MessageCircle, Plus } from '@lucide/vue'
 import type { TodoItem, TodoLink } from '../../../api/chatTasks'
 import type { Channel } from '../../../types/channels'
 import { useTaskPage } from '../../../composables/useTaskPage'
 import { useTodos } from '../../../composables/useTodos'
-import { isSuggestedTodo, taskDueLine, taskTimeLabel, todoLinkState } from '../../../utils/inboxTasks'
+import { checklistProgress, isSuggestedTodo, stepsAreChecklist, taskDueLine, taskTimeLabel, todoLinkState } from '../../../utils/inboxTasks'
 import { capitalized } from '../../../utils/relativeTime'
 import type { InboxTone } from '../../../utils/notificationActivity'
 import type { TaskState } from '../../../utils/tasksView'
@@ -166,7 +213,7 @@ import { renderChatMarkdown } from '../chat/chatMarkdown'
 import type { ChatPlan } from '../chat/plan'
 import DictationField from '../DictationField.vue'
 import { createBriefEditor, type TaskEdit as BriefEdit } from './taskBriefEditor'
-import { stepsFolded, stepsHeading, stepsPhase, stepViews, type StepState } from './taskSteps'
+import { checklistCountWords, checklistItemViews, stepsFolded, stepsHeading, stepsPhase, stepViews, type ChecklistItemView, type StepState } from './taskSteps'
 import TaskMadeSection from './TaskMadeSection.vue'
 
 export type TaskChatState = { label: string; state: TaskState; tone: InboxTone; update: string; agent: 'Claude' | 'Codex' }
@@ -188,7 +235,8 @@ const STEP_STATE_WORDS: Record<Exclude<StepState, 'todo'>, string> = {
  * Rename renames it, and its note row makes the note a field: editNote, taskBriefEditor.ts), when
  * it was noticed, who follows it, and once set its due date and repeat (each a line that opens its
  * sheet, as the ⋯ does; never on a done task), its steps (taskSteps.ts:
- * suggested, then what Claude is doing and did, ticked as its chat goes), a wavy line, the
+ * suggested, then what Claude is doing and did, ticked as its chat goes; on Jo's own to-do, "Your
+ * checklist", whose items he ticks and adds to, each with its date), a wavy line, the
  * decisions and updates behind it, the chats, files and links it came from, what it made, and
  * folded last, what its chat was asked: the brief that started it (`asked`), else steps nobody
  * ticked on a task that is over (stepsFolded), which never read as "What Claude did". The task
@@ -238,7 +286,57 @@ const steps = computed(() => stepViews({ steps: props.todo.steps, plan: started.
 const folded = computed(() => stepsFolded(phase.value, steps.value))
 const shownSteps = computed(() => (folded.value ? [] : steps.value))
 const askedOpen = ref(false)
-const { todos } = useTodos()
+const { todos, tickStep, isSaving } = useTodos()
+
+/** Jo's own to-do: its steps are his checklist (stepsAreChecklist), which he ticks here. */
+const checklist = computed(() => stepsAreChecklist(props.todo))
+const checklistItems = computed(() => checklistItemViews(props.todo.steps, nowDate.value))
+const progress = computed(() => checklistProgress(props.todo.steps))
+const allDone = computed(() => props.todo.steps.length > 0 && !progress.value.next)
+const countWords = computed(() => checklistCountWords(progress.value))
+const checklistError = ref('')
+const newItem = ref('')
+const addingItem = ref(false)
+const addingByVoice = ref(false)
+const itemField = ref<InstanceType<typeof DictationField> | null>(null)
+
+/** Ticks an item, or unticks it; the last one ticked leaves the to-do open, for Jo to close. */
+async function tick(item: ChecklistItemView): Promise<void> {
+  checklistError.value = ''
+  try {
+    await tickStep(props.todo.id, item.index, !item.done)
+  } catch (cause) {
+    checklistError.value = cause instanceof Error ? cause.message : 'Couldn’t tick it off. Try again.'
+  }
+}
+
+/** "Add an item": the line becomes a field with its mic, focused. */
+async function startAdding(): Promise<void> {
+  addingItem.value = true
+  await nextTick()
+  itemField.value?.field()?.focus()
+}
+
+/** Adds the typed or dictated item at the end of the checklist, still to do and undated. */
+function addItem(): void {
+  const text = newItem.value.replace(/\s+/gu, ' ').trim()
+  if (!text || addingByVoice.value) return
+  emit('save', { todoId: props.todo.id, patch: { steps: [...props.todo.steps.map((step) => ({ text: step.text })), { text }] } })
+  newItem.value = ''
+}
+
+/** Leaving the field adds what it holds, then it reads as text again, unless the mic is still listening. */
+function onItemBlur(): void {
+  if (addingByVoice.value) return
+  addItem()
+  addingItem.value = false
+}
+
+/** Words dictated with the field unfocused never blur it, so they're added when the mic is done. */
+function onItemDictation(busy: boolean): void {
+  addingByVoice.value = busy
+  if (!busy && newItem.value.trim()) addItem()
+}
 const askedHtml = computed(() => (askedOpen.value && props.asked
   ? withTaskLinkStates(renderChatMarkdown(props.asked), (todoId) => todoLinkState(todos.value.find((todo) => todo.id === todoId)))
   : ''))
@@ -254,6 +352,9 @@ async function reset(): Promise<void> {
   editor.reset()
   copiedKey.value = ''
   askedOpen.value = false
+  checklistError.value = ''
+  newItem.value = ''
+  addingItem.value = false
 }
 
 watch(() => props.todo.id, () => void reset(), { immediate: true })
@@ -649,6 +750,209 @@ defineExpose({ saveText, reset, editNote })
   font-weight: 400;
   line-height: 1.38;
   overflow-wrap: anywhere;
+}
+
+/* Jo's checklist: a rounded box he ticks, as his to-do's row has, then the item and its date. */
+.task-checklist-count {
+  color: var(--text-tertiary);
+  font-weight: 500;
+}
+
+.task-checklist-count.is-all-done {
+  color: var(--status-ready);
+  font-weight: 600;
+}
+
+.task-checklist-count-tick {
+  display: inline-block;
+  width: 15px;
+  height: 15px;
+  margin: 0 3px -2px 0;
+  stroke-width: 2.6;
+}
+
+.task-checklist {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* The whole line is the tap target, at least 44 px tall. */
+.task-checklist-tick {
+  display: flex;
+  width: 100%;
+  min-height: 44px;
+  align-items: flex-start;
+  gap: 12px;
+  margin: 0 -8px;
+  padding: 8px;
+  border-radius: 14px;
+  color: var(--text-primary);
+  text-align: left;
+  -webkit-tap-highlight-color: transparent;
+  box-sizing: content-box;
+}
+
+.task-checklist-tick:active {
+  background: var(--surface-hover);
+}
+
+.task-checklist-tick:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.task-checklist-box {
+  display: inline-flex;
+  width: 22px;
+  height: 22px;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  margin-top: 0.5px;
+  border-radius: 7px;
+  box-shadow: inset 0 0 0 2px var(--text-faint);
+  transition: background-color 140ms ease, box-shadow 140ms ease;
+}
+
+.task-checklist-box svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: var(--task-page-bg, var(--content-bg));
+  stroke-width: 2.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* Ticked: a quiet grey box with its tick cut out, as Duet's done steps are; never a bright fill. */
+.task-checklist-item.is-done .task-checklist-box {
+  background: var(--text-tertiary);
+  box-shadow: none;
+}
+
+.task-checklist-body {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.task-checklist-text {
+  font-size: 16px;
+  line-height: 1.38;
+  overflow-wrap: anywhere;
+}
+
+.task-checklist-due {
+  color: var(--text-tertiary);
+  font-size: 14px;
+  line-height: 1.38;
+}
+
+.task-checklist-due.is-overdue {
+  color: var(--status-attention);
+}
+
+.task-checklist-item.is-done .task-checklist-text,
+.task-checklist-item.is-skipped .task-checklist-text {
+  color: var(--text-tertiary);
+}
+
+.task-checklist-error {
+  margin: 6px 0 0;
+  color: var(--status-danger);
+  font-size: 14px;
+  line-height: 20px;
+}
+
+/* "Add an item": a quiet line under the list, with its mic. */
+.task-checklist-add {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 2px;
+}
+
+.task-checklist-add-icon {
+  width: 22px;
+  height: 22px;
+  flex: none;
+  color: var(--text-tertiary);
+}
+
+.task-checklist-add-start {
+  display: inline-flex;
+  min-height: 44px;
+  flex: 1;
+  align-items: center;
+  color: var(--text-tertiary);
+  font-size: 16px;
+  text-align: left;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.task-checklist-add-start:focus-visible {
+  border-radius: 8px;
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .task-checklist-add-start:hover {
+    color: var(--text-secondary);
+  }
+}
+
+.task-checklist-add :deep(.dictation-field) {
+  min-width: 0;
+  flex: 1;
+}
+
+.task-checklist-add :deep([data-dictation-target]) {
+  width: 100%;
+  min-height: 44px;
+  padding: 0 48px 0 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-primary);
+  font-size: 16px;
+}
+
+.task-checklist-add :deep([data-dictation-target]::placeholder) {
+  color: var(--text-tertiary);
+}
+
+.task-checklist-add :deep([data-dictation-target]:focus-visible) {
+  outline: none;
+  box-shadow: 0 2px 0 var(--border-strong);
+}
+
+.task-checklist-add :deep(.dictation-field-mic) {
+  top: 0;
+  right: -6px;
+  width: 44px;
+  height: 44px;
+  border-radius: var(--radius-pill);
+  color: var(--text-tertiary);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .task-checklist-tick:hover {
+    background: var(--surface-hover);
+  }
+
+  .task-checklist-tick:hover .task-checklist-box {
+    box-shadow: inset 0 0 0 2px var(--text-tertiary);
+  }
+
+  .task-checklist-item.is-done .task-checklist-tick:hover .task-checklist-box {
+    box-shadow: none;
+  }
 }
 
 /* Duet's wavy rule between what Claude will do and what it knows: 26 px under the last step to its middle, 24 px on to the next heading's capitals. */

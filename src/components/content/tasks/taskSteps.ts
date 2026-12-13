@@ -1,4 +1,5 @@
 import type { TodoStep } from '../../../api/chatTasks'
+import { dueDateLabel, todoDue, type ChecklistProgress } from '../../../utils/inboxTasks'
 import type { InboxTone } from '../../../utils/notificationActivity'
 import type { TaskState } from '../../../utils/tasksView'
 import { planProgress, type ChatPlan } from '../chat/plan'
@@ -78,4 +79,34 @@ export function stepViews(input: { steps: readonly TodoStep[]; plan: ChatPlan | 
  */
 export function stepsFolded(phase: StepsPhase, views: readonly StepView[]): boolean {
   return phase === 'did' && views.length > 0 && views.every((view) => view.state === 'todo')
+}
+
+/**
+ * One item of Jo's checklist as his to-do's page draws it, under "Your checklist": its words, a box
+ * he ticks, and its date in words: "Due Sun 20 Dec", "Due today", or "Was due Sun 20 Dec" in amber
+ * once it has passed. Done items are quiet; a skipped one says so. `index` is its place in the list,
+ * which a tick names.
+ */
+export type ChecklistItemView = { key: string; index: number; text: string; done: boolean; skipped: boolean; due: string; overdue: boolean }
+
+export function checklistItemViews(steps: readonly TodoStep[], now: Date): ChecklistItemView[] {
+  return steps.map((step, index) => {
+    const done = step.status === 'done'
+    const skipped = step.status === 'skipped'
+    const due = todoDue(step.dueAtIso, now)
+    const day = step.dueAtIso ? dueDateLabel(new Date(Date.parse(step.dueAtIso)), now) : ''
+    const open = !done && !skipped
+    const words = skipped ? 'Skipped'
+      : !due ? ''
+        : !open ? day
+          : due.overdue ? `Was due ${day}`
+            : due.inDays <= 1 ? `Due ${due.label.toLocaleLowerCase()}` : `Due ${day}`
+    return { key: `item:${index.toString()}:${step.text}`, index, text: step.text, done, skipped, due: words, overdue: open && Boolean(due?.overdue) }
+  })
+}
+
+/** How far a checklist has got, after its heading: "1 of 8 done", or "All 8 done" once every item is. */
+export function checklistCountWords(progress: ChecklistProgress): string {
+  if (progress.next || progress.total === 0) return `${progress.done.toString()} of ${progress.total.toString()} done`
+  return progress.total === 1 ? '1 of 1 done' : `All ${progress.total.toString()} done`
 }

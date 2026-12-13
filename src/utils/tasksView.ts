@@ -13,7 +13,7 @@ import {
   type InboxOptionView,
 } from './inboxCards'
 import { cardHome, homesByChat, isRootChannel, taskHome } from './channelTree'
-import { dueDateLabel, isSuggestedTodo, matchesSearch, searchText, sortOpenTodos, todoDue, type TodoDue } from './inboxTasks'
+import { checklistProgress, dueDateLabel, effectiveDueAtIso, isSuggestedTodo, matchesSearch, searchText, sortOpenTodos, stepsAreChecklist, todoDue, type TodoDue } from './inboxTasks'
 import {
   INBOX_STATE_LABELS,
   INBOX_STATE_TONES,
@@ -109,7 +109,14 @@ export type TaskStage = 'todo' | 'suggested' | 'queued' | 'chat' | 'here' | 'don
  */
 export type TaskTodo = {
   item: TodoItem
+  /** When it is due: for a checklist, when its next item is, unless its own date comes first (effectiveDueAtIso). */
   due: TodoDue | null
+  /**
+   * Jo's own open to-do with a checklist (stepsAreChecklist): how many items are ticked off of how
+   * many, and the next one with its date, for the row's "1 of 8 · Next: Book the rental car, Sun 20
+   * Dec", or "All 8 done" once every item is.
+   */
+  checklist?: TaskChecklist
   started: boolean
   stage: TaskStage
   startable: boolean
@@ -123,6 +130,9 @@ export type TaskTodo = {
    */
   repeat?: { when: string; next: string; nextRun: string; resting: boolean; failed: string | null }
 }
+
+/** A checklist's progress on its row (TaskTodo.checklist). */
+export type TaskChecklist = { done: number; total: number; next: { text: string; due: TodoDue | null } | null }
 
 /** A card on a row: a decision's options (recommended first) and the picture a review shows. */
 export type TaskCard = { item: InboxItem; options: InboxOptionView[]; thumbnail: { src: string; label: string } | null }
@@ -371,6 +381,7 @@ function taskTodoRow(todo: TodoItem, chatStatus: TasksInput['chatStatus'], now: 
   const stage = taskStage(todo)
   const chat = stage === 'chat' && todo.threadId ? chatStatus(todo.threadId, title) : null
   const facts = todoRowFacts(todo, chat, question, now)
+  const checklist = stage === 'todo' && todo.steps.length > 0 && stepsAreChecklist(todo) ? checklistProgress(todo.steps) : null
   return {
     key: `todo:${todo.id}`,
     title,
@@ -380,7 +391,8 @@ function taskTodoRow(todo: TodoItem, chatStatus: TasksInput['chatStatus'], now: 
     // a chat wrote down for him is his to do.
     todo: {
       item: todo,
-      due: stage === 'done' ? null : todoDue(todo.dueAtIso, new Date(now)),
+      due: stage === 'done' ? null : todoDue(effectiveDueAtIso(todo), new Date(now)),
+      ...(checklist ? { checklist: { done: checklist.done, total: checklist.total, next: checklist.next ? { text: checklist.next.text, due: todoDue(checklist.next.dueAtIso, new Date(now)) } : null } } : {}),
       started: Boolean(todo.threadId),
       stage,
       startable: stage === 'suggested' || (stage === 'todo' && !todo.userDoes),
@@ -472,7 +484,7 @@ function sameRankOrder(left: Ranked, right: Ranked): number {
  * Where an open row waits (TaskGroupId): a repeat between runs in Repeating, unless its last run
  * failed, which needs Jo and so stays in Important; Jo's own to-do due more than DUE_SOON_DAYS out,
  * added before today, and an Idle task that last moved before today, in Later; everything else in
- * Important.
+ * Important. A checklist is due when its next item is, so it comes up by itself as that nears.
  */
 function groupOf(entry: Ranked, today: number): TaskGroupId {
   if (entry.rank === 'repeating') return entry.row.todo?.repeat?.failed ? 'important' : 'repeating'
@@ -705,12 +717,14 @@ export function resolvedByDay(rows: readonly TaskRow[], now: number): Array<{ la
 
 /**
  * The rows that match a search, in every group, folded or not, each match kept in its own group:
- * title, line, chat, a to-do's note and repeat, and a card's summary. A group with no match goes.
+ * title, line, chat, a to-do's note, steps (a checklist's items) and repeat, and a card's summary. A
+ * group with no match goes.
  */
 export function searchTasks(view: TasksView, query: string): TasksView {
   if (!searchText(query)) return view
   const repeat = (row: TaskRow) => (row.todo?.repeat ? `Repeats ${row.todo.repeat.when}` : '')
-  const matches = (row: TaskRow) => matchesSearch(query, [row.title, row.update, row.context, row.stateLabel, row.todo?.item.note, repeat(row), row.card?.item.summary])
+  const steps = (row: TaskRow) => row.todo?.item.steps.map((step) => step.text).join('\n')
+  const matches = (row: TaskRow) => matchesSearch(query, [row.title, row.update, row.context, row.stateLabel, row.todo?.item.note, steps(row), repeat(row), row.card?.item.summary])
   return {
     groups: view.groups.map((group) => ({ ...group, rows: group.rows.filter(matches) })).filter((group) => group.rows.length > 0),
     resolved: view.resolved.filter(matches),

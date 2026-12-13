@@ -997,3 +997,36 @@ test("each channel's dot in the drawer: needs you over news, and Everything mark
   })
   assert.deepEqual(channelDots(input({ cards: [], chatStatus: asking }), channels, new Set()), { [TRIP]: 'attention' })
 })
+
+test("a checklist's row says how far it has got and its next item, and it sits in Important or Later by when that item is due", () => {
+  const item = (text, offset = null, status = 'todo') => ({ text, status, ...(offset === null ? {} : { dueAtIso: dayAt(offset) }) })
+  const yesterday = minutesAgo(60 * 24)
+  const japan = todo('japan', { text: 'Get ready for Japan', userDoes: true, suggestedByThreadId: 'everything', createdAtIso: yesterday, steps: [item('Check the flight time', 8, 'done'), item('Book the car', 8), item('Book the train', 11)] })
+  const soon = todo('soon', { text: 'Sort out presents', createdAtIso: yesterday, steps: [item('Wrap everything', 12), item("Order Ethan's Lego", 3)] })
+  const far = todo('far', { text: "Plan Mum's dinner", createdAtIso: yesterday, steps: [item('Book the room', 35), item('Order the cake', 49)] })
+  const idea = todo('idea', { text: 'Compare insurance', suggestedByThreadId: 'everything', createdAtIso: yesterday, steps: [item('Compare Income and AIG', 2)] })
+  const view = tasksFor({ todos: [japan, soon, far, idea] })
+  const groupOf = (id) => view.groups.find((group) => group.rows.some((row) => row.key === `todo:${id}`))?.id
+  const rowOf = (id) => view.groups.flatMap((group) => group.rows).find((row) => row.key === `todo:${id}`)
+  assert.deepEqual(rowOf('japan').todo.checklist, { done: 1, total: 3, next: { text: 'Book the car', due: { label: 'Sun 20 Dec', overdue: false, inDays: 8 } } })
+  assert.equal(rowOf('japan').todo.due.label, 'Sun 20 Dec', 'the row is due when its next item is')
+  assert.equal(groupOf('soon'), 'important', 'its earliest open item is due in 3 days, whatever its place')
+  assert.equal(rowOf('soon').todo.checklist.next.text, "Order Ethan's Lego")
+  assert.equal(groupOf('far'), 'later', 'its earliest open item is 5 weeks out')
+  assert.equal(groupOf('japan'), 'later', 'its next item is 8 days out')
+  assert.equal(rowOf('idea').todo.checklist, undefined, "an idea's steps are no checklist")
+
+  // Ticking the item due in 3 days leaves one 12 days out: the row waits in Later until it nears.
+  const ticked = { ...soon, steps: [soon.steps[0], { ...soon.steps[1], status: 'done' }] }
+  assert.equal(tasksFor({ todos: [ticked] }).groups[0].id, 'later')
+  // Every item ticked: the to-do stays open for Jo to close, with nothing next.
+  const allDone = { ...japan, steps: japan.steps.map((step) => ({ ...step, status: 'done' })) }
+  const doneRow = tasksFor({ todos: [allDone] }).groups[0]
+  assert.deepEqual([doneRow.id, doneRow.rows[0].todo.checklist], ['important', { done: 3, total: 3, next: null }])
+})
+
+test("a search finds a checklist by one of its items' words", () => {
+  const japan = todo('japan', { text: 'Get ready for Japan', userDoes: true, steps: [{ text: 'Book the Nagano rental car', status: 'todo' }] })
+  const found = searchTasks(tasksFor({ todos: [japan, todo('other', { text: 'Pay the bill' })] }), 'rental car')
+  assert.deepEqual(found.groups.flatMap((group) => group.rows.map((row) => row.key)), ['todo:japan'])
+})

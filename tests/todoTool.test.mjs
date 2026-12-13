@@ -240,12 +240,12 @@ test('a call with text past its limits is kept, cut at a word, and its answer sa
   assert.equal(todo.steps[0].text, 'Split our Stripe sales by product and channel for the last twelve months, including the Telegram bot, the website checkout and the school bulk licences, so we can see which of them grew, which fell…')
   assert.equal(todo.steps[1].text, 'Fill in the five positioning parts')
 
-  const nine = Array.from({ length: 9 }, (_, index) => `Step ${String(index + 1)}`)
-  assert.equal(await call({ action: 'update', todoId: todo.id, note: 'n'.repeat(1001), steps: nine }),
-    'Updated: "Test a sharper positioning". Shortened to fit: note to 1000 characters, cut at a word and ending in "…"; kept only the first 8 steps.')
+  const tooMany = Array.from({ length: 31 }, (_, index) => `Step ${String(index + 1)}`)
+  assert.equal(await call({ action: 'update', todoId: todo.id, note: 'n'.repeat(1001), steps: tooMany }),
+    'Updated: "Test a sharper positioning". Shortened to fit: note to 1000 characters, cut at a word and ending in "…"; kept only the first 30 steps.')
   const [updated] = await store.list()
   assert.equal(updated.note.length, 1000)
-  assert.deepEqual(updated.steps.map((step) => step.text), nine.slice(0, 8))
+  assert.deepEqual(updated.steps.map((step) => step.text), tooMany.slice(0, 30))
 
   assert.equal(await call({ action: 'update', todoId: todo.id, updates: [{ text: 'Sales fell in November (Stripe, 12 Dec)' }] }), 'Updated: "Test a sharper positioning".', 'nothing shortened, nothing said')
 })
@@ -611,4 +611,32 @@ test('every field an action takes is one the tool describes, and every field it 
   const described = Object.keys(TODO_DYNAMIC_TOOL_SPEC.inputSchema.properties).filter((field) => field !== 'action')
   const taken = [...new Set(Object.values(ACTION_FIELDS).flat())]
   assert.deepEqual([...taken].sort(), [...described].sort())
+})
+
+test("a chat adds the user's checklist with dated items, list shows each item, and the chat ticks one it confirms by its words", async (t) => {
+  const { store, call } = await setUp(t)
+  const reply = await call({
+    action: 'add',
+    text: 'Get ready for Japan',
+    userDoes: true,
+    steps: [{ text: 'Book the Nagano rental car', dueAtIso: '2026-12-20T20:00:00+08:00' }, { text: 'Pay JPY 17,500 at Madarao check-in', dueAtIso: '2027-01-23T14:00:00+08:00' }, 'Pack'],
+  })
+  const [todo] = await store.list()
+  assert.match(reply, /^Added "Get ready for Japan" as the user's own to-do, with a checklist of 3 items\. To-do id: /u)
+  assert.deepEqual(todo.steps.map((step) => step.dueAtIso ?? null), ['2026-12-20T12:00:00.000Z', '2027-01-23T06:00:00.000Z', null])
+
+  const listed = JSON.parse(await call({ action: 'list' })).todos[0]
+  assert.deepEqual(listed.checklist, [
+    { text: 'Book the Nagano rental car', done: false, due: 'Sun 20 Dec, 8:00 PM' },
+    { text: 'Pay JPY 17,500 at Madarao check-in', done: false, due: 'Sat 23 Jan, 2:00 PM' },
+    { text: 'Pack', done: false },
+  ])
+
+  await call({ action: 'update', todoId: todo.id, steps: [{ text: 'book the nagano rental car', status: 'done' }] })
+  const [ticked] = await store.list()
+  assert.deepEqual(ticked.steps.map((step) => [step.status, step.dueAtIso ?? null]), [['done', '2026-12-20T12:00:00.000Z'], ['todo', '2027-01-23T06:00:00.000Z'], ['todo', null]], 'one item ticked by its words, every date kept')
+  assert.equal(ticked.completedAtIso, null)
+
+  const idea = await call({ action: 'add', text: 'Compare travel insurance', steps: ['Compare Income and AIG'] })
+  assert.doesNotMatch(idea, /checklist/u, "an idea's steps are what its chat would do, no checklist")
 })

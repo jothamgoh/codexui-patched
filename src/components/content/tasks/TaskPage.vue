@@ -31,7 +31,7 @@
             <button
               type="button"
               class="task-tool task-done"
-              :class="{ 'is-done': done }"
+              :class="{ 'is-done': done, 'is-ready': checklistDone }"
               :aria-pressed="done"
               :aria-label="done ? 'Mark not done' : 'Mark done'"
               :title="done ? 'Mark not done' : 'Mark done'"
@@ -88,7 +88,9 @@
                 <Repeat aria-hidden="true" />
                 <span>{{ nextRun }}</span>
               </p>
-              <button v-if="action === 'openChat'" type="button" class="task-primary" title="Open chat (⌘↩)" @click="emit('openChat')">Open chat</button>
+              <!-- Every item of Jo's checklist ticked: the wide button closes his to-do. -->
+              <button v-if="checklistDone" type="button" class="task-primary" title="Mark done (⌘↩)" data-task-close-checklist @click="emit('toggleDone')">Mark done</button>
+              <button v-else-if="action === 'openChat'" type="button" class="task-primary" title="Open chat (⌘↩)" @click="emit('openChat')">Open chat</button>
               <button v-else-if="action === 'runNow' || action === 'runStarting'" type="button" class="task-primary" :disabled="runBusy" title="Run it now, as its repeat does (⌘↩)" data-task-run-now @click="runNow">
                 <Play v-if="!runBusy" aria-hidden="true" />
                 {{ runBusy ? 'Starting…' : 'Run now' }}
@@ -108,6 +110,7 @@ import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { DialogContent, DialogOverlay, DialogPortal, DialogRoot, DialogTitle } from 'reka-ui'
 import { Check, ChevronLeft, Ellipsis, Play, Repeat, TextAlignStart, Trash2, X } from '@lucide/vue'
 import type { TodoItem } from '../../../api/chatTasks'
+import { nextChecklistItem, stepsAreChecklist } from '../../../utils/inboxTasks'
 import { useCloseOnLeave } from '../../../composables/useCloseOnLeave'
 import { useMobile } from '../../../composables/useMobile'
 import { useSheetDrag } from '../../../composables/useSheetDrag'
@@ -124,7 +127,8 @@ import type { TaskStateLine } from './useTaskView'
  * beside a round ✓ (mark done); then the task's brief
  * (TaskBrief). A wide "Start task" stays pinned at the bottom beside a round Delete; a task a chat
  * queued offers a lesser "Start now", and a task that repeats offers "Run now", with when it runs
- * next above it (`action`, see taskPageAction). A started task opens as its conversation instead
+ * next above it (`action`, see taskPageAction). Once every item of Jo's checklist is ticked, the ✓
+ * stands out and the wide button is "Mark done": ticking the last item never closes it for him. A started task opens as its conversation instead
  * (the task route); this page still shows one that a link names before its chat is known, and a
  * task a chat works on here, each with "Open chat". Full screen on a phone, a centred panel on a
  * wider screen. TaskPageHost gives it its data and carries out what it asks.
@@ -178,6 +182,11 @@ const briefRef = ref<InstanceType<typeof TaskBrief> | null>(null)
 let confirmTimer: ReturnType<typeof setTimeout> | null = null
 
 const done = computed(() => Boolean(props.todo?.completedAtIso))
+/** Jo's open checklist with every item ticked, for him to close. */
+const checklistDone = computed(() => {
+  const todo = props.todo
+  return Boolean(todo && !todo.completedAtIso && todo.steps.length > 0 && stepsAreChecklist(todo) && !nextChecklistItem(todo.steps))
+})
 /** Run now waits for its run: while it asks, and until a new chat for it starts. */
 const runBusy = computed(() => props.running || props.action === 'runStarting')
 
@@ -277,7 +286,8 @@ function onDelete(): void {
 function onKeydown(event: KeyboardEvent): void {
   if (event.key !== 'Enter' || !(event.metaKey || event.ctrlKey) || !props.todo) return
   event.preventDefault()
-  if (props.action === 'openChat') emit('openChat')
+  if (checklistDone.value) emit('toggleDone')
+  else if (props.action === 'openChat') emit('openChat')
   else if (props.action === 'runNow' || props.action === 'runStarting') runNow()
   else startTask()
 }
@@ -453,6 +463,14 @@ onBeforeUnmount(() => {
 .task-done.is-done {
   padding: 4px 2px;
   background-color: var(--text-primary);
+  background-clip: content-box;
+  color: var(--content-bg);
+}
+
+/* Every item of the checklist ticked: the ✓ stands out in the ready colour, for Jo to close it. */
+.task-done.is-ready {
+  padding: 4px 2px;
+  background-color: var(--status-ready);
   background-clip: content-box;
   color: var(--content-bg);
 }

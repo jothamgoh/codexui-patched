@@ -59,16 +59,18 @@ export type TodoStepStatus = (typeof TODO_STEP_STATUSES)[number]
 /**
  * One step of a task, as Duet lists them: what Claude does, written to Jo ("Compare winter cars for
  * 23 to 30 Jan"), where it stands, and once done what came of it ("The JR Fit is cheapest, S$419").
- * Steps saved before they had a status read as still to do.
+ * On Jo's own to-do the steps are his checklist instead (stepsAreChecklist), each item ticked by
+ * him and due by its date, if it has one. Steps saved before they had a status read as still to
+ * do; those saved before they had dates have none.
  */
-export type TodoStep = { text: string; status: TodoStepStatus; result?: string }
+export type TodoStep = { text: string; status: TodoStepStatus; result?: string; dueAtIso?: string }
 
 /**
  * A step as a chat or a page sends it: its words alone, as steps were before they had a status, or
- * with a status and a result. Left out, the status and result stay as the step with those words has
- * them; an empty result clears it.
+ * with a status, a result and a date. Left out, each stays as the step with those words has it; an
+ * empty result or a null date clears it.
  */
-export type TodoStepInput = string | { text: string; status?: TodoStepStatus; result?: string | null }
+export type TodoStepInput = string | { text: string; status?: TodoStepStatus; result?: string | null; dueAtIso?: string | null }
 
 /**
  * Who ticked a to-do off: the user (on a page, or by approving a review its chat posted), or a
@@ -231,11 +233,25 @@ export async function listTodos(): Promise<TodoItem[]> {
 }
 
 /**
- * POST /codex-api/todos { text, note?, cwd?, dueAtIso?, channelId?, steps?, updates?, resources? } →
- * { data: { todo, todos } }. A to-do added in a channel's Tasks view carries the channel's id.
+ * POST /codex-api/todos { text, note?, cwd?, dueAtIso?, channelId?, userDoes?, steps?, updates?,
+ * resources? } → { data: { todo, todos } }. A to-do added in a channel's Tasks view carries the
+ * channel's id; with userDoes and steps, each { text, dueAtIso? }, it is Jo's own checklist.
  */
-export async function createTodo(input: { text: string; note?: string | null; cwd?: string | null; dueAtIso?: string | null; channelId?: string | null }): Promise<{ todo: TodoItem; todos: TodoItem[] }> {
+export async function createTodo(input: { text: string; note?: string | null; cwd?: string | null; dueAtIso?: string | null; channelId?: string | null; userDoes?: boolean; steps?: TodoStepInput[] }): Promise<{ todo: TodoItem; todos: TodoItem[] }> {
   return readData(await fetch('/codex-api/todos', jsonRequest('POST', input)), 'add the task')
+}
+
+/**
+ * PATCH /codex-api/todos/:id/steps/:index { done, text } → { data: { todo, todos } }: ticks one item
+ * of a checklist, or unticks it, and every open page follows. `text` is the item's words as the
+ * page shows them, so an item the list moved meanwhile is never ticked in its place.
+ */
+export async function tickTodoStep(id: string, index: number, input: { done: boolean; text: string }): Promise<{ todo: TodoItem; todos: TodoItem[] }> {
+  const path = `/codex-api/todos/${encodeURIComponent(id)}/steps/${index.toString()}`
+  const response = await fetch(path, jsonRequest('PATCH', input))
+  const payload = (await response.json().catch(() => null)) as { data?: { todo: TodoItem; todos: TodoItem[] }; error?: string } | null
+  if (!response.ok || !payload?.data) throw new Error(payload?.error || `Couldn’t tick it off (error ${String(response.status)})`)
+  return payload.data
 }
 
 /** A task to start now: one the user has, or a new one in their words, in a channel's Tasks. */

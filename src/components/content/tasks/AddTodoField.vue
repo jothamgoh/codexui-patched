@@ -2,19 +2,19 @@
   <form
     ref="formRef"
     class="add-todo"
-    :class="[`is-${placement}`, { 'is-open': open }]"
-    @submit.prevent="submit('add')"
+    :class="[`is-${placement}`, { 'is-open': open, 'has-text': hasText }]"
+    @submit.prevent="void submit('start')"
     @focusin="focused = true"
     @focusout="onFocusOut"
   >
     <div v-if="open" class="add-todo-extras" @pointerdown="keepFieldFocus">
-      <DueChips v-model="dueAtIso" :now="now" label="Due date for the new task" :disabled="busy" />
-      <div v-if="text.trim()" class="add-todo-actions">
-        <button type="submit" class="add-todo-button" :disabled="busy || dictating">Add task</button>
-        <button type="button" class="add-todo-button is-primary" :disabled="busy || dictating" @click="submit('start')">
-          <Play aria-hidden="true" />
-          Start now
+      <DueChips v-model="dueAtIso" :now="now" label="Due date for the new task" :disabled="busy !== null" />
+      <div v-if="hasText" class="add-todo-actions">
+        <button type="button" class="add-todo-button" :disabled="!canSend || dictating" data-add-todo-own @click="void submit('add')">
+          <SquareCheck aria-hidden="true" />
+          {{ busy === 'add' ? 'Adding…' : 'Add to my list' }}
         </button>
+        <span class="add-todo-hint">Send it, and Claude starts on it.</span>
       </div>
     </div>
     <div class="add-todo-field">
@@ -22,12 +22,24 @@
         v-model="text"
         label="Add a task"
         :placeholder="placeholder"
-        enterkeyhint="done"
+        enterkeyhint="send"
         autocomplete="off"
         maxlength="500"
-        :disabled="busy"
+        :disabled="busy !== null"
         @busy-change="dictating = $event"
       />
+      <button
+        v-if="hasText"
+        type="submit"
+        class="add-todo-send"
+        :aria-label="busy === 'start' ? 'Starting the task' : 'Send: Claude starts on it'"
+        title="Send: Claude starts on it"
+        :disabled="!canSend || dictating"
+        data-add-todo-send
+      >
+        <span v-if="busy === 'start'" class="add-todo-spinner" aria-hidden="true" />
+        <ArrowUp v-else aria-hidden="true" />
+      </button>
     </div>
     <p v-if="error" class="add-todo-error" role="alert">{{ error }}</p>
   </form>
@@ -35,17 +47,19 @@
 
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { Play } from '@lucide/vue'
+import { ArrowUp, SquareCheck } from '@lucide/vue'
 import type { TodoItem } from '../../../api/chatTasks'
 import { useTodos } from '../../../composables/useTodos'
 import DictationField from '../DictationField.vue'
 import DueChips from './DueChips.vue'
+import { createTaskComposer } from './taskComposer'
 
 /**
- * Claude Duet's "Add a task…" field: type or dictate a to-do and give it a date with the
- * chips that open beside it. Enter (or "Add task") keeps it for later; "Start now" adds it
- * and goes straight to starting it as a chat. At the foot of the Tasks screen; a task added
- * in a channel's Tasks belongs to that channel.
+ * Duet's Tasks composer: Jo types or dictates a task in his own words ("research nagano") and
+ * sends it, and Claude starts on it at once in a chat of its own (taskComposer.ts); "Add to my
+ * list" keeps it as his own to-do instead. The date chips that open beside it give either one a
+ * due date. At the foot of the Tasks screen; a task added in a channel's Tasks belongs to that
+ * channel.
  */
 const props = withDefaults(defineProps<{
   placement: 'top' | 'bottom'
@@ -57,20 +71,21 @@ const props = withDefaults(defineProps<{
 }>(), { channelId: null, placeholder: 'Add a task…' })
 
 const emit = defineEmits<{
+  /** A task was added: started, or on Jo's own list. */
   (event: 'added', todo: TodoItem | null): void
-  /** Start this new to-do as a chat now. */
-  (event: 'start', todo: TodoItem): void
 }>()
 
-const { addTodo } = useTodos()
+const todos = useTodos()
+const { text, dueAtIso, busy, error, canSend, submit: send } = createTaskComposer({
+  start: (input) => todos.startTask(input),
+  add: (input) => todos.addTodo(input),
+  channelId: () => props.channelId,
+})
 const formRef = ref<HTMLFormElement | null>(null)
-const text = ref('')
-const dueAtIso = ref<string | null>(null)
 const focused = ref(false)
 const dictating = ref(false)
-const busy = ref(false)
-const error = ref('')
-const open = computed(() => focused.value || dictating.value || text.value.trim() !== '' || dueAtIso.value !== null)
+const hasText = computed(() => text.value.trim() !== '')
+const open = computed(() => focused.value || dictating.value || hasText.value || dueAtIso.value !== null)
 
 function onFocusOut(event: FocusEvent): void {
   const next = event.relatedTarget as Node | null
@@ -83,22 +98,10 @@ function keepFieldFocus(event: PointerEvent): void {
   if (focused.value) event.preventDefault()
 }
 
-async function submit(then: 'add' | 'start'): Promise<void> {
-  const value = text.value.trim()
-  if (!value || busy.value || dictating.value) return
-  busy.value = true
-  error.value = ''
-  try {
-    const todo = await addTodo({ text: value, dueAtIso: dueAtIso.value, channelId: props.channelId })
-    text.value = ''
-    dueAtIso.value = null
-    emit('added', todo)
-    if (then === 'start' && todo) emit('start', todo)
-  } catch (cause) {
-    error.value = cause instanceof Error ? cause.message : 'Couldn’t add the task.'
-  } finally {
-    busy.value = false
-  }
+async function submit(mode: 'start' | 'add'): Promise<void> {
+  if (dictating.value) return
+  const todo = await send(mode)
+  if (todo) emit('added', todo)
 }
 </script>
 
@@ -126,17 +129,26 @@ async function submit(then: 'add' | 'start'): Promise<void> {
 }
 
 .add-todo-actions {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 8px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.add-todo-hint {
+  min-width: 0;
+  color: var(--text-tertiary);
+  font-size: 13.5px;
+  line-height: 18px;
 }
 
 .add-todo-button {
   display: inline-flex;
-  min-height: 44px;
+  min-height: 40px;
+  flex: none;
   align-items: center;
   justify-content: center;
   gap: 6px;
+  padding: 0 14px;
   border-radius: var(--radius-pill);
   background: var(--surface-card);
   box-shadow: inset 0 0 0 1px var(--border-strong);
@@ -146,16 +158,9 @@ async function submit(then: 'add' | 'start'): Promise<void> {
   -webkit-tap-highlight-color: transparent;
 }
 
-.add-todo-button.is-primary {
-  background: var(--surface-inverse);
-  box-shadow: none;
-  color: var(--content-bg);
-}
-
 .add-todo-button svg {
-  width: 15px;
-  height: 15px;
-  fill: currentColor;
+  width: 16px;
+  height: 16px;
 }
 
 .add-todo-button:disabled {
@@ -168,12 +173,68 @@ async function submit(then: 'add' | 'start'): Promise<void> {
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .add-todo-button:not(.is-primary):hover:not(:disabled) {
+  .add-todo-button:hover:not(:disabled) {
     background: var(--surface-hover);
   }
 
-  .add-todo-button.is-primary:hover:not(:disabled) {
-    opacity: 0.9;
+  .add-todo-send:hover:not(:disabled) {
+    opacity: 0.88;
+  }
+}
+
+.add-todo-field {
+  position: relative;
+}
+
+/* Duet's send: a solid round arrow at the right of the field once there are words. */
+.add-todo-send {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  display: inline-flex;
+  width: 40px;
+  height: 40px;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-pill);
+  background: var(--surface-inverse);
+  color: var(--content-bg);
+  -webkit-tap-highlight-color: transparent;
+}
+
+.add-todo-send svg {
+  width: 20px;
+  height: 20px;
+  stroke-width: 2.4;
+}
+
+.add-todo-send:disabled {
+  opacity: 0.5;
+}
+
+.add-todo-send:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.add-todo-spinner {
+  width: 18px;
+  height: 18px;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: var(--radius-pill);
+  animation: add-todo-spin 800ms linear infinite;
+}
+
+@keyframes add-todo-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .add-todo-spinner {
+    animation-duration: 2400ms;
   }
 }
 
@@ -206,6 +267,17 @@ async function submit(then: 'add' | 'start'): Promise<void> {
 
 .add-todo-field :deep(.dictation-field-input:focus-within) {
   box-shadow: 0 0 0 1px var(--border-strong), var(--add-todo-shadow, 0 0 0 transparent);
+}
+
+/* With words in it, the mic steps aside for the send arrow, as a plain icon. */
+.add-todo.has-text .add-todo-field :deep([data-dictation-target]) {
+  padding-right: 100px;
+}
+
+.add-todo.has-text .add-todo-field :deep(.dictation-field-mic:not(.is-recording)) {
+  right: 50px;
+  background: transparent;
+  color: var(--text-secondary);
 }
 
 /* Duet's mic: a solid circle inside the field, white on dark and near-black on light. */

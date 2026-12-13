@@ -117,6 +117,7 @@ function pageStarts(started, { claudeDown = '', folders = { everything: '/work/h
       },
     })
     return {
+      ready: async () => { if (claudeDown) throw new Error(claudeDown) },
       start: (input) => tool.startTask(input),
       checkFolder: async (cwd) => {
         if (cwd.includes('gone')) throw new Error('No such folder.')

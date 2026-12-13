@@ -1,7 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { MAX_THREAD_DONE_BATCH, THREAD_DONE_UPDATED_METHOD, TODOS_UPDATED_METHOD, type TodoItem } from '../api/chatTasks'
 import { EVERYTHING_CHANNEL_ID } from '../types/channels'
-import { ClaudeUnavailableError } from './claudeChats'
 import type { ThreadDoneStore } from './threadDoneStore'
 import { duplicateKey, parseNewTodo, parseTodoPatch, TodoInputError, type NewTodo, type TodoStore } from './todoStore'
 import type { StartedTask, StartTaskInput } from './todoTool'
@@ -11,6 +10,8 @@ import type { StartedTask, StartTaskInput } from './todoTool'
  * row's Start starts a task he has. The task's chat is a new Claude chat, as todo_update start makes.
  */
 export type PageTaskStarts = {
+  /** Throws, in words the page can show, unless Claude can run a task's chat now (claudeChats.ready). */
+  ready: () => Promise<void>
   /** Starts a task now in a new Claude chat with its brief (todoTool.startTask). */
   start: (input: StartTaskInput) => Promise<StartedTask>
   /** Checks the folder a task's chat would run in and answers the path to use, or throws why it can't. */
@@ -151,13 +152,18 @@ export function createChatTaskRoutes(options: ChatTaskRouteOptions) {
     } catch (error) {
       return { status: 400, payload: { error: `Couldn’t start it: its folder, ${folder}, can’t be used. ${errorText(error)}` } }
     }
+    // Asked first, so Claude's own reason reaches the page and nothing is added.
+    try {
+      await starts.ready()
+    } catch (error) {
+      return { status: 503, payload: { error: errorText(error) } }
+    }
     try {
       const started = await starts.start({ ...target, threadId: null, cwd })
       const list = await todos.list()
       emitLocalNotification(TODOS_UPDATED_METHOD, { todos: list })
       return { status: 200, payload: { data: { todo: started.todo, todos: list, threadId: started.threadId } } }
     } catch (error) {
-      if (error instanceof ClaudeUnavailableError) return { status: 503, payload: { error: error.message } }
       return { status: 502, payload: { error: `Couldn’t start it: ${errorText(error)}` } }
     }
   }

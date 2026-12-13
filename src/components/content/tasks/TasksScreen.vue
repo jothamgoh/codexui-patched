@@ -153,7 +153,7 @@
     <div class="tasks-bottom">
       <InboxUndoToast class="tasks-bottom-undo" :offer="undoOffer" @undo="undo" @expire="inboxCards.sendWaitingAnswer()" />
       <div v-if="!searching" class="tasks-bottom-add">
-        <AddTodoField placement="bottom" :now="now" :channel-id="addChannelId" @added="onAdded" @start="startTask($event.id)" />
+        <AddTodoField placement="bottom" :now="now" :channel-id="addChannelId" @added="onAdded" />
       </div>
     </div>
     <FilePreviewSheet :file="preview" @close="preview = null" @open-chat="onPreviewChat" />
@@ -233,7 +233,7 @@ const router = useRouter()
 const { todos, loaded: todosLoaded, arrivedIds, isSaving, isStarting, startTask: startTodoNow, updateTodo, removeTodo, refresh: refreshTodos } = useTodos()
 const inboxCards = useInboxCards()
 const { doneAtByThreadId, setDone } = useThreadDone()
-const { openTask, openTaskPage, startTask } = useTaskPage()
+const { openTask, openTaskPage } = useTaskPage()
 const taskStates = useTaskStates()
 const channels = useChannels()
 const schedules = useSchedules()

@@ -1731,6 +1731,8 @@ type SharedBridgeState = {
   taskRepeats: TaskRepeatPage
   /** Starts a task now in a new Claude chat, as todo_update start does, for Tasks' composer and Start. */
   startTask: TodoTool['startTask']
+  /** Throws why unless Claude can run a task's chat now. */
+  claudeReady: () => Promise<void>
 }
 
 /** Chats mid-reply at shutdown, continued once after the next start. */
@@ -1951,6 +1953,7 @@ function getSharedBridgeState(): SharedBridgeState {
     checkIns,
     taskRepeats: taskSchedules.page,
     startTask: (input) => todoTool.startTask(input),
+    claudeReady: () => claudeChats.ready(),
   }
   globalScope[SHARED_BRIDGE_KEY] = created
   return created
@@ -1978,6 +1981,7 @@ export function createCodexBridgeMiddleware(): CodexBridgeMiddleware {
     emitLocalNotification,
     channelExists: async (channelId) => (await channelStore.read()).channels.some((channel) => channel.id === channelId),
     starts: {
+      ready: () => shared.claudeReady(),
       start: (input) => shared.startTask(input),
       checkFolder: (cwd) => checkHostFolder(cwd),
       // A task in no channel, or in one that is gone, runs where Everything does.

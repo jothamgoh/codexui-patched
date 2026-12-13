@@ -17,7 +17,13 @@ On a phone, the Chat tab shows the current channel's chat; the channel's name
 in the header, or ☰, opens the channels drawer: Everything, the other
 channels, and New channel (icon and colour, name, purpose and folder). Each
 channel's ⋯ edits it or deletes it. Tasks shows the current channel's tasks
-and the cards its chat and its tasks' chats posted; Everything shows them all.
+and the cards its chat and its tasks' chats posted; Everything shows them all,
+as Duet's "All channels": one list in the order that matters, each task or
+card from another channel ending its line with that channel ("#holiday-plans").
+The list's title is the channel filter, beside search and a filter icon that
+holds Today and All. Its composer takes a task in the user's words: sending it
+adds the task and starts it at once (`POST /codex-api/todos/start`), and "Add to
+my list" keeps it as their own to-do.
 On a wide screen the sidebar lists the channels above Tasks and the chats.
 When a channel cannot open its chat, for example while Claude is signed out,
 the Chat tab says why in the server's words and offers Chats (on a wide

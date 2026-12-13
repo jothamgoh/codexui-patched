@@ -1,4 +1,5 @@
 import type { UiMessage } from '../../../types/codex'
+import { splitSentences } from '../../../utils/notificationText'
 import type { TurnTimes } from './streamMarks'
 import { workStepFor } from './workLog'
 
@@ -22,10 +23,12 @@ export function plainText(markdown: string): string {
     .trim()
 }
 
-/** The first sentences of a text, kept short enough for one or two lines each. */
+/**
+ * The first sentences of a text, kept short enough for one or two lines each. A dot inside a word
+ * ("heat-pump.md", "S$7.90") ends no sentence, so nothing before it is lost.
+ */
 export function firstSentences(text: string, count = 1, maxChars = 220): string {
-  const plain = plainText(text)
-  const sentences = plain.match(/[^.!?]+(?:[.!?]+(?=\s|$)|$)/gu) ?? [plain]
+  const sentences = splitSentences(plainText(text))
   const picked = sentences.slice(0, count).join(' ').replace(/\s+/gu, ' ').trim()
   if (picked.length <= maxChars) return picked
   const cut = picked.slice(0, maxChars)

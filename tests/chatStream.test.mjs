@@ -232,6 +232,14 @@ test('the details sheet reads decisions, the outcome, changes and a tool summary
   assert.deepEqual([changes.additions, changes.deletions], [8, 4])
   assert.deepEqual(workSummaryFor(messages.filter((m) => m.turnId === 'a'), times.get('a')), { kind: 'command', text: 'Ran 2 commands · 2 min' })
   assert.equal(firstSentences('One. Two. Three.', 2), 'One. Two.')
+  // A dot inside a word or before a lower-case word ends no sentence, so nothing before it is lost.
+  for (const [text, first] of [
+    ["Write heat-pump.md in this chat's folder, to read later. Then finish.", "Write heat-pump.md in this chat's folder, to read later."],
+    ['The MyRepublic bill is S$7.90, due 17 Dec. Paying it is yours.', 'The MyRepublic bill is S$7.90, due 17 Dec.'],
+    ['Pick a short one, e.g. this card. It fits.', 'Pick a short one, e.g. this card.'],
+    ['CodexUI v2.4 is out. It fixes the list.', 'CodexUI v2.4 is out.'],
+    ['Keep `notes.md` if you want it later.', 'Keep notes.md if you want it later.'],
+  ]) assert.equal(firstSentences(text), first, text)
   assert.equal(modelLabel('claude-opus-5-5'), 'Opus 5.5')
   assert.equal(modelLabel('gpt-5.2-codex'), 'gpt-5.2-codex')
 })

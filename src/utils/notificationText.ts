@@ -162,7 +162,11 @@ const ABBREVIATIONS = new Set(['e.g', 'i.e', 'etc', 'vs', 'cf', 'approx', 'incl'
 /** A full stop, question or exclamation mark (and any closing quote) that a space and a new sentence follow. */
 const SENTENCE_END = /[.!?…]+["'”’)\]]*(?=\s+(\S))/gu
 
-function splitSentences(text: string): string[] {
+/**
+ * A line of prose cut into sentences. A dot inside a word ("heat-pump.md", "S$7.90", "v2.4") or
+ * before a lower-case word ("e.g. this") ends nothing.
+ */
+export function splitSentences(text: string): string[] {
   const sentences: string[] = []
   let start = 0
   for (const match of text.matchAll(SENTENCE_END)) {

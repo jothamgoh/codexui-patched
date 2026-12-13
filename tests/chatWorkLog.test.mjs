@@ -423,6 +423,17 @@ test('plan updates do not show as work log steps', () => {
   assert.deepEqual(steps.flatMap((entry) => entry.kind === 'steps' ? entry.steps.map((step) => step.id) : []), ['c1'])
 })
 
+test('loading a tool is plumbing: no step, no count, and never its "select:mcp__…" query', () => {
+  const load = tool('l1', 't1', { label: 'Load tools', detail: 'select:mcp__codexui__todo_update,mcp__codexui__inbox_post' })
+  const result = conversation([user('u1', 't1'), load, command('c1', 't1'), say('a1', 't1', 'Done.', 'final_answer')])
+  const run = result.runs.get('work:c1')
+  const steps = run.parts.flatMap((part) => part.kind === 'segment' ? part.segment.entries : []).flatMap((entry) => entry.kind === 'steps' ? entry.steps : [])
+  assert.deepEqual(steps.map((step) => step.id), ['c1'])
+  assert.equal(segmentSummary(run.parts[0].segment), '1 step')
+  assert.equal(workStepFor(load), null)
+  assert.equal(liveActivityLabel([{ ...load, toolCall: { ...load.toolCall, status: 'inProgress' } }], ''), 'Thinking it through', 'the live pill never names it either')
+})
+
 const { placeRequests, isApprovalRequest } = await loadModule('../src/components/content/chat/pinnedRequests.ts')
 
 test("a started task pins its chat's approvals and questions above the reply bar, oldest first; other requests and other chats keep the feed", () => {

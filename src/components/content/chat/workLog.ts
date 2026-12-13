@@ -291,8 +291,17 @@ function retriedCallStep(message: UiMessage): WorkStep {
   }
 }
 
+/**
+ * Claude loading a tool's definition before it calls it (its ToolSearch, "Load tools"): plumbing
+ * with a machine query ("select:mcp__codexui__todo_update"), never a step of the work.
+ */
+export function isToolLoading(message: UiMessage): boolean {
+  return message.toolCall?.label.trim().toLowerCase() === 'load tools'
+}
+
 /** The step a tool message stands for, or null for messages that are not steps. */
 export function workStepFor(message: UiMessage): WorkStep | null {
+  if (isToolLoading(message)) return null
   if (message.todoTool) return taskCallStep(message)
   if (message.commandExecution) {
     const { label, code } = commandLabel(message)
@@ -553,8 +562,8 @@ export function buildFoldedConversation(input: FoldedConversationInput): FoldedC
       else toolRows.push(message)
       continue
     }
-    // Plan updates show as the plan pill and in the chat details, not as steps.
-    if (message.planUpdate || (message.toolCall && toolCategory(message) === 'plan')) continue
+    // Plan updates show as the plan pill and in the chat details, not as steps; loading a tool is no step at all.
+    if (message.planUpdate || (message.toolCall && (toolCategory(message) === 'plan' || isToolLoading(message)))) continue
     if (message.messageType === 'worked') {
       if (message.turnId) durationByTurn.set(message.turnId, message.text.trim())
       continue

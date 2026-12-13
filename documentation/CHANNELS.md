@@ -102,6 +102,15 @@ chats do not have them.
   the calling chat to start itself later ("Queued · Starts once the rental car
   is booked"; its page names the chat); the queue goes once the task starts,
   runs here or is done.
+- Tasks' composer and a row's Start call `POST /codex-api/todos/start`:
+  `{ todoId }` starts a task the user has, and `{ text, note?, dueAtIso?,
+  channelId? }` adds one in their words and starts it, as Duet's Tasks composer
+  does. Its chat is a new Claude chat in the task's folder, else its channel's
+  (Everything's for none); no chat follows it. Every brief, from a page or a
+  chat, ends with how its chat runs the task to the end, since a task started as
+  a chat of its own is work Claude does for the user, whoever wrote it down.
+  When it can't start, the answer is `{ error }` in words the page shows (503
+  while Claude can't run), and nothing is added.
 - `message` sends text to a started task's chat through the chat mailbox: it
   waits while that chat replies, retries, and survives a restart. A done task
   is reopened first. A task nobody follows is followed from then on by the

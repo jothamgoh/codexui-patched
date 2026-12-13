@@ -191,15 +191,16 @@ type TodoBrief = Pick<TodoItem, 'text' | 'note'> & Partial<Pick<TodoItem, 'sugge
 /**
  * A task's brief in its two parts. `shown` is what the user reads on the task's page, and may edit
  * before starting it from there: its text, note, steps, decisions and updates, and resources.
- * `told` is for its chat only: the instructions the chat that wrote the task left, and, for a task
- * a chat suggested, how a chat runs a task to the end. '' when there is none.
+ * `told` is for its chat only: the instructions the chat that wrote the task left, then how a chat
+ * runs a task to the end. A task started as a chat of its own is work Claude does for the user,
+ * whoever wrote it down, so every brief ends with how its chat finishes it.
  */
 export type TodoBriefParts = { shown: string; told: string }
 
 /**
  * The first message of a chat started from a to-do: its whole brief, the user's part and then its
  * chat's, so the chat picks up where the suggestion left off. A plain to-do is its text, then its
- * note. `chatTitle` names the chats the brief links to.
+ * note, then how its chat runs it. `chatTitle` names the chats the brief links to.
  */
 export function todoChatMessage(todo: TodoBrief, chatTitle: (threadId: string) => string = () => ''): string {
   const { shown, told } = todoBriefParts(todo, chatTitle)
@@ -230,10 +231,7 @@ export function todoBriefParts(todo: TodoBrief, chatTitle: (threadId: string) =>
     })].join('\n'))
   }
   const instructions = (todo.instructions ?? '').trim()
-  const told = [
-    instructions ? `Instructions:\n${instructions}` : '',
-    isSuggestedTodo({ suggestedByThreadId: todo.suggestedByThreadId ?? null }) ? TASK_BRIEF_LIFECYCLE : '',
-  ].filter(Boolean)
+  const told = [instructions ? `Instructions:\n${instructions}` : '', TASK_BRIEF_LIFECYCLE].filter(Boolean)
   return { shown: parts.join('\n\n'), told: told.join('\n\n') }
 }
 

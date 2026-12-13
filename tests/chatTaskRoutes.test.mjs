@@ -19,9 +19,32 @@ async function loadModule(path) {
   return import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].contents).toString('base64')}`)
 }
 
-const { createChatTaskRoutes } = await loadModule('../src/server/chatTaskRoutes.ts')
+/** The routes and the server modules they meet, from one bundle, so a ClaudeUnavailableError is the class the routes know. */
+async function loadKit() {
+  const { outputFiles } = await build({
+    stdin: {
+      contents: [
+        "export { createChatTaskRoutes } from './src/server/chatTaskRoutes.ts'",
+        "export { ClaudeUnavailableError } from './src/server/claudeChats.ts'",
+        "export { createTodoTool } from './src/server/todoTool.ts'",
+        "export { TodoStore } from './src/server/todoStore.ts'",
+        "export { TASK_BRIEF_LIFECYCLE } from './src/utils/inboxTasks.ts'",
+      ].join('\n'),
+      resolveDir: fileURLToPath(new URL('..', import.meta.url)),
+      sourcefile: 'chat-task-routes-kit.ts',
+      loader: 'ts',
+    },
+    bundle: true,
+    write: false,
+    format: 'esm',
+    platform: 'node',
+    logLevel: 'silent',
+  })
+  return import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].contents).toString('base64')}`)
+}
+
+const { createChatTaskRoutes, ClaudeUnavailableError, createTodoTool, TodoStore, TASK_BRIEF_LIFECYCLE } = await loadKit()
 const { ThreadDoneStore } = await loadModule('../src/server/threadDoneStore.ts')
-const { TodoStore } = await loadModule('../src/server/todoStore.ts')
 
 const NOW = '2026-12-12T09:00:00.000Z'
 
@@ -30,15 +53,17 @@ const NOW = '2026-12-12T09:00:00.000Z'
  * routes leave alone answer 404 `{ unhandled: true }`; thrown errors answer 500, as the bridge's
  * catch-all does with its own status.
  */
-async function startServer(t, { channelIds } = {}) {
+async function startServer(t, { channelIds, starts } = {}) {
   const directory = await mkdtemp(join(tmpdir(), 'codexui-chat-tasks-'))
   const files = { threadDone: join(directory, 'codexui-thread-done.json'), todos: join(directory, 'codexui-todos.json') }
   const events = []
+  const todos = new TodoStore({ stateFilePath: files.todos, now: () => new Date(NOW) })
   const route = createChatTaskRoutes({
     threadDone: new ThreadDoneStore({ stateFilePath: files.threadDone, now: () => new Date(NOW) }),
-    todos: new TodoStore({ stateFilePath: files.todos, now: () => new Date(NOW) }),
+    todos,
     emitLocalNotification: (method, params) => events.push({ method, params }),
     ...(channelIds ? { channelExists: async (channelId) => channelIds.includes(channelId) } : {}),
+    ...(starts ? { starts: starts(todos) } : {}),
   })
   const server = createServer((req, res) => {
     route(req, res, new URL(req.url, 'http://localhost')).then(
@@ -70,7 +95,36 @@ async function startServer(t, { channelIds } = {}) {
     })
     return { status: response.status, body: await response.json() }
   }
-  return { call, events, files }
+  return { call, events, files, todos }
+}
+
+/**
+ * Starting tasks from a page through the to-do tool's own start, with Claude chats faked: each start
+ * is recorded and answers a new chat id, unless `claudeDown` says why Claude can't run.
+ */
+function pageStarts(started, { claudeDown = '', folders = { everything: '/work/home', ch_trip: '/work/trip' } } = {}) {
+  return (store) => {
+    const tool = createTodoTool({
+      store,
+      publish() {},
+      readThreadCwd: async () => null,
+      taskChats: {
+        ready: async () => { if (claudeDown) throw new ClaudeUnavailableError(claudeDown) },
+        checkFolder: async (cwd) => cwd,
+        start: async (input) => { started.push(input); return { threadId: `claude-task-${String(started.length)}`, turnId: 'turn-1' } },
+        send: async () => undefined,
+        chatTitle: async () => '',
+      },
+    })
+    return {
+      start: (input) => tool.startTask(input),
+      checkFolder: async (cwd) => {
+        if (cwd.includes('gone')) throw new Error('No such folder.')
+        return cwd
+      },
+      channelFolder: async (channelId) => folders[channelId ?? 'everything'] ?? null,
+    }
+  }
 }
 
 test('GET and PATCH /codex-api/thread-done answer and broadcast the whole state', async (t) => {
@@ -295,4 +349,53 @@ test('leaves every other request to the rest of the bridge', async (t) => {
   for (const [method, path] of [['DELETE', '/codex-api/thread-done'], ['POST', '/codex-api/thread-done'], ['GET', '/codex-api/thread-done/chat-a'], ['GET', '/codex-api/pinned-threads'], ['PUT', '/codex-api/todos'], ['GET', '/codex-api/todos/some-id'], ['POST', '/codex-api/todos/some-id'], ['PATCH', '/codex-api/todos/some-id/extra']]) {
     assert.deepEqual(await call(method, path), { status: 404, body: { unhandled: true } }, `${method} ${path}`)
   }
+})
+
+test("POST /codex-api/todos/start adds a task in Jo's words and starts it at once in a new Claude chat, in its channel's folder", async (t) => {
+  const started = []
+  const { call, events, todos } = await startServer(t, { channelIds: ['ch_trip'], starts: pageStarts(started) })
+
+  const answer = await call('POST', '/codex-api/todos/start', { text: ' research nagano ', channelId: 'ch_trip', dueAtIso: '2026-12-14T09:00:00+08:00' })
+  assert.equal(answer.status, 200)
+  const [todo] = await todos.list()
+  assert.deepEqual(answer.body.data.todo, todo)
+  assert.equal(answer.body.data.threadId, 'claude-task-1')
+  assert.deepEqual(
+    { text: todo.text, channelId: todo.channelId, cwd: todo.cwd, threadId: todo.threadId, suggestedByThreadId: todo.suggestedByThreadId, follow: todo.follow, dueAtIso: todo.dueAtIso },
+    { text: 'research nagano', channelId: 'ch_trip', cwd: '/work/trip', threadId: 'claude-task-1', suggestedByThreadId: null, follow: false, dueAtIso: '2026-12-14T01:00:00.000Z' },
+    "the channel's task, in its folder; no chat follows it, since Jo started it",
+  )
+  assert.deepEqual(started, [{ cwd: '/work/trip', name: 'research nagano', message: `research nagano\n\n${TASK_BRIEF_LIFECYCLE}` }], 'its chat is told how to run it to the end, so its result waits as Ready for review')
+  assert.deepEqual(events.at(-1), { method: 'codexui/todos/updated', params: { todos: [todo] } })
+
+  const everything = await call('POST', '/codex-api/todos/start', { text: 'Find my passport renewal form' })
+  assert.deepEqual([everything.status, everything.body.data.todo.channelId ?? null, started.at(-1).cwd], [200, null, '/work/home'], "outside a channel, Everything's folder")
+
+  const again = await call('POST', '/codex-api/todos/start', { text: 'Research  Nagano', channelId: 'ch_trip' })
+  assert.deepEqual([again.status, again.body.error], [409, '“research nagano” is on your list already, and Claude is on it.'])
+  assert.equal(started.length, 2, 'nothing started twice')
+})
+
+test("POST /codex-api/todos/start starts a task Jo has, and says why it can't in words the page shows", async (t) => {
+  const started = []
+  const { call, todos } = await startServer(t, { starts: pageStarts(started) })
+  const idea = (await todos.create({ text: 'Pay the mobile bill by 17 Dec', note: 'Your provider asks by 17 Dec.', cwd: null, dueAtIso: null, suggestedByThreadId: 'chat-mail', steps: [{ text: 'Check for an automatic charge' }] })).todo
+  const elsewhere = (await todos.create({ text: 'Clean the old backups', note: null, cwd: '/work/gone', dueAtIso: null })).todo
+
+  const answer = await call('POST', '/codex-api/todos/start', { todoId: idea.id })
+  assert.equal(answer.status, 200)
+  assert.deepEqual([answer.body.data.todo.threadId, answer.body.data.todo.cwd, answer.body.data.todo.suggestedByThreadId], ['claude-task-1', '/work/home', 'chat-mail'], 'the chat that suggested it still follows it')
+  assert.match(started[0].message, /^Pay the mobile bill by 17 Dec\n\nYour provider asks by 17 Dec\.\n\nSuggested steps:\n1\. Check for an automatic charge\n\n/u)
+
+  assert.deepEqual(await call('POST', '/codex-api/todos/start', { todoId: idea.id }), { status: 409, body: { error: '“Pay the mobile bill by 17 Dec” has started already.' } })
+  assert.equal((await call('POST', '/codex-api/todos/start', { todoId: 'nope' })).status, 404)
+  assert.deepEqual(await call('POST', '/codex-api/todos/start', { todoId: elsewhere.id }), { status: 400, body: { error: 'Couldn’t start it: its folder, /work/gone, can’t be used. No such folder.' } })
+  await todos.update(elsewhere.id, { completed: true })
+  assert.equal((await call('POST', '/codex-api/todos/start', { todoId: elsewhere.id })).body.error, '“Clean the old backups” is done. Bring it back before starting it again.')
+  assert.equal((await call('POST', '/codex-api/todos/start', { text: '' })).status, 400)
+
+  const down = await startServer(t, { starts: pageStarts([], { claudeDown: "Claude isn't signed in on this computer." }) })
+  assert.deepEqual(await down.call('POST', '/codex-api/todos/start', { text: 'research nagano' }), { status: 503, body: { error: "Claude isn't signed in on this computer." } })
+  assert.deepEqual(await down.todos.list(), [], 'nothing is added when Claude cannot start it, so the words stay in the composer')
+  assert.deepEqual((await (await startServer(t)).call('POST', '/codex-api/todos/start', { text: 'x' })).status, 501)
 })

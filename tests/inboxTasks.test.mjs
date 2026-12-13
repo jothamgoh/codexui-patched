@@ -30,6 +30,7 @@ const {
   sortOpenTodos,
   TASK_BRIEF_LIFECYCLE,
   taskTimeLabel,
+  todoBriefParts,
   todoChatMessage,
   todoDue,
   todoLinkState,
@@ -116,10 +117,11 @@ test('a picked date round-trips through the date field, and its chip shows as ch
   assert.equal(dueChoiceFor(localNoon(11, 24), now), 'picked')
 })
 
-test("a chat started from a to-do gets the to-do's text, then its note", () => {
-  assert.equal(todoChatMessage({ text: ' Check the backup log ', note: 'Confirm last night ran.' }), 'Check the backup log\n\nConfirm last night ran.')
-  assert.equal(todoChatMessage({ text: 'Check the backup log', note: null }), 'Check the backup log')
-  assert.equal(todoChatMessage({ text: 'Same', note: 'Same' }), 'Same')
+test("a chat started from a to-do gets the to-do's text, then its note, then how its chat runs it: work Claude does for Jo", () => {
+  assert.equal(todoChatMessage({ text: ' Check the backup log ', note: 'Confirm last night ran.' }), `Check the backup log\n\nConfirm last night ran.\n\n${TASK_BRIEF_LIFECYCLE}`)
+  assert.equal(todoChatMessage({ text: 'Check the backup log', note: null }), `Check the backup log\n\n${TASK_BRIEF_LIFECYCLE}`)
+  assert.equal(todoChatMessage({ text: 'Same', note: 'Same' }), `Same\n\n${TASK_BRIEF_LIFECYCLE}`)
+  assert.deepEqual(todoBriefParts({ text: 'Research Nagano', note: null }), { shown: 'Research Nagano', told: TASK_BRIEF_LIFECYCLE }, "the page shows Jo's words; only the chat is told how to run it")
 })
 
 const REVIEW_CHAT = 'claude-0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0'
@@ -168,7 +170,7 @@ test("a chat started from a suggested task gets its whole brief, its chats as in
   assert.match(todoChatMessage(suggestedTask), new RegExp(`- \\[chat\\]\\(#/thread/${REVIEW_CHAT}\\)`, 'u'), 'an unknown chat is still a link')
   const untitled = todoChatMessage(suggestedTask, () => `I'm going to Madarao from 23 to 30 Jan, and my notes are in trip-plan.md here`)
   assert.match(untitled, new RegExp(`- \\[I'm going to Madarao from 23 to 30 Jan, and my notes are in…\\]\\(#/thread/${REVIEW_CHAT}\\)`, 'u'), 'a chat named by its whole first message is cut short')
-  assert.equal(todoChatMessage({ ...suggestedTask, suggestedByThreadId: null, steps: [], updates: [], resources: [] }), `Book the Nagano rental car\n\n${suggestedTask.note}`, "Jo's own to-do stays its text and note")
+  assert.equal(todoChatMessage({ ...suggestedTask, suggestedByThreadId: null, steps: [], updates: [], resources: [] }), `Book the Nagano rental car\n\n${suggestedTask.note}\n\n${TASK_BRIEF_LIFECYCLE}`, "Jo's own to-do started as a chat is run to the end as any task is")
 })
 
 test('Resources lead with the chat that suggested the task, listed once', () => {

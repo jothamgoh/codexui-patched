@@ -1,8 +1,23 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { MAX_THREAD_DONE_BATCH, THREAD_DONE_UPDATED_METHOD, TODOS_UPDATED_METHOD } from '../api/chatTasks'
+import { MAX_THREAD_DONE_BATCH, THREAD_DONE_UPDATED_METHOD, TODOS_UPDATED_METHOD, type TodoItem } from '../api/chatTasks'
 import { EVERYTHING_CHANNEL_ID } from '../types/channels'
+import { ClaudeUnavailableError } from './claudeChats'
 import type { ThreadDoneStore } from './threadDoneStore'
-import { parseNewTodo, parseTodoPatch, TodoInputError, type TodoStore } from './todoStore'
+import { duplicateKey, parseNewTodo, parseTodoPatch, TodoInputError, type NewTodo, type TodoStore } from './todoStore'
+import type { StartedTask, StartTaskInput } from './todoTool'
+
+/**
+ * What starting a task from a page needs: Tasks' composer sends Jo's words to start at once, and a
+ * row's Start starts a task he has. The task's chat is a new Claude chat, as todo_update start makes.
+ */
+export type PageTaskStarts = {
+  /** Starts a task now in a new Claude chat with its brief (todoTool.startTask). */
+  start: (input: StartTaskInput) => Promise<StartedTask>
+  /** Checks the folder a task's chat would run in and answers the path to use, or throws why it can't. */
+  checkFolder: (cwd: string) => Promise<string>
+  /** The folder a channel's tasks run in; Everything's for null. */
+  channelFolder: (channelId: string | null) => Promise<string | null>
+}
 
 type ChatTaskRouteOptions = {
   threadDone: ThreadDoneStore
@@ -10,7 +25,11 @@ type ChatTaskRouteOptions = {
   emitLocalNotification: (method: string, params: unknown) => void
   /** Whether a channel has this id, for a to-do added in a channel's Tasks view. */
   channelExists?: (channelId: string) => Promise<boolean>
+  /** Starting tasks from a page; without it, POST /codex-api/todos/start is refused. */
+  starts?: PageTaskStarts
 }
+
+type RouteAnswer = { status: number; payload: unknown }
 
 const TODO_PATH = /^\/codex-api\/todos\/([^/]+)$/u
 
@@ -68,6 +87,16 @@ async function readChannelId(value: unknown, channelExists: ((channelId: string)
   return channelId
 }
 
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}
+
+/** An open task in the channel with the same words that has a chat at work on it already. */
+function runningDuplicate(todos: readonly TodoItem[], text: string, channelId: string | null): TodoItem | null {
+  const key = duplicateKey(text)
+  return todos.find((todo) => !todo.completedAtIso && todo.threadId && (todo.channelId ?? null) === channelId && duplicateKey(todo.text) === key) ?? null
+}
+
 /** The parsed body, or undefined when it is empty or not JSON. */
 async function readJsonBody(req: IncomingMessage): Promise<unknown> {
   const chunks: Uint8Array[] = []
@@ -84,11 +113,63 @@ async function readJsonBody(req: IncomingMessage): Promise<unknown> {
  * broadcasts it to open pages. Resolves false for any other request.
  */
 export function createChatTaskRoutes(options: ChatTaskRouteOptions) {
-  const { threadDone, todos, emitLocalNotification, channelExists } = options
+  const { threadDone, todos, emitLocalNotification, channelExists, starts } = options
+
+  /**
+   * POST /codex-api/todos/start: `{ todoId }` starts a task the user has, or `{ text, note?,
+   * dueAtIso?, channelId? }` adds one in their words and starts it, as Duet's Tasks composer does.
+   * Its chat runs in the task's folder, else its channel's, and no chat follows it. Answers
+   * `{ data: { todo, todos, threadId } }`, or `{ error }` in words the page shows.
+   */
+  const startFromPage = async (body: unknown): Promise<RouteAnswer> => {
+    if (!starts) return { status: 501, payload: { error: 'Tasks can’t start from here.' } }
+    const todoId = typeof asRecord(body)?.todoId === 'string' ? (asRecord(body)?.todoId as string).trim() : ''
+    const current = await todos.list()
+    let target: { todoId: string } | { create: NewTodo }
+    let channelId: string | null
+    let folder: string | null = null
+    if (todoId) {
+      const todo = current.find((entry) => entry.id === todoId)
+      if (!todo) return { status: 404, payload: { error: 'No to-do has this id.' } }
+      if (todo.completedAtIso) return { status: 409, payload: { error: `“${todo.text}” is done. Bring it back before starting it again.` } }
+      if (todo.threadId) return { status: 409, payload: { error: `“${todo.text}” has started already.` } }
+      target = { todoId }
+      channelId = todo.channelId ?? null
+      folder = todo.cwd
+    } else {
+      const input = parseNewTodo(body)
+      channelId = await readChannelId(asRecord(body)?.channelId, channelExists)
+      const running = runningDuplicate(current, input.text, channelId)
+      if (running) return { status: 409, payload: { error: `“${running.text}” is on your list already, and Claude is on it.` } }
+      target = { create: { ...input, channelId } }
+    }
+    folder ??= await starts.channelFolder(channelId)
+    if (!folder) return { status: 400, payload: { error: 'Couldn’t start it: its channel has no folder to run in. Pick one in the channel’s settings.' } }
+    let cwd: string
+    try {
+      cwd = await starts.checkFolder(folder)
+    } catch (error) {
+      return { status: 400, payload: { error: `Couldn’t start it: its folder, ${folder}, can’t be used. ${errorText(error)}` } }
+    }
+    try {
+      const started = await starts.start({ ...target, threadId: null, cwd })
+      const list = await todos.list()
+      emitLocalNotification(TODOS_UPDATED_METHOD, { todos: list })
+      return { status: 200, payload: { data: { todo: started.todo, todos: list, threadId: started.threadId } } }
+    } catch (error) {
+      if (error instanceof ClaudeUnavailableError) return { status: 503, payload: { error: error.message } }
+      return { status: 502, payload: { error: `Couldn’t start it: ${errorText(error)}` } }
+    }
+  }
 
   const handleTodoRoute = async (req: IncomingMessage, res: ServerResponse, url: URL): Promise<boolean> => {
     if (url.pathname === '/codex-api/todos' && req.method === 'GET') {
       sendJson(res, 200, { data: { todos: await todos.list() } })
+      return true
+    }
+    if (url.pathname === '/codex-api/todos/start' && req.method === 'POST') {
+      const { status, payload } = await startFromPage(await readJsonBody(req))
+      sendJson(res, status, payload)
       return true
     }
     if (url.pathname === '/codex-api/todos' && req.method === 'POST') {

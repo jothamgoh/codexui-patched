@@ -548,7 +548,7 @@ function inChannel(todo: TodoItem, channelId: string | null): TodoItem {
 }
 
 /** A to-do's text as duplicates compare: "Book the  Car" is "book the car". */
-function duplicateKey(text: string): string {
+export function duplicateKey(text: string): string {
   return text.toLocaleLowerCase().replace(/\s+/gu, '')
 }
 

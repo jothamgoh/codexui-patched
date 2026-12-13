@@ -266,6 +266,21 @@ export async function createTodo(input: { text: string; note?: string | null; cw
   return readData(await fetch('/codex-api/todos', jsonRequest('POST', input)), 'add the task')
 }
 
+/** A task to start now: one the user has, or a new one in their words, in a channel's Tasks. */
+export type TodoStart = { todoId: string } | { text: string; note?: string | null; dueAtIso?: string | null; channelId?: string | null }
+
+/**
+ * POST /codex-api/todos/start TodoStart → { data: { todo, todos, threadId } }: starts the task now in
+ * a new Claude chat with its brief, as todo_update start does. Throws with the server's own words,
+ * such as "Claude isn't signed in on this computer.", when it can't.
+ */
+export async function startTodo(input: TodoStart): Promise<{ todo: TodoItem; todos: TodoItem[]; threadId: string }> {
+  const response = await fetch('/codex-api/todos/start', jsonRequest('POST', input))
+  const payload = (await response.json().catch(() => null)) as { data?: { todo: TodoItem; todos: TodoItem[]; threadId: string }; error?: string } | null
+  if (!response.ok || !payload?.data) throw new Error(payload?.error || `Couldn’t start the task (error ${String(response.status)})`)
+  return payload.data
+}
+
 /** PATCH /codex-api/todos/:id TodoPatch → { data: { todo, todos } } */
 export async function updateTodo(id: string, patch: TodoPatch): Promise<{ todo: TodoItem; todos: TodoItem[] }> {
   return readData(await fetch(`/codex-api/todos/${encodeURIComponent(id)}`, jsonRequest('PATCH', patch)), 'update the task')

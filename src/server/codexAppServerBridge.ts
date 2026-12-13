@@ -49,7 +49,7 @@ import { ReviewMutationConflictError, ReviewMutationGate } from './reviewMutatio
 import { BackendRouter } from './backendRouter'
 import { ClaudeBackend, isClaudeModelId, isClaudeThreadId } from './claudeBackend'
 import { createClaudeTodoTool } from './claudeTodoTool'
-import { createTodoTool } from './todoTool'
+import { createTodoTool, type TodoTool } from './todoTool'
 import { createTaskSchedules, type TaskRepeatPage } from './taskSchedules'
 import { TODO_TOOL_NAME, TODOS_UPDATED_METHOD } from '../api/chatTasks'
 import { ChatMailbox } from './chatMailbox'
@@ -72,6 +72,7 @@ import {
   switchGitWorkspaceBranch,
 } from './gitWorkspace'
 import type { GitWorkspaceReviewSource } from '../types/codex'
+import { EVERYTHING_CHANNEL_ID } from '../types/channels'
 import type { VoiceBridgeSources } from './voice/voiceRoutes'
 import { voiceChatModel } from './voice/voiceDelivery'
 import type { WatchBridgeSources } from './watch/watchRoutes'
@@ -1728,6 +1729,8 @@ type SharedBridgeState = {
   checkIns: CheckIns
   /** Each task's repeat as the task page reads and sets it, as todo_update repeat does. */
   taskRepeats: TaskRepeatPage
+  /** Starts a task now in a new Claude chat, as todo_update start does, for Tasks' composer and Start. */
+  startTask: TodoTool['startTask']
 }
 
 /** Chats mid-reply at shutdown, continued once after the next start. */
@@ -1947,6 +1950,7 @@ function getSharedBridgeState(): SharedBridgeState {
     scheduler,
     checkIns,
     taskRepeats: taskSchedules.page,
+    startTask: (input) => todoTool.startTask(input),
   }
   globalScope[SHARED_BRIDGE_KEY] = created
   return created
@@ -1973,6 +1977,16 @@ export function createCodexBridgeMiddleware(): CodexBridgeMiddleware {
     todos: todoStore,
     emitLocalNotification,
     channelExists: async (channelId) => (await channelStore.read()).channels.some((channel) => channel.id === channelId),
+    starts: {
+      start: (input) => shared.startTask(input),
+      checkFolder: (cwd) => checkHostFolder(cwd),
+      // A task in no channel, or in one that is gone, runs where Everything does.
+      channelFolder: async (channelId) => {
+        const { channels } = await channelStore.read()
+        const owner = channels.find((channel) => channel.id === channelId) ?? channels.find((channel) => channel.id === EVERYTHING_CHANNEL_ID)
+        return owner?.cwd || null
+      },
+    },
   })
   const handleChannelRoute = createChannelRoutes(shared.channels)
   const handleCheckInRoute = createCheckInRoutes(shared.checkIns)

@@ -3,6 +3,7 @@ import {
   createTodo,
   deleteTodo,
   listTodos,
+  startTodo as requestStart,
   TODOS_UPDATED_METHOD,
   updateTodo,
   type TodoCompletedBy,
@@ -12,6 +13,7 @@ import {
   type TodoPatch,
   type TodoQueue,
   type TodoResource,
+  type TodoStart,
   type TodoUpdate,
 } from '../api/chatTasks'
 import { subscribeCodexInPageNotifications } from '../api/codexGateway'
@@ -34,6 +36,8 @@ const LOCAL_ID_PREFIX = 'local-'
 const todos = ref<TodoItem[]>([])
 const loaded = ref(false)
 const arrivedIds = ref<string[]>([])
+/** Tasks asked to start whose chat hasn't started yet, so their Start waits. */
+const startingIds = ref<string[]>([])
 let pendingChanges = 0
 let started = false
 let localCount = 0
@@ -270,6 +274,27 @@ async function patchTodo(id: string, patch: TodoPatch): Promise<void> {
   )
 }
 
+/**
+ * Starts a task now in a new Claude chat: one Jo has, or a new one in his words. Answers the task
+ * as started; the list follows from the server's answer, so nothing shows that didn't start.
+ */
+async function startTask(input: TodoStart): Promise<TodoItem | null> {
+  const id = 'todoId' in input ? input.todoId : ''
+  if (id && (id.startsWith(LOCAL_ID_PREFIX) || startingIds.value.includes(id))) return null
+  if (id) startingIds.value = [...startingIds.value, id]
+  pendingChanges += 1
+  try {
+    const result = await requestStart(input)
+    const list = readTodos(result.todos)
+    if (list && pendingChanges === 1) todos.value = list
+    else if (result.todo) settle({ todo: readTodo(result.todo) ?? undefined, todos: list ?? todos.value }, result.todo.id)
+    return readTodo(result.todo)
+  } finally {
+    pendingChanges -= 1
+    if (id) startingIds.value = startingIds.value.filter((entry) => entry !== id)
+  }
+}
+
 async function removeTodo(id: string): Promise<void> {
   const index = todos.value.findIndex((item) => item.id === id)
   const previous = todos.value[index]
@@ -292,8 +317,11 @@ export function useTodos() {
     arrivedIds: computed(() => arrivedIds.value),
     refresh: refreshTodos,
     addTodo,
+    startTask,
     updateTodo: patchTodo,
     removeTodo,
+    /** A task asked to start whose chat hasn't started yet. */
+    isStarting: (id: string) => startingIds.value.includes(id),
     /** A to-do still being saved, which cannot be changed yet. */
     isSaving: (id: string) => id.startsWith(LOCAL_ID_PREFIX),
   }

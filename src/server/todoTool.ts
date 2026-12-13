@@ -248,6 +248,11 @@ export type StartTaskInput = ({ todoId: string } | { create: NewTodo }) & {
   lead?: string
   /** Instructions for the new chat that replace the task's own (null clears them), kept on the task as it starts. */
   instructions?: string | null
+  /**
+   * Where the task's chat runs when the task names no folder: its channel's, for a task the user
+   * starts from Tasks, which no chat starts.
+   */
+  cwd?: string
 }
 
 /**
@@ -497,7 +502,7 @@ export function createTodoTool(options: TodoToolOptions) {
     const giveBack = input.toolCall && threadId ? reserveStart(threadId, input.toolCall.turnId) : () => undefined
     try {
       const channel = threadId ? channelOf(await channelsNow(), threadId) : null
-      const folder = existing?.cwd ?? fields?.cwd ?? channel?.cwd ?? (threadId ? await readThreadCwd(threadId).catch(() => null) : null)
+      const folder = existing?.cwd ?? fields?.cwd ?? input.cwd ?? channel?.cwd ?? (threadId ? await readThreadCwd(threadId).catch(() => null) : null)
       if (!folder) throw new Error('Give the task a folder to run in with cwd.')
       const cwd = await taskChats.checkFolder(folder).catch((error: unknown) => {
         throw new Error(`The task's folder, ${folder}, can't be used: ${errorMessage(error)} Give it another with cwd.`)
@@ -506,7 +511,8 @@ export function createTodoTool(options: TodoToolOptions) {
       let todo = existing
       let duplicate = false
       if (!todo && fields) {
-        const created = await store.createUnlessDuplicate({ ...fields, cwd, suggestedByThreadId: threadId, channelId: taskChannelId(channel) }, threadId)
+        // A channel's chat puts the task in its channel; one the user starts from a channel's Tasks is in that channel.
+        const created = await store.createUnlessDuplicate({ ...fields, cwd, suggestedByThreadId: threadId, channelId: taskChannelId(channel) ?? fields.channelId ?? null }, threadId)
         if (created.duplicate && created.todo.threadId) {
           throw new Error(`"${created.todo.text}" is a task already (to-do id ${created.todo.id}), with a chat of its own, ${created.todo.threadId}. Send it what to do with message instead of starting it again.`)
         }

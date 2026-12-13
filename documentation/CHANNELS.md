@@ -67,6 +67,29 @@ starts a new Claude Code process with the new prompt. No chat's prompt is
 recorded in its session (`snapshot: false`), so the change applies to a resumed
 chat too. Ordinary chats get no system prompt, as before.
 
+## Everything and the channels under it
+
+As in Duet, Everything is the root, the user's main channel, and every other
+channel sits under it, one level deep. The tree is implicit: no channel stores
+a parent (`isRootChannel` and `subChannels` in `src/utils/channelTree.ts`).
+Reading flows up and work stays where it belongs:
+
+- Everything's chat alone gets the `channels` tool: `list` gives each channel
+  under it with its purpose, its open tasks and cards by state, its last
+  activity (the newest of its chat's last reply and its tasks' results) and
+  its own check-in when that is on; `read` gives a channel's recent replies as
+  text, newest first, each with what it answered, 5 unless asked for up to 10,
+  each cut at 1,500 characters and all of them at about 8,000; `message` sends
+  a channel's chat a request or a note through the chat mailbox, headed
+  `[From channel “Everything”]`, as a task's chat gets a follow-up, and the
+  answer stays in that channel. The tool loads with every request, so its
+  description stays short. Other chats never get it (`availableIn`), and the
+  tool refuses a call from one. A channel's chat is always a Claude chat, so
+  no Codex chat gets it.
+- Nothing a channel does is copied into Everything's chat: a task's `[Task]`
+  notes go only to the chat that follows it. Everything reads on demand, and
+  its morning brief covers every channel (see [Schedules](SCHEDULES.md)).
+
 ## Tasks in channels
 
 A to-do's `channelId` names its channel; missing or null means Everything only.

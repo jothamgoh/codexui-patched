@@ -69,6 +69,7 @@ const CODEXUI_TOOL_STEPS: Record<string, string> = {
   todo_update: 'Updating your tasks',
   automation_update: 'Updating your tasks',
   inbox_post: 'Posting a card',
+  channels: 'Checking your channels',
 }
 
 /** MCP servers people know by a product's name, matched on the server's last words: "plugin github github" is GitHub. */

@@ -41,7 +41,9 @@ the user is talking to right now asks in its reply instead.
   dynamic tools when a chat starts, so older chats do not have it.
 - Claude chats get it from the in-process `codexui` MCP server, next to
   `todo_update` and the retired `automation_update` (see
-  [Schedules](SCHEDULES.md)). Its description carries the instructions. The server's tools load with every request, not behind tool
+  [Schedules](SCHEDULES.md)). Everything's chat also gets `channels` there,
+  and no other chat does (see [Channels](CHANNELS.md)): a host tool may name
+  the chats it is for, read with the descriptions at the start of each reply. Its description carries the instructions. The server's tools load with every request, not behind tool
   search, and the session records neither them nor the prompt, so each reply
   gets the tools as CodexUI has them now. An older chat whose session still
   keeps a copy of them has it removed when it next resumes, once; the

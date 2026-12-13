@@ -57,6 +57,8 @@ import { TaskFollower } from './taskFollower'
 import { TaskLifecycle } from './taskLifecycle'
 import { TaskNoteStore } from './taskNoteStore'
 import { createClaudeInboxTool } from './claudeInboxTool'
+import { createClaudeChannelsTool } from './claudeChannelsTool'
+import { createChannelsTool } from './channelsTool'
 import { createInboxRoutes } from './inboxRoutes'
 import { InboxService } from './inboxService'
 import { InboxStore } from './inboxStore'
@@ -1850,12 +1852,31 @@ function getSharedBridgeState(): SharedBridgeState {
     isCheckInTurn: (threadId) => checkInRunsIn(scheduler, threadId),
   })
   const inboxTool = createInboxTool(inbox)
+  // Everything reads its sub-channels and messages their chats; no other chat gets the tool.
+  const channelsTool = createChannelsTool({
+    channels: async () => (await channelStore.read()).channels,
+    todos: () => todoStore.list(),
+    progress: (todos) => taskFollower.progress(todos),
+    cards: async () => (await inbox.read()).items,
+    lastReplies: (threadIds) => threadOutcomes.read(threadIds),
+    readTurns: async (threadId) => {
+      const thread = asRecord(asRecord(await chatBackends.rpc('thread/read', { threadId, includeTurns: true }))?.thread)
+      return Array.isArray(thread?.turns) ? thread.turns : []
+    },
+    checkIns: () => checkIns.ownCheckIns(),
+    channelChat: async (channelId) => (await channels.ensureChat(channelId)).threadId,
+    send: async (message) => {
+      await taskMessages.add(message)
+      mailbox.wake(message.threadId)
+    },
+    timeZone: () => readHomeTimeZone(getCodexHomeDir()),
+  })
   const claude = new ClaudeBackend(join(getCodexHomeDir(), 'codexui-claude-threads.json'), {
     // A LaunchDaemon cannot read the login keychain where Claude keeps its
     // sign-in; a host in the login session starts Claude Code instead.
     hostSocketPath: process.env.CODEXUI_CLAUDE_HOST_SOCKET,
     // automation_update is retired, but older chats' transcripts name it: it stays, answering how to repeat a task now.
-    tools: [createRetiredAutomationTool(), createClaudeTodoTool(todoTool), createClaudeInboxTool(inboxTool)],
+    tools: [createRetiredAutomationTool(), createClaudeTodoTool(todoTool), createClaudeInboxTool(inboxTool), createClaudeChannelsTool(channelsTool)],
     // A channel's chat is told its channel's purpose, and how to coordinate its work.
     chatInstructions: (threadId) => channels.instructionsFor(threadId),
   })

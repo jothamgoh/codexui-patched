@@ -4,6 +4,7 @@ import type { ChannelCheckIn } from '../types/checkIns'
 import type { OpenInboxItem } from '../types/inbox'
 import type { Schedule, ScheduleRule, ScheduleRun, SchedulesSnapshot } from '../types/schedules'
 import { CHECK_IN_NOTHING_REPLY, checkInDay, checkInPushBody, checkInTitle, checkInWhen, isNothingReply } from '../utils/checkIns'
+import { ruleWords } from '../utils/scheduleParts'
 import { waitingInboxItems } from '../utils/inbox'
 import { isSuggestedTodo } from '../utils/inboxTasks'
 import { BRIEF_DEFAULT_NAME, greetingForHour, hourIn, quietHoursEnd, ruleAtTime, type QuietHours } from '../utils/morningBrief'
@@ -557,6 +558,18 @@ export function createCheckIns(options: CheckInsOptions) {
       const schedule = checkInOf(await scheduler.read(), channelId)
         ?? (await scheduler.create({ owner: { kind: 'checkIn', channelId }, rule: DEFAULT_CHECK_IN_RULE, enabled: false })).schedule
       return { run: await scheduler.runNow(schedule.id), checkIn: view(channelId, schedule) }
+    },
+
+    /**
+     * Each sub-channel whose own check-in is on, by id, and when it comes on the home clock ("daily
+     * at 9:00 AM"): Everything names these in a line instead of listing what they have.
+     */
+    async ownCheckIns(): Promise<Map<string, string>> {
+      const zone = options.timeZone()
+      return new Map((await scheduler.read()).schedules.flatMap((schedule) => {
+        const channelId = channelIdOf(schedule)
+        return schedule.enabled && channelId && channelId !== EVERYTHING_CHANNEL_ID ? [[channelId, ruleWords(schedule.rule, zone)] as const] : []
+      }))
     },
 
     /** A deleted channel's check-in goes with it, and its runs. */

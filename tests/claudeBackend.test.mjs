@@ -939,6 +939,47 @@ test("hands Claude Code each host tool's description as a chat starts, from desc
   }
 })
 
+test('offers a host tool only to the chats it is for, and a chat that gains or loses one restarts on its next reply', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'codexui-claude-tool-chats-'))
+  const everything = { threadId: 'claude-11111111-2222-3333-4444-555555555555' }
+  const tool = (fields) => ({ shape: {}, handler: async () => '', ...fields })
+  const backend = new ClaudeBackend(join(directory, 'threads.json'), {
+    accountSwitcherPath: null,
+    claudeConfigDir: directory,
+    tools: [
+      tool({ name: 'todo_update', description: 'Every chat.' }),
+      tool({ name: 'channels', description: 'Everything only.', availableIn: async (threadId) => threadId === everything.threadId }),
+      tool({ name: 'broken', description: 'Its check fails.', availableIn: async () => { throw new Error('The channels file is damaged.') } }),
+    ],
+  })
+  const offered = []
+  backend.readRuntime = async () => ({ connected: true, account: {}, models: [] })
+  backend.sdk = async () => ({
+    tool: (name, description) => ({ name, description }),
+    createSdkMcpServer: ({ tools }) => ({ tools }),
+    query: ({ options }) => {
+      offered.push(options.mcpServers.codexui.tools.map((entry) => entry.name))
+      return { async *[Symbol.asyncIterator]() {}, close: () => {}, interrupt: async () => {} }
+    },
+  })
+  const start = (sessionId) => backend.createRunner(`claude-${sessionId}`, sessionId, { cwd: directory, model: 'claude-default', effort: null, createdAtMs: Date.now() }, directory, `claude-default||${directory}`)
+  const warn = console.warn
+  console.warn = () => {}
+  try {
+    await start('11111111-2222-3333-4444-555555555555')
+    await start('11111111-2222-3333-4444-666666666666')
+    assert.deepEqual(offered, [['todo_update', 'channels'], ['todo_update']], "Everything's chat gets the channels tool; another chat, and a tool whose check fails, does not")
+    assert.deepEqual(await backend.describeTools(everything.threadId), ['Every chat.', 'Everything only.', null])
+    const before = await backend.describeTools('claude-11111111-2222-3333-4444-666666666666')
+    everything.threadId = 'claude-11111111-2222-3333-4444-666666666666'
+    assert.notDeepEqual(await backend.describeTools(everything.threadId), before, 'the descriptions in its settings change, so its process restarts')
+  } finally {
+    console.warn = warn
+    backend.dispose()
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
 /**
  * The definition Claude Code sends for a tool when CodexUI resumes a chat, as Claude Code 2.1.322
  * does against a recorded API. It keeps the definition it first sent for a tool found with tool

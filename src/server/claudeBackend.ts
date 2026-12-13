@@ -993,6 +993,12 @@ export type ClaudeHostTool = {
    * so the next reply gets it.
    */
   describe?: () => Promise<string>
+  /**
+   * For a tool only some chats get, such as Everything's channels tool: whether this chat gets it,
+   * read at the start of each reply with the descriptions, so a change restarts the chat's Claude
+   * Code process. Left out, every chat gets it.
+   */
+  availableIn?: (threadId: string) => Promise<boolean>
   /** A zod raw shape describing the tool input. */
   shape: Record<string, unknown>
   handler: (
@@ -2222,7 +2228,8 @@ export class ClaudeBackend {
       ...(existing ? {} : { createdAtMs: Date.now() }),
     })
     const instructions = await this.instructionsFor(threadId)
-    const descriptions = await this.describeTools()
+    const descriptions = await this.describeTools(threadId)
+    // A tool this chat doesn't get is null, which joins as '', so gaining or losing one restarts it too.
     const settingsKey = [stored.model, stored.effort ?? '', cwd, ...(instructions ? [instructions] : []), ...descriptions].join('|')
     // A chat continued elsewhere since this process last ran must reload its history.
     if (runner && (runner.closed || runner.settingsKey !== settingsKey || external.since)) {
@@ -2244,9 +2251,19 @@ export class ClaudeBackend {
     return { turn: { id: turn.turnId, items: [], status: 'inProgress', error: null } }
   }
 
-  /** Each host tool's description as it is now: its describe(), else its fixed one. */
-  private async describeTools(): Promise<string[]> {
+  /**
+   * Each host tool's description as it is now for the chat `threadId`: its describe(), else its
+   * fixed one; null for a tool this chat doesn't get (availableIn), or whose check fails.
+   */
+  private async describeTools(threadId: string): Promise<Array<string | null>> {
     return Promise.all(this.tools.map(async (hostTool) => {
+      if (hostTool.availableIn) {
+        const available = await hostTool.availableIn(threadId).catch((error: unknown) => {
+          console.warn(`[claude-backend] Could not tell whether a chat gets the ${hostTool.name} tool:`, error instanceof Error ? error.message : error)
+          return false
+        })
+        if (!available) return null
+      }
       if (!hostTool.describe) return hostTool.description
       try {
         return await hostTool.describe()
@@ -2302,7 +2319,7 @@ export class ClaudeBackend {
     settingsKey: string,
     instructions: string | null = null,
     /** describeTools() as the reply that starts this process read it; read now when left out. */
-    descriptions: string[] | null = null,
+    descriptions: Array<string | null> | null = null,
   ): Promise<SessionRunner> {
     const sdk = await this.sdk()
     // A missing or broken computer-use plugin must not stop the chat itself.
@@ -2434,17 +2451,21 @@ export class ClaudeBackend {
     }
     const mcpServers: NonNullable<Options['mcpServers']> = {}
     if (computerUseMcp) mcpServers.cua_repl = computerUseMcp
-    if (this.tools.length > 0) {
-      const described = descriptions ?? await this.describeTools()
+    const described = this.tools.length > 0 ? descriptions ?? await this.describeTools(threadId) : []
+    const offered = this.tools.flatMap((hostTool, index) => {
+      const description = described[index]
+      return description === null ? [] : [{ hostTool, description: description ?? hostTool.description }]
+    })
+    if (offered.length > 0) {
       mcpServers[HOST_TOOL_SERVER] = sdk.createSdkMcpServer({
           name: HOST_TOOL_SERVER,
           version: '1.0.0',
           // With every request, not behind tool search: Claude Code keeps the definition a search
           // found for the rest of the chat, so a tool CodexUI changed would never reach it.
           alwaysLoad: true,
-          tools: this.tools.map((hostTool, index) => sdk.tool(
+          tools: offered.map(({ hostTool, description }) => sdk.tool(
             hostTool.name,
-            described[index] ?? hostTool.description,
+            description,
             hostTool.shape as Parameters<typeof sdk.tool>[2],
             async (args) => {
               try {

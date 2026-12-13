@@ -64,16 +64,53 @@ test('a live notification names the step a reply is on', () => {
   const started = (item, threadId = 'chat') => readLiveStep({ method: 'item/started', params: { threadId, turnId: 't', item } })
   assert.deepEqual(readLiveStep({ method: 'turn/started', params: { threadId: 'chat', turn: { id: 't' } } }), { threadId: 'chat', step: 'Thinking' })
   assert.deepEqual(readLiveStep({ method: 'turn/completed', params: { threadId: 'chat', turn: { id: 't' } } }), { threadId: 'chat', step: '' }, 'a finished turn clears the step')
-  assert.equal(started({ type: 'commandExecution', command: "/bin/zsh -lc 'cd app && npm test | tail -5'" }).step, 'Running npm test')
+  assert.equal(started({ type: 'commandExecution', command: "/bin/zsh -lc 'cd app && npm test | tail -5'", description: 'Run the test suite' }).step, 'Running the test suite', "Claude's own words for the command, as it happens")
+  assert.equal(started({ type: 'commandExecution', command: "/bin/zsh -lc 'cd app && npm test | tail -5'" }).step, 'Running a command', 'never the command itself')
   assert.equal(started({ type: 'commandExecution', command: '' }).step, 'Running a command')
-  assert.match(started({ type: 'commandExecution', command: `node ${'x'.repeat(80)}` }).step, /^Running node x+…$/u, 'a long command is cut short')
   assert.equal(started({ type: 'fileChange', changes: [{ path: '/work/app/src/App.vue', kind: 'update' }] }).step, 'Editing App.vue')
   assert.equal(started({ type: 'webSearch', query: 'https://x.test', action: { type: 'openPage', url: 'https://x.test' } }).step, 'Reading a page')
   assert.equal(started({ type: 'mcpToolCall', server: 'src/utils/time.ts', tool: 'Read file' }).step, 'Reading time.ts', "Claude's Read tool")
-  assert.equal(started({ type: 'mcpToolCall', server: 'gmail', tool: 'search_threads' }).step, 'Using gmail')
+  assert.equal(started({ type: 'mcpToolCall', server: 'gmail', tool: 'search_threads' }).step, 'Using Gmail')
   assert.equal(started({ type: 'agentMessage', text: '' }).step, 'Writing a reply')
   assert.equal(started({ type: 'userMessage' }), null, 'an item that is not a step keeps the last one')
   assert.equal(readLiveStep({ method: 'turn/started', params: {} }), null, 'no chat, no step')
+})
+
+test('a live step names no tool and no command: "Using SendMessage" and "Running for run in 1 2 3" read as plain words', () => {
+  const step = (item) => readLiveStep({ method: 'item/started', params: { threadId: 'chat', turnId: 't', item } })?.step ?? null
+  // The two seen live in Chats.
+  assert.equal(step({ type: 'mcpToolCall', server: '', tool: 'SendMessage' }), 'Messaging a helper', "Claude's SendMessage, which has no label of its own")
+  assert.equal(step({ type: 'commandExecution', command: 'for run in 1 2 3; do npm test; done' }), 'Running a command', 'a loop without a description')
+
+  // Every kind of tool, as it reaches readLiveStep from Claude and Codex.
+  const seen = {
+    "Claude's Gmail connector": [{ type: 'mcpToolCall', server: 'claude ai Gmail', tool: 'search_threads' }, 'Using Gmail'],
+    'a claude.ai connector of two words': [{ type: 'mcpToolCall', server: 'claude ai Google Calendar', tool: 'list_events' }, 'Using Google Calendar'],
+    "CodexUI's task tool": [{ type: 'mcpToolCall', server: 'codexui', tool: 'todo_update' }, 'Updating your tasks'],
+    "CodexUI's card tool": [{ type: 'mcpToolCall', server: 'codexui', tool: 'inbox_post' }, 'Posting a card'],
+    'a browser server': [{ type: 'mcpToolCall', server: 'agent-browser', tool: 'browser_navigate' }, 'Using the browser'],
+    "a plugin's browser server": [{ type: 'mcpToolCall', server: 'plugin browser-use browser-use', tool: 'browser_exec' }, 'Using the browser'],
+    'computer use': [{ type: 'mcpToolCall', server: 'cua repl', tool: 'js' }, 'Using the computer'],
+    "a plugin's product server": [{ type: 'mcpToolCall', server: 'plugin github github', tool: 'create_pull_request' }, 'Using GitHub'],
+    'a server CodexUI does not know': [{ type: 'mcpToolCall', server: 'acme internal kb', tool: 'lookup_v2' }, 'Working'],
+    "another of Claude's built-in tools": [{ type: 'mcpToolCall', server: 'Plan the trip team', tool: 'TeamCreate' }, 'Working'],
+    'a skill': [{ type: 'mcpToolCall', server: 'pstack:unslop', tool: 'Use skill' }, 'Using the unslop skill'],
+    'a slash command': [{ type: 'mcpToolCall', server: '/review', tool: 'Run command' }, 'Running a command'],
+    "Claude's background shell": [{ type: 'mcpToolCall', server: 'bash_1', tool: 'Read command output' }, 'Checking on a command'],
+    'a described command': [{ type: 'commandExecution', command: 'find src -name "*.vue" | wc -l', description: 'Count .vue files in src' }, 'Counting .vue files in src'],
+    'a description whose verb is unknown': [{ type: 'commandExecution', command: 'rm -rf .cache', description: 'Wipe the build cache' }, 'Wipe the build cache'],
+    "a Codex command that reads a file": [{ type: 'commandExecution', command: "sed -n 1,80p src/upload.test.ts", commandActions: [{ type: 'read', command: 'sed -n 1,80p src/upload.test.ts', name: 'upload.test.ts', path: 'src/upload.test.ts' }] }, 'Reading upload.test.ts'],
+    'a Codex search': [{ type: 'commandExecution', command: "rg -n 'sleep\\(' src | head", commandActions: [{ type: 'search', command: "rg -n 'sleep\\(' src", query: 'sleep\\(', path: 'src' }, { type: 'unknown', command: 'head' }] }, 'Searching files'],
+    'a Codex listing': [{ type: 'commandExecution', command: 'ls -la', commandActions: [{ type: 'listFiles', command: 'ls -la', path: null }] }, 'Listing files'],
+  }
+  for (const [what, [item, words]] of Object.entries(seen)) {
+    const said = step(item)
+    assert.equal(said, words, what)
+    assert.doesNotMatch(said, /mcp__|__|[a-z]_[a-z]|select:|;|&&|\||\$\(|\bfor \w+ in\b|\b(?:rg|sed|ls|find|wc|rm)\b/u, `${what}: no tool name or shell text`)
+    if (/^[A-Z][A-Za-z]*$|_/u.test(item.tool ?? '')) assert.ok(!said.includes(item.tool), `${what}: never the tool's own name`)
+    if (item.command) assert.ok(!said.includes(item.command.split(/\s/u)[0]), `${what}: never the command`)
+  }
+  assert.equal(step({ type: 'mcpToolCall', server: 'select:mcp__codexui__todo_update', tool: 'Load tools' }), null, 'loading a tool keeps the step it was on')
 })
 
 test('a chat waiting on Jo says what it waits on; one at work says the step it is on', () => {
@@ -88,10 +125,10 @@ test('a chat waiting on Jo says what it waits on; one at work says the step it i
       { id: 1, method: 'item/commandExecution/requestApproval', threadId: 'approve', receivedAtIso: minutesAgo(3) },
       { id: 2, method: 'item/tool/requestUserInput', threadId: 'ask', receivedAtIso: minutesAgo(2), params: { threadId: 'ask', questions: [{ id: 'q', question: 'Which cutoff should I use?' }] } },
     ],
-  }, { liveSteps: { build: 'Running npm test' } })
+  }, { liveSteps: { build: 'Running the test suite' } })
   assert.deepEqual(status('approve', ''), { state: 'needs_ok', update: '', unread: false, at: minutesAgo(3), requestId: 1 })
   assert.deepEqual([status('ask', '').state, status('ask', '').update], ['needs_answer', 'Which cutoff should I use?'])
-  assert.deepEqual([status('build', '').state, status('build', '').update], ['working', 'Running npm test'])
+  assert.deepEqual([status('build', '').state, status('build', '').update], ['working', 'Running the test suite'])
   assert.deepEqual([status('background', '').state, status('background', '').update], ['working', 'Background task running'])
 })
 

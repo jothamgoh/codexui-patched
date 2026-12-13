@@ -5,6 +5,7 @@ import { inputRequestSummary, readInputRequestDetail } from './inputRequestNotif
 import { compactNotificationText, REPLY_FAILED_TEXT, REPLY_FINISHED_TEXT } from './notificationText'
 import { plainErrorText } from './plainErrors'
 import { collectThreadHelpers, type ThreadSourceMap } from './threadHelpers'
+import { itemStep } from './liveSteps'
 
 /**
  * How Jo's chats are doing, worked out once: which wait on him, which are at work, which have news,
@@ -393,64 +394,9 @@ function readString(value: unknown): string {
   return typeof value === 'string' ? value.trim() : ''
 }
 
-function fileName(path: string): string {
-  return path.split(/[\\/]/u).filter(Boolean).at(-1) ?? ''
-}
-
-/** "npm test" from "/bin/zsh -lc 'cd app && npm test | tail'": the command itself, not its wrapper. */
-function commandSummary(command: string): string {
-  const unwrapped = (command.split('\n')[0] ?? '').trim().replace(/^(?:\/bin\/)?(?:ba|z)?sh\s+-l?c\s+(['"])(.*)\1$/u, '$2')
-  const head = unwrapped.replace(/^cd\s+\S+\s*(?:&&|;)\s*/u, '').split(/\s*(?:&&|\|\||;|\|)\s*/u)[0]?.trim() ?? ''
-  return head.length > 40 ? `${head.slice(0, 39).trimEnd()}…` : head
-}
-
-/** Claude's built-in tools arrive as `mcpToolCall` items whose tool is a label and whose server is the detail. */
-const CLAUDE_TOOL_STEPS: Record<string, (detail: string) => string> = {
-  'Read file': (detail) => fileName(detail) ? `Reading ${fileName(detail)}` : 'Reading a file',
-  'Find files': () => 'Finding files',
-  'Search files': () => 'Searching files',
-  'List files': () => 'Listing files',
-  'Update plan': () => 'Updating the plan',
-  'Use skill': (detail) => detail ? `Using the ${detail} skill` : 'Using a skill',
-}
-
-function itemStep(item: Record<string, unknown> | null): string | null {
-  switch (readString(item?.type)) {
-    case 'reasoning':
-      return 'Thinking'
-    case 'agentMessage':
-      return 'Writing a reply'
-    case 'commandExecution': {
-      const command = commandSummary(readString(item?.command))
-      return command ? `Running ${command}` : 'Running a command'
-    }
-    case 'fileChange': {
-      const changes = Array.isArray(item?.changes) ? item.changes : []
-      const path = readString(asRecord(changes[0])?.path)
-      return path ? `Editing ${fileName(path)}` : 'Editing files'
-    }
-    case 'webSearch':
-      return readString(asRecord(item?.action)?.type) === 'openPage' ? 'Reading a page' : 'Searching the web'
-    case 'mcpToolCall': {
-      const tool = readString(item?.tool)
-      const server = readString(item?.server)
-      const claudeStep = CLAUDE_TOOL_STEPS[tool]
-      if (claudeStep) return claudeStep(server)
-      return server || tool ? `Using ${server || tool}` : null
-    }
-    case 'subAgentActivity':
-    case 'collabAgentToolCall':
-      return 'Working with helpers'
-    case 'plan':
-      return 'Planning'
-    default:
-      return null
-  }
-}
-
 /**
- * The step a running reply is on, from one live notification: a short label, '' once
- * the turn ends, or null when the notification says nothing about the step.
+ * The step a running reply is on, from one live notification: a short label in plain words
+ * (liveSteps.ts), '' once the turn ends, or null when the notification says nothing about the step.
  */
 export function readLiveStep(notification: { method: string; params: unknown }): { threadId: string; step: string } | null {
   const params = asRecord(notification.params)

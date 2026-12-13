@@ -419,6 +419,31 @@ export function describeFinishedActivity(title: string): string {
   return title
 }
 
+/** Verbs whose last consonant doubles before -ing, as before -ed, and the irregular ones that do too. */
+const DOUBLED_PRESENT = new Set([...DOUBLED_PAST, 'run', 'rerun', 'get', 'set', 'reset', 'put', 'hit', 'cut', 'shut', 'split', 'spin', 'begin', 'quit'])
+
+/** A known verb as it reads while it happens ("run" → "running", "write" → "writing"); null for one CodexUI doesn't know. */
+function presentParticiple(verb: string): string | null {
+  const lower = verb.toLowerCase()
+  if (!(lower in IRREGULAR_PAST) && !DOUBLED_PAST.has(lower) && !REGULAR_VERBS.has(lower)) return null
+  const present = DOUBLED_PRESENT.has(lower) ? `${lower}${lower.at(-1)}ing`
+    : lower.endsWith('ie') ? `${lower.slice(0, -2)}ying`
+      : lower.endsWith('e') && !lower.endsWith('ee') ? `${lower.slice(0, -1)}ing`
+        : `${lower}ing`
+  return verb[0] === verb[0]?.toUpperCase() ? `${present[0]!.toUpperCase()}${present.slice(1)}` : present
+}
+
+/**
+ * A running command's description as it happens: "Run the test suite" becomes "Running the test
+ * suite", "Count .vue files" "Counting .vue files". A description whose verb is unknown is kept.
+ */
+export function describeRunningCommand(description: string): string {
+  const match = description.match(/^([A-Za-z][\w-]*)(.*)$/su)
+  if (!match) return description
+  const present = presentParticiple(match[1]!)
+  return present ? `${present}${match[2]}` : description
+}
+
 /** A finished command's description in the past tense: "List launchd jobs" becomes "Listed launchd jobs". */
 export function describeFinishedCommand(description: string): string {
   const match = description.match(/^([A-Za-z][\w-]*)(.*)$/su)

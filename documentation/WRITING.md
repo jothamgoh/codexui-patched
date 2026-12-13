@@ -29,7 +29,9 @@ Lists run by what each thing needs from you, not by what kind of thing it is: Ne
 Working, then Ready for review, then the rest (your own to-dos, suggestions, Idle tasks, Earlier,
 Resolved). Each row says its own state. A chat says only a live state, Needs you or Working, and
 otherwise when its last reply ended, with a dot while it has news. Ready for review and Done belong
-to tasks and cards, which you clear; a chat is never marked done.
+to tasks and cards, which you clear; a chat is never marked done. A working chat's step says what
+it's doing in plain words ("Running the test suite", "Messaging a helper"), never a tool's name or a
+command.
 
 | Status word | Means |
 |---|---|

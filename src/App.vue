@@ -599,6 +599,7 @@ import BottomSheet from './components/ui/sheet/BottomSheet.vue'
 import MoreSheet, { type MoreAction } from './components/content/chrome/MoreSheet.vue'
 import { useChatDetailsSheet } from './composables/useChatDetailsSheet'
 import { chatHeaderStatus, isCalmChat } from './utils/phoneChrome'
+import { deleteRefusal, stopThenDelete, type DeleteRefusal } from './utils/chatDelete'
 import { taskChatIds, taskOfChat } from './utils/inboxTasks'
 import ThreadConversation from './components/content/ThreadConversation.vue'
 import ThreadComposer from './components/content/ThreadComposer.vue'
@@ -725,6 +726,7 @@ const {
   archiveThreadById,
   unarchiveThreadById,
   deleteThreadById,
+  stopThreadById,
   renameThread,
   createThreadWithGoal,
   sendMessageToSelectedThread,
@@ -826,10 +828,11 @@ const threadTreeProps = computed(() => ({
   showShortcutHints: isCommandKeyHeld.value,
   landing: chatsLanding.value,
   micStatus: chatsMicStatus.value,
+  deleteChat,
+  stopAndDeleteChat,
 }))
 const threadTreeEvents = {
   'retry-voice': () => chatsMicRef.value?.retry(),
-  delete: (threadId: string) => void deleteThreadById(threadId),
   select: (threadId: string) => onSelectThread(threadId),
   'shortcut-threads-change': (threadIds: string[]) => onShortcutThreadsChange(threadIds),
   'set-thread-pinned': (intent: Parameters<typeof updatePinnedThread>[0]) => updatePinnedThread(intent),
@@ -1789,6 +1792,25 @@ async function onSelectSearchThread(thread: UiThread): Promise<void> {
 
 function onArchiveThread(threadId: string): void {
   void archiveThreadById(threadId)
+}
+
+/**
+ * Deletes a chat for good, from its row: null once it's gone, else why not, in plain words, and
+ * what Jo can do (chatDelete.ts). The server keeps a chat that is replying, or open in another
+ * Claude app on this Mac.
+ */
+async function deleteChat(threadId: string): Promise<DeleteRefusal | null> {
+  try {
+    await deleteThreadById(threadId)
+    return null
+  } catch (cause) {
+    return deleteRefusal(cause)
+  }
+}
+
+/** Stop and delete: the chat's reply stops, then the chat goes once it has stopped. */
+function stopAndDeleteChat(threadId: string): Promise<DeleteRefusal | null> {
+  return stopThenDelete({ stop: () => stopThreadById(threadId), remove: () => deleteThreadById(threadId) })
 }
 
 function onUnarchiveThread(threadId: string): void {

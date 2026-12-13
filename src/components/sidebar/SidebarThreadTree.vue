@@ -242,9 +242,19 @@
           <IconTablerArchive class="thread-row-menu-icon" />
           <span>{{ rowMenuArchiveConfirm ? 'Tap again to archive' : 'Archive' }}</span>
         </button>
-        <button type="button" class="thread-row-menu-item" data-danger="true" @click="onRowMenuDelete">
+        <button type="button" class="thread-row-menu-item" data-danger="true" :disabled="deleteBusy !== null" @click="onRowMenuDelete">
           <Trash2 class="thread-row-menu-icon" />
-          <span>{{ rowMenuDeleteConfirm ? 'Tap again to delete for good' : 'Delete chat' }}</span>
+          <span>{{ deleteBusy === 'deleting' ? 'Deleting…' : rowMenuDeleteConfirm ? 'Tap again to delete for good' : 'Delete chat' }}</span>
+        </button>
+      </div>
+      <!-- Why the chat is still here, where Jo tapped Delete, with what he can do about it. -->
+      <div v-if="rowMenuRow && rowMenuRefusal" class="thread-row-menu-refusal" role="alert" data-delete-refusal>
+        <p>{{ rowMenuRefusal.message }}</p>
+        <button v-if="rowMenuRefusal.remedy === 'stop'" type="button" class="thread-row-menu-remedy" :disabled="deleteBusy !== null" @click="onRowMenuStopAndDelete">
+          {{ deleteBusy === 'stopping' ? 'Stopping…' : 'Stop and delete' }}
+        </button>
+        <button v-else-if="rowMenuRefusal.remedy === 'archive'" type="button" class="thread-row-menu-remedy" @click="onRowMenuArchiveInstead">
+          Archive instead
         </button>
       </div>
     </BottomSheet>
@@ -276,6 +286,7 @@ import { useRelativeTimeClock } from '../../composables/useRelativeTimeClock'
 import { readThreadSummaryOnce } from '../../api/threadSummaryCache'
 import { togglePinIntent, type SetThreadPinnedIntent } from '../../utils/pinnedThreads'
 import type { UiProjectGroup, UiThread } from '../../types/codex'
+import type { DeleteRefusal } from '../../utils/chatDelete'
 import type { ChatActivityInput } from '../../utils/notificationActivity'
 import {
   buildChatsView,
@@ -338,6 +349,10 @@ const props = defineProps<{
    * pinned chats and his 6 latest, in one list (sessionRows), without folders or section headers.
    */
   compact?: boolean
+  /** Deletes a chat for good: null once it's gone, else why not and what Jo can do (chatDelete.ts). */
+  deleteChat?: (threadId: string) => Promise<DeleteRefusal | null>
+  /** Stop and delete, offered when a chat couldn't be deleted while it works. */
+  stopAndDeleteChat?: (threadId: string) => Promise<DeleteRefusal | null>
 }>()
 
 const { isMobile } = useMobile()
@@ -357,8 +372,6 @@ const emit = defineEmits<{
   'remove-project': [projectName: string]
   'reorder-project': [payload: { projectName: string; toIndex: number }]
   'reorder-thread': [payload: { threadId: string; toIndex: number; projectName?: string; threadIds?: string[] }]
-  /** Delete a chat for good, from a phone's row menu after a second tap. */
-  delete: [threadId: string]
   /** Send the Chats mic's last recording again, after it failed. */
   'retry-voice': []
 }>()
@@ -774,6 +787,13 @@ function rowProps(row: ChatRow, scope: ThreadDragScope | null, projectName = '',
     onRenameBlur: () => { if (!renameDictating.value) commitThreadRename(row) },
     onRenameBusy: (busy: boolean) => onRenameDictation(row, busy),
     onArchive: () => onArchiveClick(row),
+    deleteConfirm: !isMobile.value && deleteConfirmThreadId.value === threadId,
+    refusal: isMobile.value ? null : deleteRefusals.value[threadId] ?? null,
+    deleting: deletingThreadId.value === threadId,
+    onDelete: () => void onDeleteClick(row),
+    onStopAndDelete: () => void stopAndDelete(row),
+    onArchiveInstead: () => archiveInstead(row),
+    onDismissRefusal: () => dismissRefusal(threadId),
     onMenu: () => openRowMenu(row),
     onLeave: () => onThreadRowLeave(threadId),
     onKeydown: (event: KeyboardEvent) => { if (scope) onThreadKeyDown(event, threadId, scope, projectName) },
@@ -931,9 +951,13 @@ const rowMenuRow = ref<ChatRow | null>(null)
 const rowMenuArchiveConfirm = ref(false)
 const rowMenuDeleteConfirm = ref(false)
 
+/** Why the chat in the row menu is still here after Delete, until the menu closes. */
+const rowMenuRefusal = ref<DeleteRefusal | null>(null)
+
 function openRowMenu(row: ChatRow): void {
   rowMenuArchiveConfirm.value = false
   rowMenuDeleteConfirm.value = false
+  rowMenuRefusal.value = null
   rowMenuRow.value = row
 }
 
@@ -941,18 +965,100 @@ function closeRowMenu(): void {
   rowMenuRow.value = null
   rowMenuArchiveConfirm.value = false
   rowMenuDeleteConfirm.value = false
+  rowMenuRefusal.value = null
 }
 
-function onRowMenuDelete(): void {
+// ── Deleting ────────────────────────────────────────────────────────────
+
+/** A delete under way, from the row menu or a desktop row: deleting, or stopping the chat first. */
+const deleteBusy = ref<'deleting' | 'stopping' | null>(null)
+const deletingThreadId = ref('')
+/** With a mouse, Delete waits for a second click, as Archive does. */
+const deleteConfirmThreadId = ref('')
+/** Desktop rows a delete was refused for, with why: said under the row until dismissed. */
+const deleteRefusals = ref<Record<string, DeleteRefusal>>({})
+
+/**
+ * Deletes the chat, or stops it and deletes it, and answers with why not. Its pin goes only once
+ * it's gone, so a chat the server keeps stays pinned.
+ */
+async function runDelete(row: ChatRow, how: 'delete' | 'stop'): Promise<DeleteRefusal | null> {
+  const remove = how === 'stop' ? props.stopAndDeleteChat : props.deleteChat
+  if (!remove || deleteBusy.value) return null
+  deleteBusy.value = how === 'stop' ? 'stopping' : 'deleting'
+  deletingThreadId.value = row.threadId
+  try {
+    const refusal = await remove(row.threadId)
+    if (!refusal && isPinned(row.threadId)) emit('set-thread-pinned', { threadId: row.threadId, pinned: false })
+    return refusal
+  } finally {
+    deleteBusy.value = null
+    deletingThreadId.value = ''
+  }
+}
+
+async function onRowMenuDelete(): Promise<void> {
   const row = rowMenuRow.value
   if (!row) return
   if (!rowMenuDeleteConfirm.value) {
     rowMenuDeleteConfirm.value = true
     return
   }
+  await finishRowMenuDelete(row, 'delete')
+}
+
+async function onRowMenuStopAndDelete(): Promise<void> {
+  const row = rowMenuRow.value
+  if (row) await finishRowMenuDelete(row, 'stop')
+}
+
+/** The row menu stays open while it deletes: closed once the chat is gone, else saying why. */
+async function finishRowMenuDelete(row: ChatRow, how: 'delete' | 'stop'): Promise<void> {
+  rowMenuRefusal.value = null
+  const refusal = await runDelete(row, how)
+  if (rowMenuRow.value?.threadId !== row.threadId) return
+  if (refusal) {
+    rowMenuDeleteConfirm.value = false
+    rowMenuRefusal.value = refusal
+  } else {
+    closeRowMenu()
+  }
+}
+
+function onRowMenuArchiveInstead(): void {
+  const row = rowMenuRow.value
+  if (!row) return
   closeRowMenu()
-  if (isPinned(row.threadId)) emit('set-thread-pinned', { threadId: row.threadId, pinned: false })
-  emit('delete', row.threadId)
+  archiveThread(row)
+}
+
+async function onDeleteClick(row: ChatRow): Promise<void> {
+  if (deleteConfirmThreadId.value !== row.threadId) {
+    archiveConfirmThreadId.value = ''
+    deleteConfirmThreadId.value = row.threadId
+    return
+  }
+  dismissRefusal(row.threadId)
+  const refusal = await runDelete(row, 'delete')
+  deleteConfirmThreadId.value = ''
+  if (refusal) deleteRefusals.value = { ...deleteRefusals.value, [row.threadId]: refusal }
+}
+
+async function stopAndDelete(row: ChatRow): Promise<void> {
+  const refusal = await runDelete(row, 'stop')
+  dismissRefusal(row.threadId)
+  if (refusal) deleteRefusals.value = { ...deleteRefusals.value, [row.threadId]: refusal }
+}
+
+function archiveInstead(row: ChatRow): void {
+  dismissRefusal(row.threadId)
+  archiveThread(row)
+}
+
+function dismissRefusal(threadId: string): void {
+  if (!(threadId in deleteRefusals.value)) return
+  const { [threadId]: _dismissed, ...rest } = deleteRefusals.value
+  deleteRefusals.value = rest
 }
 
 // ── Landing ─────────────────────────────────────────────────────────────
@@ -1043,6 +1149,9 @@ function onStartNewThread(projectName: string): void {
 function onThreadRowLeave(threadId: string): void {
   if (archiveConfirmThreadId.value === threadId) {
     archiveConfirmThreadId.value = ''
+  }
+  if (deleteConfirmThreadId.value === threadId && deletingThreadId.value !== threadId) {
+    deleteConfirmThreadId.value = ''
   }
 }
 
@@ -2130,6 +2239,43 @@ onBeforeUnmount(() => {
 
 .thread-row-menu-icon {
   @apply h-5 w-5 shrink-0;
+}
+
+.thread-row-menu-item:disabled {
+  opacity: 0.6;
+}
+
+/* Why the chat is still here, under the menu, with what Jo can do instead. */
+.thread-row-menu-refusal {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  margin-top: 12px;
+  padding: 14px 16px;
+  border-radius: var(--radius-card);
+  background: color-mix(in srgb, var(--status-danger) 10%, var(--surface-card));
+  color: var(--text-primary);
+  font-size: 15px;
+  line-height: 21px;
+}
+
+.thread-row-menu-refusal p {
+  margin: 0;
+}
+
+.thread-row-menu-remedy {
+  min-height: 44px;
+  padding: 0 18px;
+  border-radius: var(--radius-pill);
+  background: var(--text-primary);
+  color: var(--content-bg);
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.thread-row-menu-remedy:disabled {
+  opacity: 0.6;
 }
 
 /*

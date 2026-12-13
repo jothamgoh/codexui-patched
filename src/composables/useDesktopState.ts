@@ -4978,6 +4978,14 @@ export function useDesktopState() {
     }
   }
 
+  /**
+   * Stops a chat's reply whether or not it is open, for Stop and delete: Claude stops whichever reply
+   * its chat runs, Codex the one on record.
+   */
+  async function stopThreadById(threadId: string): Promise<void> {
+    await interruptThreadTurn(threadId, activeTurnIdByThreadId.value[threadId] || 'current')
+  }
+
   async function rollbackSelectedThread(turnIndex: number): Promise<void> {
     const threadId = selectedThreadId.value
     if (!threadId) return
@@ -5582,6 +5590,7 @@ export function useDesktopState() {
     archiveThreadById,
     unarchiveThreadById,
     deleteThreadById,
+    stopThreadById,
     renameThread,
     createThreadWithGoal,
     sendMessageToSelectedThread,

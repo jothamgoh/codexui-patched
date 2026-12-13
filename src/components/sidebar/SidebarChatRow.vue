@@ -108,16 +108,41 @@
             <span v-if="archiveConfirm">confirm</span>
             <IconTablerArchive v-else class="thread-icon" />
           </button>
+          <button
+            class="thread-archive-button thread-delete-button"
+            :data-confirm="deleteConfirm"
+            type="button"
+            :title="deleteConfirm ? 'Click again to delete it for good' : 'Delete chat'"
+            :aria-label="deleteConfirm ? `Confirm: delete ${row.title} for good` : `Delete ${row.title}`"
+            :disabled="deleting"
+            @click="emit('delete')"
+          >
+            <span v-if="deleting">deleting…</span>
+            <span v-else-if="deleteConfirm">delete</span>
+            <Trash2 v-else class="thread-icon" />
+          </button>
         </span>
       </template>
     </SidebarMenuRow>
+    <!-- With a mouse: why the chat is still here after Delete, under it, with what Jo can do instead. -->
+    <div v-if="refusal" class="chat-row-refusal" role="alert" data-delete-refusal>
+      <p class="chat-row-refusal-text">{{ refusal.message }}</p>
+      <div class="chat-row-refusal-actions">
+        <button v-if="refusal.remedy === 'stop'" type="button" class="chat-row-refusal-action" :disabled="deleting" @click="emit('stop-and-delete')">
+          {{ deleting ? 'Stopping…' : 'Stop and delete' }}
+        </button>
+        <button v-else-if="refusal.remedy === 'archive'" type="button" class="chat-row-refusal-action" @click="emit('archive-instead')">Archive instead</button>
+        <button type="button" class="chat-row-refusal-dismiss" @click="emit('dismiss-refusal')">Dismiss</button>
+      </div>
+    </div>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, type Component } from 'vue'
-import { Bot, ListChecks } from '@lucide/vue'
+import { Bot, ListChecks, Trash2 } from '@lucide/vue'
 import { useMobile } from '../../composables/useMobile'
+import type { DeleteRefusal } from '../../utils/chatDelete'
 import { chatRowMarks, type ChatRow, type ChatRowGlyph, type ChatRowLine, type ChatRowState } from '../../utils/chatsView'
 import type { InboxState } from '../../utils/notificationActivity'
 import BackgroundWorkMark from '../content/BackgroundWorkMark.vue'
@@ -157,6 +182,12 @@ const props = defineProps<{
   archiveConfirm: boolean
   /** Marks a pinned chat whatever its state: the desktop sidebar's short list has no Pinned header. */
   pinMark?: boolean
+  /** With a mouse, Delete waits for a second click. */
+  deleteConfirm?: boolean
+  /** Deleting it, or stopping it to delete it. */
+  deleting?: boolean
+  /** Why it couldn't be deleted, said under the row with mouse. */
+  refusal?: DeleteRefusal | null
 }>()
 
 const renameDraft = defineModel<string>('renameDraft', { default: '' })
@@ -170,6 +201,10 @@ const emit = defineEmits<{
   'rename-blur': []
   'rename-busy': [busy: boolean]
   archive: []
+  delete: []
+  'stop-and-delete': []
+  'archive-instead': []
+  'dismiss-refusal': []
   menu: []
   leave: []
   keydown: [event: KeyboardEvent]
@@ -502,6 +537,61 @@ span.thread-status-indicator.is-background {
   @apply h-6 w-auto px-2 font-medium;
   background: color-mix(in srgb, var(--status-danger) 12%, transparent);
   color: var(--status-danger);
+}
+
+.thread-delete-button:disabled {
+  opacity: 0.7;
+}
+
+/* Why a delete didn't happen, under the row, in the danger colour's softest tint. */
+.chat-row-refusal {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 2px 4px 6px 36px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--status-danger) 10%, var(--surface-card));
+  color: var(--text-primary);
+  font-size: 12.5px;
+  line-height: 17px;
+}
+
+.chat-row-refusal-text {
+  margin: 0;
+}
+
+.chat-row-refusal-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.chat-row-refusal-action,
+.chat-row-refusal-dismiss {
+  min-height: 28px;
+  padding: 0 12px;
+  border-radius: var(--radius-pill);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.chat-row-refusal-action {
+  background: var(--text-primary);
+  color: var(--content-bg);
+}
+
+.chat-row-refusal-action:disabled {
+  opacity: 0.6;
+}
+
+.chat-row-refusal-dismiss {
+  color: var(--text-secondary);
+}
+
+.chat-row-refusal-dismiss:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
 }
 
 .thread-rename-input {

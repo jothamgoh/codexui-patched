@@ -25,20 +25,58 @@ import {
   type InboxTone,
 } from './notificationActivity'
 import { compactNotificationText, firstPlainSentence } from './notificationText'
-import { dayClockWords, daysFromToday, nextRunWords } from './scheduleParts'
+import { dayClockWords, nextRunWords } from './scheduleParts'
 import type { RepeatTiming } from './schedulesView'
 
 /**
- * The Tasks screen, as Duet's: one list per channel, each row saying its own state, in the order
- * that matters to Jo: what needs him, what runs, what is ready for review, what repeats, his own
- * to-dos, then what chats suggest, and what is resolved folded away at the end. Tasks are to-dos
- * (his own, or suggested by a chat, started as a chat or not) and the cards chats post. Kept free
- * of Vue so the tests can load it.
+ * The Tasks screen, as Duet's: one list per channel in folding groups (TaskGroupId), each row saying
+ * its own state, in the order that matters to Jo: what needs him, what runs, what is ready for
+ * review, his own to-dos, then what chats suggest; then what can wait, what repeats, and what is
+ * resolved, folded away at the end. Tasks are to-dos (his own, or suggested by a chat, started as a
+ * chat or not) and the cards chats post. Kept free of Vue so the tests can load it.
  */
 
-export type TasksFilter = 'today' | 'all'
-/** Today shows Jo's own to-dos due within this many days, so a deadline is in sight before its day. */
+/**
+ * Jo's own to-dos due within this many days are Important, so a deadline is in sight before its
+ * day; one due later, added before today, waits in Later.
+ */
 export const DUE_SOON_DAYS = 7
+
+/**
+ * The list's groups, top to bottom, each under a header that folds it, as Duet's "Important · 9":
+ * - Important: what needs Jo, what's at work, queued or ready for review, his to-dos due within
+ *   DUE_SOON_DAYS (overdue, undated, or added today, whenever due), ideas he hasn't started, and Idle
+ *   tasks that moved today. Open until he folds it.
+ * - Later: his to-dos due further out, and Idle tasks that last moved before today. Folded.
+ * - Repeating: tasks that repeat, between runs. Folded.
+ * A group with no rows is left out. Resolved closes the list, apart (TasksView.resolved).
+ */
+export type TaskGroupId = 'important' | 'later' | 'repeating'
+export const TASK_GROUPS: readonly TaskGroupId[] = ['important', 'later', 'repeating']
+export type TaskGroup = { id: TaskGroupId; rows: TaskRow[] }
+
+/** Each fold on the list, the groups and Resolved, and whether it starts open: only Important does. */
+export type TaskFold = TaskGroupId | 'resolved'
+export const TASK_FOLDS_OPEN: Readonly<Record<TaskFold, boolean>> = { important: true, later: false, repeating: false, resolved: false }
+
+/**
+ * Which folds are open, from what this device saved (`{"later":true}`): each one as Jo last left it,
+ * whatever the channel, and the rest as they start. Anything unreadable is ignored.
+ */
+export function openTaskFolds(saved: string | null): Record<TaskFold, boolean> {
+  let stored: unknown = null
+  try {
+    stored = JSON.parse(saved ?? 'null')
+  } catch {
+    // Not ours, or cut short: every fold starts as it does on a new device.
+  }
+  const record: Record<string, unknown> = stored !== null && typeof stored === 'object' && !Array.isArray(stored) ? stored as Record<string, unknown> : {}
+  const open = (fold: TaskFold): boolean => {
+    const value = record[fold]
+    return typeof value === 'boolean' ? value : TASK_FOLDS_OPEN[fold]
+  }
+  return { important: open('important'), later: open('later'), repeating: open('repeating'), resolved: open('resolved') }
+}
 
 /**
  * A task row's state: its chat's, as the bell names it, or Idle, Duet's dotted grey ring: started,
@@ -115,12 +153,6 @@ export type TaskRow = {
   channelId?: string
 }
 
-/**
- * The open rows, in the order that matters to Jo, in one section, as Duet's list: on Everything's
- * screen every channel's, each from another channel tagged with it; on a channel's, its own.
- */
-export type TaskSection = { channelId: string; rows: TaskRow[] }
-
 /** Which tasks a screen shows: Everything shows all; a channel its own tasks and its chats' cards. */
 export type TaskScope = { channelId: string; channelThreadId: string | null }
 
@@ -144,18 +176,18 @@ export type TasksInput = {
   /** The home time zone, on whose clock repeats run and their rows say when; this device's when left out. */
   timeZone?: string
   scope: TaskScope
-  filter: TasksFilter
   /** The time now, in ms. */
   now: number
 }
 
 export type TasksView = {
-  /** Open rows, in one section (TaskSection), or none when there are none. */
-  sections: TaskSection[]
+  /**
+   * Every open row, in its group (TaskGroupId), in the order that matters to Jo: on Everything's
+   * screen every channel's, each from another channel tagged with it; on a channel's, its own.
+   */
+  groups: TaskGroup[]
   /** Ticked-off tasks, started tasks whose chat is marked done, and cards answered or closed by their chat; newest first. */
   resolved: TaskRow[]
-  /** Rows Today leaves to All: to-dos due after today, and what was resolved before today. */
-  hiddenToday: number
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000
@@ -419,9 +451,9 @@ export function restingRepeatLine(todo: TodoItem, row: TaskRow, timing: RepeatTi
   return { label: `Repeats ${repeat.when}`, update: repeat.failed ? `last run failed: ${repeat.failed}` : `next ${repeat.next}` }
 }
 
-/** An open row and where it goes; a repeating one sorts by its next run (`nextAt`) and shows in Today when it runs or ran today. */
-type Ranked = { rank: TaskRank; channelId: string; row: TaskRow; updatedAt: number; nextAt?: number; today?: boolean
-  /** When a to-do was added, in ms: one added today shows in Today, whenever it's due. */
+/** An open row and where it goes; a repeating one sorts by its next run (`nextAt`). */
+type Ranked = { rank: TaskRank; channelId: string; row: TaskRow; updatedAt: number; nextAt?: number
+  /** When a to-do was added, in ms: one added today is Important, whenever it's due. */
   addedAt?: number }
 
 /**
@@ -437,7 +469,19 @@ function sameRankOrder(left: Ranked, right: Ranked): number {
 }
 
 /**
- * The Tasks screen for a scope. Every channel's rows run in one order:
+ * Where an open row waits (TaskGroupId): a repeat between runs in Repeating; Jo's own to-do due more
+ * than DUE_SOON_DAYS out, added before today, and an Idle task that last moved before today, in
+ * Later; everything else in Important.
+ */
+function groupOf(entry: Ranked, today: number): TaskGroupId {
+  if (entry.rank === 'repeating') return 'repeating'
+  if (entry.rank === 'todo') return (entry.row.todo?.due?.inDays ?? 0) > DUE_SOON_DAYS && localDay(entry.addedAt ?? 0) < today ? 'later' : 'important'
+  if (entry.rank === 'idle') return localDay(timeOrZero(entry.row.at)) < today ? 'later' : 'important'
+  return 'important'
+}
+
+/**
+ * The Tasks screen for a scope: every open row in its group (groupOf), and in each group one order:
  * - Needs you: open decision cards, started tasks whose chat waits on Jo or failed, and answers
  *   that could not reach their chat.
  * - Working: started tasks whose chat is at work, and tasks a chat works on itself.
@@ -451,9 +495,7 @@ function sameRankOrder(left: Ranked, right: Ranked): number {
  * Within each, most recently updated first. Everything's screen shows every channel's rows in this
  * one order, as Duet's list does, each from another channel tagged with it; a card belongs to the
  * channel whose chat, or whose task's chat, posted it. Resolved rows come apart, newest first: done
- * tasks, answered cards, and cards their chat closed. Today leaves out to-dos due more than a week
- * out that were added before today, repeats that neither run nor ran today, Idle tasks that last
- * moved before today, and what was resolved before today; All shows them.
+ * tasks, answered cards, and cards their chat closed, whenever that was.
  */
 export function buildTasks(input: TasksInput): TasksView {
   const { scope, now } = input
@@ -527,14 +569,12 @@ export function buildTasks(input: TasksInput): TasksView {
   const resting = (item: TodoItem, row: TaskRow & { todo: TaskTodo }, timing: RepeatTiming): Ranked => {
     const { lookupThreadId: _lookup, resolvedAt: _resolved, ...kept } = row
     const repeat = repeatWords(timing, now, zone, true)
-    const ranToday = timing.lastRunAtIso !== null && daysFromToday(timing.lastRunAtIso, now, zone) === 0
     return {
       rank: 'repeating',
       channelId: todoChannelId(item),
       row: { ...kept, ...restingRowLine(item, timing, repeat), todo: { ...row.todo, due: null, startable: false, repeat } },
       updatedAt: timeOrZero(item.updatedAtIso),
       nextAt: timeOrZero(timing.nextAtIso),
-      today: ranToday || daysFromToday(timing.nextAtIso, now, zone) <= 0,
     }
   }
   const openCards = shownInboxCards(scopedCards, now, input.answeringCardIds)
@@ -577,26 +617,8 @@ export function buildTasks(input: TasksInput): TasksView {
     if (card.status === 'closed') resolved.push(closedRow(card))
   }
 
-  let hiddenToday = 0
-  const keepToday = <T>(rows: T[], test: (row: T) => boolean): T[] => {
-    if (input.filter !== 'today') return rows
-    const kept = rows.filter(test)
-    hiddenToday += rows.length - kept.length
-    return kept
-  }
-  // Today keeps to-dos due this week or added today (a chat's new to-dos show where Jo looks, and
-  // "Book the car by Sun 20 Dec" stays in sight before its day, as Duet's "Due 17 Dec" rows do),
-  // repeats that run or ran today, and Idle tasks that moved today.
-  const open = keepToday(ranked, (entry) => {
-    if (entry.rank === 'todo') return (entry.row.todo?.due?.inDays ?? 0) <= DUE_SOON_DAYS || localDay(entry.addedAt ?? 0) >= today
-    if (entry.rank === 'repeating') return entry.today === true
-    if (entry.rank === 'idle') return localDay(timeOrZero(entry.row.at)) >= today
-    return true
-  })
-  const shownResolved = keepToday(resolved, (row) => localDay(timeOrZero(row.resolvedAt)) >= today)
-
   const ordered = TASK_RANKS.flatMap((rank) => {
-    const rows = open.filter((entry) => entry.rank === rank)
+    const rows = ranked.filter((entry) => entry.rank === rank)
     // Jo's own to-dos keep their due order.
     return rank === 'todo' ? rows : rows.sort(sameRankOrder)
   })
@@ -611,19 +633,20 @@ export function buildTasks(input: TasksInput): TasksView {
     return { ...row, channelId, ...(fromChannelChat ? { context: '' } : {}) }
   }
   const rowChannel = (row: TaskRow): string => (row.todo ? todoChannelId(row.todo.item) : row.card ? cardChannel(row.card.item) : EVERYTHING_CHANNEL_ID)
-  const rows = ordered.map((entry) => tag(entry.row, entry.channelId))
-  const sections = rows.length > 0 ? [{ channelId: scope.channelId, rows }] : []
+  const groups = TASK_GROUPS.flatMap((id): TaskGroup[] => {
+    const rows = ordered.filter((entry) => groupOf(entry, today) === id).map((entry) => tag(entry.row, entry.channelId))
+    return rows.length > 0 ? [{ id, rows }] : []
+  })
 
   return {
-    sections,
-    resolved: shownResolved.map((row) => tag(row, rowChannel(row))).sort((left, right) => timeOrZero(right.resolvedAt) - timeOrZero(left.resolvedAt)),
-    hiddenToday,
+    groups,
+    resolved: resolved.map((row) => tag(row, rowChannel(row))).sort((left, right) => timeOrZero(right.resolvedAt) - timeOrZero(left.resolvedAt)),
   }
 }
 
-/** How many open rows need Jo: a channel's badge, the Tasks tab's dot. */
+/** How many open rows need Jo, whatever their group: a channel's badge, the Tasks tab's dot. */
 export function tasksNeedingYou(view: TasksView): number {
-  return view.sections.reduce((count, section) => count + section.rows.filter((row) => row.state === 'needs_ok' || row.state === 'needs_answer' || row.state === 'failed').length, 0)
+  return view.groups.reduce((count, group) => count + group.rows.filter((row) => row.state === 'needs_ok' || row.state === 'needs_answer' || row.state === 'failed').length, 0)
 }
 
 /** A channel's mark in the channels drawer, as Duet marks one: something in it needs Jo, or it has news. */
@@ -646,7 +669,7 @@ export function channelDots(input: Omit<TasksInput, 'scope' | 'channels'>, chann
       scope: isRootChannel(channel) ? EVERYTHING_SCOPE : { channelId: channel.id, channelThreadId: channel.threadId },
     })
     if (tasksNeedingYou(view) > 0) dots[channel.id] = 'attention'
-    else if ((channel.threadId !== null && unreadChats.has(channel.threadId)) || view.sections.some((section) => section.rows.some((row) => row.unread))) dots[channel.id] = 'unread'
+    else if ((channel.threadId !== null && unreadChats.has(channel.threadId)) || view.groups.some((group) => group.rows.some((row) => row.unread))) dots[channel.id] = 'unread'
   }
   return dots
 }
@@ -669,14 +692,16 @@ export function resolvedByDay(rows: readonly TaskRow[], now: number): Array<{ la
   return days
 }
 
-/** The rows that match a search, section by section: title, line, chat, a to-do's note and repeat, and a card's summary. */
+/**
+ * The rows that match a search, in every group, folded or not, each match kept in its own group:
+ * title, line, chat, a to-do's note and repeat, and a card's summary. A group with no match goes.
+ */
 export function searchTasks(view: TasksView, query: string): TasksView {
   if (!searchText(query)) return view
   const repeat = (row: TaskRow) => (row.todo?.repeat ? `Repeats ${row.todo.repeat.when}` : '')
   const matches = (row: TaskRow) => matchesSearch(query, [row.title, row.update, row.context, row.stateLabel, row.todo?.item.note, repeat(row), row.card?.item.summary])
   return {
-    ...view,
-    sections: view.sections.map((section) => ({ ...section, rows: section.rows.filter(matches) })).filter((section) => section.rows.length > 0),
+    groups: view.groups.map((group) => ({ ...group, rows: group.rows.filter(matches) })).filter((group) => group.rows.length > 0),
     resolved: view.resolved.filter(matches),
   }
 }

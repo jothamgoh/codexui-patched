@@ -27,20 +27,8 @@
         <button class="tasks-tool" type="button" aria-label="Search tasks" title="Search" @click="startSearch">
           <Search />
         </button>
-        <button
-          class="tasks-tool"
-          :class="{ 'is-active': filter === 'all' }"
-          type="button"
-          :aria-label="`Show: ${filter === 'all' ? 'All' : 'Today'}. Change`"
-          :title="filter === 'all' ? 'Showing all' : 'Showing today'"
-          data-tasks-filter
-          @click="filterOpen = true"
-        >
-          <ListFilter />
-        </button>
       </template>
     </div>
-    <OptionSheet v-model:open="filterOpen" title="Show" :model-value="filter" :options="FILTER_OPTIONS" @update:model-value="filter = $event as TasksFilter" />
     <BottomSheet v-model:open="channelsOpen" title="Channels">
       <div class="tasks-channels" role="listbox" aria-label="Channels">
         <button
@@ -71,13 +59,18 @@
       </p>
 
       <template v-if="listSections.length > 0">
-        <section v-for="section in listSections" :key="section.key" class="tasks-group" :aria-label="section.label" :data-task-group="section.group">
-          <h2 v-if="section.header" class="tasks-group-title">
-            <button class="tasks-group-toggle" type="button" :aria-expanded="section.header.open" @click="section.header.toggle">
-              <span class="tasks-group-name">{{ section.header.title }}</span><span class="tasks-group-count">· {{ section.header.count }}</span>
-              <ChevronDown v-if="section.header.open" aria-hidden="true" />
+        <p v-if="calm" class="tasks-calm">Nothing needs you now</p>
+        <section v-for="section in listSections" :key="section.fold" class="tasks-group" :aria-label="section.label" :data-task-group="section.fold">
+          <!-- Duet's "Important · 9 ⌄" and "Later · 4 ›": a tap folds or unfolds the group. A search shows every match unfolded, so its headers only name the groups. -->
+          <h2 class="tasks-group-title">
+            <button v-if="!matching" class="tasks-group-toggle" type="button" :aria-expanded="section.open" @click="toggleFold(section.fold)">
+              <span class="tasks-group-name">{{ section.label }}</span><span class="tasks-group-count">· {{ section.count }}</span>
+              <ChevronDown v-if="section.open" aria-hidden="true" />
               <ChevronRight v-else aria-hidden="true" />
             </button>
+            <span v-else class="tasks-group-toggle">
+              <span class="tasks-group-name">{{ section.label }}</span><span class="tasks-group-count">· {{ section.count }}</span>
+            </span>
           </h2>
           <template v-for="entry in section.entries" :key="entry.key">
             <h3 v-if="entry.kind === 'day'" class="tasks-day">{{ entry.label }}</h3>
@@ -90,7 +83,7 @@
               :saving="isSaving(entry.row.todo.item.id)"
               :starting="isStarting(entry.row.todo.item.id)"
               :channel="channelOf(entry.row)"
-              :made="section.group === 'tasks' ? latestMade.get(entry.row.todo.item.id) ?? null : null"
+              :made="section.fold !== 'resolved' ? latestMade.get(entry.row.todo.item.id) ?? null : null"
               @open="openTodo(entry.row)"
               @details="openTodo(entry.row)"
               @toggle="void toggleTodo(entry.row)"
@@ -126,9 +119,6 @@
             </InboxRow>
           </template>
         </section>
-        <button v-if="filter === 'today' && !searching && view.hiddenToday > 0" class="tasks-more" type="button" @click="filter = 'all'">
-          {{ view.hiddenToday }} more in All
-        </button>
       </template>
 
       <div v-else-if="searching && query.trim()" class="tasks-empty">
@@ -144,9 +134,6 @@
       <div v-else class="tasks-empty">
         <p class="tasks-empty-title">{{ emptyTitle }}</p>
         <p class="tasks-empty-text">{{ emptyText }}</p>
-        <button v-if="filter === 'today' && view.hiddenToday > 0" class="tasks-more is-centred" type="button" @click="filter = 'all'">
-          {{ view.hiddenToday }} more in All
-        </button>
       </div>
     </div>
 
@@ -163,7 +150,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Check, ChevronDown, ChevronRight, ListFilter, LoaderCircle, Search, X } from '@lucide/vue'
+import { Check, ChevronDown, ChevronRight, LoaderCircle, Search, X } from '@lucide/vue'
 import BottomSheet from '@/components/ui/sheet/BottomSheet.vue'
 import { useChannels } from '../../../composables/useChannels'
 import { useChatActivityFeed } from '../../../composables/useChatActivityFeed'
@@ -173,24 +160,22 @@ import { useTaskPage } from '../../../composables/useTaskPage'
 import { useTaskStates } from '../../../composables/useTaskStates'
 import { useThreadOutcomes } from '../../../composables/useThreadOutcomes'
 import { useTodos } from '../../../composables/useTodos'
-import type { TodoItem } from '../../../api/chatTasks'
 import type { MadeAskResult } from '../../../types/made'
 import { EVERYTHING_CHANNEL_ID } from '../../../types/channels'
-import { todoDue } from '../../../utils/inboxTasks'
 import { chatStatusReader } from '../../../utils/notificationActivity'
 import { formatCompactRelativeTime } from '../../../utils/relativeTime'
 import {
   buildTasks,
   cardInScope,
+  openTaskFolds,
   resolvedByDay,
   searchTasks,
   todoChannelId,
+  type TaskFold,
   type TaskRow,
-  type TasksFilter,
 } from '../../../utils/tasksView'
 import ChannelIcon from '../channels/ChannelIcon.vue'
 import FilePreviewSheet, { type FilePreview } from '../chat/FilePreviewSheet.vue'
-import OptionSheet, { type SheetOption } from '../chrome/OptionSheet.vue'
 import { latestMadeByTask } from '../chat/madeFiles'
 import { useMadeList } from '../chat/useMadeList'
 import InboxCardOptions from '../inbox/InboxCardOptions.vue'
@@ -202,14 +187,16 @@ import TodoRow from './TodoRow.vue'
 
 /**
  * Duet's Tasks screen for the channel Jo is in: its title is the channel filter ("All channels ▾"
- * for Everything's, which holds every channel's tasks), then search and a filter icon that holds
- * Today and All. Then the rows buildTasks orders in one list (on Everything's screen every channel's, each from another channel tagged with it),
- * tasks that repeat waiting between runs with when they run next, Resolved folded at the end, and
- * "Add a task…" at the foot. Each row says its own state, and a task's newest page, document or
- * picture shows as a small card under it, which opens its preview. Rows open the task (its
- * conversation once started, its page before) or a card's sheet; an idea's Start starts it at
- * once; a decision can be answered from its row, with a few seconds to undo. `/#/tasks?card=<id>`,
- * a card's push, opens that card's sheet here, and `?channel=<id>` that channel's tasks.
+ * for Everything's, which holds every channel's tasks), then search. Then every open task in one
+ * list, in the groups buildTasks makes (on Everything's screen every channel's, each from another
+ * channel tagged with it), each under a header that folds it, as Duet's "Important · 9 ⌄":
+ * Important open, Later and Repeating folded, then Resolved, folded, by day; each group stays as
+ * Jo last left it on this device. "Add a task…" sits at the foot. Each row says its own state, and a
+ * task's newest page, document or picture shows as a small card under it, which opens its preview.
+ * Rows open the task (its conversation once started, its page before) or a card's sheet; an idea's
+ * Start starts it at once; a decision can be answered from its row, with a few seconds to undo.
+ * `/#/tasks?card=<id>`, a card's push, opens that card's sheet here, and `?channel=<id>` that
+ * channel's tasks.
  */
 const props = defineProps<{
   /** The time now, in ms. */
@@ -218,14 +205,17 @@ const props = defineProps<{
   chatTitle: (threadId: string) => string
 }>()
 
-/**
- * Today and All, behind the filter icon as in Duet's newest Tasks: Today, the default, keeps what
- * matters today and says how many more All holds at the end of the list.
- */
-const FILTER_OPTIONS: SheetOption[] = [
-  { value: 'today', label: 'Today', description: 'What needs you, what’s at work, what’s due this week, and what’s new today' },
-  { value: 'all', label: 'All', description: 'Every open task, and Resolved by day' },
-]
+/** Where this device keeps which groups Jo left open: one setting for every channel's list. */
+const FOLDS_KEY = 'codexui.tasks.folds.v1'
+const FOLD_LABELS: Readonly<Record<TaskFold, string>> = { important: 'Important', later: 'Later', repeating: 'Repeating', resolved: 'Resolved' }
+
+function readFolds(): Record<TaskFold, boolean> {
+  try {
+    return openTaskFolds(window.localStorage.getItem(FOLDS_KEY))
+  } catch {
+    return openTaskFolds(null)
+  }
+}
 
 const route = useRoute()
 const router = useRouter()
@@ -237,12 +227,11 @@ const channels = useChannels()
 const schedules = useSchedules()
 const { outcomes: lookedUpOutcomes, want: wantOutcomes } = useThreadOutcomes()
 
-const filter = ref<TasksFilter>('today')
-const filterOpen = ref(false)
 const channelsOpen = ref(false)
 /** The search text while the search field shows, else null. */
 const search = ref<string | null>(null)
-const resolvedOpen = ref(false)
+/** Which groups are open, as Jo last left each one on this device. */
+const folds = ref(readFolds())
 const error = ref('')
 const listRef = ref<HTMLElement | null>(null)
 const searchInput = ref<HTMLInputElement | null>(null)
@@ -288,41 +277,48 @@ const view = computed(() => buildTasks({
   repeats: schedules.repeatTimings.value,
   timeZone: schedules.snapshot.value?.timeZone,
   scope: scope.value,
-  // The search looks through everything.
-  filter: searching.value ? 'all' : filter.value,
   now: props.now,
 }))
 const shown = computed(() => searching.value ? searchTasks(view.value, query.value) : view.value)
 const matching = computed(() => searching.value && query.value.trim() !== '')
-const resolvedShown = computed(() => resolvedOpen.value || matching.value)
+/** Nothing needs Jo: Important is empty, and the list says so calmly above the folded groups. */
+const calm = computed(() => !matching.value && !shown.value.groups.some((group) => group.id === 'important'))
 
 type ListEntry = { kind: 'day'; key: string; label: string } | { kind: 'row'; key: string; row: TaskRow }
-type ListHeader = { title: string; count: number; open: boolean; toggle: () => void }
-type ListSection = { key: string; label: string; group: 'tasks' | 'resolved'; header: ListHeader | null; entries: ListEntry[] }
+/** A group on the list: its header's name and count, whether it's open, and the rows it shows then. */
+type ListSection = { fold: TaskFold; label: string; count: number; open: boolean; entries: ListEntry[] }
 
 const rowEntries = (rows: TaskRow[]): ListEntry[] => rows.map((row) => ({ kind: 'row', key: row.key, row }))
 
 /**
- * What the list shows, top to bottom: the open rows in one list, as Duet's, then Resolved, folded
- * until opened, and in All by the day each was resolved. A search opens the fold.
+ * What the list shows, top to bottom: each group under its header, open or folded as Jo left it,
+ * then Resolved, by the day each was resolved. A search shows every match, in its group, unfolded.
  */
 const listSections = computed<ListSection[]>(() => {
-  const sections: ListSection[] = shown.value.sections.map((section) => ({ key: `tasks:${section.channelId}`, label: 'Tasks', group: 'tasks', header: null, entries: rowEntries(section.rows) }))
+  const section = (fold: TaskFold, count: number, entries: () => ListEntry[]): ListSection => {
+    const open = matching.value || folds.value[fold]
+    return { fold, label: FOLD_LABELS[fold], count, open, entries: open ? entries() : [] }
+  }
+  const sections = shown.value.groups.map((group) => section(group.id, group.rows.length, () => rowEntries(group.rows)))
   const resolved = shown.value.resolved
   if (resolved.length > 0) {
-    const byDay = filter.value === 'all' && !searching.value ? resolvedByDay(resolved, props.now) : [{ label: '', rows: resolved }]
-    const entries = byDay.flatMap((day): ListEntry[] => [...(byDay.length > 1 ? [{ kind: 'day' as const, key: `day:${day.label}`, label: day.label }] : []), ...rowEntries(day.rows)])
-    sections.push({
-      key: 'resolved',
-      label: 'Resolved',
-      group: 'resolved',
-      header: { title: 'Resolved', count: resolved.length, open: resolvedShown.value, toggle: () => { resolvedOpen.value = !resolvedOpen.value } },
-      entries: resolvedShown.value ? entries : [],
-    })
+    sections.push(section('resolved', resolved.length, () => {
+      const byDay = matching.value ? [{ label: '', rows: resolved }] : resolvedByDay(resolved, props.now)
+      return byDay.flatMap((day): ListEntry[] => [...(byDay.length > 1 ? [{ kind: 'day' as const, key: `day:${day.label}`, label: day.label }] : []), ...rowEntries(day.rows)])
+    }))
   }
   return sections
 })
-const shownRows = computed(() => [...shown.value.sections.flatMap((section) => section.rows), ...shown.value.resolved])
+const shownRows = computed(() => [...shown.value.groups.flatMap((group) => group.rows), ...shown.value.resolved])
+
+function toggleFold(fold: TaskFold): void {
+  folds.value = { ...folds.value, [fold]: !folds.value[fold] }
+  try {
+    window.localStorage.setItem(FOLDS_KEY, JSON.stringify(folds.value))
+  } catch {
+    // Private browsing: the groups start as they do on a new device next time.
+  }
+}
 
 /** A row's channel tag on Everything's list: the channel of a task or card from another channel. */
 function channelOf(row: TaskRow) {
@@ -427,10 +423,9 @@ function openTodo(row: TaskRow): void {
   else openTaskPage(todo.id)
 }
 
-/** A task due after today would vanish from Today as it is added: show All, where it is. */
-function onAdded(todo: TodoItem | null): void {
-  const due = todoDue(todo?.dueAtIso, new Date(props.now))
-  if (filter.value === 'today' && due && due.inDays > 0) filter.value = 'all'
+/** A task added here is new today, so it's Important: open the group if Jo folded it, to show it. */
+function onAdded(): void {
+  if (!folds.value.important) toggleFold('important')
 }
 
 function openCard(id: string): void {
@@ -523,7 +518,7 @@ watch(() => route.query.channel, (value) => {
   void router.replace({ query: next })
 }, { immediate: true })
 
-// A new channel shows from the top, on Today.
+// A new channel shows from the top.
 watch(() => channel.value.id, () => {
   search.value = null
   if (listRef.value) listRef.value.scrollTop = 0
@@ -608,12 +603,6 @@ void inboxCards.refresh()
 .tasks-tool svg {
   width: 21px;
   height: 21px;
-}
-
-/* All is on: the filter shows it, as a chosen chip does. */
-.tasks-tool.is-active {
-  background: var(--surface-active);
-  color: var(--text-primary);
 }
 
 .tasks-channels {
@@ -794,7 +783,7 @@ void inboxCards.refresh()
   font-weight: 400;
 }
 
-/* Duet's "Resolved · 2 ›". */
+/* Duet's "Important · 9 ⌄" and "Resolved · 2 ›". */
 .tasks-group-toggle {
   display: inline-flex;
   min-height: 44px;
@@ -818,7 +807,7 @@ void inboxCards.refresh()
   white-space: nowrap;
 }
 
-/* The day a resolved task was resolved, in All. */
+/* The day a resolved task was resolved. */
 .tasks-day {
   margin: 0;
   padding: 10px 16px 2px 50px;
@@ -828,18 +817,15 @@ void inboxCards.refresh()
   line-height: 18px;
 }
 
-.tasks-more {
-  display: flex;
-  min-height: 44px;
-  align-items: center;
-  padding: 0 16px 0 50px;
-  color: var(--text-tertiary);
-  font-size: 15px;
-  -webkit-tap-highlight-color: transparent;
-}
-
-.tasks-more.is-centred {
-  padding: 0 16px;
+/* Nothing in Important: said once, quietly, above the folded groups. */
+.tasks-calm {
+  margin: 0;
+  padding: 36px 32px 26px;
+  color: var(--text-primary);
+  font-family: var(--font-serif);
+  font-size: 22px;
+  line-height: 1.25;
+  text-align: center;
 }
 
 .tasks-empty {
@@ -917,7 +903,6 @@ void inboxCards.refresh()
 .tasks-channel:focus-visible,
 .tasks-search-cancel:focus-visible,
 .tasks-group-toggle:focus-visible,
-.tasks-more:focus-visible,
 .tasks-status-dismiss:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
@@ -930,8 +915,7 @@ void inboxCards.refresh()
     color: var(--text-primary);
   }
 
-  .tasks-group-toggle:hover,
-  .tasks-more:hover {
+  button.tasks-group-toggle:hover {
     color: var(--text-primary);
   }
 }

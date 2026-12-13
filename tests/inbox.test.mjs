@@ -677,7 +677,6 @@ test("a decision its chat closes stops floating, leaves the Tasks tab's dot and 
     chatStatus: () => ({ state: 'started', update: '', unread: false, at: '' }),
     chatTitle: (threadId) => (threadId === 'claude-everything' ? 'Everything' : ''),
     scope: EVERYTHING_SCOPE,
-    filter: 'all',
     now: nowMs,
   })
   const open = (await store.read()).items

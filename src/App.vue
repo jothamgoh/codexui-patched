@@ -1144,7 +1144,6 @@ const tasksBase = computed(() => ({
   answeringCardIds: inboxCards.answeringIds.value,
   chatStatus: chatStatusForTasks.value,
   chatTitle: chatTitleFor,
-  filter: 'all' as const,
   now: clockNow.value,
 }))
 /** Everything's Tasks, for the tab's dot and the sidebar's count. */
@@ -1168,7 +1167,7 @@ const macHealth = useProviderHealth({
 const tabDots = computed(() => {
   const dots: Partial<Record<PhoneTab, 'attention' | 'unread' | 'working'>> = {}
   if (tasksNeedYou.value > 0) dots.tasks = 'attention'
-  else if (everythingTasks.value.sections.some((section) => section.rows.some((row) => row.unread))) dots.tasks = 'unread'
+  else if (everythingTasks.value.groups.some((group) => group.rows.some((row) => row.unread))) dots.tasks = 'unread'
   const channelThread = currentChannel.value.threadId ? notificationThreads.value.find((thread) => thread.id === currentChannel.value.threadId) : null
   const chat = chatTabDot({ activity: channelActivityById.value, currentUnread: channelThread?.unread === true, onChatTab: phoneTab.value === 'chat' })
   if (chat) dots.chat = chat

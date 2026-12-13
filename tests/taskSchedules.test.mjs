@@ -393,8 +393,8 @@ test("a run that can't start leaves its task as it was, and the task's Repeating
   assert.equal(env.published.some((entry) => entry.method === TODOS_UPDATED_METHOD), false, 'open pages hear of no change to it')
 
   const snapshot = await env.scheduler.read()
-  const view = buildTasks({ todos: await env.todos.list(), cards: [], chatStatus: () => ({ state: 'finished', update: '', unread: false, at: '' }), chatTitle: () => '', repeats: repeatTimings(snapshot), timeZone: SINGAPORE, scope: EVERYTHING_SCOPE, filter: 'all', now: env.clock.now })
-  const [row] = view.sections[0].rows
+  const view = buildTasks({ todos: await env.todos.list(), cards: [], chatStatus: () => ({ state: 'finished', update: '', unread: false, at: '' }), chatTitle: () => '', repeats: repeatTimings(snapshot), timeZone: SINGAPORE, scope: EVERYTHING_SCOPE, now: env.clock.now })
+  const [row] = view.groups.find((group) => group.id === 'repeating').rows
   assert.deepEqual([row.title, row.stateLabel, row.update, row.todo.repeat.failed], [
     'Job radar daily summary',
     'Last run failed',
@@ -408,8 +408,8 @@ test("a run that can't start leaves its task as it was, and the task's Repeating
   await env.tickAt('2026-12-15T08:45:00.050')
   const latest = await env.todo(radar.id)
   assert.deepEqual([(await env.runs()).at(-1).status, latest.threadId, latest.completedAtIso], ['started', 'claude-run-1', null])
-  const next = buildTasks({ todos: [latest], cards: [], chatStatus: () => ({ state: 'working', update: 'Working', unread: false, at: '' }), chatTitle: () => '', repeats: repeatTimings(await env.scheduler.read()), timeZone: SINGAPORE, scope: EVERYTHING_SCOPE, filter: 'all', now: env.clock.now })
-  assert.equal(next.sections[0].rows[0].todo.repeat.failed, null, 'the failure goes once a run starts')
+  const next = buildTasks({ todos: [latest], cards: [], chatStatus: () => ({ state: 'working', update: 'Working', unread: false, at: '' }), chatTitle: () => '', repeats: repeatTimings(await env.scheduler.read()), timeZone: SINGAPORE, scope: EVERYTHING_SCOPE, now: env.clock.now })
+  assert.equal(next.groups.find((group) => group.id === 'important').rows[0].todo.repeat.failed, null, 'the failure goes once a run starts')
 })
 
 test("a run in the task's own chat reopens the task only once the chat takes its message: a busy chat until too late, or one that refuses it, leaves it done", async (t) => {

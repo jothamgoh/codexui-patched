@@ -1,5 +1,7 @@
 import type { LocationQuery, RouteLocationRaw } from 'vue-router'
+import type { TodoItem } from '../api/chatTasks'
 import type { Channel } from '../types/channels'
+import { taskOfChat } from './inboxTasks'
 import { queryWithoutActivityLink, type ActivityLink, type ChatsLanding } from './voiceLanding'
 
 /**
@@ -83,6 +85,16 @@ export function chatRoute(threadId: string, channels: readonly Channel[]): Route
 /** A started task opens as its conversation; one not started, as its page over the current view. */
 export function taskRoute(todoId: string): RouteLocationRaw {
   return { name: 'task', params: { todoId } }
+}
+
+/**
+ * Where a link to a chat lands when the chat is a started task's own (taskOfChat): that task, whose
+ * page holds its conversation. Null for any other chat, a chat that works on a task among its other
+ * work (runHere) included, which opens as itself.
+ */
+export function taskLandingForChat(threadId: string, todos: readonly Pick<TodoItem, 'id' | 'threadId' | 'runHere'>[]): RouteLocationRaw | null {
+  const task = taskOfChat(threadId, todos)
+  return task ? taskRoute(task.id) : null
 }
 
 /**

@@ -596,7 +596,7 @@
 
 <script setup lang="ts">
 import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch, watchEffect } from 'vue'
-import { Archive, ArrowLeft, Blocks, ChevronDown, Ellipsis, FileDiff, GitFork, ListChecks, ListTree, Menu, MessageCircle, Pencil, Pin, PinOff, Plus, Search, Square, TextAlignStart, Trash2, X } from '@lucide/vue'
+import { Archive, ArrowLeft, Blocks, ChevronDown, Ellipsis, FileDiff, GitFork, ListChecks, ListTree, Menu, Pencil, Pin, PinOff, Plus, Search, Square, TextAlignStart, Trash2, X } from '@lucide/vue'
 import { useRoute, useRouter } from 'vue-router'
 import DesktopLayout from './components/layout/DesktopLayout.vue'
 import SidebarThreadTree from './components/sidebar/SidebarThreadTree.vue'
@@ -627,7 +627,7 @@ import { provideTaskStates } from './composables/useTaskStates'
 import { useTodos } from './composables/useTodos'
 import { useTaskSeen } from './composables/useTaskSeen'
 import { EVERYTHING_CHANNEL_ID, type Channel } from './types/channels'
-import { activityLinkLanding, backAction, chatRoute, phoneTabFor, tasksColumnShows, tasksPanelFits as tasksPanelFitsOn, type PhoneTab } from './utils/appRoutes'
+import { activityLinkLanding, backAction, chatRoute, phoneTabFor, taskLandingForChat, tasksColumnShows, tasksPanelFits as tasksPanelFitsOn, type PhoneTab } from './utils/appRoutes'
 import { headName, type TaskMessageSender } from './utils/taskMessages'
 import { buildTasks, channelDots as channelDotsFor, EVERYTHING_SCOPE, restingRepeatLine, taskDoneByLabel, tasksDot, tasksNeedingYou, type ChannelDot } from './utils/tasksView'
 import { TASK_STATE_TONES } from './utils/taskStates'
@@ -1039,6 +1039,13 @@ watch(routeTodoId, (todoId) => {
   if (taskActionError.value?.todoId !== todoId) taskActionError.value = null
 })
 
+// A started task's conversation lives in its task: a link to its own chat (#/thread/<id>, from a
+// feed, a reply, a push or search) opens the task, with the conversation on its page.
+watch([() => route.name, routeThreadId, todosForTasks], ([name, threadId, todos]) => {
+  const landing = name === 'thread' ? taskLandingForChat(threadId, todos) : null
+  if (landing) void router.replace(landing)
+}, { immediate: true })
+
 // Phones: a task that has not started, is worked on in another chat (runHere), or is gone opens as
 // its page over the channel instead. A wide screen shows it beside the Tasks list (TaskDeskPane).
 watch([routeTodoId, todosLoaded, taskThreadId, isMobile], ([todoId, loaded, threadId, mobile]) => {
@@ -1296,11 +1303,13 @@ const tasksBase = computed(() => ({
 /** Everything's Tasks, for the tab's dot and the sidebar's count. */
 const everythingTasks = computed(() => buildTasks({ ...tasksBase.value, scope: EVERYTHING_SCOPE }))
 const tasksNeedYou = computed(() => tasksNeedingYou(everythingTasks.value))
-/** Chats waiting on Jo: an approval or a question, or a decision from a chat that has finished replying. */
+/** Chats Chats never lists: a channel's, which its channel shows, and a started task's own, which its task shows. */
+const unlistedChatIds = computed(() => new Set([...channelThreadIds.value, ...taskChatThreadIdSet.value]))
+/** Jo's own chats waiting on him: an approval or a question, or a decision from a chat that has finished replying. */
 const chatsNeedYouIds = computed(() => [...new Set([
   ...taskStates.activity.value.requestAttention.map((item) => item.threadId),
   ...decisionCardThreadIds.value,
-])])
+])].filter((threadId) => !unlistedChatIds.value.has(threadId)))
 /** Whether the chats show: a phone's Chats tab, or a wide screen's open sidebar. */
 const chatsShowing = computed(() => (isMobile.value ? isChatsRoute.value : !isSidebarCollapsed.value))
 /** Whether Codex and Claude can run chats: This Mac and its banner in Chats, read again while Chats shows. */
@@ -1321,7 +1330,7 @@ const tabDots = computed(() => {
   const chats = chatsTabDot({
     needsYou: chatsNeedYouIds.value,
     unread: taskStates.activity.value.unreadActivity.map((item) => item.threadId),
-    channelThreadIds: channelThreadIds.value,
+    channelThreadIds: unlistedChatIds.value,
     healthProblems: macHealth.problems.value.length,
   })
   if (chats) dots.chats = chats
@@ -1826,27 +1835,27 @@ async function saveRouteTask(edit: TaskEdit): Promise<void> {
 }
 
 /**
- * A started task's own rows in its ⋯ (TaskMenu), after the task's own (Not yet first, Rename, Move
- * to another channel): its details, its chat on its own, and Delete, after a second tap.
+ * A task's own rows in its ⋯ (TaskMenu) on its page, after the task's own (Not yet first, Rename,
+ * Move to another channel): its details, and Delete, after a second tap. Its conversation is on the
+ * page already, so there is no chat to open apart; deleting the task sends its conversation to
+ * Archive (taskChatArchive.ts), where it stays findable.
  */
 const routeTaskMenuRows = computed<MoreAction[]>(() => [
   { id: 'details', label: 'Details', note: 'Steps, decisions and updates, resources', icon: TextAlignStart, opens: true },
-  ...(taskThreadId.value ? [{ id: 'chat', label: 'Open chat', note: 'The task’s chat on its own', icon: MessageCircle, opens: true }] : []),
-  { id: 'delete', label: 'Delete task', note: 'Its chat stays in Chats', icon: Trash2, danger: true, confirm: 'Tap again to delete' },
+  { id: 'delete', label: 'Delete task', ...(taskThreadId.value ? { note: 'Its conversation goes to Archive' } : {}), icon: Trash2, danger: true, confirm: 'Tap again to delete' },
 ])
 
 function onTaskMenuAction(id: string): void {
   if (id === 'dismiss') void leaveTask()
   else if (id === 'note') (taskDetailsRef.value ?? taskDeskRef.value)?.editNote()
   else if (id === 'details') openRouteTaskDetails()
-  else if (id === 'chat') openRouteTaskAsChat()
   else if (id === 'delete') void deleteRouteTask()
 }
 
 /**
- * The ⋯ sheet's Delete, after its second tap: goes back and deletes the task (its chat stays),
- * leaving first, so the page never shows the task gone. If the delete fails, the task is back in
- * its list, and opens again saying why.
+ * The ⋯ sheet's Delete, after its second tap: goes back and deletes the task (its conversation goes
+ * to Archive), leaving first, so the page never shows the task gone. If the delete fails, the task
+ * is back in its list, and opens again saying why.
  */
 async function deleteRouteTask(): Promise<void> {
   const todo = routeTodo.value
@@ -1859,11 +1868,6 @@ async function deleteRouteTask(): Promise<void> {
     failTaskAction(todo.id, cause, 'Couldn’t delete the task')
     openTask(todo.id)
   }
-}
-
-function openRouteTaskAsChat(): void {
-  taskMenuOpen.value = false
-  if (taskThreadId.value) void router.push({ name: 'thread', params: { threadId: taskThreadId.value } })
 }
 
 /** The task's brief heads its page: Details, and a tap on the title, scroll back up to it. */

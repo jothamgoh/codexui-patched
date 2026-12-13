@@ -17,7 +17,9 @@ import { formatTimeAgo } from './relativeTime'
  * ones replying now, his pinned chats, the latest chats across folders, then the rest in their
  * folders. Each chat is listed once. The phone's Chats tab and the desktop sidebar both show it.
  * Like Duet's Sessions, it holds only Jo's own chats: a channel's chat is never listed, even while
- * it replies or needs him, since its channel shows that (channelActivity.ts).
+ * it replies or needs him, since its channel shows that (channelActivity.ts), and a started task's
+ * own chat lives in its task, whose row and page show it. A chat that works on a task among its
+ * other work (runHere) is Jo's own, and stays. Search still finds every chat.
  */
 
 /** How many chats Recent lists before the rest go into their folders. */
@@ -43,8 +45,8 @@ export type ChatRowState =
   | 'failed'
   | 'finished'
 
-/** What a chat is beyond one of Jo's own: a started task's chat, or another chat's helper. */
-export type ChatRowKind = 'chat' | 'task' | 'helper'
+/** What a chat is beyond one of Jo's own: another chat's helper. */
+export type ChatRowKind = 'chat' | 'helper'
 
 export type ChatRow = {
   threadId: string
@@ -110,7 +112,7 @@ export type ChatsViewInput = {
   decisions?: Record<string, { title: string; at: string }>
   /** Channels' chats, by the channel's name: never listed, but a helper's parent may be one. */
   channelNames?: Record<string, string>
-  /** Started tasks' chats. */
+  /** Started tasks' own chats (taskChatIds): never listed, as they live in their task. */
   taskThreadIds?: Iterable<string>
   organize?: ChatsOrganize
   /** How many chats Recent lists while organized by folder: 6, then 10 more for each Show more. */
@@ -141,14 +143,14 @@ export function buildChatsView(input: ChatsViewInput): ChatsView {
   for (const thread of chats.threads) threadById.set(thread.id, thread)
   for (const [threadId, thread] of Object.entries(input.pinnedThreads ?? {})) if (!threadById.has(threadId)) threadById.set(threadId, thread)
 
-  // A channel's chat is never listed, whatever it is doing: its channel shows that.
-  const isChannel = (threadId: string) => channelNames[threadId] !== undefined
+  // A channel's chat is never listed, whatever it is doing: its channel shows that. Nor is a started
+  // task's own chat: it lives in its task.
+  const isChannel = (threadId: string) => channelNames[threadId] !== undefined || taskIds.has(threadId)
   const titleOf = (threadId: string, fallback: string) => {
     const thread = threadById.get(threadId)
     return channelNames[threadId] || (thread ? activityThreadTitle(thread) : fallback)
   }
-  const kindOf = (threadId: string): ChatRowKind =>
-    childIds.has(threadId) ? 'helper' : taskIds.has(threadId) ? 'task' : 'chat'
+  const kindOf = (threadId: string): ChatRowKind => childIds.has(threadId) ? 'helper' : 'chat'
   const row = (threadId: string, fields: Pick<ChatRow, 'state' | 'detail' | 'at'> & { unread?: boolean; fallbackTitle?: string }): ChatRow => {
     const thread = threadById.get(threadId) ?? null
     const parentId = ownerByChildId[threadId]
@@ -274,13 +276,13 @@ export function filterChatRows(view: ChatsView, filter: Exclude<ChatsFilter, 'al
     .sort(newestFirst)
 }
 
-/** The small glyph after a chat's title for what sets it apart: a started task's chat, another chat's helper. */
+/** The small glyph after a chat's title for what sets it apart: another chat's helper. */
 export type ChatRowGlyph = Exclude<ChatRowKind, 'chat'>
 
 /**
  * What a Chats row says of the kind of chat it is. Only what sets a chat apart is marked, as Duet's
- * rows carry no tags: a started task's chat and a helper each have a small glyph (`glyph`), and a
- * Codex chat says Codex in a word (`codex`), since chats are Claude's unless they say otherwise.
+ * rows carry no tags: a helper has a small glyph (`glyph`), and a Codex chat says Codex in a word
+ * (`codex`), since chats are Claude's unless they say otherwise.
  */
 export function chatRowMarks(row: Pick<ChatRow, 'threadId' | 'kind'>): { glyph: ChatRowGlyph | null; codex: boolean } {
   return { glyph: row.kind === 'chat' ? null : row.kind, codex: !isClaudeThreadId(row.threadId) }
@@ -333,8 +335,9 @@ export type ChatsTabDot = 'attention' | 'unread'
 
 /**
  * The Chats tab's dot, Duet's way: amber while one of Jo's chats waits on him or the Mac can't run
- * chats, orange while one of his chats has news; none otherwise. A channel's chat is not one of the
- * chats Chats lists, so it never marks this tab: it marks the Chat tab (chatTabDot).
+ * chats, orange while one of his chats has news; none otherwise. A channel's chat and a started
+ * task's own chat are not chats Chats lists, so they never mark this tab: a channel's marks the Chat
+ * tab (chatTabDot), a task's the Tasks tab, through its row (`channelThreadIds` holds both).
  */
 export function chatsTabDot(input: {
   /** Chats waiting on Jo's OK, answer or decision. */

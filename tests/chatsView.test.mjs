@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import test from 'node:test'
 import { build } from 'esbuild'
@@ -19,6 +20,8 @@ const { buildChatsView, chatRowLine, chatRowMarks, chatsTabDot, filterChatRows, 
 const { selectNotificationActivity } = await loadModule('../src/utils/notificationActivity.ts')
 const { channelActivity, chatTabDot } = await loadModule('../src/utils/channelActivity.ts')
 const { formatTimeAgo } = await loadModule('../src/utils/relativeTime.ts')
+const { taskChatIds } = await loadModule('../src/utils/inboxTasks.ts')
+const { taskLandingForChat } = await loadModule('../src/utils/appRoutes.ts')
 
 const NOW = Date.UTC(2026, 11, 12, 9, 0, 0)
 const minutesAgo = (minutes) => new Date(NOW - minutes * 60_000).toISOString()
@@ -96,7 +99,6 @@ function scenario(changes = {}) {
       pinnedThreadIds: ['vue', 'macos'],
       decisions: { weekly: { title: 'Which day should the weekly report go out?', at: minutesAgo(29) }, ...changes.decisions },
       channelNames: { everything: 'Everything', tripChannel: 'Japan trip' },
-      taskThreadIds: ['payments', 'newsletters', 'rental'],
       ...changes.input,
     },
   }
@@ -173,27 +175,25 @@ test('folder counts cover every chat in the folder, wherever it is listed', () =
   assert.equal(folderCountsLine({ needsYou: 0, running: 0, unread: 0 }), '')
 })
 
-test('rows say what they wait on or do, label task and helper chats, and keep the unread mark', () => {
+test('rows say what they wait on or do and keep the unread mark', () => {
   const view = buildChatsView(scenario().input)
   const byId = new Map([...view.needsYou, ...view.running, ...view.pinned, ...view.recent, ...view.folders.flatMap((folder) => folder.rows)].map((row) => [row.threadId, row]))
   const pick = (id) => { const row = byId.get(id); return { state: row.state, detail: row.detail, kind: row.kind, title: row.title, unread: row.unread, pinned: row.pinned } }
-  assert.deepEqual(pick('payments'), { state: 'needs_ok', detail: 'Run the tests after adding the cache.', kind: 'task', title: 'Chat payments', unread: false, pinned: false })
+  assert.deepEqual(pick('payments'), { state: 'needs_ok', detail: 'Run the tests after adding the cache.', kind: 'chat', title: 'Chat payments', unread: false, pinned: false })
   assert.deepEqual(pick('weekly'), { state: 'decision', detail: 'Which day should the weekly report go out?', kind: 'chat', title: 'Chat weekly', unread: false, pinned: false })
   assert.deepEqual(pick('vue'), { state: 'working', detail: 'Running wc -l', kind: 'chat', title: 'Chat vue', unread: false, pinned: true })
   assert.deepEqual(pick('release'), { state: 'finished', detail: '', kind: 'chat', title: 'Chat release', unread: true, pinned: false })
-  assert.deepEqual(pick('rental'), { state: 'finished', detail: '', kind: 'task', title: 'Chat rental', unread: true, pinned: false })
+  assert.deepEqual(pick('rental'), { state: 'finished', detail: '', kind: 'chat', title: 'Chat rental', unread: true, pinned: false })
   assert.deepEqual(pick('disk'), { state: 'failed', detail: '', kind: 'chat', title: 'Chat disk', unread: false, pinned: false })
   assert.deepEqual(pick('login'), { state: 'finished', detail: '', kind: 'chat', title: 'Chat login', unread: false, pinned: false })
 })
 
-test("a row marks only what sets a chat apart: a glyph for a task's chat or a helper, and Codex in a word, never Claude", () => {
+test("a row marks only what sets a chat apart: a glyph for a helper, and Codex in a word, never Claude", () => {
   const claude = (name) => `claude-${name}-0000-4000-8000-000000000000`
   const codex = '019b1e2f-3a4b-7c5d-8e6f-7a8b9c0d1e2f'
   assert.deepEqual(chatRowMarks({ threadId: claude('a'), kind: 'chat' }), { glyph: null, codex: false }, 'a Claude chat of his own carries no mark')
-  assert.deepEqual(chatRowMarks({ threadId: claude('b'), kind: 'task' }), { glyph: 'task', codex: false }, "a task's chat has the checklist glyph, not a word")
   assert.deepEqual(chatRowMarks({ threadId: claude('d'), kind: 'helper' }), { glyph: 'helper', codex: false }, 'a helper has a glyph, not the word HELPER')
   assert.deepEqual(chatRowMarks({ threadId: codex, kind: 'chat' }), { glyph: null, codex: true }, 'Codex is the exception, so it says so')
-  assert.deepEqual(chatRowMarks({ threadId: codex, kind: 'task' }), { glyph: 'task', codex: true })
 })
 
 test('Chats lists only live states: no Done group, and a chat at rest says when it finished or failed, never Ready for review or Done', () => {
@@ -459,4 +459,32 @@ test("the Chat tab's dot is amber while a channel needs Jo, orange while the cha
   for (const fields of [{ activity: { everything: working } }, { activity: { ch_trip: asking } }, { currentUnread: true }]) {
     assert.equal(dot({ ...fields, onChatTab: true }), null, "on the Chat tab its channel says its own state, and the drawer the others'")
   }
+})
+
+test("a started task's own chat is never listed: it lives in its task, whatever it is doing; a chat that works on a task here is Jo's own and stays", () => {
+  const taskChats = taskChatIds([
+    { threadId: 'payments' },
+    { threadId: 'newsletters' },
+    { threadId: 'weekly' },
+    { threadId: 'vue', runHere: true },
+  ])
+  assert.deepEqual([...taskChats].sort(), ['newsletters', 'payments', 'weekly'], 'worked on here, a chat is no task\'s own')
+  const { threads, input } = scenario({ input: { taskThreadIds: [...taskChats] }, decisions: { weekly: { title: 'Which day should the weekly report go out?', at: minutesAgo(29) } } })
+  const view = buildChatsView(input)
+  const listed = [...view.needsYou, ...view.running, ...view.pinned, ...view.recent, ...view.folders.flatMap((folder) => folder.rows)].map((row) => row.threadId)
+  assert.deepEqual(listed.filter((id) => taskChats.has(id)), [], 'not while it needs Jo (payments), has a decision open (weekly) or rests (newsletters)')
+  assert.ok(listed.includes('vue'), 'the chat working on a task here stays, pinned and running')
+  assert.deepEqual([...listed].sort(), Object.keys(threads).filter((id) => !['everything', 'tripChannel', 'helper1', 'helper2', ...taskChats].includes(id)).sort())
+  assert.equal(chatsTabDot({ needsYou: ['payments'], unread: ['newsletters'], channelThreadIds: new Set([...taskChats, 'everything']), healthProblems: 0 }), null, "a task's chat never marks the Chats tab: its task marks Tasks")
+})
+
+test("a link to a started task's own chat lands on the task, whose page holds the conversation; any other chat opens as itself", () => {
+  const todos = [{ id: 'td-cars', threadId: 'claude-cars' }, { id: 'td-here', threadId: 'claude-jos-chat', runHere: true }]
+  assert.deepEqual(taskLandingForChat('claude-cars', todos), { name: 'task', params: { todoId: 'td-cars' } })
+  assert.equal(taskLandingForChat('claude-jos-chat', todos), null, 'worked on here: the chat is Jo\'s own')
+  assert.equal(taskLandingForChat('claude-other', todos), null)
+  const app = readFileSync(fileURLToPath(new URL('../src/App.vue', import.meta.url)), 'utf8')
+  assert.match(app, /name === 'thread' \? taskLandingForChat\(/u, '#/thread/<id> is redirected')
+  assert.match(app, /note: 'Its conversation goes to Archive'/u, 'the ⋯ says where its conversation goes')
+  assert.doesNotMatch(app, /label: 'Open chat'/u, 'and has no chat to open apart: the page shows it')
 })

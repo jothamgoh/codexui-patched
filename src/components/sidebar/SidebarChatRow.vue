@@ -140,7 +140,7 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, type Component } from 'vue'
-import { Bot, ListChecks, Trash2 } from '@lucide/vue'
+import { Bot, Trash2 } from '@lucide/vue'
 import { useMobile } from '../../composables/useMobile'
 import type { DeleteRefusal } from '../../utils/chatDelete'
 import { chatRowMarks, type ChatRow, type ChatRowGlyph, type ChatRowLine, type ChatRowState } from '../../utils/chatsView'
@@ -159,8 +159,8 @@ import SidebarMenuRow from './SidebarMenuRow.vue'
  * One chat in the Chats list: its state's mark, its title with what kind of chat it is, and a line
  * in Duet's words ("Needs input · Run the tests", "Running a command", "Finished 2 h ago · web-app").
  * What sets a chat apart is a small quiet glyph after its title, which a screen reader reads as a
- * word: a started task's chat has the Tasks tab's checklist, and a helper the robot helpers have
- * under their chat. A Codex chat says Codex, since chats are Claude's unless they say otherwise.
+ * word: a helper has the robot helpers have under their chat. A started task's chat is not listed:
+ * it lives in its task. A Codex chat says Codex, since chats are Claude's unless they say otherwise.
  * With a mouse, rename, archive and pin show on hover. On a phone, a long press opens its actions
  * (rename, pin, archive, delete), a swipe to the right pins it, and a swipe to the left archives it
  * at once: the row slides away, and the list offers Undo (SidebarThreadTree).
@@ -230,7 +230,6 @@ const LIVE_STATES: ReadonlySet<ChatRowState> = new Set(['needs_ok', 'needs_answe
 
 /** Each kind's glyph, the word a screen reader says for it, and its tooltip. */
 const GLYPHS_BY_KIND: Record<ChatRowGlyph, { icon: Component; word: string; title: string }> = {
-  task: { icon: ListChecks, word: 'Task', title: 'A started task’s chat' },
   helper: { icon: Bot, word: 'Helper', title: 'A helper of another chat' },
 }
 const CODEX_TITLE = 'Codex chat'

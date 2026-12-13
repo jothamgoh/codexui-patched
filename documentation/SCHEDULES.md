@@ -44,10 +44,12 @@ ships off.
 
 A channel's check-in sends its chat a digest of the channel's tasks and cards
 at the times set in the channel's sheet, and the chat says in one line what
-needs Jo. It ships off; Run now works either way. A check-in that finds
-nothing sends no push. Jo's own words on what it should cover ("Include my
-calendar; skip job radar") are its prompt, and its digest passes them on as
-his wishes.
+needs Jo. The digest groups the tasks by what each needs from him and ends
+with the open ones due after today ("Due later"), soonest first. It ships
+off; Run now works either way. A check-in that finds nothing sends no push.
+Jo's own words on what it should cover ("Include my calendar; skip job
+radar") are its prompt, and its digest passes them on as his wishes, which
+win where they differ from its own steps.
 
 ## The morning brief
 
@@ -64,6 +66,28 @@ days, and what it should cover.
   with nothing open share one more. The reply groups its bullets the same way
   and ends with that one line. Still one push: channels' own check-ins ship
   off.
+- **Mail and calendar: a first look, then what's new.** The brief has its
+  chat read Jo's mail and calendar in every account it can reach. The first
+  brief, before any has finished, takes a first look: 6 months of mail for
+  anything still ahead (bookings, itineraries, tickets, renewals, bills,
+  deadlines, appointments), searched by kind of mail and not only by date;
+  4 weeks of mail from people still waiting on his reply; and the next 3
+  months of the calendar. Later briefs read only what's new since the last
+  one that finished, then remind him of what's coming up from the calendar,
+  the tasks due later and his notes. No new store keeps what it learned: its
+  record is his tasks, his notes in Everything's folder, and when the last
+  brief ran.
+- **What every brief does with what it reads.** A failed search is retried
+  with a simpler query; if it still fails, the reply's first line says what
+  wasn't checked, and it never says "Nothing needs you right now." then.
+  What it finds gets judgment, in the words the channel instructions use
+  (`FINDINGS_RULE`): what Jo clearly has to do by a date (a deadline, a
+  payment, a booking at risk, a reply he owes) becomes his own to-do,
+  several for one goal as one to-do with steps; only what's optional or
+  uncertain is a suggestion; it asks only for a real choice, or before
+  anything that spends, sends or can't be undone. It adds facts worth
+  keeping, such as flight times, to an existing note on the topic, never a
+  new one, and never sends, replies to, archives or deletes anything.
 
 - **On by default, once.** The first start of this version switches it on,
   daily when quiet hours end, unless Everything's check-in was set before.

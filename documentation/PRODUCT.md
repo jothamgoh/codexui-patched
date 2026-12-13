@@ -15,7 +15,7 @@ Every change to tasks, cards, channels and chats meets these. When a principle g
    - A result waits as one task, Ready for review.
    - A chat says only Needs you, Working or unread.
    - A channel's chat lives in its channel, not in Chats (`src/utils/chatsView.ts`).
-7. **Know the world cheaply.** The first look at a source (mail, calendar) is deep. Later looks cover only what's new since the last one.
-8. **The user always gets an answer.** Silence is only for `[Task]` notes. A message that looks meant for another chat gets a reply offering to pass it on.
+7. **Know the world cheaply.** The first look at a source (mail, calendar) is deep. Later looks cover only what's new since the last one (the morning brief in `src/server/checkIns.ts`, `tests/checkIns.test.mjs`).
+8. **The user always gets an answer.** Silence is only for `[Task]` notes. A message that looks meant for another chat gets a reply offering to pass it on (`src/server/channelService.ts`, `tests/channels.test.mjs`).
 9. **Plain words, Duet's look, a mic on every text box.** Words follow `documentation/WRITING.md`; the mic is enforced by `tests/dictationFields.test.mjs`.
 10. **Never spend, send or delete for the user** without their explicit OK. Suggest it, or post a decision card.

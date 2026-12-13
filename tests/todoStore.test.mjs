@@ -308,7 +308,7 @@ test('text past its limit is cut at a word with "…", and lists past theirs kee
   assert.equal(todo.resources[0].link.target, 'https://example.com/0')
   assert.deepEqual(shortened.map((entry) => entry.kept ? `${entry.field}:${entry.kept} ${String(entry.limit)}` : `${entry.field}:${String(entry.limit)}`).sort(), [
     'note:1000', 'resources:first 12', ...Array.from({ length: MAX_TODO_RESOURCES + 1 }, (_, index) => `resources[${String(index)}].label:200`),
-    'steps:first 8', 'steps[0]:200', 'text:2000',
+    `steps:first ${String(MAX_TODO_STEPS)}`, 'steps[0]:200', 'text:2000',
     ...Array.from({ length: MAX_TODO_UPDATES + 2 }, (_, index) => `updates[${String(index)}].source:80`), 'updates:last 20', 'updates[21].text:500',
   ].sort())
 
@@ -677,4 +677,26 @@ test("a chat writes down the user's own to-do with userDoes, which parses as tru
   assert.deepEqual([todo.userDoes, todo.suggestedByThreadId], [true, 'chat-1'])
   assert.equal((await store.update(todo.id, { userDoes: false })).todo.userDoes, undefined)
   assert.equal((await store.create(draft('Jotted down'))).todo.userDoes, undefined, 'left out unless set')
+})
+
+test("a checklist's items keep their dates: given with an offset, saved as instants, kept across a reload, and old steps read with none", async (t) => {
+  const { stateFilePath } = await scratchFile(t)
+  await writeFile(stateFilePath, JSON.stringify({ todos: [storedTodo('old', { steps: [{ text: 'Pack', status: 'done' }, 'Book the car'] })] }))
+  const store = new TodoStore({ stateFilePath, now: tickingClock() })
+  assert.deepEqual((await store.list())[0].steps, [{ text: 'Pack', status: 'done' }, { text: 'Book the car', status: 'todo' }], 'saved before dates: none')
+
+  const items = Array.from({ length: 12 }, (_, index) => ({ text: `Item ${String(index + 1)}`, dueAtIso: `2027-01-${String(index + 10)}T09:00:00+08:00` }))
+  const { todo } = await store.create(parseNewTodo({ text: 'Get ready for Japan', userDoes: true, steps: items }))
+  assert.equal(todo.steps.length, 12, 'a checklist keeps every item a goal needs, past the 8 a chat\'s steps took')
+  assert.deepEqual(todo.steps[0], { text: 'Item 1', status: 'todo', dueAtIso: '2027-01-10T01:00:00.000Z' })
+  assert.ok(MAX_TODO_STEPS >= 30)
+
+  const moved = (await store.update(todo.id, { steps: parseTodoPatch({ steps: [{ text: 'Item 1', dueAtIso: '2027-01-11T09:00:00+08:00' }, { text: 'Item 2', dueAtIso: '' }] }).steps })).todo
+  assert.deepEqual(moved.steps.slice(0, 3), [
+    { text: 'Item 1', status: 'todo', dueAtIso: '2027-01-11T01:00:00.000Z' },
+    { text: 'Item 2', status: 'todo' },
+    { text: 'Item 3', status: 'todo', dueAtIso: '2027-01-12T01:00:00.000Z' },
+  ], 'a new date replaces one, an empty one clears it, and the rest keep theirs')
+  assert.deepEqual((await new TodoStore({ stateFilePath }).list()).find((entry) => entry.id === todo.id).steps, moved.steps, 'kept across a reload')
+  assert.throws(() => parseNewTodo({ text: 'Trip', steps: [{ text: 'Book', dueAtIso: 'next week' }] }), (error) => error instanceof TodoInputError && /^steps\[0\]\.dueAtIso must be an ISO 8601 date-time/u.test(error.message))
 })

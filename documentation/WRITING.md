@@ -29,8 +29,10 @@ cards). Most of it is read on a phone, in passing.
 
 Lists run by what each thing needs from you, not by what kind of thing it is: Needs you first, then
 Working, then Ready for review, then the rest (your own to-dos, suggestions, Idle tasks, Earlier,
-Resolved). Tasks folds this under small headers: "Important · 9" first and open, then "Later",
-"Repeating" and "Resolved", folded; with nothing in Important it says "Nothing needs you now".
+Resolved). Tasks folds this under small headers: "Important · 9" first and open, then
+"Suggested", open, which holds what chats suggest so it never pushes your own work down, then
+"Later", "Repeating" and "Resolved", folded; with nothing in Important it says "Nothing needs you
+now". A to-do with a checklist is due when its next item is, so it comes up as that item nears.
 Each row says its own state. A chat says only a live state, Needs you or Working, and
 otherwise when its last reply ended, with a dot while it has news. Ready for review and Done belong
 to tasks and cards, which you clear; a chat is never marked done. A working chat's step says what

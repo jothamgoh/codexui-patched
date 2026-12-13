@@ -37,6 +37,7 @@ const {
   ChannelService, channelInstructions, createChannelRoutes,
   CLAUDE_SIGNED_OUT_MESSAGE, ClaudeUnavailableError, checkHostFolder, TodoStore,
   FILE_NAMES_RULE, TASK_BRIEF_LIFECYCLE, CLOSE_CARD_RULE, INBOX_TOOL_INSTRUCTIONS, FINDINGS_RULE,
+  CURATE_RULE, TODO_TOOL_INSTRUCTIONS,
 } = await loadModules(
   '../src/server/channelStore.ts',
   '../src/server/channelService.ts',
@@ -46,6 +47,7 @@ const {
   '../src/server/todoStore.ts',
   '../src/utils/inboxTasks.ts',
   '../src/server/inboxTool.ts',
+  '../src/server/todoTool.ts',
 )
 
 const NOW = '2026-12-12T09:00:00.000Z'
@@ -384,7 +386,8 @@ test("a channel's instructions name it, carry its purpose, and say how it coordi
     "- Route the user's follow-ups about a started task to its chat with todo_update message, instead of doing that work here.",
     "- Add an idea with todo_update add only for work nobody asked for that the user would want. When something needs the user's explicit permission (spending money, sending messages for them, anything that can't be undone), suggest it and say why in its note, or post a decision card.",
     "- When the user asks you to check their mail or what they have to do, check their calendar too. Retry a failed search with a simpler query, start your reply with anything you still couldn't check, and never send, reply to, archive or delete anything.",
-    "- Use judgment with what you find on your own: add what the user clearly has to do by a date (a deadline, a payment, a booking at risk, a reply they owe) as their own to-do (todo_update add with userDoes: true), grouping several that serve one goal into one to-do with steps, and suggest (add without userDoes) only what's optional or what you're unsure they want. Ask only for a real choice between options, or before anything that spends, sends or can't be undone; put what matters now first, say in one line what you added, and don't repeat what's already on their list.",
+    "- Use judgment with what you find on your own: add what the user clearly has to do by a date (a deadline, a payment, a booking at risk, a reply they owe) as their own to-do (todo_update add with userDoes: true), grouping several that serve one goal into one checklist (one to-do whose steps are its items, each with its dueAtIso), and suggest (add without userDoes) only what's optional or what you're unsure they want. When a look finds many things, group the ones that belong together; put what matters now first, say in one line what you added, and don't repeat what's already on their list.",
+    "- Act on your judgment, then tell: add what the user clearly needs, and ask first only for a real choice between options, for anything that spends, sends or can't be undone, or when you're unsure they want it at all. Lead your reply with what matters now and say in one line what you added, such as \"I added the 3 things due this week and a Japan checklist for the rest\"; never add what's already on their list. When the user lists items, add them, as one checklist if they serve one goal, and confirm in one line. Things weeks away go in a checklist with their dates, which brings each one up as it comes due.",
     "- todo_update list shows each task's channel; tasks you add or start here belong to this channel.",
     "- Post decisions and reviews with inbox_post. When the user answers a card's question in chat, or it no longer applies, close the card with a few words why instead of leaving it open. Never close a card the user still has to decide, and never answer a card for them.",
     "- A [Task] note shows the user the task's reply as a card in this chat, so never restate it, re-check the task's work, or say that you checked it. Write only to add what the card doesn't give, such as a decision, a review card or a next step; otherwise reply with only NO_REPLY, which the user never sees.",
@@ -430,7 +433,8 @@ test('channel chats and the morning brief are told the same judgment for what th
   for (const channel of [{ id: 'everything', name: 'Everything', purpose: '' }, { id: 'ch_0123456789ab', name: 'Japan trip', purpose: '' }]) {
     assert.ok(channelInstructions(channel).includes(`\n- ${FINDINGS_RULE}\n`), channel.name)
   }
-  assert.match(FINDINGS_RULE, /^Use judgment with what you find on your own: [^.]+ as their own to-do \(todo_update add with userDoes: true\), grouping several that serve one goal into one to-do with steps, and suggest \(add without userDoes\) only what's optional or what you're unsure they want\. [^.]+\.$/u, 'two sentences: to-dos, grouped, and suggestions; then when to ask and how to curate')
+  assert.match(FINDINGS_RULE, /^Use judgment with what you find on your own: [^.]+ as their own to-do \(todo_update add with userDoes: true\), grouping several that serve one goal into one checklist \(one to-do whose steps are its items, each with its dueAtIso\), and suggest \(add without userDoes\) only what's optional or what you're unsure they want\. [^.]+\.$/u, 'two sentences: to-dos, a goal as one checklist with dated items, and suggestions; then grouping, when to ask and how to curate')
+  assert.match(FINDINGS_RULE, /\. When a look finds many things, group the ones that belong together;/u, 'a sweep groups what belongs together, rather than a row per find')
   assert.doesNotMatch(FINDINGS_RULE, /\b\d+\b/u, 'curated by judgment, not by a fixed number')
 })
 
@@ -464,4 +468,17 @@ test('stored channels that no longer fit are dropped one by one, and the rest st
   const { body } = await call('GET', '/codex-api/channels')
   assert.equal(body.data.version, 7)
   assert.deepEqual(body.data.channels.slice(1), [kept])
+})
+
+test("channel chats and every chat with the to-do tool are told one rule for adding: act on judgment, then tell in one line, ask only when it must, and no number caps it", () => {
+  for (const channel of [{ id: 'everything', name: 'Everything', purpose: '' }, { id: 'ch_0123456789ab', name: 'Japan trip', purpose: '' }]) {
+    assert.ok(channelInstructions(channel).includes(`\n- ${FINDINGS_RULE}\n- ${CURATE_RULE}\n`), `${channel.name}: right after the judgment for what it finds`)
+  }
+  assert.ok(TODO_TOOL_INSTRUCTIONS.includes(` ${CURATE_RULE} `), "the to-do tool's own instructions, which every chat with the tool reads")
+  assert.match(CURATE_RULE, /^Act on your judgment, then tell: add what the user clearly needs, and ask first only for a real choice between options, for anything that spends, sends or can't be undone, or when you're unsure they want it at all\. /u)
+  assert.match(CURATE_RULE, / Lead your reply with what matters now and say in one line what you added, such as "I added the 3 things due this week and a Japan checklist for the rest"; never add what's already on their list\. /u)
+  assert.match(CURATE_RULE, / When the user lists items, add them, as one checklist if they serve one goal, and confirm in one line\. /u)
+  assert.match(CURATE_RULE, / Things weeks away go in a checklist with their dates, which brings each one up as it comes due\.$/u)
+  for (const rule of [CURATE_RULE, FINDINGS_RULE]) assert.doesNotMatch(rule, /\b(?:at most|no more than|up to|only) \d/u, 'no number caps what a chat adds')
+  assert.doesNotMatch(FINDINGS_RULE, /\bask\b/u, 'when to ask is said once, in the rule for adding')
 })

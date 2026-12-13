@@ -3,7 +3,7 @@ import { TODO_STEP_STATUSES, TODO_TOOL_NAME } from '../api/chatTasks'
 import type { ClaudeHostTool } from './claudeBackend'
 import { SCHEDULE_CHAT_MODES } from '../types/schedules'
 import { REPEAT_EVERY } from './taskSchedules'
-import { STEP_RESULT_DESCRIPTION, TODO_ACTIONS, TODO_DYNAMIC_TOOL_SPEC, TODO_TOOL_INSTRUCTIONS, type TodoTool } from './todoTool'
+import { STEP_DUE_DESCRIPTION, STEP_RESULT_DESCRIPTION, TODO_ACTIONS, TODO_DYNAMIC_TOOL_SPEC, TODO_TOOL_INSTRUCTIONS, type TodoTool } from './todoTool'
 
 const { properties } = TODO_DYNAMIC_TOOL_SPEC.inputSchema
 const updateFields = properties.updates.items.properties
@@ -38,6 +38,7 @@ export function createClaudeTodoTool(tool: TodoTool): ClaudeHostTool {
           text: z.string(),
           status: z.enum(TODO_STEP_STATUSES).optional(),
           result: z.string().optional().describe(STEP_RESULT_DESCRIPTION),
+          dueAtIso: z.string().optional().describe(STEP_DUE_DESCRIPTION),
         }),
       ])).optional().describe(properties.steps.description),
       updates: z.array(z.object({

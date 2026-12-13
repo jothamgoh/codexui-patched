@@ -1,6 +1,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { TODOS_UPDATED_METHOD, type TodoItem } from '../api/chatTasks'
 import { EVERYTHING_CHANNEL_ID } from '../types/channels'
+import { stepKey, tickedSteps } from '../utils/taskSteps'
 import { duplicateKey, parseNewTodo, parseTodoPatch, TodoInputError, type NewTodo, type TodoStore, type TodoStorePatch } from './todoStore'
 import type { StartedTask, StartTaskInput } from './todoTool'
 
@@ -31,6 +32,7 @@ type ChatTaskRouteOptions = {
 type RouteAnswer = { status: number; payload: unknown }
 
 const TODO_PATH = /^\/codex-api\/todos\/([^/]+)$/u
+const TODO_STEP_PATH = /^\/codex-api\/todos\/([^/]+)\/steps\/(\d+)$/u
 
 function asRecord(value: unknown): Record<string, unknown> | null {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -61,6 +63,14 @@ async function readChannelId(value: unknown, channelExists: ((channelId: string)
   if (!channelId || channelId === EVERYTHING_CHANNEL_ID) return null
   if (!channelExists || !(await channelExists(channelId))) throw new TodoInputError('This channel no longer exists.')
   return channelId
+}
+
+/** A tick's body: { done, text? }, where text is the item's words as the page shows them. */
+function readTick(body: unknown): { done: boolean; text: string | null } {
+  const record = asRecord(body)
+  if (typeof record?.done !== 'boolean') throw new TodoInputError('done must be true or false.')
+  if (record.text !== undefined && typeof record.text !== 'string') throw new TodoInputError('text must be the item’s words.')
+  return { done: record.done, text: typeof record.text === 'string' ? record.text : null }
 }
 
 function errorText(error: unknown): string {
@@ -160,6 +170,26 @@ export function createChatTaskRoutes(options: ChatTaskRouteOptions) {
     return record && 'channelId' in record ? { ...patch, channelId: await readChannelId(record.channelId, channelExists) } : patch
   }
 
+  /**
+   * PATCH /codex-api/todos/:id/steps/:index { done, text? }: ticks one item of a to-do's checklist
+   * (done), or unticks it, and tells open pages. With `text`, the item there must have those words,
+   * so a list a chat changed meanwhile is never ticked in the wrong place. Ticking the last item
+   * leaves the to-do open: the user closes it. Answers [status, payload].
+   */
+  const tickStep = async (id: string, index: number, body: unknown): Promise<[number, unknown]> => {
+    const { done, text } = readTick(body)
+    const change = await todos.update(id, (current) => {
+      const step = current.steps[index]
+      if (!step || (text !== null && stepKey(step.text) !== stepKey(text))) {
+        throw new TodoInputError('This list changed while it was showing. Look at it again and tick the item once more.')
+      }
+      return { steps: tickedSteps(current.steps, index, done) }
+    })
+    if (!change) return [404, { error: 'No to-do has this id.' }]
+    emitLocalNotification(TODOS_UPDATED_METHOD, { todos: change.todos })
+    return [200, { data: change }]
+  }
+
   const handleTodoRoute = async (req: IncomingMessage, res: ServerResponse, url: URL): Promise<boolean> => {
     if (url.pathname === '/codex-api/todos' && req.method === 'GET') {
       sendJson(res, 200, { data: { todos: await todos.list() } })
@@ -176,6 +206,11 @@ export function createChatTaskRoutes(options: ChatTaskRouteOptions) {
       const change = await todos.create({ ...input, text: titleFromWords(input.text), channelId: await readChannelId(asRecord(body)?.channelId, channelExists) })
       emitLocalNotification(TODOS_UPDATED_METHOD, { todos: change.todos })
       sendJson(res, 200, { data: change })
+      return true
+    }
+    const tick = TODO_STEP_PATH.exec(url.pathname)
+    if (tick && req.method === 'PATCH') {
+      sendJson(res, ...await tickStep(decodeTodoId(tick[1] ?? ''), Number(tick[2]), await readJsonBody(req)))
       return true
     }
     const segment = TODO_PATH.exec(url.pathname)?.[1]

@@ -1,4 +1,4 @@
-import type { TodoItem, TodoLink, TodoResource } from '../api/chatTasks'
+import type { TodoItem, TodoLink, TodoResource, TodoStep } from '../api/chatTasks'
 import type { Channel } from '../types/channels'
 import type { TaskState } from './tasksView'
 import { daysFromNow, formatDay, formatWhen } from './relativeTime'
@@ -122,13 +122,14 @@ function timeOrZero(iso: string | null | undefined): number {
 }
 
 /**
- * The To do group's order: dated to-dos first, soonest due first (so overdue ones lead),
- * then undated ones; newest first within each.
+ * The To do group's order: dated to-dos first, soonest due first (so overdue ones lead), then
+ * undated ones; newest first within each. A checklist is due when its next item is
+ * (effectiveDueAtIso).
  */
 export function sortOpenTodos(todos: TodoItem[]): TodoItem[] {
   return [...todos].sort((left, right) => {
-    const leftDue = Date.parse(left.dueAtIso ?? '')
-    const rightDue = Date.parse(right.dueAtIso ?? '')
+    const leftDue = Date.parse(effectiveDueAtIso(left) ?? '')
+    const rightDue = Date.parse(effectiveDueAtIso(right) ?? '')
     const leftDated = Number.isFinite(leftDue)
     const rightDated = Number.isFinite(rightDue)
     if (leftDated !== rightDated) return leftDated ? -1 : 1
@@ -146,6 +147,50 @@ export function sortOpenTodos(todos: TodoItem[]): TodoItem[] {
  */
 export function isSuggestedTodo(todo: Pick<TodoItem, 'suggestedByThreadId'> & Partial<Pick<TodoItem, 'userDoes'>>): boolean {
   return Boolean(todo.suggestedByThreadId) && !todo.userDoes
+}
+
+// --- Checklists ------------------------------------------------------------------
+
+/**
+ * Whether a to-do's steps are Jo's own checklist, which he ticks on its page, rather than what a
+ * chat does or would do: a to-do of his (one he wrote down, or a chat wrote down for him) that no
+ * chat runs or has queued. Started, the same steps become what its chat is doing.
+ */
+export function stepsAreChecklist(todo: Pick<TodoItem, 'threadId' | 'suggestedByThreadId'> & Partial<Pick<TodoItem, 'userDoes' | 'queued'>>): boolean {
+  return !todo.threadId && !todo.queued && !isSuggestedTodo(todo)
+}
+
+/** An item still open on a checklist: not ticked off, nor skipped. */
+function isOpenStep(step: Pick<TodoStep, 'status'>): boolean {
+  return step.status === 'todo' || step.status === 'doing'
+}
+
+/** The item to do next: the open item due soonest, else the first open one; null once none is open. */
+export function nextChecklistItem(steps: readonly TodoStep[]): TodoStep | null {
+  const open = steps.filter(isOpenStep)
+  const dated = open.filter((step) => Number.isFinite(Date.parse(step.dueAtIso ?? '')))
+  if (dated.length === 0) return open[0] ?? null
+  return dated.reduce((soonest, step) => (Date.parse(step.dueAtIso ?? '') < Date.parse(soonest.dueAtIso ?? '') ? step : soonest))
+}
+
+/** How far a checklist has got: its items ticked off (or skipped) of all of them, and the next one. */
+export type ChecklistProgress = { done: number; total: number; next: TodoStep | null }
+
+export function checklistProgress(steps: readonly TodoStep[]): ChecklistProgress {
+  return { done: steps.filter((step) => !isOpenStep(step)).length, total: steps.length, next: nextChecklistItem(steps) }
+}
+
+/**
+ * When a to-do is due, as its row, its place on the list and the morning brief take it: for a
+ * checklist, the soonest of its own date and its open items' dates, so an item coming due brings it
+ * up by itself; for any other to-do, its own date.
+ */
+export function effectiveDueAtIso(todo: Pick<TodoItem, 'dueAtIso' | 'threadId' | 'suggestedByThreadId'> & Partial<Pick<TodoItem, 'steps' | 'userDoes' | 'queued'>>): string | null {
+  if (!todo.steps?.length || !stepsAreChecklist(todo)) return todo.dueAtIso
+  const dates = [todo.dueAtIso, ...todo.steps.filter(isOpenStep).map((step) => step.dueAtIso)]
+    .filter((iso): iso is string => Number.isFinite(Date.parse(iso ?? '')))
+  if (dates.length === 0) return null
+  return dates.reduce((soonest, iso) => (Date.parse(iso) < Date.parse(soonest) ? iso : soonest))
 }
 
 /**
@@ -207,7 +252,7 @@ export function todoBriefParts(todo: TodoBrief, chatTitle: (threadId: string) =>
   const steps = todo.steps ?? []
   const updates = todo.updates ?? []
   const resources = todoResources(todo)
-  if (steps.length > 0) parts.push(['Suggested steps:', ...steps.map((step, index) => `${(index + 1).toString()}. ${step.text}`)].join('\n'))
+  if (steps.length > 0) parts.push(['Suggested steps:', ...steps.map((step, index) => `${(index + 1).toString()}. ${step.text}${briefStepNote(step)}`)].join('\n'))
   if (updates.length > 0) {
     parts.push(['Decisions and updates so far:', ...updates.map((update) => {
       const source = update.source ? ` · ${update.source}` : ''
@@ -228,6 +273,19 @@ export function todoBriefParts(todo: TodoBrief, chatTitle: (threadId: string) =>
 }
 
 /**
+ * What a brief adds after a step's words: the date a checklist item is due by, and that it is done
+ * or skipped already, as when the user ticked part of their checklist before starting it: " (done)",
+ * " (due Sun 20 Dec)". '' for a step still to do with no date.
+ */
+function briefStepNote(step: Pick<TodoStep, 'status' | 'dueAtIso'>): string {
+  const notes = [
+    step.status === 'done' || step.status === 'skipped' ? step.status : '',
+    step.dueAtIso ? `due ${formatDay(step.dueAtIso)}` : '',
+  ].filter(Boolean)
+  return notes.length > 0 ? ` (${notes.join(', ')})` : ''
+}
+
+/**
  * For a task typed in Tasks' composer, whose title is the user's words as they typed them: its chat
  * gives it a short title in its first reply, as Duet titles what you type. Their words stay in the
  * brief, which the chat keeps.
@@ -240,6 +298,14 @@ export const TASK_BRIEF_RETITLE = 'The title above is the user\'s own words, as 
  * sentence, in both the channel instructions and the task brief.
  */
 export const FILE_NAMES_RULE = 'In replies, name a file by its name alone, such as "heat-pump.md", and leave out its folder unless the user asks where it is: the files you make show as cards they can open.'
+
+/**
+ * How a chat adds to the user's list and says so, as Duet does: on its own judgment, curated, then
+ * told in one line, and asking only when it must; dictated items as one checklist, and things weeks
+ * away in a checklist with their dates. No number caps what it adds. In both the to-do tool's
+ * instructions and the channel instructions, word for word.
+ */
+export const CURATE_RULE = "Act on your judgment, then tell: add what the user clearly needs, and ask first only for a real choice between options, for anything that spends, sends or can't be undone, or when you're unsure they want it at all. Lead your reply with what matters now and say in one line what you added, such as \"I added the 3 things due this week and a Japan checklist for the rest\"; never add what's already on their list. When the user lists items, add them, as one checklist if they serve one goal, and confirm in one line. Things weeks away go in a checklist with their dates, which brings each one up as it comes due."
 
 /**
  * How a chat started as a task runs it to the end: the brief's last lines. Its replies give the

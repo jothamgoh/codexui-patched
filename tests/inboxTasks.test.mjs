@@ -26,7 +26,11 @@ const {
   chatResourceView,
   resourcesListChat,
   isSuggestedTodo,
+  checklistProgress,
+  effectiveDueAtIso,
+  nextChecklistItem,
   sortOpenTodos,
+  stepsAreChecklist,
   TASK_BRIEF_LIFECYCLE,
   taskDueLine,
   taskTimeLabel,
@@ -250,4 +254,35 @@ test('a search matches every word anywhere, ignoring case, accents and spacing',
   assert.equal(matchesSearch('cafe order', ['Café opening hours']), false, 'every word must match')
   assert.equal(matchesSearch('passport', ['Renew passport', null]), true)
   assert.equal(matchesSearch('   ', ['anything']), true, 'an empty search matches everything')
+})
+
+test("a to-do's steps are the user's checklist while it is theirs and no chat runs it, and it is due when its next open item is", () => {
+  const item = (text, dueAtIso = null, status = 'todo') => ({ text, status, ...(dueAtIso ? { dueAtIso } : {}) })
+  assert.equal(stepsAreChecklist(todo('jotted', { suggestedByThreadId: null })), true, 'one the user wrote down')
+  assert.equal(stepsAreChecklist(todo('theirs', { suggestedByThreadId: 'everything', userDoes: true })), true, 'one a chat wrote down for them')
+  assert.equal(stepsAreChecklist(todo('idea', { suggestedByThreadId: 'everything' })), false, "an idea's steps are what its chat would do")
+  assert.equal(stepsAreChecklist(todo('started', { suggestedByThreadId: null, threadId: 'claude-1' })), false, "started, they are what its chat is doing")
+  assert.equal(stepsAreChecklist(todo('queued', { suggestedByThreadId: 'everything', userDoes: true, queued: { byThreadId: 'everything', reason: null } })), false, 'queued for a chat')
+
+  const steps = [item('Check the flight time', localNoon(11, 20), 'done'), item('Pack'), item('Book the car', localNoon(11, 20)), item('Book the train', localNoon(11, 23)), item('Pay at check-in', localNoon(0, 23, 2027))]
+  assert.equal(nextChecklistItem(steps)?.text, 'Book the car', 'the open item due soonest, whatever its place')
+  assert.equal(nextChecklistItem([item('Milk', null, 'done'), item('Eggs'), item('Bread')])?.text, 'Eggs', 'with no dates, the first open one')
+  assert.equal(nextChecklistItem([item('Milk', null, 'done'), item('Eggs', null, 'skipped')]), null, 'none open')
+  assert.deepEqual(checklistProgress(steps), { done: 1, total: 5, next: steps[2] })
+
+  const japan = todo('japan', { suggestedByThreadId: 'everything', userDoes: true, steps })
+  assert.equal(effectiveDueAtIso(japan), localNoon(11, 20), 'its next item is due Sun 20 Dec')
+  assert.equal(effectiveDueAtIso({ ...japan, dueAtIso: localNoon(11, 18) }), localNoon(11, 18), 'its own date comes first')
+  assert.equal(effectiveDueAtIso({ ...japan, steps: steps.map((step) => ({ ...step, status: 'done' })) }), null, 'every item ticked, and no date of its own')
+  assert.equal(effectiveDueAtIso(todo('idea', { suggestedByThreadId: 'everything', steps })), null, "an idea's steps have no say")
+  assert.equal(effectiveDueAtIso(todo('started', { threadId: 'claude-1', steps })), null, "nor a started task's")
+
+  const bill = todo('bill', { dueAtIso: localNoon(11, 19) })
+  const later = todo('later', { dueAtIso: localNoon(11, 28) })
+  assert.deepEqual(sortOpenTodos([later, japan, bill]).map((entry) => entry.id), ['bill', 'japan', 'later'], 'a checklist sorts by its next item')
+})
+
+test("a started checklist's brief tells its chat each item's date and which the user ticked", () => {
+  const { shown } = todoBriefParts(todo('japan', { text: 'Get ready for Japan', steps: [{ text: 'Check the flight time', status: 'done' }, { text: 'Book the car', status: 'todo', dueAtIso: localNoon(11, 20) }, { text: 'Pack', status: 'todo' }] }))
+  assert.match(shown, /\nSuggested steps:\n1\. Check the flight time \(done\)\n2\. Book the car \(due Sun 20 Dec\)\n3\. Pack$/u)
 })

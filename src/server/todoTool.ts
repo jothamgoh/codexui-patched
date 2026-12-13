@@ -5,7 +5,7 @@ import type { ReasoningEffort } from '../types/codex'
 import { DEFAULT_HOME_TIME_ZONE } from '../types/schedules'
 import { CHAT_MAIL_SEPARATOR } from '../utils/chatMail'
 import { shortenedNote, type Shortening } from '../utils/clipText'
-import { isSuggestedTodo, todoChatMessage } from '../utils/inboxTasks'
+import { CURATE_RULE, isSuggestedTodo, stepsAreChecklist, todoChatMessage } from '../utils/inboxTasks'
 import { formatClock, formatDay, formatDayTime } from '../utils/relativeTime'
 import { SILENT_REPLY } from '../utils/silentReplies'
 import { todoMarkdownLink } from '../utils/taskLinks'
@@ -82,6 +82,7 @@ export const MAX_QUEUE_REASON_LENGTH = 120
 
 const LINK_DESCRIPTION = 'An http(s) URL, an absolute file path, or a chat id.'
 export const STEP_RESULT_DESCRIPTION = 'For a done step: what came of it, in a few words.'
+export const STEP_DUE_DESCRIPTION = "For an item of the user's own checklist: when it is due, as dueAtIso. An empty string clears it."
 
 export const TODO_DYNAMIC_TOOL_SPEC = {
   name: TODO_TOOL_NAME,
@@ -146,11 +147,12 @@ export const TODO_DYNAMIC_TOOL_SPEC = {
                 text: { type: 'string' },
                 status: { type: 'string', enum: [...TODO_STEP_STATUSES] },
                 result: { type: 'string', description: STEP_RESULT_DESCRIPTION },
+                dueAtIso: { type: 'string', description: STEP_DUE_DESCRIPTION },
               },
             },
           ],
         },
-        description: "Steps: 2 to 5 short actions the user would see happen, never tool calls, each under 200 characters (\"Compare winter cars with snow tyres for 23 to 30 Jan\"). While you work on the task, give each step its status as it starts and ends (doing, done or skipped), and a done step a short result (\"The JR Fit is cheapest, S$419\"). Steps it has, given alone, change alone; any other list replaces them.",
+        description: "Steps: 2 to 5 short actions the user would see happen, never tool calls, each under 200 characters (\"Compare winter cars with snow tyres for 23 to 30 Jan\"). While you work on the task, give each step its status as it starts and ends (doing, done or skipped), and a done step a short result (\"The JR Fit is cheapest, S$419\"). Steps it has, given alone, change alone; any other list replaces them. On the user's own to-do (userDoes), steps are their checklist: one item each, as many as the goal needs, each with dueAtIso when it has a date; tick an item they tell you is done with status done.",
       },
       updates: {
         type: 'array',
@@ -235,6 +237,7 @@ export function todoToolDescription(chatOffers: boolean): string {
 export const TODO_TOOL_INSTRUCTIONS =
   "You can manage the user's tasks with todo_update. Tasks are the user's, not yours: add one only for work they asked for that's worth tracking, something only they can do, or an idea they'd want. While this chat works on a task, its steps, checks and follow-ups go in that task's steps and updates; todo_update refuses a new task then unless you pass separate: true for something of the user's beyond it. "
   + "Run work the user asked for yourself, don't suggest it: start it in a chat of its own (at most 3 in one reply), work on it here with start and here: true, or queue it with add, queue: true and a queueReason, and start it once it can go. When something needs the user's explicit permission (spending money, sending messages for them, anything that can't be undone), suggest it and say why in its note, or post a decision card. Before add or start, list the tasks: when an open task already covers the work, update it or message its chat instead of adding a near-duplicate. Send a follow-up that belongs to a started task to its chat with message. "
+  + `${CURATE_RULE} `
   + "When this chat was started as a task, or works on one here, finish it yourself with complete, which needs no todoId for your own task: give a headline saying what's ready, or review: false for a chore with nothing to see. If the user writes to you after it is ready or done, it opens again: complete it again once that is handled. Reply with the result itself in plain words, never with the task's state on their list or how to clear it. "
   + 'Dates are Singapore time (Asia/Singapore, GMT+8); when a date was ambiguous, pick one and tell the user which date you chose.'
 
@@ -363,6 +366,17 @@ function dueSuffix(todo: TodoItem): string {
   return todo.dueAtIso ? ` (due ${dueLabel(todo.dueAtIso)})` : ''
 }
 
+/** One item of the user's checklist as list gives it: its words, whether it's done, and its date. */
+function checklistEntry(step: TodoItem['steps'][number]): Record<string, unknown> {
+  return { text: step.text, done: step.status === 'done' || step.status === 'skipped', ...(step.dueAtIso ? { due: dueLabel(step.dueAtIso) } : {}) }
+}
+
+/** ", with a checklist of 8 items" for the user's own to-do with steps; '' for any other. */
+function checklistSuffix(todo: TodoItem): string {
+  if (todo.steps.length === 0 || !stepsAreChecklist(todo)) return ''
+  return `, with a checklist of ${String(todo.steps.length)} ${todo.steps.length === 1 ? 'item' : 'items'}`
+}
+
 /** What list says without the follower: done, ready for review, started, or not yet. */
 function plainProgress(todo: TodoItem): TaskProgress {
   if (todo.completedAtIso) return { state: 'done', atIso: todo.completedAtIso, outcome: '' }
@@ -438,6 +452,8 @@ function describeTodos(todos: TodoItem[], progress: Map<string, TaskProgress>, t
         cwd: todo.cwd,
         steps: todo.steps.length,
         ...(todo.steps.some((step) => step.status === 'done') ? { stepsDone: todo.steps.filter((step) => step.status === 'done').length } : {}),
+        // The user's own checklist, item by item, so a chat ticks the right one by its words.
+        ...(todo.steps.length > 0 && stepsAreChecklist(todo) ? { checklist: todo.steps.map(checklistEntry) } : {}),
         updates: todo.updates.length,
         ...(todo.made ? { made: todo.made.length } : {}),
       }
@@ -913,7 +929,7 @@ export function createTodoTool(options: TodoToolOptions) {
         return `Queued "${todo.text}" for you to start yourself (to-do id ${todo.id}). Start it with start, or start and here: true to work on it here, once it can go.${handed}${shortenedNote(shortened)} ${link}`
       }
       const kind = todo.userDoes ? "the user's own to-do" : 'an idea for the user to start'
-      return `Added "${todo.text}"${dueSuffix(todo)} as ${kind}. To-do id: ${todo.id}.${handed}${shortenedNote(shortened)} ${link}`
+      return `Added "${todo.text}"${dueSuffix(todo)} as ${kind}${checklistSuffix(todo)}. To-do id: ${todo.id}.${handed}${shortenedNote(shortened)} ${link}`
     }
     if (action === 'start') return start(threadId, turnId, args)
     if (action === 'message') return message(threadId, args)

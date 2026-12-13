@@ -217,9 +217,9 @@ test('bad to-do input is a 400 and an unknown id a 404, saving and broadcasting 
   assert.equal(await readFile(files.todos, 'utf8'), seeded)
 
   assert.equal((await call('PATCH', '/codex-api/todos/a%20b', { text: 'Found by its encoded id' })).body.data.todo.text, 'Found by its encoded id')
-  const long = await call('POST', '/codex-api/todos', { text: 'x'.repeat(2001), note: 'n'.repeat(1001), steps: Array(9).fill('Step') })
+  const long = await call('POST', '/codex-api/todos', { text: 'x'.repeat(2001), note: 'n'.repeat(1001), steps: Array.from({ length: 31 }, (_, index) => `Step ${String(index)}`) })
   assert.equal(long.status, 200, 'text past its limits is shortened, not refused')
-  assert.deepEqual([long.body.data.todo.text.length, long.body.data.todo.note.length, long.body.data.todo.steps.length], [2000, 1000, 8])
+  assert.deepEqual([long.body.data.todo.text.length, long.body.data.todo.note.length, long.body.data.todo.steps.length], [2000, 1000, 30])
 })
 
 test('a corrupt to-do file fails the request and stays as it was', async (t) => {
@@ -347,4 +347,83 @@ test("words typed in Tasks become a title with a capital first letter; a word th
 
   const { call } = await startServer(t)
   assert.equal((await call('POST', '/codex-api/todos', { text: 'buy sunscreen' })).body.data.todo.text, 'Buy sunscreen', 'Add to my list too')
+})
+
+test("PATCH /codex-api/todos/:id/steps/:index ticks one item of a checklist, or unticks it, and tells open pages; the last one leaves the to-do open", async (t) => {
+  const { call, events } = await startServer(t)
+  const created = await call('POST', '/codex-api/todos', {
+    text: 'Get ready for Japan',
+    userDoes: true,
+    steps: [{ text: 'Book the car', dueAtIso: '2026-12-20T20:00:00+08:00' }, 'Milk', 'Milk'],
+  })
+  const id = created.body.data.todo.id
+  events.length = 0
+  const ticked = await call('PATCH', `/codex-api/todos/${id}/steps/2`, { done: true, text: 'Milk' })
+  assert.equal(ticked.status, 200)
+  assert.deepEqual(ticked.body.data.todo.steps, [
+    { text: 'Book the car', status: 'todo', dueAtIso: '2026-12-20T12:00:00.000Z' },
+    { text: 'Milk', status: 'todo' },
+    { text: 'Milk', status: 'done' },
+  ], 'only the item ticked, its date and the rest as they were')
+  assert.deepEqual(events.map((event) => event.method), ['codexui/todos/updated'], 'every open page follows')
+  assert.equal(events[0].params.todos[0].steps[2].status, 'done')
+
+  const unticked = await call('PATCH', `/codex-api/todos/${id}/steps/2`, { done: false })
+  assert.equal(unticked.body.data.todo.steps[2].status, 'todo', 'unticked, it is still to do')
+
+  for (const index of [0, 1, 2]) await call('PATCH', `/codex-api/todos/${id}/steps/${String(index)}`, { done: true })
+  const list = await call('GET', '/codex-api/todos')
+  assert.equal(list.body.data.todos[0].completedAtIso, null, 'every item ticked: the user closes the to-do')
+
+  const moved = await call('PATCH', `/codex-api/todos/${id}/steps/0`, { done: false, text: 'Milk' })
+  assert.equal(moved.status, 400, 'the item there has other words: the list changed while it showed')
+  assert.match(moved.body.error, /changed/u)
+  assert.equal((await call('PATCH', `/codex-api/todos/${id}/steps/9`, { done: true })).status, 400, 'no such item')
+  assert.equal((await call('PATCH', `/codex-api/todos/${id}/steps/0`, { done: 'yes' })).status, 400, 'done is true or false')
+  assert.equal((await call('PATCH', '/codex-api/todos/nope/steps/0', { done: true })).status, 404)
+})
+
+test("PATCH { userDoes: true } makes a chat's idea the user's own to-do, its steps their checklist; a page can't turn one back", async (t) => {
+  const { call, todos } = await startServer(t)
+  const { todo } = await todos.create({ text: 'Compare travel insurance', note: null, cwd: null, dueAtIso: null, suggestedByThreadId: 'claude-everything', steps: [{ text: 'Compare Income and AIG' }] })
+  const added = await call('PATCH', `/codex-api/todos/${todo.id}`, { userDoes: true })
+  assert.equal(added.status, 200)
+  assert.deepEqual([added.body.data.todo.userDoes, added.body.data.todo.threadId, added.body.data.todo.suggestedByThreadId], [true, null, 'claude-everything'], 'his to do, with no chat started; where it came from stays')
+  assert.equal((await call('PATCH', `/codex-api/todos/${todo.id}/steps/0`, { done: true })).body.data.todo.steps[0].status, 'done', 'he ticks its steps as his checklist')
+  for (const userDoes of [false, 'yes']) {
+    const refused = await call('PATCH', `/codex-api/todos/${todo.id}`, { userDoes })
+    assert.equal(refused.status, 400, JSON.stringify(userDoes))
+    assert.match(refused.body.error, /userDoes can only be true/u)
+  }
+})
+
+test("POST /codex-api/todos makes the user's checklist from steps with dates, and the composer's start route takes them too", async (t) => {
+  const started = []
+  const { call } = await startServer(t, { starts: pageStarts(started) })
+  const created = await call('POST', '/codex-api/todos', {
+    text: 'Get ready for Japan (22–31 Jan)',
+    note: 'Trip.com booking 1578949614130394.',
+    userDoes: true,
+    steps: [
+      { text: 'Book the Nagano rental car', dueAtIso: '2026-12-20T20:00:00+08:00' },
+      { text: 'Keep or cancel DDD Hotel Tokyo (Agoda 2037092840)', dueAtIso: '2027-01-27T20:00:00+08:00' },
+      'Pack the ski gear',
+    ],
+  })
+  assert.equal(created.status, 200)
+  const { todo } = created.body.data
+  assert.deepEqual([todo.userDoes, todo.suggestedByThreadId, todo.dueAtIso, todo.completedAtIso], [true, null, null, null], "the user's own, with no date of its own")
+  assert.deepEqual(todo.steps, [
+    { text: 'Book the Nagano rental car', status: 'todo', dueAtIso: '2026-12-20T12:00:00.000Z' },
+    { text: 'Keep or cancel DDD Hotel Tokyo (Agoda 2037092840)', status: 'todo', dueAtIso: '2027-01-27T12:00:00.000Z' },
+    { text: 'Pack the ski gear', status: 'todo' },
+  ])
+  const refused = await call('POST', '/codex-api/todos', { text: 'Trip', steps: [{ text: 'Book', dueAtIso: '20 Dec' }] })
+  assert.equal(refused.status, 400)
+  assert.match(refused.body.error, /^steps\[0\]\.dueAtIso must be an ISO 8601 date-time with an offset/u)
+
+  const sent = await call('POST', '/codex-api/todos/start', { text: 'plan the ski days', steps: [{ text: 'Check the snow report', dueAtIso: '2027-01-20T09:00:00+08:00' }] })
+  assert.equal(sent.status, 200)
+  assert.deepEqual(sent.body.data.todo.steps, [{ text: 'Check the snow report', status: 'todo', dueAtIso: '2027-01-20T01:00:00.000Z' }])
+  assert.match(started[0].message, /\nSuggested steps:\n1\. Check the snow report \(due Wed 20 Jan( 2027)?\)\n/u, 'its chat is told the date')
 })

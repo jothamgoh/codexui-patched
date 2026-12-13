@@ -4,6 +4,7 @@ import {
   deleteTodo,
   listTodos,
   startTodo as requestStart,
+  tickTodoStep,
   TODOS_UPDATED_METHOD,
   updateTodo,
   type TodoCompletedBy,
@@ -18,7 +19,7 @@ import {
 } from '../api/chatTasks'
 import { subscribeCodexInPageNotifications } from '../api/codexGateway'
 import { arrivedTodoIds } from '../utils/inboxTasks'
-import { mergeSteps, readSteps } from '../utils/taskSteps'
+import { mergeSteps, readSteps, tickedSteps } from '../utils/taskSteps'
 
 /**
  * Jo's to-dos, one copy for the page: the server's list kept live by `codexui/todos/updated`
@@ -247,6 +248,7 @@ function patched(todo: TodoItem, patch: TodoPatch): TodoItem {
   }
   if (patch.cwd !== undefined) next.cwd = patch.cwd
   if (patch.dueAtIso !== undefined) next.dueAtIso = patch.dueAtIso
+  if (patch.userDoes) next.userDoes = true
   if (patch.channelId !== undefined) {
     if (patch.channelId) next.channelId = patch.channelId
     else delete next.channelId
@@ -274,6 +276,22 @@ async function patchTodo(id: string, patch: TodoPatch): Promise<void> {
     (list) => list.map((item) => item.id === id ? patched(item, patch) : item),
     (list) => list.map((item) => item.id === id ? previous : item),
     () => updateTodo(id, patch),
+    (result) => settle(result, id),
+  )
+}
+
+/**
+ * Ticks one item of a checklist, or unticks it: at once on the page, then on the server, which
+ * tells every other open page; put back if the server refuses, with its reason thrown.
+ */
+async function tickStep(id: string, index: number, done: boolean): Promise<void> {
+  const previous = todos.value.find((item) => item.id === id)
+  const step = previous?.steps[index]
+  if (!previous || !step || id.startsWith(LOCAL_ID_PREFIX)) return
+  await change(
+    (list) => list.map((item) => item.id === id ? { ...item, steps: tickedSteps(item.steps, index, done), updatedAtIso: new Date().toISOString() } : item),
+    (list) => list.map((item) => item.id === id ? previous : item),
+    () => tickTodoStep(id, index, { done, text: step.text }),
     (result) => settle(result, id),
   )
 }
@@ -323,6 +341,7 @@ export function useTodos() {
     addTodo,
     startTask,
     updateTodo: patchTodo,
+    tickStep,
     removeTodo,
     /** A task asked to start whose chat hasn't started yet. */
     isStarting: (id: string) => startingIds.value.includes(id),

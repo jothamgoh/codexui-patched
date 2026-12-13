@@ -84,3 +84,12 @@ test("the page runs in Duet's order: title, note, Noticed, then its due date and
   assert.deepEqual(marks.filter((_, index) => at[index] < 0), [], 'every part is on the page')
   assert.deepEqual([...at].sort((left, right) => left - right), at, `in this order: ${marks.join(' > ')}`)
 })
+
+test("an idea's page offers \"Add to my list\" beside Start, which makes it Jo's own to-do with no chat started; his own to-do's steps show as \"Your checklist\" in their place", () => {
+  const page = readFileSync(`${root}src/components/content/tasks/TaskPage.vue`, 'utf8')
+  assert.match(template('src/components/content/tasks/TaskPage.vue'), /<button v-if="idea"[^>]*data-task-add-to-list[^>]*@click="addToList">\s*<SquareCheck aria-hidden="true" \/>\s*Add to my list\s*<\/button>/u)
+  assert.match(page, /emit\('save', \{ todoId: props\.todo\.id, patch: \{ userDoes: true \} \}\)/u, 'saved as a patch, which the page host carries out as any edit')
+  const brief = template('src/components/content/tasks/TaskBrief.vue')
+  assert.ok(brief.indexOf('data-task-checklist') >= 0 && brief.indexOf('data-task-checklist') < brief.indexOf('data-task-steps'), 'the checklist sits where the steps do')
+  assert.match(brief, /<section v-else-if="shownSteps\.length > 0"[^>]*data-task-steps/u, 'one or the other, never both')
+})

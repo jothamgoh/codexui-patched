@@ -53,7 +53,7 @@ const {
   Scheduler, ScheduleStore, createProcessLease, ChatMailbox, TodoStore, createTodoTool,
   InboxService, InboxStore, INBOX_ALERT_METHOD, ChannelStore, ChannelService, createChannelRoutes,
   createTurnNotificationRouter, createWebPushTurnNotifier, RUN_TURN_TAG, turnAlerts, SCHEDULES_UPDATED_METHOD,
-  CHECK_IN_GRACE_MS, taskNoteText, inboxReplyText, FINDINGS_RULE,
+  CHECK_IN_GRACE_MS, taskNoteText, inboxReplyText, FINDINGS_RULE, checkInMessage,
 } = await loadModules(
   '../src/server/checkIns.ts',
   '../src/server/checkInRoutes.ts',
@@ -327,7 +327,7 @@ const REPLY_RULES = `How to reply:
 - Start with one line of at most 80 characters on what needs the user, such as "Two things need you: the hotel choice and the visa form."
 - Then at most 5 bullets, one task each, with the task's link as written above.
 - Say what each has ready or needs in plain words ("Your heat pump note is ready to read"), never its state on the list ("Ready for review") or how to clear it.
-- Suggest at most 3 new ideas for the user with todo_update add, each about their own life or work, never your own steps or checks. You can't start tasks during a check-in.
+- Use judgment with what you find on your own: add what the user clearly has to do by a date (a deadline, a payment, a booking at risk, a reply they owe) as their own to-do (todo_update add with userDoes: true), grouping several that serve one goal into one checklist (one to-do whose steps are its items, each with its dueAtIso), and suggest (add without userDoes) only what's optional or what you're unsure they want. When a look finds many things, group the ones that belong together; put what matters now first, say in one line what you added, and don't repeat what's already on their list. Never add your own steps or checks; you can't start tasks during a check-in.
 - Post a decision card with inbox_post only for a choice only the user can make.
 - If you have mail or calendar tools, use them to find what needs the user today.
 - If nothing needs the user, reply exactly: Nothing needs you right now.`
@@ -434,7 +434,7 @@ How to reply:
 - Then at most 5 bullets in all, one task each, with the task's link as written above, grouped by channel: each group under its channel's name, linked as written above, this channel's first. Leave out a channel with nothing for the user.
 - Unless nothing needs the user, end with one line naming each channel that checks in by itself, and when, as written above.
 - Say what each has ready or needs in plain words ("Your heat pump note is ready to read"), never its state on the list ("Ready for review") or how to clear it.
-- Use judgment with what you find on your own: add what the user clearly has to do by a date (a deadline, a payment, a booking at risk, a reply they owe) as their own to-do (todo_update add with userDoes: true), grouping several that serve one goal into one to-do with steps, and suggest (add without userDoes) only what's optional or what you're unsure they want. Ask only for a real choice between options, or before anything that spends, sends or can't be undone; put what matters now first, say in one line what you added, and don't repeat what's already on their list. Never add your own steps or checks; you can't start tasks during a check-in.
+- Use judgment with what you find on your own: add what the user clearly has to do by a date (a deadline, a payment, a booking at risk, a reply they owe) as their own to-do (todo_update add with userDoes: true), grouping several that serve one goal into one checklist (one to-do whose steps are its items, each with its dueAtIso), and suggest (add without userDoes) only what's optional or what you're unsure they want. When a look finds many things, group the ones that belong together; put what matters now first, say in one line what you added, and don't repeat what's already on their list. Never add your own steps or checks; you can't start tasks during a check-in.
 - Post a decision card with inbox_post only for a choice only the user can make.
 - If nothing needs the user and every search worked, reply exactly: Nothing needs you right now.`, "Travel's check-in is off, so its tasks are here under its name; Work's is on, so it gets one line")
   for (const left of [ids.waiting, ids.flights, ids.passport, ids.newsletter, ids.tyres, ids.deposit]) assert.equal(message.text.includes(left.id), false, `${left.text} is Work's`)
@@ -1064,4 +1064,30 @@ test('the bridge runs check-ins: their owner is added, start and card alerts ask
   const quiet = await readFile(new URL('../src/server/notificationScheduler.ts', import.meta.url), 'utf8')
   assert.match(quiet, /brief: bridge\.morningBrief,/u, 'quiet hours ask the brief before they send their summary')
   assert.match(quiet, /bridge\.morningBrief\.useQuietHours\(scheduler\)/u, 'and hand it their summary to take')
+})
+
+test("the brief brings up the user's checklist when its next item comes due, naming that item and how far the list has got", () => {
+  const at = Date.parse('2026-12-20T00:00:00.000Z')
+  const item = (text, dueAtIso, status = 'todo') => ({ text, status, ...(dueAtIso ? { dueAtIso } : {}) })
+  const todo = (id, text, steps) => ({ id, text, note: null, createdAtIso: '2026-12-13T14:33:00.000Z', updatedAtIso: '2026-12-13T14:33:00.000Z', completedAtIso: null, threadId: null, cwd: null, dueAtIso: null, suggestedByThreadId: 'claude-everything-chat', userDoes: true, follow: true, steps, updates: [], resources: [] })
+  const japan = todo('japan', 'Get ready for Japan', [item('Check the flight time', '2026-12-20T12:00:00.000Z', 'done'), item('Book the Nagano rental car', '2026-12-20T12:00:00.000Z'), item('Pay at check-in', '2027-01-23T06:00:00.000Z')])
+  const party = todo('party', "Plan Mum's dinner", [item('Book the room', '2027-01-24T04:00:00.000Z'), item('Order the cake')])
+  const progress = { state: 'not started', atIso: null, outcome: '' }
+  const text = checkInMessage({
+    channel: { id: 'everything', name: 'Everything' }, chatThreadId: 'claude-everything-chat', subChannels: [], atMs: at, nowMs: at, timeZone: 'Asia/Singapore',
+    lastCheckInMs: at - 24 * 3600_000, tasks: [{ todo: japan, progress }, { todo: party, progress }], cards: [], gaps: [], wishes: '', away: '',
+  })
+  assert.match(text, /\nDue today or overdue \(1\):\n- \[Get ready for Japan\]\(#\/\?todo=japan\): due today; not started; their checklist, 1 of 3 done, next “Book the Nagano rental car” \(due Sun 20 Dec\)\.\n/u)
+  assert.match(text, /\nDue later \(1\):\n- \[Plan Mum's dinner\]\(#\/\?todo=party\): due Sun 24 Jan; not started; their checklist, 0 of 2 done, next “Book the room” \(due Sun 24 Jan\)\.\n/u)
+})
+
+test('every check-in, not only the morning brief, uses the judgment rule for what it finds, with no number capping its ideas', async (t) => {
+  const env = await setUp(t)
+  const { work } = await seed(env)
+  env.clock.now = sgt('2026-12-14T08:00:00')
+  await env.checkIns.runNow(work.id)
+  await eventually(() => assert.equal(env.sent().length, 1))
+  const [message] = env.sent()
+  assert.ok(message.text.includes(`\n- ${FINDINGS_RULE} Never add your own steps or checks; you can't start tasks during a check-in.\n`))
+  assert.doesNotMatch(message.text, /at most \d+ new ideas/u)
 })

@@ -43,7 +43,7 @@
       >
         <!-- Resolved, as Duet: a quiet grey check circle, never a bright filled box. -->
         <svg v-if="completed" class="todo-row-resolved" viewBox="0 0 20 20" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10" cy="10" r="8.25" /><path d="M6.6 10.2l2.4 2.4 4.5-4.8" /></svg>
-        <span v-else class="todo-row-box" aria-hidden="true" />
+        <span v-else class="todo-row-box" :class="{ 'is-ready': checklistDone }" aria-hidden="true" />
       </button>
       <button
         class="todo-row-main"
@@ -66,10 +66,10 @@
         <!-- One line under the title, as Duet's: its state and line, then its channel at the right end. An idea's why comes first. -->
         <span v-if="idea && why" class="todo-row-why">{{ why }}</span>
         <span v-if="lineParts.length > 0 || channel" class="todo-row-line">
-          <span v-if="lineParts.length > 0" class="todo-row-line-text">
+          <span v-if="lineParts.length > 0" class="todo-row-line-text" :class="{ 'is-fitted': fitted }" :data-todo-checklist="todo.checklist ? `${todo.checklist.done}/${todo.checklist.total}` : undefined">
             <template v-for="(part, index) in lineParts" :key="index">
-              <span v-if="index > 0" class="todo-row-sep" aria-hidden="true"> · </span>
-              <span :class="part.tone ? `is-${part.tone}` : undefined">{{ part.text }}</span>
+              <span v-if="index > 0" class="todo-row-sep" :aria-hidden="part.joiner ? undefined : 'true'">{{ part.joiner ?? ' · ' }}</span>
+              <span :class="[part.tone ? `is-${part.tone}` : undefined, { 'is-shrink': part.shrink }]"><Check v-if="part.tick" class="todo-row-line-tick" aria-hidden="true" />{{ part.text }}</span>
             </template>
           </span>
           <TaskChannelTag v-if="channel" :channel="channel" />
@@ -109,7 +109,7 @@ import { Check, FileText, Globe, Hourglass, Image, Lightbulb, Mail, Repeat, Rota
 import type { Channel } from '../../../types/channels'
 import type { MadeItem } from '../../../types/made'
 import type { InboxTone } from '../../../utils/notificationActivity'
-import { TASK_STATE_TONES, type TaskRow, type TaskTodo } from '../../../utils/tasksView'
+import { TASK_STATE_TONES, type TaskChecklist, type TaskRow, type TaskTodo } from '../../../utils/tasksView'
 import { madeKind } from '../chat/madeFiles'
 import InboxGlyph from '../inbox/InboxGlyph.vue'
 import { useRowGestures } from '../inbox/useRowGestures'
@@ -118,7 +118,9 @@ import TaskChannelTag from './TaskChannelTag.vue'
 /**
  * A to-do in Tasks, as in Duet's list: one line for Jo about what matters now, under the title.
  * - His own to-do: a square tick box, its due date and its line or note, and a Start pill when he
- *   jotted it down himself.
+ *   jotted it down himself. With a checklist, how far it has got and the next item with its date,
+ *   "1 of 8 · Next: Book the rental car, Sun 20 Dec", whose words give way so the date shows; once
+ *   every item is ticked, "All 8 done" and the tick box stand out, for him to close it.
  * - A chat's idea: Duet's lightbulb and why it matters, two lines and no state word: only an idea
  *   that nobody started has a lightbulb.
  * - Queued: an hourglass and why it waits ("Starts once the current work is done").
@@ -176,7 +178,33 @@ const why = computed(() => props.row.update)
 /** A started task still open shows its chat's glyph: working, waiting on Jo, ready for review. */
 const live = computed(() => todo.value.started && !completed.value)
 
-type LinePart = { text: string; tone?: InboxTone | 'overdue' }
+/**
+ * One part of the row's line: its words and tone; `joiner` in place of " · " before it; `shrink`
+ * for the part that gives way, cut short, so the parts after it stay in view; `tick` for a check.
+ */
+type LinePart = { text: string; tone?: InboxTone | 'overdue'; joiner?: string; shrink?: boolean; tick?: boolean }
+
+/** Every item of the row's checklist is ticked off: its "All 8 done" and tick box stand out. */
+const checklistDone = computed(() => Boolean(todo.value.checklist && !todo.value.checklist.next && !completed.value))
+/** The line's parts sit in a row that cuts the next item's words short, rather than fading the end. */
+const fitted = computed(() => Boolean(todo.value.checklist) && !completed.value && todo.value.stage === 'todo')
+
+/**
+ * "1 of 8 · Next: Book the rental car, Sun 20 Dec", after its own date when that comes first; "All 8
+ * done". The comma goes with the item's words, so an item cut short reads "Book the renta… Sun 20 Dec".
+ */
+function checklistParts(checklist: TaskChecklist, dueParts: LinePart[]): LinePart[] {
+  const next = checklist.next
+  if (!next) return [...dueParts, { text: checklist.total > 1 ? `All ${checklist.total.toString()} done` : '1 of 1 done', tone: 'ready', tick: true }]
+  const ownFirst = dueParts.length > 0 && dueParts[0]?.text !== next.due?.label
+  return [
+    ...(ownFirst ? dueParts : []),
+    { text: `${checklist.done.toString()} of ${checklist.total.toString()}` },
+    { text: `Next: ${next.text}${next.due ? ',' : ''}`, shrink: true },
+    ...(next.due ? [{ text: next.due.label, tone: next.due.overdue ? 'overdue' as const : undefined, joiner: ' ' }] : []),
+  ]
+}
+
 const lineParts = computed<LinePart[]>(() => {
   // Its latest result, or "Last run failed · Claude isn't signed in…", or when it runs next.
   if (resting.value) {
@@ -195,6 +223,8 @@ const lineParts = computed<LinePart[]>(() => {
     const state: LinePart[] = props.row.stateLabel ? [{ text: props.row.stateLabel, tone: tone === 'quiet' ? undefined : tone }] : []
     return [...state, ...(props.row.update ? [{ text: props.row.update }] : []), ...(todo.value.started ? [] : dueParts)]
   }
+  // Jo's checklist: how far it has got and what's next, which say more than its note.
+  if (todo.value.checklist) return checklistParts(todo.value.checklist, dueParts)
   // Jo's own: its due date, then its line, else its note.
   const said = props.row.update || todo.value.item.note?.trim()
   return [...dueParts, ...(said ? [{ text: said }] : [])]
@@ -480,6 +510,40 @@ function onClick(): void {
   white-space: nowrap;
   -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 36px), transparent);
   mask-image: linear-gradient(to right, #000 calc(100% - 36px), transparent);
+}
+
+/* A checklist's line: the next item's words give way, cut with "…", so its date stays in view. */
+.todo-row-line-text.is-fitted {
+  display: flex;
+  align-items: baseline;
+  -webkit-mask-image: none;
+  mask-image: none;
+}
+
+.todo-row-line-text.is-fitted > * {
+  flex: none;
+  white-space: pre;
+}
+
+.todo-row-line-text.is-fitted > .is-shrink {
+  min-width: 0;
+  flex: 0 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.todo-row-line-tick {
+  display: inline-block;
+  width: 15px;
+  height: 15px;
+  margin: 0 4px -2px 0;
+  stroke-width: 2.4;
+}
+
+/* Every item ticked: the box rings in the ready colour, for Jo to close the to-do. */
+.todo-row-box.is-ready {
+  box-shadow: inset 0 0 0 2px var(--status-ready);
 }
 
 /* The thread from the row's glyph down and across to the card of what it made. */

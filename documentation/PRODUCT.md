@@ -10,8 +10,8 @@ Every change to tasks, cards, channels and chats meets these. When a principle g
    - Optional, or unclear whether the user wants it: suggest it.
    - A real choice between options, or anything that spends, sends or can't be undone: ask first.
    - Always: curate (what matters now first), say in one line what was added, make it easy to undo, and never repeat what's already on the list.
-2. **One row per outcome.** A goal with several steps is one task with a checklist, not a row per step.
-3. **Show what matters now.** The Tasks list leads with what needs the user and what's due soon. The rest is folded, findable, and comes back when it's due (`src/utils/tasksView.ts`, `tests/tasksView.test.mjs`).
+2. **One row per outcome.** A goal with several steps is one task with a checklist, not a row per step. On the user's own to-do the steps are their checklist, ticked on its page, each item with its date (`stepsAreChecklist` in `src/utils/inboxTasks.ts`, `tests/tasksView.test.mjs`).
+3. **Show what matters now.** The Tasks list leads with what needs the user and what's due soon. Suggestions wait in their own group under it. The rest is folded, findable, and comes back when it's due: a checklist when its next item is (`src/utils/tasksView.ts`, `tests/tasksView.test.mjs`).
 4. **Results, not chatter.** A channel's feed shows results and questions, and bookkeeping folds into the work log. A chat answers a `[Task]` note that adds nothing with `NO_REPLY`, which never shows (`src/utils/silentReplies.ts`, `tests/phoneWords.test.mjs`).
 5. **Nothing disappears on its own.** Pending things close only when someone closes them on purpose: the user, or the chat that asked. The close stays visible; a card its chat closed shows under Resolved (`src/server/inboxStore.ts`).
 6. **One state, one home.**

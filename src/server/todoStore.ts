@@ -21,8 +21,11 @@ export const MAX_TODO_NOTE_LENGTH = 1000
 export const MAX_TODO_INSTRUCTIONS_LENGTH = 4000
 /** A task's line for the user is one line on a phone's row: longer ones are cut at a word. */
 export const MAX_TODO_HEADLINE_LENGTH = 200
-/** A list keeps its first steps past this. */
-export const MAX_TODO_STEPS = 8
+/**
+ * A list keeps its first steps past this: room for a checklist of everything one goal needs, such
+ * as a trip's bookings, and far more than the 2 to 5 steps a chat's own task takes.
+ */
+export const MAX_TODO_STEPS = 30
 export const MAX_TODO_STEP_LENGTH = 200
 /** A done step's result is a short grey line under it: longer ones are cut at a word. */
 export const MAX_TODO_STEP_RESULT_LENGTH = 200
@@ -83,7 +86,7 @@ export type TodoStoreChange = {
  * review (ready), say it is the user's own to-do (userDoes), and leave instructions for its chat
  * (null clears them).
  */
-export type TodoStorePatch = ParsedTodoPatch & {
+export type TodoStorePatch = Omit<ParsedTodoPatch, 'userDoes'> & {
   channelId?: string | null
   suggestedByThreadId?: string | null
   queued?: TodoQueue | null
@@ -142,8 +145,8 @@ function readOptionalString(value: unknown, name: string, maxLength = Number.POS
 }
 
 /** An ISO 8601 date-time with an offset, returned in UTC; null like readOptionalString. */
-function readDueAt(value: unknown): string | null {
-  const text = readOptionalString(value, 'dueAtIso')
+function readDueAt(value: unknown, name = 'dueAtIso'): string | null {
+  const text = readOptionalString(value, name)
   if (text === null) return null
   const match = ISO_DATE_TIME.exec(text)
   const [year, month, day, hour] = (match?.slice(1, 5) ?? []).map(Number)
@@ -151,7 +154,7 @@ function readDueAt(value: unknown): string | null {
   // Date.parse rolls 31 February over into March and accepts 24:00.
   const calendarDay = new Date(Date.UTC(year, month - 1, day))
   if (!match || Number.isNaN(time) || calendarDay.getUTCDate() !== day || hour > 23) {
-    throw new TodoInputError('dueAtIso must be an ISO 8601 date-time with an offset, such as 2026-12-14T09:00:00+08:00.')
+    throw new TodoInputError(`${name} must be an ISO 8601 date-time with an offset, such as 2026-12-14T09:00:00+08:00.`)
   }
   return new Date(time).toISOString()
 }
@@ -211,9 +214,10 @@ function readStepStatus(value: unknown, name: string): TodoStepStatus | undefine
 }
 
 /**
- * Each step one short line, as its words or as { text, status?, result? }: blank ones are dropped,
- * and the first MAX_TODO_STEPS kept. A result past MAX_TODO_STEP_RESULT_LENGTH is cut at a word;
- * an empty one clears the step's result, and one left out keeps it.
+ * Each step one short line, as its words or as { text, status?, result?, dueAtIso? }: blank ones are
+ * dropped, and the first MAX_TODO_STEPS kept. A result past MAX_TODO_STEP_RESULT_LENGTH is cut at a
+ * word; an empty one clears the step's result, and one left out keeps it. dueAtIso, the date a
+ * checklist item is due by, reads as a to-do's does; null or an empty string clears it.
  */
 export function parseSteps(value: unknown, shortened: Shortening[] = []): TodoStepDraft[] {
   const steps = readList(value, 'steps').flatMap((entry, index): TodoStepDraft[] => {
@@ -225,7 +229,8 @@ export function parseSteps(value: unknown, shortened: Shortening[] = []): TodoSt
     if (!record) return [{ text }]
     const status = readStepStatus(record.status, `${name}.status`)
     const result = record.result === undefined ? undefined : readOptionalString(record.result, `${name}.result`, MAX_TODO_STEP_RESULT_LENGTH, shortened)
-    return [{ text, ...(status ? { status } : {}), ...(result === undefined ? {} : { result }) }]
+    const dueAtIso = record.dueAtIso === undefined ? undefined : readDueAt(record.dueAtIso, `${name}.dueAtIso`)
+    return [{ text, ...(status ? { status } : {}), ...(result === undefined ? {} : { result }), ...(dueAtIso === undefined ? {} : { dueAtIso }) }]
   })
   return keepAtMost(steps, 'steps', MAX_TODO_STEPS, 'first', shortened)
 }
@@ -360,10 +365,17 @@ export function parseTodoPatch(value: unknown, shortened: Shortening[] = []): Pa
     ...(record.cwd === undefined ? {} : { cwd: readOptionalString(record.cwd, 'cwd') }),
     ...(record.dueAtIso === undefined ? {} : { dueAtIso: readDueAt(record.dueAtIso) }),
     ...(record.follow === undefined ? {} : { follow: readFollow(record.follow) }),
+    ...(record.userDoes === undefined ? {} : { userDoes: readUserDoesPatch(record.userDoes) }),
     ...(record.steps === undefined ? {} : { steps: parseSteps(record.steps, shortened) }),
     ...(record.updates === undefined ? {} : { updates: parseUpdates(record.updates, shortened) }),
     ...(record.resources === undefined ? {} : { resources: parseResources(record.resources, shortened) }),
   }
+}
+
+/** A page makes an idea the user's own to-do ("Add to my list"); only a chat turns one back. */
+function readUserDoesPatch(value: unknown): true {
+  if (value !== true) throw new TodoInputError('userDoes can only be true: it makes the task the user’s own to-do.')
+  return true
 }
 
 function storedString(value: unknown): string | null {
@@ -514,7 +526,8 @@ function normalizeTodo(value: unknown): TodoItem | null {
     ...(readyAtIso ? { readyAtIso } : {}),
     // Suggested to-dos saved before following existed are followed, as new ones are.
     follow: storedString(record.suggestedByThreadId) !== null && record.follow !== false,
-    // Steps saved before they had a status, or with one this version doesn't know, are still to do.
+    // Steps saved before they had a status, or with one this version doesn't know, are still to do;
+    // those saved before they had dates have none.
     steps: readSteps(record.steps).slice(0, MAX_TODO_STEPS),
     updates: storedEntries(record.updates, storedUpdate).slice(-MAX_TODO_UPDATES),
     resources: storedEntries(record.resources, (entry) => parseResources([entry])).slice(-MAX_TODO_RESOURCES),

@@ -149,7 +149,7 @@ const sgtIso = (wall) => new Date(`${wall}+08:00`).toISOString()
 /** A task's repeat (schedulesView.repeatTimings): when it runs, its next run, and its last run, failure and result. */
 const timing = (when, nextWall, lastWall = null, failure = null, resultWall = null) => ({ when, nextAtIso: sgtIso(nextWall), lastRunAtIso: lastWall ? sgtIso(lastWall) : null, lastResultAtIso: resultWall ? sgtIso(resultWall) : null, failure })
 
-test('Tasks run Needs you, Working, Ready for review, To do, Suggested, then Idle, with Resolved apart, and every kind of row says its state', () => {
+test('Tasks run Needs you, Working, Ready for review, To do, then Idle, with Suggested in a group of its own under them and Resolved apart, and every kind of row says its state', () => {
   const threads = [
     thread('run', { title: 'Run chat', inProgress: true, updatedAtIso: minutesAgo(1) }),
     thread('ask', { title: 'Ask chat', inProgress: true, updatedAtIso: minutesAgo(2) }),
@@ -182,11 +182,11 @@ test('Tasks run Needs you, Working, Ready for review, To do, Suggested, then Idl
     'Run the tests',
     'Unsubscribe list', 'Rain on Saturday',
     'Renew the domain',
-    'Clean up the Mac mini',
     'Write the report',
-  ], 'needs Jo (a task waiting on him, a decision), working, ready (reviews and FYIs), his own to-dos, suggestions, then a task whose chat finished with nothing new; newest first within each')
+    'Clean up the Mac mini',
+  ], 'needs Jo (a task waiting on him, a decision), working, ready (reviews and FYIs), his own to-dos, then a task whose chat finished with nothing new; then the suggestions, in their own group; newest first within each')
   assert.deepEqual(resolvedTitles(view), ['Draft the plan', 'Which room?'], 'ticked-off tasks and answered cards, newest first')
-  assert.deepEqual(view.groups.map((group) => group.id), ['important'], 'each needs Jo, is at work or ready, is due tomorrow, is an idea, or moved today')
+  assert.deepEqual(view.groups.map((group) => group.id), ['important', 'suggested'], 'each needs Jo, is at work or ready, is due tomorrow, or moved today; the idea waits in Suggested')
   assert.equal(tasksNeedingYou(view), 2)
 
   const line = (title) => { const row = rowFor(view, title); return [row.state, row.stateLabel, row.update] }
@@ -227,11 +227,11 @@ test("Idle: opening a result leaves it Ready for review; Jo's reply puts it to w
   const answered = { ...base, headline: { text: 'The Toyota is S$29 more, with the same snow tyres.', atIso: minutesAgo(1) } }
   const idle = stateOf([answered], { updatedAtIso: minutesAgo(1), unread: true })
   assert.deepEqual(idle.line, ['idle', 'Idle', 'The Toyota is S$29 more, with the same snow tyres.', true], 'not Working, not blank: Idle with its line, and a dot until Jo reads the answer')
-  assert.deepEqual(idle.order, ['Renew the domain', 'Compare ski passes', 'Book the Nagano rental car'], 'it needs nothing from Jo, so it comes after his own to-dos and ideas')
+  assert.deepEqual(idle.order, ['Renew the domain', 'Book the Nagano rental car', 'Compare ski passes'], 'it needs nothing from Jo, so it comes after his own to-dos; the idea waits under them, in Suggested')
 
   // An Idle task that moved today is Important, last; one that rested since yesterday waits in Later, folded.
-  assert.deepEqual(stateOf([answered], { updatedAtIso: minutesAgo(1) }).groups, [['important', ['Renew the domain', 'Compare ski passes', 'Book the Nagano rental car']]])
-  assert.deepEqual(stateOf([answered], { updatedAtIso: minutesAgo(60 * 30) }).groups, [['important', ['Renew the domain', 'Compare ski passes']], ['later', ['Book the Nagano rental car']]], 'in Later, not gone from the list')
+  assert.deepEqual(stateOf([answered], { updatedAtIso: minutesAgo(1) }).groups, [['important', ['Renew the domain', 'Book the Nagano rental car']], ['suggested', ['Compare ski passes']]])
+  assert.deepEqual(stateOf([answered], { updatedAtIso: minutesAgo(60 * 30) }).groups, [['important', ['Renew the domain']], ['suggested', ['Compare ski passes']], ['later', ['Book the Nagano rental car']]], 'in Later, not gone from the list')
 
   // A new result flagged again: Ready for review.
   assert.equal(stateOf([{ ...answered, readyAtIso: minutesAgo(0) }], { updatedAtIso: minutesAgo(0) }).line[0], 'ready')
@@ -297,7 +297,7 @@ test('To do leads with overdue, then the soonest due, then the newest undated', 
   assert.deepEqual(rowFor(view, 'Task overdue').todo.due, { label: 'Overdue', overdue: true, inDays: -2 })
 })
 
-test('one list, no modes: Important holds what needs Jo, what runs, what is ready, his to-dos due within a week, ideas and Idle tasks that moved today; Later his to-dos due further out and Idle tasks from before today; Repeating the repeats between runs', () => {
+test('one list, no modes: Important holds what needs Jo, what runs, what is ready, his to-dos due within a week and Idle tasks that moved today; Suggested the ideas; Later his to-dos due further out and Idle tasks from before today; Repeating the repeats between runs', () => {
   const threads = [
     thread('car-chat', { title: 'Nagano rental cars' }),
     thread('news-chat', { updatedAtIso: minutesAgo(60) }),
@@ -338,11 +338,11 @@ test('one list, no modes: Important holds what needs Jo, what runs, what is read
       'Draft the itinerary',
       'Find newsletters you no longer read',
       'Renew the passport', 'Buy travel insurance for the Japan ski trip', 'Book the Nagano rental car', 'Pack the ski gear',
-      'Compare ski passes',
     ]],
+    ['suggested', ['Compare ski passes']],
     ['later', ['Book the Narita Express tickets', 'Change S$800 into yen', 'Pay for the ski lessons in Madarao', 'Keep or cancel DDD Hotel Tokyo', 'Plan Saturday’s errands']],
     ['repeating', ['Job radar daily summary']],
-  ], "today's order inside Important, Jo's to-dos by due date: due within a week, or added today whenever due; the rest of his to-dos, then yesterday's Idle task, wait in Later")
+  ], "today's order inside Important, Jo's to-dos by due date: due within a week, or added today whenever due; the idea under it, in Suggested, never pushing his own work down; the rest of his to-dos, then yesterday's Idle task, wait in Later")
   assert.deepEqual(resolvedTitles(view), ['Which day should the movers come?', 'Renew the domain'], 'Resolved closes the list, with the card its chat closed')
   assert.deepEqual(rowFor(view, 'Keep or cancel DDD Hotel Tokyo').todo.due, { label: 'Wed 27 Jan 2027', overdue: false, inDays: 46 }, 'a row in Later still shows when it is due')
   assert.deepEqual([tasksNeedingYou(view), tasksDot(view)], [2, 'attention'], 'the two questions put the attention dot on Tasks')
@@ -414,10 +414,10 @@ test("the Tasks tab's dot still means something needs you; a reply Jo hasn't rea
   assert.equal(tasksDot(tasksFor({ threads: [thread('errands-chat', { updatedAtIso: minutesAgo(60 * 30) })], todos: [errands, todo('later', { dueAtIso: dayAt(30), createdAtIso: daysAgo(3) })] })), null, 'nothing waiting and nothing new: no dot, whatever Later holds')
 })
 
-test('each group stays open or folded as Jo left it on this device: Important starts open, Later, Repeating and Resolved folded', () => {
-  const fresh = { important: true, later: false, repeating: false, resolved: false }
+test('each group stays open or folded as Jo left it on this device: Important and Suggested start open, Later, Repeating and Resolved folded', () => {
+  const fresh = { important: true, suggested: true, later: false, repeating: false, resolved: false }
   assert.deepEqual(openTaskFolds(null), fresh)
-  assert.deepEqual(openTaskFolds('{"later":true,"important":false}'), { important: false, later: true, repeating: false, resolved: false }, 'each group as he left it, the rest as they start')
+  assert.deepEqual(openTaskFolds('{"later":true,"important":false,"suggested":false}'), { important: false, suggested: false, later: true, repeating: false, resolved: false }, 'each group as he left it, the rest as they start')
   assert.deepEqual(openTaskFolds('{"later":"yes","holiday-plans":true}'), fresh, 'a value that is not true or false, or a name that is no group, changes nothing')
   assert.deepEqual([openTaskFolds('{"later":tr'), openTaskFolds('[true]'), openTaskFolds('null')], [fresh, fresh, fresh], 'unreadable storage starts every group as on a new device')
 })
@@ -529,7 +529,7 @@ const CHANNELS = [
   { id: TRIP, threadId: 'trip-chat' },
 ]
 
-test('in every channel, suggestions come after Jo\'s own and Idle last; within each place the most recently updated comes first', () => {
+test('in every channel, Idle comes after Jo\'s own and the suggestions wait in their own group; within each place the most recently updated comes first', () => {
   const threads = [thread('busy', { inProgress: true, updatedAtIso: minutesAgo(9) }), thread('fresh', { updatedAtIso: minutesAgo(50) })]
   const view = tasksFor({
     threads,
@@ -543,9 +543,9 @@ test('in every channel, suggestions come after Jo\'s own and Idle last; within e
     cards: [card('which', { title: 'Which lodge?', threadId: 'trip-chat', createdAtIso: minutesAgo(70) })],
     channels: CHANNELS,
   }, { scope: { channelId: TRIP, channelThreadId: 'trip-chat' } })
-  assert.deepEqual(groupTitles(view), [['important', ['Which lodge?', 'Book the car', 'Buy snow chains', 'Old idea, just updated', 'New idea', 'Compare passes']]],
-    "one list, no channel header: needs you, working, Jo's own, the suggestions (the one updated last first), then Idle")
-  assert.deepEqual(view.groups[0].rows.slice(-3).map((row) => [row.todo.started, row.state]), [[false, 'todo'], [false, 'todo'], [true, 'idle']])
+  assert.deepEqual(groupTitles(view), [['important', ['Which lodge?', 'Book the car', 'Buy snow chains', 'Compare passes']], ['suggested', ['Old idea, just updated', 'New idea']]],
+    "one list, no channel header: needs you, working, Jo's own, then Idle; the suggestions under them, the one updated last first")
+  assert.deepEqual(view.groups[0].rows.at(-1).state, 'idle')
 })
 
 test("Everything shows one list in attention order, as Duet's All channels: each row from another channel tagged with it, cards with the channel of the chat that posted them", () => {
@@ -567,9 +567,10 @@ test("Everything shows one list in attention order, as Duet's All channels: each
     channels: CHANNELS,
   })
   assert.deepEqual(groupTitles(view), [
-    ['important', ['Which lodge?', 'Book the rental car', 'Car booked: sign off', 'Weekly report', 'Buy snow chains', 'Renew the domain', 'From a channel that is gone', 'Compare ski passes', 'Ship the cache']],
-  ], 'no channel headers: needs you, working, ready, own to-dos, ideas, then Idle, whatever the channel')
-  const tags = Object.fromEntries(view.groups[0].rows.map((row) => [row.title, row.channelId ?? null]))
+    ['important', ['Which lodge?', 'Book the rental car', 'Car booked: sign off', 'Weekly report', 'Buy snow chains', 'Renew the domain', 'From a channel that is gone', 'Ship the cache']],
+    ['suggested', ['Compare ski passes']],
+  ], 'no channel headers: needs you, working, ready, own to-dos, then Idle, whatever the channel; ideas under them, in Suggested')
+  const tags = Object.fromEntries(view.groups.flatMap((group) => group.rows).map((row) => [row.title, row.channelId ?? null]))
   assert.deepEqual(tags, {
     'Which lodge?': TRIP,
     'Book the rental car': TRIP,
@@ -711,7 +712,8 @@ test('a repeating task rests in Repeating, its own group, between runs; a live r
   })
 
   assert.deepEqual(groupTitles(view), [
-    ['important', ['Job radar', 'Renew the domain', 'Clean up the Mac mini']],
+    ['important', ['Job radar', 'Renew the domain']],
+    ['suggested', ['Clean up the Mac mini']],
     ['repeating', ['Tidy the inbox', 'Water the plants', 'Weekly report']],
   ], 'a live run is Important with the rest; between runs each repeat waits in Repeating, soonest next run first')
   assert.deepEqual(resolvedTitles(view), ['Draft the plan'], 'a done task that repeats waits for its next run instead of resolving')
@@ -996,4 +998,55 @@ test("each channel's dot in the drawer: needs you over news, and Everything mark
     pendingRequests: [{ id: 7, method: 'item/tool/requestUserInput', threadId: 'car-chat', receivedAtIso: minutesAgo(1), params: { threadId: 'car-chat', questions: [{ id: 'q', question: 'JR Fit or Toyota?' }] } }],
   })
   assert.deepEqual(channelDots(input({ cards: [], chatStatus: asking }), channels, new Set()), { [TRIP]: 'attention' })
+})
+
+test("a checklist's row says how far it has got and its next item, and it sits in Important or Later by when that item is due", () => {
+  const item = (text, offset = null, status = 'todo') => ({ text, status, ...(offset === null ? {} : { dueAtIso: dayAt(offset) }) })
+  const yesterday = minutesAgo(60 * 24)
+  const japan = todo('japan', { text: 'Get ready for Japan', userDoes: true, suggestedByThreadId: 'everything', createdAtIso: yesterday, steps: [item('Check the flight time', 8, 'done'), item('Book the car', 8), item('Book the train', 11)] })
+  const soon = todo('soon', { text: 'Sort out presents', createdAtIso: yesterday, steps: [item('Wrap everything', 12), item("Order Ethan's Lego", 3)] })
+  const far = todo('far', { text: "Plan Mum's dinner", createdAtIso: yesterday, steps: [item('Book the room', 35), item('Order the cake', 49)] })
+  const idea = todo('idea', { text: 'Compare insurance', suggestedByThreadId: 'everything', createdAtIso: yesterday, steps: [item('Compare Income and AIG', 2)] })
+  const view = tasksFor({ todos: [japan, soon, far, idea] })
+  const groupOf = (id) => view.groups.find((group) => group.rows.some((row) => row.key === `todo:${id}`))?.id
+  const rowOf = (id) => view.groups.flatMap((group) => group.rows).find((row) => row.key === `todo:${id}`)
+  assert.deepEqual(rowOf('japan').todo.checklist, { done: 1, total: 3, next: { text: 'Book the car', due: { label: 'Sun 20 Dec', overdue: false, inDays: 8 } } })
+  assert.equal(rowOf('japan').todo.due.label, 'Sun 20 Dec', 'the row is due when its next item is')
+  assert.equal(groupOf('soon'), 'important', 'its earliest open item is due in 3 days, whatever its place')
+  assert.equal(rowOf('soon').todo.checklist.next.text, "Order Ethan's Lego")
+  assert.equal(groupOf('far'), 'later', 'its earliest open item is 5 weeks out')
+  assert.equal(groupOf('japan'), 'later', 'its next item is 8 days out')
+  assert.equal(rowOf('idea').todo.checklist, undefined, "an idea's steps are no checklist")
+
+  // Ticking the item due in 3 days leaves one 12 days out: the row waits in Later until it nears.
+  const ticked = { ...soon, steps: [soon.steps[0], { ...soon.steps[1], status: 'done' }] }
+  assert.equal(tasksFor({ todos: [ticked] }).groups[0].id, 'later')
+  // Every item ticked: the to-do stays open for Jo to close, with nothing next.
+  const allDone = { ...japan, steps: japan.steps.map((step) => ({ ...step, status: 'done' })) }
+  const doneRow = tasksFor({ todos: [allDone] }).groups[0]
+  assert.deepEqual([doneRow.id, doneRow.rows[0].todo.checklist], ['important', { done: 3, total: 3, next: null }])
+})
+
+test("a search finds a checklist by one of its items' words", () => {
+  const japan = todo('japan', { text: 'Get ready for Japan', userDoes: true, steps: [{ text: 'Book the Nagano rental car', status: 'todo' }] })
+  const found = searchTasks(tasksFor({ todos: [japan, todo('other', { text: 'Pay the bill' })] }), 'rental car')
+  assert.deepEqual(found.groups.flatMap((group) => group.rows.map((row) => row.key)), ['todo:japan'])
+})
+
+test("Suggested sits between Important and Later, open on a new device: a chat's idea waits there whenever it's due, and work Jo asked for stays Important", () => {
+  const view = tasksFor({
+    todos: [
+      todo('idea-soon', { text: 'Compare travel insurance', suggestedByThreadId: 'everything-chat', dueAtIso: dayAt(1) }),
+      todo('idea', { text: 'Unsubscribe from newsletters', suggestedByThreadId: 'everything-chat' }),
+      todo('queued', { text: 'Draft the itinerary', suggestedByThreadId: 'everything-chat', queued: { byThreadId: 'everything-chat', reason: 'after the bookings' } }),
+      todo('own', { text: 'Pay the bill', dueAtIso: dayAt(2) }),
+      todo('far', { text: 'Book the dinner', dueAtIso: dayAt(30), createdAtIso: daysAgo(2) }),
+    ],
+  })
+  assert.deepEqual(groupTitles(view), [
+    ['important', ['Draft the itinerary', 'Pay the bill']],
+    ['suggested', ['Compare travel insurance', 'Unsubscribe from newsletters']],
+    ['later', ['Book the dinner']],
+  ])
+  assert.equal(openTaskFolds(null).suggested, true)
 })

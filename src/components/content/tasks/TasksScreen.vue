@@ -249,7 +249,7 @@ const emit = defineEmits<{
 
 /** Where this device keeps which groups Jo left open: one setting for every channel's list. */
 const FOLDS_KEY = 'codexui.tasks.folds.v1'
-const FOLD_LABELS: Readonly<Record<TaskFold, string>> = { important: 'Important', later: 'Later', repeating: 'Repeating', resolved: 'Resolved' }
+const FOLD_LABELS: Readonly<Record<TaskFold, string>> = { important: 'Important', suggested: 'Suggested', later: 'Later', repeating: 'Repeating', resolved: 'Resolved' }
 
 function readFolds(): Record<TaskFold, boolean> {
   try {

@@ -6,7 +6,7 @@ import type { Schedule, ScheduleRule, ScheduleRun, SchedulesSnapshot } from '../
 import { CHECK_IN_NOTHING_REPLY, checkInDay, checkInPushBody, checkInTitle, checkInWhen, isNothingReply } from '../utils/checkIns'
 import { ruleWords } from '../utils/scheduleParts'
 import { waitingInboxItems } from '../utils/inbox'
-import { isSuggestedTodo } from '../utils/inboxTasks'
+import { checklistProgress, effectiveDueAtIso, isSuggestedTodo, stepsAreChecklist } from '../utils/inboxTasks'
 import { BRIEF_DEFAULT_NAME, greetingForHour, hourIn, quietHoursEnd, ruleAtTime, type QuietHours } from '../utils/morningBrief'
 import { cardHome, homesByChat, isRootChannel, subChannels, taskHome } from '../utils/channelTree'
 import { chatPageHref, todoMarkdownLink } from '../utils/taskLinks'
@@ -206,8 +206,9 @@ function bySortKeys(left: Row, right: Row): number {
  * then how to reply. Everything's, the morning brief, tells every channel, grouped by channel:
  * its own first, then each channel under it, one line for a channel that checks in by itself.
  * It also has the chat read mail and the calendar, a first look when no check-in has run before
- * and only what's new after that, and use judgment with what it finds (FINDINGS_RULE). Kept free
- * of blank lines followed by a mail head, so it stays one part.
+ * and only what's new after that. Every check-in uses judgment with what it finds (FINDINGS_RULE),
+ * with no number capping what it adds. Kept free of blank lines followed by a mail head, so it stays
+ * one part.
  */
 export function checkInMessage(digest: CheckInDigest): string {
   const { timeZone, nowMs } = digest
@@ -219,8 +220,10 @@ export function checkInMessage(digest: CheckInDigest): string {
   const sinceMs = digest.lastCheckInMs ?? nowMs - FIRST_CHECK_IN_WINDOW_MS
   const atOf = (progress: TaskProgress) => Date.parse(progress.atIso ?? '')
 
+  /** When a task is due: a checklist when its next item is, unless its own date comes first (effectiveDueAtIso). */
+  const dueMsOf = (todo: TodoItem) => Date.parse(effectiveDueAtIso(todo) ?? '')
   const dueNote = (todo: TodoItem): string => {
-    const dueMs = Date.parse(todo.dueAtIso ?? '')
+    const dueMs = dueMsOf(todo)
     if (todo.completedAtIso || !Number.isFinite(dueMs)) return ''
     const day = dayKey(dueMs, timeZone)
     if (day > today) return ''
@@ -228,8 +231,19 @@ export function checkInMessage(digest: CheckInDigest): string {
   }
   /** "due Fri 15 Jan" for an open task due after today, which shows under Due later; '' for any other. */
   const dueLaterNote = (todo: TodoItem): string => {
-    const dueMs = Date.parse(todo.dueAtIso ?? '')
+    const dueMs = dueMsOf(todo)
     return todo.completedAtIso || !Number.isFinite(dueMs) || dayKey(dueMs, timeZone) <= today ? '' : `due ${checkInDay(dueMs, timeZone)}`
+  }
+  /**
+   * The user's own checklist: how far it has got and its next item, which is what comes due:
+   * "their checklist, 1 of 8 done, next “Book the rental car” (due Sun 20 Dec)"; '' for any other task.
+   */
+  const checklistNote = (todo: TodoItem): string => {
+    if (todo.completedAtIso || todo.steps.length === 0 || !stepsAreChecklist(todo)) return ''
+    const { done, total, next } = checklistProgress(todo.steps)
+    if (!next) return `their checklist, all ${String(total)} items done, for them to close`
+    const nextDue = Date.parse(next.dueAtIso ?? '')
+    return `their checklist, ${String(done)} of ${String(total)} done, next “${oneLine(next.text, 120)}”${Number.isFinite(nextDue) ? ` (due ${checkInDay(nextDue, timeZone)})` : ''}`
   }
   const state = (todo: TodoItem, progress: TaskProgress): string => {
     switch (progress.state) {
@@ -275,15 +289,16 @@ export function checkInMessage(digest: CheckInDigest): string {
       const link = todoMarkdownLink(taskNoteTitle(todo.text), todo.id)
       const due = dueNote(todo)
       const dueLater = dueLaterNote(todo)
-      const row = (text: string, sortBy: number[]): Row => ({ sortBy, line: `- ${link}: ${sentence([text, due].filter(Boolean).join('; '))}` })
+      const list = checklistNote(todo)
+      const row = (text: string, sortBy: number[]): Row => ({ sortBy, line: `- ${link}: ${sentence([text, due, list].filter(Boolean).join('; '))}` })
       const recent = [-Date.parse(todo.updatedAtIso)]
       const ended = (progress.state === 'finished' || progress.state === 'failed' || progress.state === 'done') && atOf(progress) >= sinceMs
       if (progress.state === 'waiting on the user') groups.waiting.push(row(state(todo, progress), recent))
       else if (progress.state === 'ready for review') groups.ready.push(row(state(todo, progress), [-atOf(progress)]))
       else if (ended) groups.since.push(row(sinceLine(progress), [-atOf(progress)]))
       else if (progress.state === 'done' || progress.state === 'finished' || progress.state === 'failed') continue
-      else if (due) groups.due.push({ sortBy: [Date.parse(todo.dueAtIso ?? '')], line: `- ${link}: ${sentence(`${due}; ${state(todo, progress)}`)}` })
-      else if (dueLater) groups.later.push({ sortBy: [Date.parse(todo.dueAtIso ?? '')], line: `- ${link}: ${sentence(`${dueLater}; ${state(todo, progress)}`)}` })
+      else if (due) groups.due.push({ sortBy: [dueMsOf(todo)], line: `- ${link}: ${sentence([due, state(todo, progress), list].filter(Boolean).join('; '))}` })
+      else if (dueLater) groups.later.push({ sortBy: [dueMsOf(todo)], line: `- ${link}: ${sentence([dueLater, state(todo, progress), list].filter(Boolean).join('; '))}` })
       else if (progress.state === 'suggested') groups.suggested.push(row(state(todo, progress), recent))
       else if (progress.state !== 'not started') groups.working.push(row(state(todo, progress), recent))
     }
@@ -354,9 +369,7 @@ export function checkInMessage(digest: CheckInDigest): string {
     ...(grouped && digest.subChannels.some((part) => part.checksIn) ? ['- Unless nothing needs the user, end with one line naming each channel that checks in by itself, and when, as written above.'] : []),
     '- Say what each has ready or needs in plain words ("Your heat pump note is ready to read"), never its state on the list ("Ready for review") or how to clear it.',
     ...(digest.away ? ['- Mention what happened while they were away only where it needs them.'] : []),
-    everything
-      ? `- ${FINDINGS_RULE} Never add your own steps or checks; you can't start tasks during a check-in.`
-      : "- Suggest at most 3 new ideas for the user with todo_update add, each about their own life or work, never your own steps or checks. You can't start tasks during a check-in.",
+    `- ${FINDINGS_RULE} Never add your own steps or checks; you can't start tasks during a check-in.`,
     '- Post a decision card with inbox_post only for a choice only the user can make.',
     ...(everything ? [] : ['- If you have mail or calendar tools, use them to find what needs the user today.']),
     `- If nothing needs the user${everything ? ' and every search worked' : ''}, reply exactly: ${CHECK_IN_NOTHING_REPLY}`,

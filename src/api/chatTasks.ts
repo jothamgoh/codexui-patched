@@ -93,6 +93,18 @@ export type TodoQueue = { byThreadId: string; reason: string | null }
 export type TodoHeadline = { text: string; atIso: string }
 
 /**
+ * What Jo wrote on a task's page before it started (or between a repeat's runs), in his words as
+ * typed or dictated: it shows under "Decisions and updates" as "You", and travels in the brief when
+ * the task starts, where it outranks the note and steps. Only Jo writes one, never a chat.
+ */
+export type TodoComment = { text: string; atIso: string }
+
+/** A task keeps at most this many comments: the next is refused, and none is ever dropped. */
+export const MAX_TODO_COMMENTS = 50
+/** A comment is refused past this length rather than cut, which could drop what Jo meant. */
+export const MAX_TODO_COMMENT_LENGTH = 2000
+
+/**
  * Something to do, captured before it becomes a chat. Jo adds plain ones himself; a chat that
  * suggests a task (as Duet does) also gives its brief: steps, the decisions and updates behind
  * it, and the chats, files and links it came from.
@@ -169,6 +181,16 @@ export type TodoItem = {
    * todo_update: pages read it through the Made list, which checks every file it names.
    */
   made?: TodoMade[]
+  /**
+   * Not yet: Jo put it off until this time, and it waits in Later till then, coming back by itself
+   * as it was. Left out when it isn't put off; it goes once the task is done or starts, or a reply
+   * starts in its chat. A time that has passed stays, so the row can say it's back until he opens it.
+   */
+  snoozedUntilIso?: string
+  /** A chat's idea Jo dismissed (✕): it is done, found under Resolved, and not suggested again for a while. */
+  dismissed?: true
+  /** Jo's comments (TodoComment), oldest first; left out when none. */
+  comments?: TodoComment[]
 }
 
 export type TodoPatch = {
@@ -191,6 +213,10 @@ export type TodoPatch = {
   steps?: TodoStepInput[]
   updates?: TodoUpdateDraft[]
   resources?: TodoResource[]
+  /** Not yet: put it off until this time (an ISO date-time with an offset); null brings it back now. */
+  snoozedUntilIso?: string | null
+  /** true dismisses a chat's idea: done, as Dismissed. Opening it again (completed: false) undoes it. */
+  dismissed?: true
 }
 
 /** A to-do waiting for Jo to look over what its chat finished (readyAtIso). */
@@ -246,17 +272,34 @@ export async function createTodo(input: { text: string; note?: string | null; cw
   return readData(await fetch('/codex-api/todos', jsonRequest('POST', input)), 'add the task')
 }
 
+/** Answers a change that a route may refuse with its own words, such as "This list changed while it was showing…". */
+async function readChange(response: Response, fallback: string): Promise<{ todo: TodoItem; todos: TodoItem[] }> {
+  const payload = (await response.json().catch(() => null)) as { data?: { todo: TodoItem; todos: TodoItem[] }; error?: string } | null
+  if (!response.ok || !payload?.data) throw new Error(payload?.error || `${fallback} (error ${String(response.status)})`)
+  return payload.data
+}
+
 /**
  * PATCH /codex-api/todos/:id/steps/:index { done, text } → { data: { todo, todos } }: ticks one item
  * of a checklist, or unticks it, and every open page follows. `text` is the item's words as the
  * page shows them, so an item the list moved meanwhile is never ticked in its place.
  */
 export async function tickTodoStep(id: string, index: number, input: { done: boolean; text: string }): Promise<{ todo: TodoItem; todos: TodoItem[] }> {
-  const path = `/codex-api/todos/${encodeURIComponent(id)}/steps/${index.toString()}`
-  const response = await fetch(path, jsonRequest('PATCH', input))
-  const payload = (await response.json().catch(() => null)) as { data?: { todo: TodoItem; todos: TodoItem[] }; error?: string } | null
-  if (!response.ok || !payload?.data) throw new Error(payload?.error || `Couldn’t tick it off (error ${String(response.status)})`)
-  return payload.data
+  return readChange(await fetch(`/codex-api/todos/${encodeURIComponent(id)}/steps/${index.toString()}`, jsonRequest('PATCH', input)), 'Couldn’t tick it off')
+}
+
+/** POST /codex-api/todos/:id/comments { text } → { data: { todo, todos } }: Jo's comment on a task, stamped now. */
+export async function addTodoComment(id: string, text: string): Promise<{ todo: TodoItem; todos: TodoItem[] }> {
+  return readChange(await fetch(`/codex-api/todos/${encodeURIComponent(id)}/comments`, jsonRequest('POST', { text })), 'Couldn’t save your comment')
+}
+
+/**
+ * DELETE /codex-api/todos/:id/comments/:index { text } → { data: { todo, todos } }: deletes one of
+ * Jo's comments. `text` is its words as the page shows them, so a list that changed meanwhile never
+ * loses another one in its place.
+ */
+export async function deleteTodoComment(id: string, index: number, text: string): Promise<{ todo: TodoItem; todos: TodoItem[] }> {
+  return readChange(await fetch(`/codex-api/todos/${encodeURIComponent(id)}/comments/${index.toString()}`, jsonRequest('DELETE', { text })), 'Couldn’t delete the comment')
 }
 
 /** A task to start now: one the user has, or a new one in their words, in a channel's Tasks. */
@@ -274,9 +317,9 @@ export async function startTodo(input: TodoStart): Promise<{ todo: TodoItem; tod
   return payload.data
 }
 
-/** PATCH /codex-api/todos/:id TodoPatch → { data: { todo, todos } } */
+/** PATCH /codex-api/todos/:id TodoPatch → { data: { todo, todos } }; a refusal throws the server's words. */
 export async function updateTodo(id: string, patch: TodoPatch): Promise<{ todo: TodoItem; todos: TodoItem[] }> {
-  return readData(await fetch(`/codex-api/todos/${encodeURIComponent(id)}`, jsonRequest('PATCH', patch)), 'update the task')
+  return readChange(await fetch(`/codex-api/todos/${encodeURIComponent(id)}`, jsonRequest('PATCH', patch)), 'Couldn’t update the task')
 }
 
 /** DELETE /codex-api/todos/:id → { data: { todos } } */

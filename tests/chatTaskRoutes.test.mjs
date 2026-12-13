@@ -427,3 +427,37 @@ test("POST /codex-api/todos makes the user's checklist from steps with dates, an
   assert.deepEqual(sent.body.data.todo.steps, [{ text: 'Check the snow report', status: 'todo', dueAtIso: '2027-01-20T01:00:00.000Z' }])
   assert.match(started[0].message, /\nSuggested steps:\n1\. Check the snow report \(due Wed 20 Jan( 2027)?\)\n/u, 'its chat is told the date')
 })
+
+test("POST /codex-api/todos/:id/comments adds Jo's comment and DELETE …/comments/:index deletes one by its words; both tell open pages", async (t) => {
+  const { call, events } = await startServer(t)
+  const id = (await call('POST', '/codex-api/todos', { text: 'Compare ski passes' })).body.data.todo.id
+  events.length = 0
+  const added = await call('POST', `/codex-api/todos/${id}/comments`, { text: "Only Madarao, I'm not going to Nozawa" })
+  assert.equal(added.status, 200)
+  assert.deepEqual(added.body.data.todo.comments, [{ text: "Only Madarao, I'm not going to Nozawa", atIso: NOW }])
+  assert.deepEqual(events.map((event) => event.method), ['codexui/todos/updated'])
+  assert.equal((await call('POST', `/codex-api/todos/${id}/comments`, { text: '  ' })).status, 400, 'an empty comment')
+  assert.equal((await call('POST', `/codex-api/todos/${id}/comments`, {})).status, 400, 'no words at all')
+  assert.equal((await call('POST', '/codex-api/todos/nope/comments', { text: 'Hello' })).status, 404)
+  const moved = await call('DELETE', `/codex-api/todos/${id}/comments/0`, { text: 'Something else' })
+  assert.equal(moved.status, 400, 'the comment there has other words')
+  assert.match(moved.body.error, /changed/u)
+  assert.equal((await call('DELETE', `/codex-api/todos/${id}/comments/0`, {})).status, 400, 'its words are required')
+  const deleted = await call('DELETE', `/codex-api/todos/${id}/comments/0`, { text: "Only Madarao, I'm not going to Nozawa" })
+  assert.equal(deleted.status, 200)
+  assert.equal(deleted.body.data.todo.comments, undefined, 'none left')
+})
+
+test('PATCH /codex-api/todos takes Not yet (null brings it back) and dismisses an idea, refusing in words the page shows', async (t) => {
+  const { call, todos } = await startServer(t)
+  const { todo } = await todos.create({ text: 'Compare ski passes', note: null, cwd: null, dueAtIso: null, suggestedByThreadId: 'claude-everything' })
+  const off = await call('PATCH', `/codex-api/todos/${todo.id}`, { snoozedUntilIso: '2026-12-21T09:00:00+08:00' })
+  assert.equal(off.status, 200)
+  assert.equal(off.body.data.todo.snoozedUntilIso, '2026-12-21T01:00:00.000Z')
+  assert.equal((await call('PATCH', `/codex-api/todos/${todo.id}`, { snoozedUntilIso: null })).body.data.todo.snoozedUntilIso, undefined)
+  const dismissed = await call('PATCH', `/codex-api/todos/${todo.id}`, { dismissed: true })
+  assert.deepEqual([dismissed.body.data.todo.dismissed, Boolean(dismissed.body.data.todo.completedAtIso)], [true, true])
+  const refused = await call('PATCH', `/codex-api/todos/${todo.id}`, { snoozedUntilIso: '2026-12-21T09:00:00+08:00' })
+  assert.equal(refused.status, 400)
+  assert.match(refused.body.error, /is done, so it can’t be put off/u)
+})

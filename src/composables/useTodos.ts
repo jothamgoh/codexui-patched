@@ -7,6 +7,7 @@ import {
   tickTodoStep,
   TODOS_UPDATED_METHOD,
   updateTodo,
+  type TodoComment,
   type TodoCompletedBy,
   type TodoHeadline,
   type TodoItem,
@@ -96,6 +97,16 @@ function readQueue(value: unknown): TodoQueue | null {
   return byThreadId ? { byThreadId, reason: text(queue?.reason) } : null
 }
 
+/** Jo's comments, from a server that keeps them; an older one sends none. */
+function readComments(value: unknown): TodoComment[] {
+  return Array.isArray(value) ? value.flatMap((entry) => {
+    const comment = record(entry)
+    const words = text(comment?.text)
+    const atIso = text(comment?.atIso)
+    return words && atIso ? [{ text: words, atIso }] : []
+  }) : []
+}
+
 function readTodo(value: unknown): TodoItem | null {
   const raw = record(value)
   if (!raw || typeof raw.id !== 'string' || !raw.id || typeof raw.text !== 'string') return null
@@ -106,6 +117,8 @@ function readTodo(value: unknown): TodoItem | null {
   const threadId = text(raw.threadId)
   const headline = readHeadline(raw.headline)
   const readyAtIso = completedAtIso ? null : text(raw.readyAtIso)
+  const snoozedUntilIso = completedAtIso ? null : text(raw.snoozedUntilIso)
+  const comments = readComments(raw.comments)
   return {
     id: raw.id,
     text: raw.text,
@@ -125,6 +138,10 @@ function readTodo(value: unknown): TodoItem | null {
     ...(raw.userDoes === true ? { userDoes: true as const } : {}),
     ...(headline ? { headline } : {}),
     ...(readyAtIso ? { readyAtIso } : {}),
+    // Not yet, a dismissed idea and Jo's comments, likewise.
+    ...(snoozedUntilIso ? { snoozedUntilIso } : {}),
+    ...(raw.dismissed === true && completedAtIso ? { dismissed: true as const } : {}),
+    ...(comments.length > 0 ? { comments } : {}),
   }
 }
 
@@ -266,6 +283,20 @@ function patched(todo: TodoItem, patch: TodoPatch): TodoItem {
   if (patch.steps !== undefined) next.steps = mergeSteps(todo.steps, patch.steps.map((step) => typeof step === 'string' ? { text: step } : step))
   if (patch.updates !== undefined) next.updates = patch.updates.map((update) => ({ ...update, atIso: update.atIso ?? next.updatedAtIso }))
   if (patch.resources !== undefined) next.resources = patch.resources
+  if (patch.dismissed) {
+    // A chat's idea dismissed: done, by Jo.
+    next.completedAtIso = todo.completedAtIso ?? next.updatedAtIso
+    next.completedBy = todo.completedBy ?? { kind: 'user' }
+    next.dismissed = true
+    delete next.readyAtIso
+  }
+  if (patch.completed === false) delete next.dismissed
+  if (patch.snoozedUntilIso !== undefined) {
+    if (patch.snoozedUntilIso) next.snoozedUntilIso = patch.snoozedUntilIso
+    else delete next.snoozedUntilIso
+  }
+  // Done, started or queued, it no longer waits on Jo, so it is put off no more.
+  if (next.completedAtIso || next.queued || (patch.threadId && patch.threadId !== todo.threadId)) delete next.snoozedUntilIso
   return next
 }
 

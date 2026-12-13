@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import { readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { basename } from 'node:path'
-import { TODO_STEP_STATUSES, type TodoCompletedBy, type TodoHeadline, type TodoItem, type TodoLink, type TodoMade, type TodoMadeDraft, type TodoPatch, type TodoQueue, type TodoResource, type TodoStepStatus, type TodoUpdate, type TodoUpdateDraft } from '../api/chatTasks'
+import { MAX_TODO_COMMENT_LENGTH, MAX_TODO_COMMENTS, TODO_STEP_STATUSES, type TodoComment, type TodoCompletedBy, type TodoHeadline, type TodoItem, type TodoLink, type TodoMade, type TodoMadeDraft, type TodoPatch, type TodoQueue, type TodoResource, type TodoStepStatus, type TodoUpdate, type TodoUpdateDraft } from '../api/chatTasks'
+import { isSuggestedTodo } from '../utils/inboxTasks'
 import { clipAtWord, type Shortening } from '../utils/clipText'
 import { classifyTodoLink } from '../utils/taskLinks'
 import { isStepStatus, mergeSteps, readSteps, type TodoStepDraft } from '../utils/taskSteps'
@@ -43,6 +44,8 @@ export const MAX_TODO_MADE = 24
 export const MAX_TODO_LINK_LENGTH = 8192
 /** Lists longer than this in one call are refused, before any entry is read. */
 export const MAX_TODO_LIST_INPUT = 100
+/** An idea Jo dismissed this recently still counts as on his list: a chat adding it again gets it back, unchanged. */
+export const DISMISSED_DUPLICATE_DAYS = 30
 
 export type NewTodo = Pick<TodoItem, 'text' | 'note' | 'cwd' | 'dueAtIso'> & {
   suggestedByThreadId?: string | null
@@ -369,7 +372,24 @@ export function parseTodoPatch(value: unknown, shortened: Shortening[] = []): Pa
     ...(record.steps === undefined ? {} : { steps: parseSteps(record.steps, shortened) }),
     ...(record.updates === undefined ? {} : { updates: parseUpdates(record.updates, shortened) }),
     ...(record.resources === undefined ? {} : { resources: parseResources(record.resources, shortened) }),
+    ...(record.snoozedUntilIso === undefined ? {} : { snoozedUntilIso: readDueAt(record.snoozedUntilIso, 'snoozedUntilIso') }),
+    ...(record.dismissed === undefined ? {} : { dismissed: readDismissed(record.dismissed) }),
   }
+}
+
+/** A page dismisses a chat's idea (✕); opening it again with completed: false undoes that. */
+function readDismissed(value: unknown): true {
+  if (value !== true) throw new TodoInputError('dismissed can only be true: it dismisses a chat’s idea. Open it again with completed: false.')
+  return true
+}
+
+/** One of Jo's comments, its words trimmed: refused when empty or past MAX_TODO_COMMENT_LENGTH, never cut. */
+export function parseComment(value: unknown): string {
+  if (typeof value !== 'string') throw new TodoInputError('text must be the comment’s words.')
+  const text = value.trim()
+  if (!text) throw new TodoInputError('The comment is empty.')
+  if (text.length > MAX_TODO_COMMENT_LENGTH) throw new TodoInputError(`The comment is longer than ${MAX_TODO_COMMENT_LENGTH.toString()} characters. Split it in two.`)
+  return text
 }
 
 /** A page makes an idea the user's own to-do ("Add to my list"); only a chat turns one back. */
@@ -404,6 +424,13 @@ function storedMade(entry: unknown): TodoMade[] {
   const [made] = parseMade([entry], storedString(asRecord(entry)?.byThreadId))
   const atIso = made?.atIso ?? null
   return made && atIso ? [{ ...made, atIso }] : []
+}
+
+function storedComment(entry: unknown): TodoComment[] {
+  const record = asRecord(entry)
+  const text = storedString(record?.text)
+  const atIso = storedString(record?.atIso)
+  return text && atIso && Number.isFinite(Date.parse(atIso)) ? [{ text, atIso }] : []
 }
 
 /** A stored line for the user: its text on one line and when it was written; null for anything else. */
@@ -486,6 +513,35 @@ function applyCompleted(todo: TodoItem, completed: boolean | undefined, nowIso: 
   return todo.completedAtIso ? todo : withCompletion(todo, nowIso, doneBy)
 }
 
+/**
+ * A to-do's Not yet after a patch: the patch's time, or none (null brings it back now); otherwise
+ * what it had. It goes once the task is done, starts (a chat of its own, or work here) or is queued,
+ * none of which waits on Jo. Putting off a task that's done or queued is refused.
+ */
+function applyNotYet(todo: TodoItem, existing: TodoItem, patch: TodoStorePatch): TodoItem {
+  const { snoozedUntilIso: previous, ...rest } = todo
+  if (typeof patch.snoozedUntilIso === 'string') {
+    if (todo.completedAtIso) throw new TodoInputError(`“${todo.text}” is done, so it can’t be put off. Bring it back first.`)
+    if (todo.queued) throw new TodoInputError(`“${todo.text}” is queued: its chat starts it, so it can’t be put off.`)
+  }
+  const starts = patch.threadId !== undefined && patch.threadId !== null && patch.threadId !== existing.threadId
+  const until = patch.snoozedUntilIso === undefined ? previous : patch.snoozedUntilIso ?? undefined
+  return until && !todo.completedAtIso && !todo.queued && !starts ? { ...rest, snoozedUntilIso: until } : rest
+}
+
+/**
+ * A to-do's dismissal after a patch: `dismissed` marks a chat's idea done, as Dismissed, by the
+ * user; opening it again ends that. Anything but an idea nobody started is refused.
+ */
+function applyDismissed(todo: TodoItem, patch: TodoStorePatch, nowIso: string): TodoItem {
+  const { dismissed: _previous, ...rest } = todo
+  if (patch.dismissed) {
+    if (!isSuggestedTodo(todo) || todo.threadId || todo.queued) throw new TodoInputError(`Only a chat’s idea that hasn’t started can be dismissed. Tick “${todo.text}” off or delete it instead.`)
+    return { ...withCompletion(rest, todo.completedAtIso ?? nowIso, todo.completedBy ?? { kind: 'user' }), dismissed: true }
+  }
+  return todo.dismissed && todo.completedAtIso ? { ...rest, dismissed: true } : rest
+}
+
 function normalizeTodo(value: unknown): TodoItem | null {
   const record = asRecord(value)
   const id = storedString(record?.id)
@@ -501,6 +557,9 @@ function normalizeTodo(value: unknown): TodoItem | null {
   const headline = storedHeadline(record.headline)
   const readyAtIso = completedAtIso ? null : storedString(record.readyAtIso)
   const instructions = storedString(record.instructions)
+  const snoozedUntil = completedAtIso || queued ? null : storedString(record.snoozedUntilIso)
+  const snoozedUntilIso = snoozedUntil && Number.isFinite(Date.parse(snoozedUntil)) ? snoozedUntil : null
+  const comments = storedEntries(record.comments, storedComment)
   return {
     id,
     text,
@@ -535,6 +594,10 @@ function normalizeTodo(value: unknown): TodoItem | null {
     ...(channelId ? { channelId } : {}),
     // Left out when it made nothing, as on to-dos saved before the Made list.
     ...(made.length > 0 ? { made } : {}),
+    // Left out unless set, as on to-dos saved before Not yet, dismissing ideas and comments.
+    ...(snoozedUntilIso ? { snoozedUntilIso } : {}),
+    ...(record.dismissed === true && completedAtIso ? { dismissed: true as const } : {}),
+    ...(comments.length > 0 ? { comments } : {}),
   }
 }
 
@@ -626,14 +689,17 @@ export class TodoStore {
 
   /**
    * Adds a to-do unless an open one in the same channel has the same text, ignoring case and
-   * whitespace: that one is answered instead, unchanged, with `duplicate` set.
+   * whitespace, or an idea Jo dismissed in the last DISMISSED_DUPLICATE_DAYS does: that one is
+   * answered instead, unchanged, with `duplicate` set, so a dismissed idea isn't suggested again.
    */
   createUnlessDuplicate(input: NewTodo, actorThreadId: string | null = null): Promise<TodoChange & { duplicate: boolean }> {
     return this.enqueue(async () => {
       const current = await this.load()
       const key = duplicateKey(input.text)
       const channelId = input.channelId ?? null
-      const duplicate = current.find((todo) => !todo.completedAtIso && (todo.channelId ?? null) === channelId && duplicateKey(todo.text) === key)
+      const dismissedSince = this.now().getTime() - DISMISSED_DUPLICATE_DAYS * 24 * 60 * 60 * 1000
+      const counts = (todo: TodoItem) => !todo.completedAtIso || (todo.dismissed === true && timeOf(todo.completedAtIso) >= dismissedSince)
+      const duplicate = current.find((todo) => counts(todo) && (todo.channelId ?? null) === channelId && duplicateKey(todo.text) === key)
       if (duplicate) return { todo: duplicate, todos: current, duplicate: true }
       return { ...(await this.insert(current, input, actorThreadId)), duplicate: false }
     })
@@ -714,7 +780,8 @@ export class TodoStore {
         ...(patch.resources === undefined ? {} : { resources: patch.resources.slice(-MAX_TODO_RESOURCES) }),
       }
       const doneBy: TodoCompletedBy = actorThreadId ? { kind: 'chat', threadId: actorThreadId } : { kind: 'user' }
-      const done = applyLine(applyRun(applyCompleted(edited, patch.completed, nowIso, doneBy), patch), existing, patch, nowIso)
+      const ran = applyRun(applyDismissed(applyCompleted(edited, patch.completed, nowIso, doneBy), patch, nowIso), patch)
+      const done = applyNotYet(applyLine(ran, existing, patch, nowIso), existing, patch)
       const fields = patch.made === undefined ? done : withMade(done, stampMade(patch.made, nowIso))
       const patched = patch.channelId === undefined ? fields : inChannel(fields, patch.channelId)
       const keys = new Set([...Object.keys(patched), ...Object.keys(existing)]) as Set<keyof TodoItem>
@@ -725,6 +792,49 @@ export class TodoStore {
       const todos = current.map((entry) => (entry.id === id ? todo : entry))
       await this.write(todos)
       this.notify({ before: existing, after: todo, todos, actorThreadId })
+      return { todo, todos }
+    })
+  }
+
+  /**
+   * Adds one of Jo's comments to a to-do, stamped now: refused past MAX_TODO_COMMENTS, never by
+   * dropping an old one. It changes nothing else, not even when the to-do last changed, so its row
+   * keeps its place and no chat hears of it. Null when no to-do has the id.
+   */
+  addComment(id: string, text: string): Promise<TodoChange | null> {
+    const words = parseComment(text)
+    return this.changeComments(id, (comments, todo) => {
+      if (comments.length >= MAX_TODO_COMMENTS) {
+        throw new TodoInputError(`“${todo.text}” has ${MAX_TODO_COMMENTS.toString()} comments, the most a task keeps. Delete one first, or start it and write to its chat.`)
+      }
+      return [...comments, { text: words, atIso: this.now().toISOString() }]
+    })
+  }
+
+  /**
+   * Deletes the comment at `index`, whose words must be `text` (as the page shows them), so one that
+   * moved meanwhile is never deleted in its place. Null when no to-do has the id.
+   */
+  deleteComment(id: string, index: number, text: string): Promise<TodoChange | null> {
+    return this.changeComments(id, (comments) => {
+      if (!Number.isInteger(index) || comments[index]?.text.trim() !== text.trim()) {
+        throw new TodoInputError('These comments changed while they were showing. Look at them again and delete the comment once more.')
+      }
+      return comments.filter((_comment, at) => at !== index)
+    })
+  }
+
+  private changeComments(id: string, change: (comments: TodoComment[], todo: TodoItem) => TodoComment[]): Promise<TodoChange | null> {
+    return this.enqueue(async () => {
+      const current = await this.load()
+      const existing = current.find((todo) => todo.id === id)
+      if (!existing) return null
+      const comments = change(existing.comments ?? [], existing)
+      const { comments: _previous, ...rest } = existing
+      const todo: TodoItem = comments.length > 0 ? { ...rest, comments } : rest
+      const todos = current.map((entry) => (entry.id === id ? todo : entry))
+      await this.write(todos)
+      this.notify({ before: existing, after: todo, todos, actorThreadId: null })
       return { todo, todos }
     })
   }

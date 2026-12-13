@@ -12,6 +12,7 @@ import { parseEventStreamOptions } from './eventStreamOptions'
 import { PinnedThreadsStore, type PinnedThreadsOrderResult } from './pinnedThreadsStore'
 import { TodoStore } from './todoStore'
 import { createChatTaskRoutes } from './chatTaskRoutes'
+import { archiveChatsOfDeletedTasks } from './taskChatArchive'
 import { createThreadOutcomeReader, createThreadOutcomeRoute, type ThreadOutcomeReader } from './threadOutcomes'
 import {
   ThreadMetadataStore,
@@ -1891,6 +1892,12 @@ function getSharedBridgeState(): SharedBridgeState {
     chatInstructions: (threadId) => channels.instructionsFor(threadId),
   })
   const chatBackends = new BackendRouter(appServer, claude)
+  // A deleted task's own chat goes to Archive; a channel's chat never does.
+  archiveChatsOfDeletedTasks({
+    todos: todoStore,
+    archive: (threadId) => chatBackends.rpc('thread/archive', { threadId }),
+    keeps: async (threadId) => (await channelStore.read()).channels.some((channel) => channel.threadId === threadId),
+  })
   const scheduler = new Scheduler({
     store: new ScheduleStore({ stateFilePath: join(getCodexHomeDir(), SCHEDULES_STATE_FILENAME) }),
     lease: createProcessLease(join(getCodexHomeDir(), SCHEDULER_LEASE_FILENAME)),

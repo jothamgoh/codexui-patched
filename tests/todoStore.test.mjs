@@ -700,3 +700,91 @@ test("a checklist's items keep their dates: given with an offset, saved as insta
   assert.deepEqual((await new TodoStore({ stateFilePath }).list()).find((entry) => entry.id === todo.id).steps, moved.steps, 'kept across a reload')
   assert.throws(() => parseNewTodo({ text: 'Trip', steps: [{ text: 'Book', dueAtIso: 'next week' }] }), (error) => error instanceof TodoInputError && /^steps\[0\]\.dueAtIso must be an ISO 8601 date-time/u.test(error.message))
 })
+
+test('Not yet: a time puts a task off and null brings it back; it goes once the task is done, starts or is queued, and a done or queued task is never put off', async (t) => {
+  const { stateFilePath } = await scratchFile(t)
+  const store = new TodoStore({ stateFilePath, now: tickingClock() })
+  const { todo } = await store.create(draft('Find newsletters you no longer read', { suggestedByThreadId: 'claude-everything' }))
+  const off = await store.update(todo.id, parseTodoPatch({ snoozedUntilIso: '2026-12-21T09:00:00+08:00' }))
+  assert.equal(off.todo.snoozedUntilIso, '2026-12-21T01:00:00.000Z', 'saved as an instant')
+  assert.equal((await new TodoStore({ stateFilePath }).list())[0].snoozedUntilIso, '2026-12-21T01:00:00.000Z', 'kept across a reload')
+  assert.equal((await store.update(todo.id, parseTodoPatch({ snoozedUntilIso: null }))).todo.snoozedUntilIso, undefined, 'null brings it back now')
+  assert.throws(() => parseTodoPatch({ snoozedUntilIso: 'Monday' }), /snoozedUntilIso must be an ISO 8601 date-time with an offset/u)
+
+  await store.update(todo.id, parseTodoPatch({ snoozedUntilIso: '2026-12-21T09:00:00+08:00' }))
+  assert.equal((await store.update(todo.id, { threadId: 'claude-task' })).todo.snoozedUntilIso, undefined, 'started: it no longer waits on Jo')
+  const { todo: mine } = await store.create(draft('Renew the domain'))
+  await store.update(mine.id, parseTodoPatch({ snoozedUntilIso: '2026-12-21T09:00:00+08:00' }))
+  assert.equal((await store.update(mine.id, { completed: true })).todo.snoozedUntilIso, undefined, 'done: Not yet is over')
+  await assert.rejects(store.update(mine.id, parseTodoPatch({ snoozedUntilIso: '2026-12-21T09:00:00+08:00' })), (error) => error instanceof TodoInputError && /is done, so it can’t be put off/u.test(error.message))
+  const reopened = await store.update(mine.id, parseTodoPatch({ completed: false, snoozedUntilIso: '2026-12-22T09:00:00+08:00' }))
+  assert.equal(reopened.todo.snoozedUntilIso, '2026-12-22T01:00:00.000Z', 'brought back and put off in one change')
+  assert.equal((await store.update(mine.id, { queued: { byThreadId: 'claude-everything', reason: null } })).todo.snoozedUntilIso, undefined, 'queued: its chat starts it')
+  await assert.rejects(store.update(mine.id, parseTodoPatch({ snoozedUntilIso: '2026-12-21T09:00:00+08:00' })), /is queued/u)
+})
+
+test("dismissing a chat's idea marks it done by Jo, as Dismissed; bringing it back undoes that, and only an idea nobody started can be dismissed", async (t) => {
+  const { stateFilePath } = await scratchFile(t)
+  const store = new TodoStore({ stateFilePath, now: tickingClock() })
+  const { todo } = await store.create(draft('Compare ski passes', { suggestedByThreadId: 'claude-everything' }))
+  const dismissed = await store.update(todo.id, parseTodoPatch({ dismissed: true }))
+  assert.deepEqual([Boolean(dismissed.todo.completedAtIso), dismissed.todo.completedBy, dismissed.todo.dismissed], [true, { kind: 'user' }, true])
+  assert.equal((await new TodoStore({ stateFilePath }).list())[0].dismissed, true, 'kept across a reload')
+  const back = await store.update(todo.id, parseTodoPatch({ completed: false }))
+  assert.deepEqual([back.todo.completedAtIso, back.todo.dismissed], [null, undefined], 'open again, no longer dismissed')
+  assert.throws(() => parseTodoPatch({ dismissed: false }), /dismissed can only be true/u)
+  const { todo: mine } = await store.create(draft('Renew the domain'))
+  await assert.rejects(store.update(mine.id, parseTodoPatch({ dismissed: true })), /Only a chat’s idea that hasn’t started can be dismissed/u)
+  await store.update(todo.id, { threadId: 'claude-task' })
+  await assert.rejects(store.update(todo.id, parseTodoPatch({ dismissed: true })), /hasn’t started/u)
+})
+
+test('an idea Jo dismissed in the last 30 days counts as on his list: a chat adding it again gets it back, unchanged; older ones and other done tasks do not count', async (t) => {
+  const { stateFilePath } = await scratchFile(t)
+  let now = Date.parse('2026-12-01T09:00:00.000Z')
+  const store = new TodoStore({ stateFilePath, now: () => new Date(now) })
+  const idea = (await store.create(draft('Compare ski passes', { suggestedByThreadId: 'claude-everything' }))).todo
+  await store.update(idea.id, parseTodoPatch({ dismissed: true }))
+  const ticked = (await store.create(draft('Pay the bill', { suggestedByThreadId: 'claude-everything' }))).todo
+  await store.update(ticked.id, { completed: true })
+  now += 29 * 24 * 3600_000
+  const again = await store.createUnlessDuplicate(draft('compare  ski passes', { suggestedByThreadId: 'claude-everything' }), 'claude-everything')
+  assert.deepEqual([again.duplicate, again.todo.id, again.todo.dismissed], [true, idea.id, true], 'the dismissed idea, as it was')
+  assert.equal((await store.createUnlessDuplicate(draft('Pay the bill', { suggestedByThreadId: 'claude-everything' }))).duplicate, false, 'a task ticked off is no duplicate')
+  now += 2 * 24 * 3600_000
+  assert.equal((await store.createUnlessDuplicate(draft('Compare ski passes', { suggestedByThreadId: 'claude-everything' }))).duplicate, false, 'dismissed over 30 days ago: it may come back')
+})
+
+test("Jo's comments: stamped and kept in order, none ever dropped, a 51st refused, deleted only by their words; nothing else about the task changes", async (t) => {
+  const { stateFilePath } = await scratchFile(t)
+  const store = new TodoStore({ stateFilePath, now: tickingClock() })
+  const { todo } = await store.create(draft('Compare ski passes', { suggestedByThreadId: 'claude-everything' }))
+  const commented = await store.addComment(todo.id, "  Only Madarao, I'm not going to Nozawa  ")
+  assert.deepEqual(commented.todo.comments, [{ text: "Only Madarao, I'm not going to Nozawa", atIso: at(1) }])
+  assert.equal(commented.todo.updatedAtIso, todo.updatedAtIso, 'the row keeps its place: a comment tells no chat and changes no state')
+  assert.equal((await store.addComment('nope', 'Hello')), null)
+  assert.throws(() => store.addComment(todo.id, '   '), /The comment is empty/u)
+  assert.throws(() => store.addComment(todo.id, 'x'.repeat(2001)), /longer than 2000 characters/u)
+  for (let index = 1; index < 50; index += 1) await store.addComment(todo.id, `Comment ${String(index)}`)
+  await assert.rejects(store.addComment(todo.id, 'One more'), /has 50 comments, the most a task keeps/u)
+  const saved = (await new TodoStore({ stateFilePath }).list())[0]
+  assert.equal(saved.comments.length, 50)
+  assert.equal(saved.comments[0].text, "Only Madarao, I'm not going to Nozawa", 'the first is still there')
+  await assert.rejects(store.deleteComment(todo.id, 0, 'Comment 1'), /changed while they were showing/u)
+  const deleted = await store.deleteComment(todo.id, 0, "Only Madarao, I'm not going to Nozawa")
+  assert.equal(deleted.todo.comments.length, 49)
+  assert.equal(deleted.todo.comments[0].text, 'Comment 1')
+})
+
+test('to-dos saved before Not yet, dismissing and comments read as before; stored values that no longer fit are dropped', async (t) => {
+  const { stateFilePath } = await scratchFile(t)
+  await writeFile(stateFilePath, JSON.stringify({ todos: [
+    storedTodo('old', { createdAtIso: at(0) }),
+    storedTodo('done', { createdAtIso: at(1), completedAtIso: at(2), snoozedUntilIso: at(9), dismissed: true }),
+    storedTodo('open', { createdAtIso: at(3), snoozedUntilIso: 'next week', dismissed: true, comments: [{ text: 'Keep it short', atIso: at(4) }, { text: '', atIso: at(5) }, { text: 'No time' }] }),
+  ] }))
+  const [open, done, old] = await new TodoStore({ stateFilePath }).list()
+  assert.deepEqual([old.snoozedUntilIso, old.dismissed, old.comments], [undefined, undefined, undefined])
+  assert.deepEqual([done.snoozedUntilIso, done.dismissed], [undefined, true], 'a done task is put off no more; it can be dismissed')
+  assert.deepEqual([open.snoozedUntilIso, open.dismissed, open.comments], [undefined, undefined, [{ text: 'Keep it short', atIso: at(4) }]], 'no time that makes sense, no dismissal on an open task, each broken comment dropped alone')
+})

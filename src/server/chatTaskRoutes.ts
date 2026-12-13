@@ -33,6 +33,8 @@ type RouteAnswer = { status: number; payload: unknown }
 
 const TODO_PATH = /^\/codex-api\/todos\/([^/]+)$/u
 const TODO_STEP_PATH = /^\/codex-api\/todos\/([^/]+)\/steps\/(\d+)$/u
+const TODO_COMMENTS_PATH = /^\/codex-api\/todos\/([^/]+)\/comments$/u
+const TODO_COMMENT_PATH = /^\/codex-api\/todos\/([^/]+)\/comments\/(\d+)$/u
 
 function asRecord(value: unknown): Record<string, unknown> | null {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -190,6 +192,18 @@ export function createChatTaskRoutes(options: ChatTaskRouteOptions) {
     return [200, { data: change }]
   }
 
+  /**
+   * POST /codex-api/todos/:id/comments { text }: Jo's comment on a task, stamped now; DELETE
+   * /codex-api/todos/:id/comments/:index { text } deletes one, whose words must be `text`. Only a
+   * page writes them, never a chat. Answers [status, payload] and tells open pages.
+   */
+  const changeComment = async (id: string, change: () => ReturnType<TodoStore['addComment']>): Promise<[number, unknown]> => {
+    const done = await change()
+    if (!done) return [404, { error: 'No to-do has this id.' }]
+    emitLocalNotification(TODOS_UPDATED_METHOD, { todos: done.todos })
+    return [200, { data: done }]
+  }
+
   const handleTodoRoute = async (req: IncomingMessage, res: ServerResponse, url: URL): Promise<boolean> => {
     if (url.pathname === '/codex-api/todos' && req.method === 'GET') {
       sendJson(res, 200, { data: { todos: await todos.list() } })
@@ -211,6 +225,19 @@ export function createChatTaskRoutes(options: ChatTaskRouteOptions) {
     const tick = TODO_STEP_PATH.exec(url.pathname)
     if (tick && req.method === 'PATCH') {
       sendJson(res, ...await tickStep(decodeTodoId(tick[1] ?? ''), Number(tick[2]), await readJsonBody(req)))
+      return true
+    }
+    const comments = TODO_COMMENTS_PATH.exec(url.pathname)
+    if (comments && req.method === 'POST') {
+      const text = asRecord(await readJsonBody(req))?.text
+      sendJson(res, ...await changeComment(decodeTodoId(comments[1] ?? ''), () => todos.addComment(decodeTodoId(comments[1] ?? ''), typeof text === 'string' ? text : '')))
+      return true
+    }
+    const comment = TODO_COMMENT_PATH.exec(url.pathname)
+    if (comment && req.method === 'DELETE') {
+      const text = asRecord(await readJsonBody(req))?.text
+      if (typeof text !== 'string') throw new TodoInputError('text must be the comment’s words, as the page shows them.')
+      sendJson(res, ...await changeComment(decodeTodoId(comment[1] ?? ''), () => todos.deleteComment(decodeTodoId(comment[1] ?? ''), Number(comment[2]), text)))
       return true
     }
     const segment = TODO_PATH.exec(url.pathname)?.[1]

@@ -84,12 +84,19 @@ const LINK_DESCRIPTION = 'An http(s) URL, an absolute file path, or a chat id.'
 export const STEP_RESULT_DESCRIPTION = 'For a done step: what came of it, in a few words.'
 export const STEP_DUE_DESCRIPTION = "For an item of the user's own checklist: when it is due, as dueAtIso. An empty string clears it."
 
+/**
+ * How a chat fills a task it adds or starts, as Duet's tasks come: a brief its page shows and its
+ * chat starts from, unless the user dictated it word for word.
+ */
+export const BRIEF_RULE = "When you add or start a task the user didn't dictate word for word, fill it as a brief: the note (why now, with the real facts; what you'll do once it starts; what stays theirs or needs their yes), 2 to 5 steps, updates with what you already know, each a dated fact with its source (\"Gmail\", \"Calendar\", a chat's name), so the task's chat doesn't redo the research, and resources for the mail (its Gmail link), files and pages it came from, each with a plain label (\"Booking mail from 30 Jul\"). The user's own quick to-dos and the items they dictate need none of that."
+
 export const TODO_DYNAMIC_TOOL_SPEC = {
   name: TODO_TOOL_NAME,
   description:
     "Manage the user's Tasks list in CodexUI. Every task is the user's: work they asked for (one task per ask), something only they can do, or an idea they'd want for their own life or work. Never add one for your own steps, fixes, tests, checks or follow-ups: those go in the steps and updates of the task you're working on. "
     + "Write to the user in plain words, with the real numbers and dates: they read text, note and steps as written. text is their outcome as one plain action, with no file names or paths (\"Book the Nagano rental car\", not \"Car booking\" or \"Run the car search\"); the note speaks to them about why it matters now, what you'll do, and what stays theirs (\"Your Madarao stay runs 23 to 30 Jan. Once you start, I'll compare winter cars and pickup points, and leave the booking to you.\"). How the task's chat should do the work, such as files to write or how to finish, goes in instructions, which only that chat reads. "
     + 'add puts an idea on their list for them to start, or with userDoes: true their own to-do (paying a bill, signing in on their phone, a reminder they asked for). start runs work the user asked for in a new Claude chat whose first message is the task\'s brief; with here: true, you work on it in this chat; add with queue: true and a queueReason starts it later. message sends a follow-up to a started task\'s chat once it is not replying. repeat runs a task again on a schedule the user asks for. '
+    + `${BRIEF_RULE} `
     + "While you work on a task, keep its headline current: one line on their list about what matters now, such as what you're doing (\"Comparing winter cars for 23 to 30 Jan\"), what you need from them (\"Which car should I book, the JR Fit or the Toyota?\"), or what's ready (\"Your unsubscribe reply to Citibank is ready to send\"). Tick its steps as you go, and add decisions and updates with update. "
     + "Finish with complete and a headline saying what's ready when the work leaves the user something to look at, such as a report, draft, answer, file or list; a chore with nothing for them to see, such as a restart or a clean-up, completes with review: false. Your replies give the result itself, never the bookkeeping: don't describe the Tasks list, task states or clearing a task. "
     + "List what the work made with made when your file edits don't show it, such as renders, screenshots and pages you put online. When you work on a task here, or in a chat that also holds other work, always list its result with made, since its page shows only what you list. Link each task you add or start in your reply with the markdown link the result gives. "
@@ -156,7 +163,7 @@ export const TODO_DYNAMIC_TOOL_SPEC = {
       },
       updates: {
         type: 'array',
-        description: 'Decisions and updates: facts behind the task, oldest first. update adds these to its list.',
+        description: "Decisions and updates: what you already know behind the task, oldest first, each a dated fact with its source, so its chat builds on it rather than redoing the research. update adds these to its list.",
         items: {
           type: 'object',
           additionalProperties: false,
@@ -170,7 +177,7 @@ export const TODO_DYNAMIC_TOOL_SPEC = {
       },
       resources: {
         type: 'array',
-        description: 'The chats, files and links the task came from or needs. The chat that adds the task is linked on its own. update adds these to its list.',
+        description: 'The mail (its Gmail link), chats, files and pages the task came from or needs, each with a plain label, such as "Booking mail from 30 Jul". The chat that adds the task is linked on its own. update adds these to its list.',
         items: {
           type: 'object',
           additionalProperties: false,
@@ -226,6 +233,17 @@ export const TODO_DYNAMIC_TOOL_SPEC = {
     },
   },
 } satisfies Record<string, unknown>
+
+/**
+ * What the tool's answer adds for a suggestion, or a task a chat starts, that came with no steps and
+ * nothing known: a nudge, never a refusal, to fill in its brief with update.
+ */
+function briefNudge(todo: Pick<TodoItem, 'steps' | 'updates'>, started: boolean): string {
+  if (todo.steps.length > 0 || todo.updates.length > 0) return ''
+  return started
+    ? ' It started with no steps and nothing known: add 2 to 5 steps and what you already know, each a dated fact with its source, with update, so its page reads as a brief, and send its chat what it needs with message.'
+    : ' It has no steps and nothing known yet: add 2 to 5 steps and what you already know, each a dated fact with its source, with update, so its page reads as a brief and its chat builds on it.'
+}
 
 /**
  * Joins the tool's description while the user lets chats offer to repeat work (the schedules'
@@ -854,7 +872,7 @@ export function createTodoTool(options: TodoToolOptions) {
     const follows = todo.follow && todo.suggestedByThreadId === threadId
     const handed = placement.handedTo ? `It's in "${placement.handedTo.name}", whose chat follows it, not this one: its [Task] notes go there. ` : ''
     return (duplicate ? `"${todo.text}" was open already (to-do id ${todo.id}), so no new task was added: that one started. ` : '')
-      + `Started "${todo.text}" in a new Claude chat, ${chatId}, with its brief as the first message.${shortenedNote(shortened)} `
+      + `Started "${todo.text}" in a new Claude chat, ${chatId}, with its brief as the first message.${briefNudge(todo, true)}${shortenedNote(shortened)} `
       + (handed || (follows ? 'You follow it: a [Task] note comes each time its chat finishes a reply that changes it. ' : "You don't follow it, so no [Task] notes come here. "))
       + 'Send it follow-ups with message. '
       + `Its task page is ${todoPageHref(todo.id)}; link it in your reply as ${todoMarkdownLink(todo.text, todo.id)}`
@@ -940,15 +958,17 @@ export function createTodoTool(options: TodoToolOptions) {
       const { todo, todos, duplicate } = await store.createUnlessDuplicate({ ...input, ...(resources ? { resources } : {}), cwd, suggestedByThreadId: follower, channelId, made, ...(queued ? { queued } : {}), ...(headline ? { headline } : {}) }, threadId || null)
       const link = `Its task page is ${todoPageHref(todo.id)}; link it in your reply as ${todoMarkdownLink(todo.text, todo.id)}`
       if (duplicate) {
+        if (todo.dismissed) return `The user dismissed "${todo.text}" on ${formatDay(todo.completedAtIso ?? todo.updatedAtIso, HOME_CLOCK)} (to-do id ${todo.id}), so nothing was added. Don't suggest it again unless they ask.`
         return `"${todo.text}" is open already (to-do id ${todo.id}), so nothing was added: change that one with update instead of adding another. ${link}`
       }
       publish(todos)
       const handed = handedTo ? ` It's in "${handedTo.name}", whose chat follows it, not this one.` : ''
       if (queued) {
-        return `Queued "${todo.text}" for you to start yourself (to-do id ${todo.id}). Start it with start, or start and here: true to work on it here, once it can go.${handed}${shortenedNote(shortened)} ${link}`
+        return `Queued "${todo.text}" for you to start yourself (to-do id ${todo.id}). Start it with start, or start and here: true to work on it here, once it can go.${handed}${briefNudge(todo, false)}${shortenedNote(shortened)} ${link}`
       }
       const kind = todo.userDoes ? "the user's own to-do" : 'an idea for the user to start'
-      return `Added "${todo.text}"${dueSuffix(todo)} as ${kind}${checklistSuffix(todo)}. To-do id: ${todo.id}.${handed}${shortenedNote(shortened)} ${link}`
+      const nudge = todo.userDoes ? '' : briefNudge(todo, false)
+      return `Added "${todo.text}"${dueSuffix(todo)} as ${kind}${checklistSuffix(todo)}. To-do id: ${todo.id}.${handed}${nudge}${shortenedNote(shortened)} ${link}`
     }
     if (action === 'start') return start(threadId, turnId, args)
     if (action === 'message') return message(threadId, args)

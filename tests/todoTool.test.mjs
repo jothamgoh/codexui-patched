@@ -54,7 +54,8 @@ test("add puts a to-do in the chat's folder and broadcasts the whole list", asyn
   const reply = await call({ action: 'add', text: ' Sign in on the Mac mini ', note: 'Claude is signed out there.', dueAtIso: '2026-12-13T09:00:00+08:00' })
   const [todo] = await store.list()
   assert.equal(reply, `Added "Sign in on the Mac mini" (due Sun 13 Dec, 9:00 AM) as an idea for the user to start. To-do id: ${todo.id}. `
-    + `Its task page is #/?todo=${todo.id}; link it in your reply as [Sign in on the Mac mini](#/?todo=${todo.id})`)
+    + 'It has no steps and nothing known yet: add 2 to 5 steps and what you already know, each a dated fact with its source, with update, so its page reads as a brief and its chat builds on it. '
+    + `Its task page is #/?todo=${todo.id}; link it in your reply as [Sign in on the Mac mini](#/?todo=${todo.id})`, 'an idea with only a note gets a nudge to fill in its brief, never a refusal')
   assert.deepEqual({ text: todo.text, note: todo.note, cwd: todo.cwd, dueAtIso: todo.dueAtIso, threadId: todo.threadId, suggestedByThreadId: todo.suggestedByThreadId }, {
     text: 'Sign in on the Mac mini', note: 'Claude is signed out there.', cwd: '/work/app', dueAtIso: '2026-12-13T01:00:00.000Z', threadId: null, suggestedByThreadId: 'chat-1',
   })
@@ -667,4 +668,33 @@ test("list gives the user's newest 3 comments on a task, with when each was writ
   assert.deepEqual(listed.comments.map((comment) => comment.text), ['Weekdays only', 'Budget S$300', 'Check the night skiing'])
   assert.match(listed.comments[0].when, /^[A-Z][a-z]{2} \d{1,2} [A-Z][a-z]{2}, \d{1,2}:\d{2} [AP]M$/u)
   assert.equal(Object.keys(TODO_DYNAMIC_TOOL_SPEC.inputSchema.properties).includes('comments'), false, 'only the user writes comments, on the page')
+})
+
+test("a suggestion made as Everything made the Japan to-dos carries its brief: steps, dated facts with their sources and the mail it came from, all in the brief its chat starts with", async (t) => {
+  const { store, call } = await setUp(t)
+  const suggestion = {
+    action: 'add',
+    text: 'Compare ski passes for Madarao and Nozawa',
+    note: "Madarao's 3-day pass is S$40 cheaper if you buy it before 20 Dec. Once you start, I'll compare the passes for your 23 to 30 Jan stay and leave buying to you.",
+    steps: ['Compare 3-day and 5-day passes for each resort', 'Check the early-bird deadline'],
+    updates: [{ text: 'Early-bird price ends 20 Dec (mail, 12 Dec)', source: 'Gmail', link: 'https://mail.google.com/mail/u/0/#inbox/18c9a2f1e3' }],
+    resources: [{ link: 'https://mail.google.com/mail/u/0/#inbox/18c9a2f1e3', label: 'Madarao early-bird mail from 12 Dec' }],
+  }
+  const added = await call(suggestion)
+  assert.doesNotMatch(added, /no steps and nothing known/u, 'a full brief gets no nudge')
+  const [todo] = await store.list()
+  const { todoChatMessage, KNOWN_HEAD } = await import(`data:text/javascript;base64,${Buffer.from((await (await import('esbuild')).build({ entryPoints: [fileURLToPath(new URL('../src/utils/inboxTasks.ts', import.meta.url))], bundle: true, write: false, format: 'esm', platform: 'node', logLevel: 'silent' })).outputFiles[0].contents).toString('base64')}`)
+  const brief = todoChatMessage(todo)
+  const blocks = brief.split('\n\n')
+  const at = (head) => blocks.findIndex((block) => block.startsWith(head))
+  assert.equal(KNOWN_HEAD, "What's known so far:")
+  assert.match(blocks[at(KNOWN_HEAD)], /- Early-bird price ends 20 Dec \(mail, 12 Dec\) · Gmail \(https:\/\/mail\.google\.com\//u, 'each fact with its source and link')
+  assert.ok(at(KNOWN_HEAD) < at('Suggested steps:'), "what's known comes before the steps")
+  assert.match(brief, /Suggested steps:\n1\. Compare 3-day and 5-day passes for each resort\n2\. Check the early-bird deadline/u)
+  assert.match(brief, /Resources:\n(?:.*\n)*- Madarao early-bird mail from 12 Dec: https:\/\/mail\.google\.com\//u, 'the mail it came from, by a plain label')
+  assert.match(brief, /Build on what's known so far rather than redoing it/u)
+  assert.match(TODO_DYNAMIC_TOOL_SPEC.description, /fill it as a brief: the note \(why now, with the real facts; what you'll do once it starts; what stays theirs or needs their yes\), 2 to 5 steps, updates with what you already know, each a dated fact with its source/u)
+  assert.match(TODO_DYNAMIC_TOOL_SPEC.description, /resources for the mail \(its Gmail link\)/u)
+  const own = await call({ action: 'add', text: 'Pay the MyRepublic bill', userDoes: true })
+  assert.doesNotMatch(own, /no steps/u, "the user's own quick to-do needs no brief")
 })

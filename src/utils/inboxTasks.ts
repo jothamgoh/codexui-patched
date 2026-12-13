@@ -219,10 +219,14 @@ function linkMarkdown(link: TodoLink, label: string): string {
 
 type TodoBrief = Pick<TodoItem, 'text' | 'note'> & Partial<Pick<TodoItem, 'suggestedByThreadId' | 'steps' | 'updates' | 'resources' | 'instructions' | 'comments'>>
 
+/** The head of a brief's known facts: its decisions and updates, each with its source. */
+export const KNOWN_HEAD = "What's known so far:"
+
 /**
  * A task's brief in its two parts. `shown` is what the user reads on the task's page, and may edit
- * before starting it from there: its text, note, steps, decisions and updates, the user's own
- * comments, and resources.
+ * before starting it from there, as Duet's tasks carry it: its text and note, what's known so far
+ * (its decisions and updates, each with its source), the user's own comments, its steps, and its
+ * resources.
  * `told` is for its chat only: the instructions the chat that wrote the task left, then how a chat
  * runs a task to the end. A task started as a chat of its own is work Claude does for the user,
  * whoever wrote it down, so every brief ends with how its chat finishes it.
@@ -252,17 +256,18 @@ export function todoBriefParts(todo: TodoBrief, chatTitle: (threadId: string) =>
   const parts = [note && note !== text ? `${text}\n\n${note}` : text]
   const steps = todo.steps ?? []
   const updates = todo.updates ?? []
+  const comments = todo.comments ?? []
   const resources = todoResources(todo)
-  if (steps.length > 0) parts.push(['Suggested steps:', ...steps.map((step, index) => `${(index + 1).toString()}. ${step.text}${briefStepNote(step)}`)].join('\n'))
+  // What's known first, with where each fact came from, so the chat builds on it rather than redoing it.
   if (updates.length > 0) {
-    parts.push(['Decisions and updates so far:', ...updates.map((update) => {
+    parts.push([KNOWN_HEAD, ...updates.map((update) => {
       const source = update.source ? ` · ${update.source}` : ''
       const link = update.link ? ` (${linkMarkdown(update.link, update.link.kind === 'chat' ? chatTitle(update.link.target) : '')})` : ''
       return `- ${update.text}${source}${link}`
     })].join('\n'))
   }
-  const comments = todo.comments ?? []
   if (comments.length > 0) parts.push(['Comments:', ...commentLines(comments)].join('\n'))
+  if (steps.length > 0) parts.push(['Suggested steps:', ...steps.map((step, index) => `${(index + 1).toString()}. ${step.text}${briefStepNote(step)}`)].join('\n'))
   if (resources.length > 0) {
     parts.push(['Resources:', ...resources.map((resource) => {
       const label = resource.label ?? (resource.link.kind === 'chat' ? chatTitle(resource.link.target) : '')
@@ -302,10 +307,10 @@ function briefStepNote(step: Pick<TodoStep, 'status' | 'dueAtIso'>): string {
 
 /**
  * For a task typed in Tasks' composer, whose title is the user's words as they typed them: its chat
- * gives it a short title in its first reply, as Duet titles what you type. Their words stay in the
- * brief, which the chat keeps.
+ * gives it a short title in its first reply, as Duet titles what you type, with a note and steps,
+ * so its page reads like Duet's within that reply. Their words stay in the brief, which the chat keeps.
  */
-export const TASK_BRIEF_RETITLE = 'The title above is the user\'s own words, as they typed them. In your first reply, give the task a short title with todo_update update text: their outcome as one plain action, such as "Make a beach day packing list". Their words stay here in the brief.'
+export const TASK_BRIEF_RETITLE = 'The title above is the user\'s own words, as they typed them. In your first reply, give the task a short title with todo_update update text: their outcome as one plain action, such as "Make a beach day packing list"; in the same call, give it a note (why it matters and your plan, written to them) and 2 to 5 steps, so its page reads as a brief. Their words stay here in the brief.'
 
 /**
  * How a channel's chat or a task's names a file in its replies: by its name, since each file it
@@ -330,6 +335,7 @@ export const CURATE_RULE = "Act on your judgment, then tell: add what the user c
 export const TASK_BRIEF_LIFECYCLE = [
   "This task is the user's, and you run it. Each time where it stands changes, set its headline with todo_update update: one line in their words on what you're doing, what you need from them, or what's ready.",
   "Comments are the user's own words from the task's page; where they differ from the note or steps, follow the comments.",
+  "Build on what's known so far rather than redoing it; check a fact again only when it may have changed.",
   'Tick its steps with update as each starts and ends, a done one with a short result, and add decisions and updates as you go; your own steps, checks and follow-ups go there, not in new tasks.',
   "When the work is done, finish with todo_update complete (your own task needs no todoId) and a headline saying what's ready; a chore with nothing for them to see completes with review: false.",
   "If they must sign off on something that can't be undone, such as a draft to send or a purchase, also post a review card with inbox_post: approving it marks the task done.",

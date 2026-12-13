@@ -140,22 +140,23 @@ const suggestedTask = {
   ],
 }
 
-test("a chat started from a suggested task gets its whole brief, its chats as in-app links", () => {
+test("a chat started from a suggested task gets its whole brief, what's known first with its sources, its chats as in-app links", () => {
   const titles = { [REVIEW_CHAT]: 'Mac Mini [workspace] review' }
   assert.equal(todoChatMessage(suggestedTask, (threadId) => titles[threadId] ?? ''), [
     'Book the Nagano rental car',
     suggestedTask.note,
-    ['Suggested steps:', '1. Compare winter cars with snow tyres for 23 to 30 Jan', '2. Pick the best pickup point', '3. Book the car once you choose one'].join('\n'),
     [
-      'Decisions and updates so far:',
+      "What's known so far:",
       '- Stay booked for 23 to 30 Jan, two guests (mail, 2 Dec) · Finance Tracker (https://example.com/stay)',
       `- Mac Mini review listed the car as unbooked (11 Dec) · Mac Mini session ([Mac Mini \\[workspace\\] review](#/thread/${REVIEW_CHAT}))`,
       '- Prefers an automatic',
     ].join('\n'),
+    ['Suggested steps:', '1. Compare winter cars with snow tyres for 23 to 30 Jan', '2. Pick the best pickup point', '3. Book the car once you choose one'].join('\n'),
     ['Resources:', `- [Mac Mini \\[workspace\\] review](#/thread/${REVIEW_CHAT})`, '- Trip plan: /work/trip/plan.md', '- Tabirai [JP]: https://example.com/cars'].join('\n'),
     [
       "This task is the user's, and you run it. Each time where it stands changes, set its headline with todo_update update: one line in their words on what you're doing, what you need from them, or what's ready.",
       "Comments are the user's own words from the task's page; where they differ from the note or steps, follow the comments.",
+      "Build on what's known so far rather than redoing it; check a fact again only when it may have changed.",
       'Tick its steps with update as each starts and ends, a done one with a short result, and add decisions and updates as you go; your own steps, checks and follow-ups go there, not in new tasks.',
       "When the work is done, finish with todo_update complete (your own task needs no todoId) and a headline saying what's ready; a chore with nothing for them to see completes with review: false.",
       "If they must sign off on something that can't be undone, such as a draft to send or a purchase, also post a review card with inbox_post: approving it marks the task done.",
@@ -289,7 +290,7 @@ test("a started checklist's brief tells its chat each item's date and which the 
   assert.match(shown, /\nSuggested steps:\n1\. Check the flight time \(done\)\n2\. Book the car \(due Sun 20 Dec\)\n3\. Pack$/u)
 })
 
-test("a brief carries the user's comments in their own block after the decisions and updates, each with its time, and the lifecycle says to follow them", () => {
+test("a brief carries the user's comments in their own block after what's known so far, each with its time, and the lifecycle says to follow them", () => {
   const brief = todoBriefParts({
     text: 'Compare ski passes for Madarao and Nozawa',
     note: "Madarao's 3-day pass is S$40 cheaper before 20 Dec.",
@@ -299,8 +300,14 @@ test("a brief carries the user's comments in their own block after the decisions
   })
   const blocks = brief.shown.split('\n\n')
   const at = (head) => blocks.findIndex((block) => block.startsWith(head))
-  assert.ok(at('Comments:') > at('Decisions and updates so far:') && at('Decisions and updates so far:') > 0, 'its own block, after the decisions and updates')
+  assert.ok(at('Comments:') > at("What's known so far:") && at("What's known so far:") > 0, "its own block, after what's known so far")
   assert.match(blocks[at('Comments:')], /^Comments:\n- Only Madarao, I'm not going to Nozawa \([A-Z][a-z]{2} \d{1,2} [A-Z][a-z]{2}, \d{1,2}:\d{2} [AP]M\)\n- Weekdays only \(/u)
   assert.match(TASK_BRIEF_LIFECYCLE, /Comments are the user's own words from the task's page; where they differ from the note or steps, follow the comments\./u)
   assert.doesNotMatch(todoBriefParts({ text: 'Plain', note: null, comments: [] }).shown, /Comments:/u, 'none, no block')
+})
+
+test("a task typed in Tasks gets its title, its note and its steps from its chat's first reply, so its page reads as a brief", async () => {
+  const { TASK_BRIEF_RETITLE } = await import(`data:text/javascript;base64,${Buffer.from((await build({ entryPoints: [fileURLToPath(new URL('../src/utils/inboxTasks.ts', import.meta.url))], bundle: true, write: false, format: 'esm', platform: 'node', logLevel: 'silent' })).outputFiles[0].contents).toString('base64')}`)
+  assert.match(TASK_BRIEF_RETITLE, /give the task a short title with todo_update update text/u)
+  assert.match(TASK_BRIEF_RETITLE, /in the same call, give it a note \(why it matters and your plan, written to them\) and 2 to 5 steps/u)
 })

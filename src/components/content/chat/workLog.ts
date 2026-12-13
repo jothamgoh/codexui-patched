@@ -1,4 +1,4 @@
-import type { ToolCallData, UiMessage } from '../../../types/codex'
+import type { ToolCallData, UiMessage, UiTodoToolCall } from '../../../types/codex'
 import { describeFinishedCommand, summarizeShellCommand } from '../../../api/toolCallPresentation'
 import { browserStep, spanLabel } from './browserSteps'
 
@@ -9,7 +9,7 @@ import { browserStep, spanLabel } from './browserSteps'
  * is collapsed: failures, declined commands, questions and answered approvals.
  */
 
-export type WorkStepCategory = 'command' | 'read' | 'search' | 'web' | 'browser' | 'computer' | 'plan' | 'tool' | 'other'
+export type WorkStepCategory = 'command' | 'read' | 'search' | 'web' | 'browser' | 'computer' | 'plan' | 'task' | 'tool' | 'other'
 export type WorkStepStatus = 'running' | 'done' | 'failed' | 'declined' | 'interrupted'
 
 export type WorkStep = {
@@ -73,7 +73,7 @@ export type WorkRun = {
 export const WORK_LOG_MESSAGE_TYPE = 'workLog'
 
 export type FoldedConversation = {
-  /** Standalone messages plus one placeholder message per work log, in order. To-do tool calls follow their turn's reply. */
+  /** Standalone messages plus one placeholder message per work log, in order. Tasks a turn added or started, and its cards, follow its reply. */
   rows: UiMessage[]
   runs: Map<string, WorkRun>
   /** Answered approvals no work log could place, shown after the conversation. */
@@ -236,6 +236,45 @@ export function recoveredFailureIds(messages: readonly UiMessage[]): Set<string>
   return recovered
 }
 
+/**
+ * Whether a to-do tool call is the chat's own bookkeeping: a look at the list, an update, finishing,
+ * reopening or deleting a task, a follow-up to a task's chat, a repeat. That is part of its work and
+ * folds into the work log; only a task it added or started stands after the reply, as a link to it.
+ */
+export function isTaskBookkeeping(call: Pick<UiTodoToolCall, 'action' | 'status'>): boolean {
+  return !((call.action === 'add' || call.action === 'start') && call.status !== 'failed')
+}
+
+/** What each kind of task call did, as its step says: done, still running, and failed. */
+const TASK_STEP_WORDS: Record<string, { done: string; running: string; failed: string }> = {
+  list: { done: 'Looked at your tasks', running: 'Looking at your tasks', failed: 'Couldn’t look at your tasks' },
+  update: { done: 'Updated the task', running: 'Updating the task', failed: 'Couldn’t update the task' },
+  complete: { done: 'Finished the task', running: 'Finishing the task', failed: 'Couldn’t finish the task' },
+  reopen: { done: 'Reopened the task', running: 'Reopening the task', failed: 'Couldn’t reopen the task' },
+  message: { done: 'Sent the task a follow-up', running: 'Sending the task a follow-up', failed: 'Couldn’t send the task a follow-up' },
+  repeat: { done: 'Set when the task repeats', running: 'Setting when the task repeats', failed: 'Couldn’t set when the task repeats' },
+  delete: { done: 'Deleted a task', running: 'Deleting a task', failed: 'Couldn’t delete a task' },
+  add: { done: 'Added a task', running: 'Adding a task', failed: 'Couldn’t add a task' },
+  start: { done: 'Started a task', running: 'Starting a task', failed: 'Couldn’t start a task' },
+}
+
+/** A task call's step: "Finished the task: Ready for review", "Updated the task", "Couldn't add a task". */
+function taskCallLabel(call: UiTodoToolCall): string {
+  const words = TASK_STEP_WORDS[call.action] ?? { done: 'Updated your tasks', running: 'Updating your tasks', failed: 'Couldn’t update your tasks' }
+  if (call.status === 'inProgress') return words.running
+  if (call.status === 'failed') return words.failed
+  if (call.action === 'complete') return /Ready for review/u.test(call.resultText) ? 'Marked the task ready for review' : 'Marked the task done'
+  return words.done
+}
+
+/** A task call folded into the work log as a step, with what the tool answered in its sheet. */
+function taskCallStep(message: UiMessage): WorkStep {
+  const call = message.todoTool!
+  const status: WorkStepStatus = call.status === 'inProgress' ? 'running' : call.status === 'failed' ? 'failed' : 'done'
+  const toolCall: ToolCallData = { kind: 'mcp', label: 'Tasks', detail: call.text, status: call.status, progress: '', ...(call.resultText ? { description: call.resultText } : {}) }
+  return { id: message.id, category: 'task', label: taskCallLabel(call), code: false, status, message: { ...message, toolCall } }
+}
+
 /** A task or card call that failed before a retry worked: a quiet step in the work log, its error in the step's sheet. */
 function retriedCallStep(message: UiMessage): WorkStep {
   const todo = message.todoTool
@@ -253,6 +292,7 @@ function retriedCallStep(message: UiMessage): WorkStep {
 
 /** The step a tool message stands for, or null for messages that are not steps. */
 export function workStepFor(message: UiMessage): WorkStep | null {
+  if (message.todoTool) return taskCallStep(message)
   if (message.commandExecution) {
     const { label, code } = commandLabel(message)
     return { id: message.id, category: 'command', label, code, status: commandStatus(message), message }
@@ -412,6 +452,7 @@ const GROUP_TITLES: Record<WorkStepCategory, (count: number) => string> = {
   browser: () => 'Used the browser',
   computer: () => 'Used the computer',
   plan: (count) => `Updated the plan${count > 1 ? ` ${count} times` : ''}`,
+  task: (count) => `Updated your tasks ${count} times`,
   tool: (count) => `Used ${plural(count, 'tool')}`,
   other: (count) => plural(count, 'other step'),
 }
@@ -498,7 +539,13 @@ export function buildFoldedConversation(input: FoldedConversationInput): FoldedC
   // A failure the chat recovered from by trying again is history, not news: it folds into the log.
   const recovered = recoveredFailureIds(messages)
   for (const message of messages) {
-    // Chats manage Jo's to-dos and post inbox cards through tools; each call shows as its own row after the reply.
+    // A chat's task bookkeeping is part of its work: a step, or a pill when it failed for good.
+    if (message.todoTool && isTaskBookkeeping(message.todoTool) && !recovered.has(message.id)) {
+      const step = taskCallStep(message)
+      fold(message, step.status === 'failed' ? { kind: 'pill', pill: { kind: 'failure', key: `failure:${message.id}`, step } } : { kind: 'step', step })
+      continue
+    }
+    // A task a chat added or started, and a card it posted, show as rows after the reply.
     if (message.todoTool || message.inboxPost) {
       if (recovered.has(message.id)) fold(message, { kind: 'step', step: retriedCallStep(message) })
       else toolRows.push(message)
@@ -626,6 +673,7 @@ export function liveActivityLabel(turnMessages: UiMessage[], overlayLabel: strin
     if (step.category === 'command') return `Running: ${step.label}`
     if (step.category === 'web') return isUrl(step.message.toolCall?.detail ?? '') ? 'Reading a page' : 'Searching the web'
     if (step.category === 'tool') return `Using ${step.message.toolCall?.label ?? 'a tool'}`
+    if (step.category === 'task') return step.label
     // Browser and computer steps say what they are doing: "Opening trip.com", "Checking the pairing screen".
     return step.label
   }

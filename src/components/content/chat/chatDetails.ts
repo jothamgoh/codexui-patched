@@ -124,7 +124,7 @@ export function workSummaryFor(turnMessages: readonly UiMessage[], times: TurnTi
     }
     if (message.planUpdate || message.todoTool || message.inboxPost) continue
     const step = workStepFor(message)
-    if (!step || step.category === 'plan' || step.category === 'other') continue
+    if (!step || step.category === 'plan' || step.category === 'task' || step.category === 'other') continue
     counts[step.category] += 1
   }
   const parts = [

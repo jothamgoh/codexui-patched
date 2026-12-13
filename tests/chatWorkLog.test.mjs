@@ -333,7 +333,47 @@ test('a to-do call that failed and then worked in the same reply folds into the 
   assert.deepEqual({ label: retried.label, status: retried.status, error: retried.message.toolCall.description }, { label: 'Retried a task update', status: 'failed', error: tooLong })
 
   const unfixed = conversation([user('u1', 't1'), todoCall('td1', 't1', 'complete', 'failed', 'No to-do has the id x.'), say('a1', 't1', 'I could not find it.', 'final_answer')])
-  assert.deepEqual(rowIds(unfixed), ['u1', 'a1', 'td1'], 'a failure nothing recovered from stays a row after the reply')
+  assert.deepEqual(rowIds(unfixed), ['u1', 'work', 'a1'], "a failure nothing recovered from is part of the chat's work")
+  const [pill] = [...unfixed.runs.values()].flatMap((run) => run.parts).filter((part) => part.kind === 'pill')
+  assert.deepEqual([pill.pill.kind, pill.pill.step.label, pill.pill.step.message.toolCall.description], ['failure', 'Couldn’t finish the task', 'No to-do has the id x.'], 'but it stays in sight, as any failed step does')
+
+  const unfixedAdd = conversation([user('u1', 't1'), todoCall('td1', 't1', 'add', 'failed', 'No task was added or started: this chat is working on "X".'), say('a1', 't1', 'Noted it in the task.', 'final_answer')])
+  assert.deepEqual(rowIds(unfixedAdd), ['u1', 'work', 'a1'], 'an add the guard refused leaves no row')
+})
+
+test("a chat's own task bookkeeping folds into its work log; only a task it added or started stands after the reply, as a link", () => {
+  const result = conversation([
+    user('u1', 't1'),
+    todoCall('list', 't1', 'list', 'completed'),
+    command('c1', 't1'),
+    todoCall('update', 't1', 'update', 'completed', 'Updated: "Book the rental car".'),
+    todoCall('ready', 't1', 'complete', 'completed', '"Book the rental car" is Ready for review on the user\'s list, with the line "Your car shortlist is ready".'),
+    todoCall('closed', 't1', 'complete', 'completed', 'Marked done: "Restart the sync". It left the user\'s open tasks.'),
+    todoCall('reopen', 't1', 'reopen', 'completed', 'Reopened: "Book the rental car".'),
+    todoCall('repeat', 't1', 'repeat', 'completed', '"Daily todo" repeats daily at 8:45 AM, in its own chat.'),
+    todoCall('message', 't1', 'message', 'completed', 'Sent to the chat of "Book the hotel".'),
+    todoCall('added', 't1', 'add', 'completed', 'Added to the user\'s Tasks list as an idea for them to start: "Buy travel insurance". Its task page is #/?todo=ins-1'),
+    todoCall('started', 't1', 'start', 'completed', 'Started "Book the hotel". Its task page is #/?todo=hotel-1'),
+    say('a1', 't1', 'The car shortlist is ready.', 'final_answer'),
+  ])
+  assert.deepEqual(rowIds(result), ['u1', 'work', 'a1', 'added', 'started'], 'no "Updated this task" or "Marked this task done" rows')
+  const steps = loggedSteps(result).filter((step) => step.category === 'task')
+  assert.deepEqual(steps.map((step) => [step.id, step.label]), [
+    ['list', 'Looked at your tasks'],
+    ['update', 'Updated the task'],
+    ['ready', 'Marked the task ready for review'],
+    ['closed', 'Marked the task done'],
+    ['reopen', 'Reopened the task'],
+    ['repeat', 'Set when the task repeats'],
+    ['message', 'Sent the task a follow-up'],
+  ])
+  assert.equal(steps[1].message.toolCall.description, 'Updated: "Book the rental car".', "its sheet says what the tool answered")
+  assert.equal(stepGroupTitle('task', steps.slice(0, 2)), 'Updated your tasks 2 times')
+
+  const running = conversation([user('u1', 't1'), todoCall('u', 't1', 'update', 'inProgress'), todoCall('a', 't1', 'add', 'inProgress')], { isTurnInProgress: true })
+  assert.deepEqual(rowIds(running), ['u1', 'work', 'a'], 'an add on its way shows where its link will be')
+  const claudeCall = { ...todoCall('u', 't1', 'update', 'inProgress'), toolCall: { kind: 'mcp', label: 'todo_update', detail: 'codexui', status: 'inProgress', progress: '' } }
+  assert.equal(liveActivityLabel([claudeCall], ''), 'Updating the task', 'a task step says what it does while it runs, never the tool')
 })
 
 test('only a later success of the same tool in the same reply recovers a failure, and looking up the list fixes nothing else', () => {

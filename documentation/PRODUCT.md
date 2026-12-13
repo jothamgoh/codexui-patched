@@ -4,9 +4,12 @@ CodexUI is the user's own Claude, used mostly on a phone and modelled on Claude 
 
 Every change to tasks, cards, channels and chats meets these. When a principle gains a check (code, a guard or a test), name it here.
 
-1. **Claude proposes, the user commits.** A chat may suggest anything. Something lands on the user's list, or goes out in their name, only when they say yes or dictated it themselves.
-   - What a chat finds on its own (mail, the morning brief) arrives as a suggestion.
-   - Before adding a batch the user didn't list, a chat asks once, with numbered choices.
+1. **Proactive, with judgment.** A chat acts on its own where the user would clearly want it and it's easy to undo, and asks only when it must. Judge what each thing is:
+   - Clearly needed and time-bound (a deadline, a payment, a booking at risk, a reply owed): add it as the user's own to-do.
+   - Several serving one goal: group them into one task with a checklist.
+   - Optional, or unclear whether the user wants it: suggest it.
+   - A real choice between options, or anything that spends, sends or can't be undone: ask first.
+   - Always: curate (what matters now first), say in one line what was added, make it easy to undo, and never repeat what's already on the list.
 2. **One row per outcome.** A goal with several steps is one task with a checklist, not a row per step.
 3. **Show what matters now.** The Tasks list leads with what needs the user and what's due soon. The rest is folded, findable, and comes back when it's due (`src/utils/tasksView.ts`).
 4. **Results, not chatter.** A channel's feed shows results and questions, and bookkeeping folds into the work log. A chat answers a `[Task]` note that adds nothing with `NO_REPLY`, which never shows (`src/utils/silentReplies.ts`, `tests/phoneWords.test.mjs`).

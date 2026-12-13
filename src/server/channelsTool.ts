@@ -283,7 +283,7 @@ export function createChannelsTool(options: ChannelsToolOptions) {
   const run = async (threadId: string, args: Record<string, unknown>): Promise<string> => {
     const action = typeof args.action === 'string' ? args.action : ''
     if (!isAction(action)) throw new Error(`Unsupported channels action: ${action || '(missing)'}. Use one of ${CHANNELS_ACTIONS.join(', ')}.`)
-    const extra = Object.keys(args).filter((key) => key !== 'action' && args[key] !== undefined && !ACTION_FIELDS[action].includes(key))
+    const extra = Object.keys(args).filter((key) => key !== 'action' && args[key] !== undefined && args[key] !== null && !ACTION_FIELDS[action].includes(key))
     if (extra.length > 0) {
       const takes = ACTION_FIELDS[action].length > 0 ? `It takes ${listed(ACTION_FIELDS[action])}.` : 'It takes no other fields.'
       throw new Error(`${action} doesn't take ${listed(extra)}. ${takes}`)

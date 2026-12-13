@@ -58,7 +58,8 @@ function listed(words: readonly string[], last = 'and'): string {
 export function fieldRefusal(action: TodoAction, args: Record<string, unknown>): string {
   const byId = action === 'start' && typeof args.todoId === 'string' && args.todoId.trim() !== ''
   const taken: readonly string[] = byId ? START_BY_ID_FIELDS : ACTION_FIELDS[action]
-  const extra = Object.keys(args).filter((key) => key !== 'action' && args[key] !== undefined && !taken.includes(key))
+  // A field left null is no field: some models send null for every field they don't use.
+  const extra = Object.keys(args).filter((key) => key !== 'action' && args[key] !== undefined && args[key] !== null && !taken.includes(key))
   if (extra.length === 0) return ''
   const elsewhere = extra.flatMap((field) => {
     const actions = TODO_ACTIONS.filter((other) => other !== action && ACTION_FIELDS[other].includes(field))

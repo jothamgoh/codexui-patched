@@ -590,6 +590,7 @@ test('a field an action does not take is refused before anything is saved, sayin
   assert.deepEqual(await store.list(), [kept], 'nothing changed')
   assert.equal(published.length, before)
   assert.match(await tool.run('chat-1', { action: 'update', todoId: kept.id, note: 'Due Friday.', review: undefined }), /^Updated/u, 'a field left undefined is no field')
+  assert.match(await tool.run('chat-1', { action: 'list', todoId: null, message: null }), /"open":1/u, 'nor is one left null, as some models send every field')
 })
 
 test('start by id keeps the follow and instructions it is given, here or in a chat of its own', async (t) => {

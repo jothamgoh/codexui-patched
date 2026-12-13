@@ -130,7 +130,10 @@ it compares, checks, drafts and prepares, then comes back with a decision and
 its recommendation instead of a bare to-do. Only a step the user alone can do
 (pay, sign, turn up, collect a document) becomes their to-do, with the rest
 ready. Real legwork, such as comparing rental cars, runs as a task whose chat
-ends with a decision card, so the channel's chat stays free.
+ends with a decision card, so the channel's chat stays free. What the user
+says they'll do by a time ("I'll send it tomorrow") becomes their own to-do
+due then (`COMMITMENTS_RULE`), and every check-in reminds them when it comes
+due, with a draft ready when one helps.
 
 ## Everything and the channels under it
 

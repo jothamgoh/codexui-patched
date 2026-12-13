@@ -49,7 +49,8 @@ with the open ones due after today ("Due later"), soonest first. It ships
 off; Run now works either way. A check-in that finds nothing sends no push.
 Jo's own words on what it should cover ("Include my calendar; skip job
 radar") are its prompt, and its digest passes them on as his wishes, which
-win where they differ from its own steps.
+win where they differ from its own steps. When something Jo said he'd do comes due,
+the check-in reminds him, with a draft ready when one helps.
 
 ## The morning brief
 

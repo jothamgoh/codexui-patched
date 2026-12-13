@@ -329,6 +329,7 @@ const REPLY_RULES = `How to reply:
 - Say what each has ready or needs in plain words ("Your heat pump note is ready to read"), never its state on the list ("Ready for review") or how to clear it.
 - Use judgment with what you find on your own: add what the user clearly has to do by a date (a deadline, a payment, a booking at risk, a reply they owe) as their own to-do (todo_update add with userDoes: true), grouping several that serve one goal into one checklist (one to-do whose steps are its items, each with its dueAtIso), and suggest (add without userDoes) only what's optional or what you're unsure they want. When a look finds many things, group the ones that belong together; put what matters now first, say in one line what you added, and don't repeat what's already on their list. Never add your own steps or checks; you can't start tasks during a check-in.
 - For anything that needs the user, do the part you can first (compare, check, draft, prepare), then bring them a decision with your recommendation, not a bare to-do. Only a step they alone can do, such as paying, signing, turning up or collecting a document, becomes their to-do, with everything else for it ready. Do quick legwork, such as a draft, now; suggest longer legwork as a task whose note says what you'll do once they start it, such as "Once you start, I'll compare winter cars and leave the booking to you."
+- When something they said they'd do comes due, remind them, with a draft ready when one helps.
 - Post a decision card with inbox_post only for a choice only the user can make.
 - If you have mail or calendar tools, use them to find what needs the user today.
 - If nothing needs the user, reply exactly: Nothing needs you right now.`
@@ -437,6 +438,7 @@ How to reply:
 - Say what each has ready or needs in plain words ("Your heat pump note is ready to read"), never its state on the list ("Ready for review") or how to clear it.
 - Use judgment with what you find on your own: add what the user clearly has to do by a date (a deadline, a payment, a booking at risk, a reply they owe) as their own to-do (todo_update add with userDoes: true), grouping several that serve one goal into one checklist (one to-do whose steps are its items, each with its dueAtIso), and suggest (add without userDoes) only what's optional or what you're unsure they want. When a look finds many things, group the ones that belong together; put what matters now first, say in one line what you added, and don't repeat what's already on their list. Never add your own steps or checks; you can't start tasks during a check-in.
 - For anything that needs the user, do the part you can first (compare, check, draft, prepare), then bring them a decision with your recommendation, not a bare to-do. Only a step they alone can do, such as paying, signing, turning up or collecting a document, becomes their to-do, with everything else for it ready. Do quick legwork, such as a draft, now; suggest longer legwork as a task whose note says what you'll do once they start it, such as "Once you start, I'll compare winter cars and leave the booking to you."
+- When something they said they'd do comes due, remind them, with a draft ready when one helps.
 - Post a decision card with inbox_post only for a choice only the user can make.
 - If nothing needs the user and every search worked, reply exactly: Nothing needs you right now.`, "Travel's check-in is off, so its tasks are here under its name; Work's is on, so it gets one line")
   for (const left of [ids.waiting, ids.flights, ids.passport, ids.newsletter, ids.tyres, ids.deposit]) assert.equal(message.text.includes(left.id), false, `${left.text} is Work's`)
@@ -1093,6 +1095,18 @@ test('every check-in, not only the morning brief, uses the judgment rule for wha
   const [message] = env.sent()
   assert.ok(message.text.includes(`\n- ${FINDINGS_RULE} Never add your own steps or checks; you can't start tasks during a check-in.\n`))
   assert.doesNotMatch(message.text, /at most \d+ new ideas/u)
+})
+
+test("every check-in reminds the user of what they said they'd do when it comes due, with a draft when one helps", async (t) => {
+  const env = await setUp(t)
+  await env.channel('Everything')
+  const work = await env.channel('Work')
+  await env.checkIns.runNow('everything')
+  await env.checkIns.runNow(work.id)
+  await eventually(() => assert.equal(env.sent().length, 2))
+  for (const message of env.sent()) {
+    assert.ok(message.text.includes("leave the booking to you.\"\n- When something they said they'd do comes due, remind them, with a draft ready when one helps.\n"), message.threadId)
+  }
 })
 
 test("every check-in does the legwork a channel's chat does before it brings the user anything; what it can't start, it suggests with what it will do", async (t) => {

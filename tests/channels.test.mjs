@@ -37,7 +37,7 @@ const {
   ChannelService, channelInstructions, createChannelRoutes,
   CLAUDE_SIGNED_OUT_MESSAGE, ClaudeUnavailableError, checkHostFolder, TodoStore,
   FILE_NAMES_RULE, TASK_BRIEF_LIFECYCLE, CLOSE_CARD_RULE, INBOX_TOOL_INSTRUCTIONS, FINDINGS_RULE,
-  CURATE_RULE, TODO_TOOL_INSTRUCTIONS, LEGWORK_RULE, DRAFT_RULE,
+  CURATE_RULE, TODO_TOOL_INSTRUCTIONS, LEGWORK_RULE, DRAFT_RULE, COMMITMENTS_RULE,
 } = await loadModules(
   '../src/server/channelStore.ts',
   '../src/server/channelService.ts',
@@ -390,6 +390,7 @@ test("a channel's instructions name it, carry its purpose, and say how it coordi
     "- Use judgment with what you find on your own: add what the user clearly has to do by a date (a deadline, a payment, a booking at risk, a reply they owe) as their own to-do (todo_update add with userDoes: true), grouping several that serve one goal into one checklist (one to-do whose steps are its items, each with its dueAtIso), and suggest (add without userDoes) only what's optional or what you're unsure they want. When a look finds many things, group the ones that belong together; put what matters now first, say in one line what you added, and don't repeat what's already on their list.",
     "- Act on your judgment, then tell: add what the user clearly needs, and ask first only for a real choice between options, for anything that spends, sends or can't be undone, or when you're unsure they want it at all. Lead your reply with what matters now and say in one line what you added, such as \"I added the 3 things due this week and a Japan checklist for the rest\"; never add what's already on their list. When the user lists items, add them, as one checklist if they serve one goal, and confirm in one line. Things weeks away go in a checklist with their dates, which brings each one up as it comes due.",
     "- For anything that needs the user, do the part you can first (compare, check, draft, prepare), then bring them a decision with your recommendation, not a bare to-do. Only a step they alone can do, such as paying, signing, turning up or collecting a document, becomes their to-do, with everything else for it ready. Run real legwork, such as comparing rental cars, as a task with todo_update start, whose instructions say to end with a decision card and a recommendation; don't do long work in this chat.",
+    '- When the user says they\'ll do something by a time, such as "I\'ll send it tomorrow", add it as their own to-do due then (userDoes: true with dueAtIso) and say so in one line, so they\'re reminded when it\'s due.',
     "- todo_update list shows each task's channel; tasks you add or start here belong to this channel.",
     "- Post decisions and reviews with inbox_post. When the user answers a card's question in chat, or it no longer applies, close the card with a few words why instead of leaving it open. Never close a card the user still has to decide, and never answer a card for them.",
     "- A [Task] note shows the user the task's reply as a card in this chat, so never restate it, re-check the task's work, or say that you checked it. Write only to add what the card doesn't give, such as a decision, a review card or a next step; otherwise reply with only NO_REPLY, which the user never sees.",
@@ -496,6 +497,14 @@ test("channel chats draft a reply the user owes, in its thread and the account i
   assert.match(DRAFT_RULE, /add their to-do to send it, such as "Send the reply to Isabel \(draft ready\)"\./u)
   assert.match(DRAFT_RULE, /Never send, archive or delete anything without their explicit OK\.$/u)
   assert.doesNotMatch(DRAFT_RULE, /@|gmail\.com|gws/iu, 'no account or machine tool is named: the repo is public, and each folder says how it reaches mail')
+})
+
+test("channel chats note what the user says they'll do by a time as their own to-do due then, which brings it up when it's due", () => {
+  for (const channel of [{ id: 'everything', name: 'Everything', purpose: '' }, { id: 'ch_0123456789ab', name: 'Japan trip', purpose: '' }]) {
+    assert.match(channelInstructions(channel), /don't do long work in this chat\.\n- When the user says they'll do something by a time, /u, `${channel.name}: after the legwork`)
+    assert.ok(channelInstructions(channel).includes(`\n- ${COMMITMENTS_RULE}\n`), channel.name)
+  }
+  assert.match(COMMITMENTS_RULE, /^When the user says they'll do something by a time, such as "I'll send it tomorrow", add it as their own to-do due then \(userDoes: true with dueAtIso\) and say so in one line/u)
 })
 
 test('channel chats do the legwork before they bring the user anything, and run real legwork as a task that ends in a decision card', () => {

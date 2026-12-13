@@ -46,6 +46,14 @@ export const FINDINGS_RULE =
 export const LEGWORK_RULE =
   'For anything that needs the user, do the part you can first (compare, check, draft, prepare), then bring them a decision with your recommendation, not a bare to-do. Only a step they alone can do, such as paying, signing, turning up or collecting a document, becomes their to-do, with everything else for it ready.'
 
+/**
+ * Duet: "If you said you'd send an update and didn't get to it, it reminds you and drafts it." What
+ * the user says in a channel's chat they'll do by a time becomes their own to-do due then, which
+ * every check-in brings up when it comes due (checkIns.ts).
+ */
+export const COMMITMENTS_RULE =
+  'When the user says they\'ll do something by a time, such as "I\'ll send it tomorrow", add it as their own to-do due then (userDoes: true with dueAtIso) and say so in one line, so they\'re reminded when it\'s due.'
+
 /** How a channel's chat searches the user's mail when asked, as the morning brief does. */
 const MAIL_SEARCH_RULE = "Retry a failed search with a simpler query, and start your reply with anything you still couldn't check."
 
@@ -107,6 +115,7 @@ export function channelInstructions(channel: Pick<Channel, 'id' | 'name' | 'purp
     `- ${FINDINGS_RULE}`,
     `- ${CURATE_RULE}`,
     `- ${LEGWORK_RULE} Run real legwork, such as comparing rental cars, as a task with todo_update start, whose instructions say to end with a decision card and a recommendation; don't do long work in this chat.`,
+    `- ${COMMITMENTS_RULE}`,
     root
       ? "- todo_update list shows each task's channel; tasks you add or start here stay in this channel unless you hand them to another."
       : "- todo_update list shows each task's channel; tasks you add or start here belong to this channel.",

@@ -5,8 +5,9 @@ import { MESSAGE_ACTION_ICONS, MESSAGE_ACTION_LABELS } from './messageActions'
 import type { MessageMenuAction } from './useMessageMenu'
 
 /**
- * The quiet "⋯" at the end of a message. Phones open the message menu sheet;
- * wider screens open a dropdown that the keyboard can reach and drive.
+ * The quiet "⋯" at the end of a message, for a desktop pointer: a touch screen
+ * taps the message instead. A narrow window opens the message menu sheet; wider
+ * ones open a dropdown that the keyboard can reach and drive.
  */
 defineProps<{
   actions: MessageMenuAction[]

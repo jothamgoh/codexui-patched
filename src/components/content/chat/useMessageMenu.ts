@@ -17,9 +17,10 @@ export function replyQuote(text: string): string {
 }
 
 /**
- * Reply, Copy, Fork from here and Roll back to here for a message, behind its
- * "⋯" button: a bottom sheet on phones, a dropdown on wider screens. The button
- * leaves the message text alone, so a long press still selects text natively.
+ * Reply, Copy, Fork from here and Roll back to here for a message. A touch
+ * screen opens them in a bottom sheet when the message is tapped (useMessageTap);
+ * a desktop has a "⋯" under the message, a dropdown on wide screens. Neither
+ * touches the message text, so a long press still selects text natively.
  */
 export function useMessageMenu(options: {
   canFork: (message: UiMessage) => boolean

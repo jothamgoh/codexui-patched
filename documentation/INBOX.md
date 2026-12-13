@@ -133,9 +133,12 @@ Booked a 4WD at Iiyama station. Pickup 23 Jan, 10:00.
   unless it fails: T's finish already alerted the user, and C asks with an
   inbox card when it needs them. A message with an inbox answer alerts as
   before, and so does a quiet reply the user writes into.
-- C's transcript shows each note as a task update: a status glyph, the task as
-  a link to its page, Open chat, and the start of the reply, expandable. A
-  followed task's page says which chat follows it.
+- C's transcript shows each note as a task update: the task's name and how it
+  is doing now, which open the task, and under them the start of the reply,
+  expandable. The reply shows as plain prose (`plainProse` in
+  `src/components/content/chat/plainProse.ts`): no markdown, each link as its
+  words, and paths under the home folder as `~/…`. A followed task's page says
+  which chat follows it.
 
 The code is `src/server/taskFollower.ts` with its note store, the format in
 `src/utils/taskNotes.ts`, and the alert rule in `src/utils/turnAlerts.ts`.

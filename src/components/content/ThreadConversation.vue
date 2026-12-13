@@ -1,5 +1,5 @@
 <template>
-  <section ref="conversationRootRef" class="conversation-root">
+  <section ref="conversationRootRef" class="conversation-root" :data-look="look ?? 'session'">
     <p v-if="isLoading && pendingRequests.length === 0" class="conversation-loading">Loading messages…</p>
 
     <div
@@ -304,7 +304,8 @@
               :error="replyChoiceState.error"
               @answer="answerReplyChoice"
             />
-            <div v-if="hasMessageActions(message)" class="message-actions" :data-role="message.role">
+            <!-- A desktop's hover ⋯; on a touch screen a tap on the message opens the same actions. -->
+            <div v-if="desktopPointer && hasMessageActions(message)" class="message-actions" :data-role="message.role">
               <MessageActionsButton
                 :actions="messageMenu.actionsFor(message)"
                 :sheet="isMobile"
@@ -875,6 +876,7 @@
 <script setup lang="ts">
 import '@fontsource-variable/inter'
 import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, toRef, watch } from 'vue'
+import { useMediaQuery } from '@vueuse/core'
 import ConversationItem from './ConversationItem.vue'
 import SubAgentActivityCard from './SubAgentActivityCard.vue'
 import RequestUserInputCard from './RequestUserInputCard.vue'
@@ -958,6 +960,7 @@ import { plainErrorText } from '../../utils/plainErrors'
 import MessageMenuSheet from './chat/MessageMenuSheet.vue'
 import { replyQuote, useMessageMenu } from './chat/useMessageMenu'
 import MessageActionsButton from './chat/MessageActionsButton.vue'
+import { useMessageTap } from './chat/useMessageTap'
 import TaskNotificationNote from './chat/TaskNotificationNote.vue'
 import TaskLiveRow from './chat/TaskLiveRow.vue'
 import ChatMailNote from './chat/ChatMailNote.vue'
@@ -1177,6 +1180,12 @@ const props = defineProps<{
    * Without it, that message shows as a small "Task brief" marker.
    */
   briefAbove?: boolean
+  /**
+   * How the feed draws: "conversation" for a channel's chat or a task's own chat, as Duet's
+   * conversations, each of Claude's replies in a card that hugs its words; "session", the default,
+   * keeps the bare text of a coding chat.
+   */
+  look?: 'conversation' | 'session'
 }>()
 
 const emit = defineEmits<{
@@ -1781,6 +1790,13 @@ const messageMenu = useMessageMenu({
 })
 /** The start of the message the phone menu acts on. */
 const messageMenuPreview = computed(() => messageMenu.menuMessage.value?.text.replace(/\s+/gu, ' ').trim().slice(0, 200) ?? '')
+/** A hover-capable fine pointer: a desktop shows the ⋯ under a message on hover. */
+const desktopPointer = useMediaQuery('(hover: hover) and (pointer: fine)')
+/** On a touch screen a tap on a message opens its actions instead, as in Duet; a long press still selects text. */
+const messageTap = useMessageTap({
+  enabled: computed(() => !desktopPointer.value),
+  selectionShown: () => capturedResponseSelection.value !== null || responseAnnotationEditor.value !== null,
+})
 
 /** Jo's messages and the agent's replies get the "⋯" menu; background task notes, task updates and a task's brief do not. */
 function hasMessageActions(message: UiMessage): boolean {
@@ -1816,7 +1832,18 @@ function onConversationClick(event: MouseEvent): void {
   const target = event.target instanceof HTMLImageElement ? event.target : null
   if (target?.closest('.message-markdown-content, .work-narration') && !target.closest('a')) {
     replyImage.value = { src: target.currentSrc || target.src, label: target.alt }
+    return
   }
+  openActionsOnTap(event)
+}
+
+/** A plain tap on a message, on a touch screen, opens its actions: the sheet a desktop's ⋯ opens. */
+function openActionsOnTap(event: MouseEvent): void {
+  const card = event.target instanceof Element ? event.target.closest('.message-card') : null
+  const messageId = card?.closest<HTMLElement>('[data-message-id]')?.dataset.messageId
+  const message = messageId ? streamMessages.value.find((row) => row.id === messageId) : undefined
+  if (!card || !message || !hasMessageActions(message)) return
+  if (messageTap.verdict(event, card) === 'open') messageMenu.menuMessage.value = message
 }
 
 const filePreview = ref<FilePreview | null>(null)
@@ -2984,6 +3011,8 @@ onBeforeUnmount(() => {
 
 .conversation-list {
   @apply h-full min-h-0 list-none m-0 px-3 sm:px-5 py-0 overflow-y-auto overflow-x-hidden flex flex-col gap-4 sm:gap-5;
+  /* The list hears every tap, for a message's actions: iOS would flash it grey on each one. */
+  -webkit-tap-highlight-color: transparent;
 }
 
 .conversation-history-control {
@@ -4249,6 +4278,47 @@ html[data-theme='dark'] .tool-call-row--warning .tool-call-status {
   border-left: 3px solid var(--border-strong);
   color: var(--text-secondary);
   font-style: normal;
+}
+
+/*
+ * The conversation look, for a channel's chat or a task's own chat: each of Claude's replies sits in
+ * a grey card that hugs its words, 16 px from the screen's edges, as in Duet; replies of one turn
+ * stack 4 px apart. The work log, task rows and notes, the greeting, file cards and the "New" line
+ * stay outside the cards.
+ */
+.conversation-root[data-look='conversation'] .message-card[data-role='assistant'] > [data-response-selection-surface] {
+  width: fit-content;
+  max-width: 100%;
+  padding: 12px 15px;
+  border-radius: 18px;
+  background: var(--bubble-assistant-bg);
+  /* White on cream needs an edge; grey on black doesn't, as the pinned cards above the reply bar. */
+  box-shadow: inset 0 0 0 1px var(--border-subtle);
+}
+
+html[data-theme='dark'] .conversation-root[data-look='conversation'] .message-card[data-role='assistant'] > [data-response-selection-surface] {
+  box-shadow: none;
+}
+
+/* The card's padding is the only space around its words: its first and last blocks lose their outer margins. */
+.conversation-root[data-look='conversation'] .message-card[data-role='assistant'] > [data-response-selection-surface] > :deep(:first-child),
+.conversation-root[data-look='conversation'] .message-card[data-role='assistant'] > [data-response-selection-surface] > :deep(:is(ul, ol):first-child > li:first-child) {
+  margin-top: 0;
+}
+
+.conversation-root[data-look='conversation'] .message-card[data-role='assistant'] > [data-response-selection-surface] > :deep(:last-child),
+.conversation-root[data-look='conversation'] .message-card[data-role='assistant'] > [data-response-selection-surface] > :deep(:is(ul, ol):last-child > li:last-child) {
+  margin-bottom: 0;
+}
+
+.conversation-root[data-look='conversation'] .conversation-item:has([data-response-selection-surface]) + .conversation-item:has([data-response-selection-surface]) {
+  margin-top: -12px;
+}
+
+@media (min-width: 640px) {
+  .conversation-root[data-look='conversation'] .conversation-item:has([data-response-selection-surface]) + .conversation-item:has([data-response-selection-surface]) {
+    margin-top: -16px;
+  }
 }
 
 .message-delivery-status {

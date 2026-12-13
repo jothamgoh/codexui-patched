@@ -394,6 +394,7 @@
                   :thread-has-worktree="selectedThread?.hasWorktree === true"
                   :pin-requests-to="isTaskRoute && taskThreadId ? '#task-pinned-requests' : ''"
                   :brief-above="isTaskRoute"
+                  :look="calmChat ? 'conversation' : 'session'"
                   @update-scroll-state="onUpdateThreadScrollState"
                   @load-earlier="loadEarlierMessages()"
                   @respond-server-request="onRespondServerRequest"
@@ -473,7 +474,7 @@
                   :turn-activity-label="composerTurnActivityLabel"
                   :is-turn-in-progress="isSelectedThreadInProgress" :is-interrupting-turn="isInterruptingTurn"
                   :placeholder="isTaskRoute ? 'Add a reply' : isChannelRoute && routeChannel ? `Message ${routeChannel.name}` : undefined"
-                  :calm="composerCalm"
+                  :calm="calmChat"
                   new-chat-available
                   @new-chat="onStartNewThreadFromToolbar"
                   @submit="onSubmitThreadMessage" @update:selected-model="onSelectModel"
@@ -604,6 +605,7 @@ import TaskPageHost from './components/content/tasks/TaskPageHost.vue'
 import TasksScreen from './components/content/tasks/TasksScreen.vue'
 import { copyText } from './components/content/chat/clipboard'
 import { useChannels } from './composables/useChannels'
+import { provideHomeDirectory } from './composables/useHomeDirectory'
 import { useTaskPage } from './composables/useTaskPage'
 import { provideTaskStates } from './composables/useTaskStates'
 import { useTodos } from './composables/useTodos'
@@ -821,8 +823,12 @@ const taskChatThreadIds = computed(() => [...taskChatThreadIdSet.value])
 // A chat blocked on the user's answer is not working.
 // A channel's chat lives under Channels, not among the chats; a deleted channel's chat comes back here.
 const channelThreadIds = computed(() => new Set(Object.keys(channelNameByThreadId.value)))
-/** Duet's calm composer, without the model and effort chips: a channel's chat, or a task's own chat. */
-const composerCalm = computed(() => isCalmChat(composerThreadContextId.value, { channelThreadIds: channelThreadIds.value, taskThreadIds: taskChatThreadIdSet.value }))
+/**
+ * One of Duet's conversations, a channel's chat or a task's own chat: its feed draws each reply in a
+ * card (the conversation look) and its composer is the calm one, without the model and effort chips.
+ * Every other chat keeps the session look and its chips.
+ */
+const calmChat = computed(() => isCalmChat(composerThreadContextId.value, { channelThreadIds: channelThreadIds.value, taskThreadIds: taskChatThreadIdSet.value }))
 const sidebarProjectGroups = computed<UiProjectGroup[]>(() => projectGroups.value.map((group) => ({
   ...group,
   threads: group.threads
@@ -843,6 +849,7 @@ const isSidebarToolsOpen = ref(loadSidebarToolsOpen())
 const isChatSearchOpen = ref(false)
 const defaultNewProjectName = ref('New Project (1)')
 const homeDirectory = ref('')
+provideHomeDirectory(homeDirectory)
 /** The computer's own name, for This Mac in Chats. */
 const hostName = ref('')
 const visibleThreadIdsForShortcuts = ref<string[]>([])

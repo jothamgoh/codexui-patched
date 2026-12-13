@@ -194,10 +194,13 @@ test('a long press on message text is left to the browser, so phones can select 
   const { readFile } = await import('node:fs/promises')
   const conversation = await readFile(new URL('../src/components/content/ThreadConversation.vue', import.meta.url), 'utf8')
   const menu = await readFile(new URL('../src/components/content/chat/useMessageMenu.ts', import.meta.url), 'utf8')
+  const tap = await readFile(new URL('../src/components/content/chat/useMessageTap.ts', import.meta.url), 'utf8')
   // Round 1's long-press menu disabled selection on phones; these are the ways it did so.
   assert.doesNotMatch(conversation, /user-select:\s*none|touch-callout:\s*none/u)
   assert.doesNotMatch(conversation, /@contextmenu|@click\.capture|messageMenu\.onPointer/u)
   assert.doesNotMatch(menu, /setTimeout\([^)]*LONG_PRESS|onContextMenu|pointerdown/iu)
+  // The tap that opens a message's actions only watches: it acts on the click a tap sends, never on a press.
+  assert.doesNotMatch(tap, /preventDefault|stopPropagation|setTimeout|contextmenu|user-select|touch-callout|passive: false/iu)
 })
 
 test('Reply quotes a long message only up to a word boundary', async () => {

@@ -25,9 +25,10 @@ export function composerPlaceholder(provider: ComposerProvider | undefined): str
 export const CONTEXT_NOTE_PERCENT = 70
 
 /**
- * Whether a chat gets Claude Duet's calm composer: a channel's chat, or a task's own chat, whether
- * its task is working, waiting for review or done (inboxTasks' taskChatIds). Every other chat keeps
- * its chips, including one that took a task on itself among its other work.
+ * Whether a chat is one of Claude Duet's conversations, with the calm composer and its replies in
+ * cards: a channel's chat, or a task's own chat, whether its task is working, waiting for review or
+ * done (inboxTasks' taskChatIds). Every other chat keeps its chips and the bare session look,
+ * including one that took a task on itself among its other work.
  */
 export function isCalmChat(threadId: string, known: { channelThreadIds: ReadonlySet<string>; taskThreadIds: ReadonlySet<string> }): boolean {
   return Boolean(threadId) && (known.channelThreadIds.has(threadId) || known.taskThreadIds.has(threadId))

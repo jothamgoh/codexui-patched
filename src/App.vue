@@ -625,10 +625,12 @@ import { provideHomeDirectory } from './composables/useHomeDirectory'
 import { useTaskPage } from './composables/useTaskPage'
 import { provideTaskStates } from './composables/useTaskStates'
 import { useTodos } from './composables/useTodos'
+import { useTaskSeen } from './composables/useTaskSeen'
 import { EVERYTHING_CHANNEL_ID, type Channel } from './types/channels'
 import { activityLinkLanding, backAction, chatRoute, phoneTabFor, tasksColumnShows, tasksPanelFits as tasksPanelFitsOn, type PhoneTab } from './utils/appRoutes'
 import { headName, type TaskMessageSender } from './utils/taskMessages'
-import { buildTasks, channelDots as channelDotsFor, EVERYTHING_SCOPE, restingRepeatLine, TASK_STATE_TONES, taskDoneByLabel, tasksDot, tasksNeedingYou, type ChannelDot } from './utils/tasksView'
+import { buildTasks, channelDots as channelDotsFor, EVERYTHING_SCOPE, restingRepeatLine, taskDoneByLabel, tasksDot, tasksNeedingYou, type ChannelDot } from './utils/tasksView'
+import { TASK_STATE_TONES } from './utils/taskStates'
 import { useSchedules } from './composables/useSchedules'
 import { useInboxCards } from './composables/useInboxCards'
 import { useRelativeTimeClock } from './composables/useRelativeTimeClock'
@@ -791,6 +793,7 @@ const {
   selectedThreadBackgroundTasks,
   stopThreadBackgroundTask,
   selectedThreadNeedsLimitContinuation,
+  limitContinuationThreadIds,
   continueSelectedThreadAfterLimit,
   steerQueuedMessage,
   setSelectedModelId,
@@ -984,11 +987,15 @@ const taskStates = provideTaskStates({
   pinnedThreadIds: computed(() => pinnedThreadIds.value),
   readAtByThreadId: computed(() => readStateByThreadId.value),
   channelIdForThread: (threadId) => channelForThread(threadId)?.id ?? null,
+  pausedThreadIds: limitContinuationThreadIds,
   openTask,
   openSender: openRelaySender,
 })
 /** The task the route shows; its details (TaskDetails) read the rest of its view themselves. */
 const routeTodo = computed(() => routeTodoId.value ? todosForTasks.value.find((todo) => todo.id === routeTodoId.value) ?? null : null)
+const taskSeen = useTaskSeen()
+// A task open on its page has nothing new for Jo: its result and its return from Not yet count as seen.
+watch(routeTodo, (todo) => { if (todo) taskSeen.markTaskSeen(todo, clockNow.value) }, { immediate: true })
 // A task a chat works on here has no conversation of its own: it opens as its page (below).
 const taskThreadId = computed(() => routeTodo.value?.runHere ? '' : routeTodo.value?.threadId ?? '')
 /** The chat the route shows: a chat, a channel's chat, or a started task's chat. */
@@ -1278,9 +1285,12 @@ const tasksBase = computed(() => ({
   todos: todosForTasks.value,
   cards: inboxCards.items.value,
   openedCardIds: inboxCards.openedIds.value,
+  seenKeys: taskSeen.seenKeys.value,
   answeringCardIds: inboxCards.answeringIds.value,
   chatStatus: chatStatusForTasks.value,
   chatTitle: chatTitleFor,
+  repeats: taskSchedules.repeatTimings.value,
+  timeZone: taskSchedules.snapshot.value?.timeZone,
   now: clockNow.value,
 }))
 /** Everything's Tasks, for the tab's dot and the sidebar's count. */

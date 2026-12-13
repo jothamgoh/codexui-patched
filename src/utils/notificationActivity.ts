@@ -6,6 +6,7 @@ import { compactNotificationText, REPLY_FAILED_TEXT, REPLY_FINISHED_TEXT } from 
 import { plainErrorText } from './plainErrors'
 import { collectThreadHelpers, type ThreadSourceMap } from './threadHelpers'
 import { itemStep } from './liveSteps'
+import { TASK_STATE_LABELS, type TaskChatPhase, type TaskTone } from './taskStates'
 
 /**
  * How Jo's chats are doing, worked out once: which wait on him, which are at work, which have news,
@@ -291,47 +292,29 @@ function newestHistoryByThread(history: ActivityHistoryItem[]): Map<string, Acti
 
 // --- States -----------------------------------------------------------------------
 
-/** The coloured word on a task or card row; it also picks the row's leading glyph. */
-export type InboxState =
-  | 'needs_ok'
-  | 'needs_answer'
-  | 'working'
-  | 'ready'
-  | 'failed'
-  | 'done'
-  | 'finished'
-  | 'paused'
-  | 'todo'
-  | 'started'
+/**
+ * What a chat can be: waiting on Jo's OK or answer, at work, stopped at a usage limit, or at rest,
+ * where all it says is how its last reply ended; 'started' for one the list does not know yet.
+ * Never ready for review or done: those belong to tasks and cards (taskStates.ts), which Jo clears.
+ */
+export type InboxState = 'needs_ok' | 'needs_answer' | 'working' | 'paused' | 'failed' | 'finished' | 'started'
 
+/**
+ * A chat's state in words, as Chats and the channels drawer say it: one word, "Needs input", for an
+ * OK and an answer alike, as a task's row and its channel say it.
+ */
 export const INBOX_STATE_LABELS: Record<InboxState, string> = {
-  needs_ok: 'Needs your OK',
-  needs_answer: 'Needs your answer',
-  working: 'Working',
-  ready: 'Ready for review',
-  failed: 'Failed',
-  done: 'Done',
+  needs_ok: TASK_STATE_LABELS.needs_input,
+  needs_answer: TASK_STATE_LABELS.needs_input,
+  working: TASK_STATE_LABELS.working,
+  paused: TASK_STATE_LABELS.paused,
+  failed: TASK_STATE_LABELS.failed,
   finished: 'Finished',
-  paused: 'Paused',
-  todo: 'To do',
   started: 'Started',
 }
 
 /** Each state's colour, as Duet's: blue while working, green when ready, amber when it needs you, red when it failed. */
-export type InboxTone = 'working' | 'ready' | 'attention' | 'danger' | 'quiet'
-
-export const INBOX_STATE_TONES: Record<InboxState, InboxTone> = {
-  needs_ok: 'attention',
-  needs_answer: 'attention',
-  working: 'working',
-  ready: 'ready',
-  failed: 'danger',
-  done: 'quiet',
-  finished: 'quiet',
-  paused: 'quiet',
-  todo: 'quiet',
-  started: 'quiet',
-}
+export type InboxTone = TaskTone
 
 /** A chat's newest reply as the server summarises it (`latestByThreadId` in the push history). */
 export type LatestReply = { body: string; completedAt: string }
@@ -346,6 +329,10 @@ export type ChatActivityInput = {
   latestByThreadId?: Record<string, LatestReply>
   /** The last reply of finished chats with no outcome of their own, looked up for rows' `lookupThreadId`. */
   lookedUpOutcomes?: Record<string, LatestReply>
+  /** Claude chats stopped at a usage limit, which go on by themselves once usage is back. */
+  pausedThreadIds?: ReadonlySet<string>
+  /** When Claude's 5-hour limit resets, which is when a paused chat resumes; null when not known. */
+  limitResetsAtIso?: string | null
 }
 
 /** Open cards on show now (not snoozed, not being answered), most pressing first. */
@@ -435,12 +422,8 @@ export function runningStepFor(activity: Pick<NotificationActivity, 'threadHelpe
   return (thread.inProgress && liveSteps[thread.id]) || quietRunningStep(activity, thread)
 }
 
-/**
- * What a chat can be: waiting on Jo, at work, or at rest, where all it says is how its last reply
- * ended; 'started' for one the list does not know yet. Never ready for review or done: those
- * belong to tasks, which Jo clears.
- */
-export type ChatState = Extract<InboxState, 'needs_ok' | 'needs_answer' | 'working' | 'failed' | 'finished' | 'started'>
+/** What a chat can be (InboxState). */
+export type ChatState = InboxState
 
 /** What one chat is doing, as a row about it says: its state, its line and when. */
 export type ChatStatus = {
@@ -457,6 +440,22 @@ export type ChatStatus = {
   at: string
   /** The waiting request a row may answer in place. */
   requestId?: number
+  /** For a chat paused at a usage limit: when it resumes, if known. */
+  resumesAtIso?: string
+}
+
+/** What a started task's own chat is doing, as taskState reads it (taskStates.ts); null for no chat. */
+export function chatPhase(status: Pick<ChatStatus, 'state'> | null): TaskChatPhase | null {
+  if (!status) return null
+  switch (status.state) {
+    case 'needs_ok':
+    case 'needs_answer': return 'asking'
+    case 'working': return 'working'
+    case 'paused': return 'paused'
+    case 'failed': return 'failed'
+    case 'finished': return 'resting'
+    case 'started': return 'unknown'
+  }
 }
 
 /** The facts about chats that Chats and the Tasks screen read, worked out once. */
@@ -496,6 +495,10 @@ function chatFacts(input: ChatActivityInput) {
     if (!thread) return { state: 'started', ...finishedLine(threadId, title), unread: false, at: outcomeByThread.get(threadId)?.at ?? '' }
     if (isThreadRunning(thread) || workingHelpers(threadId) > 0) {
       return { state: 'working', update: inboxLatestUpdate({ live: runningStep(thread), outcome: outcome(threadId), title }), unread: false, at: thread.updatedAtIso }
+    }
+    // Stopped at a usage limit, it goes on by itself once usage is back.
+    if (input.pausedThreadIds?.has(threadId) || thread.needsLimitContinuation === true) {
+      return { state: 'paused', update: '', unread: false, at: thread.updatedAtIso, ...(input.limitResetsAtIso ? { resumesAtIso: input.limitResetsAtIso } : {}) }
     }
     // At rest a chat has no state of its own beyond how its last reply ended; its unread dot says it has news.
     const state: ChatState = newestHistory.get(threadId)?.status === 'failed' ? 'failed' : 'finished'

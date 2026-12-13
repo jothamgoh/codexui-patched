@@ -356,8 +356,9 @@ test('filters keep the chats replying now, or the unread ones newest first with 
 
 test('the line under a title uses Duet words with the time', () => {
   const at = minutesAgo(125)
-  assert.deepEqual(chatRowLine({ state: 'needs_ok', detail: 'npm test', at }, NOW), { state: 'Needs your OK', tone: 'attention', detail: 'npm test' })
-  assert.deepEqual(chatRowLine({ state: 'needs_answer', detail: 'Which day?', at }, NOW), { state: 'Needs your answer', tone: 'attention', detail: 'Which day?' })
+  assert.deepEqual(chatRowLine({ state: 'needs_ok', detail: 'npm test', at }, NOW), { state: 'Needs input', tone: 'attention', detail: 'npm test' }, 'one word for an OK and an answer, as a task and its channel say it')
+  assert.deepEqual(chatRowLine({ state: 'needs_answer', detail: 'Which day?', at }, NOW), { state: 'Needs input', tone: 'attention', detail: 'Which day?' })
+  assert.deepEqual(chatRowLine({ state: 'decision', detail: 'Which car?', at }, NOW), { state: 'Needs input', tone: 'attention', detail: 'Which car?' })
   assert.deepEqual(chatRowLine({ state: 'working', detail: 'Running wc -l', at }, NOW), { state: 'Running wc -l', tone: 'working', detail: '' })
   assert.deepEqual(chatRowLine({ state: 'finished', detail: '', at }, NOW), { state: 'Finished 2 h ago', tone: 'quiet', detail: '' })
   assert.deepEqual(chatRowLine({ state: 'failed', detail: '', at }, NOW), { state: 'Failed 2 h ago', tone: 'danger', detail: '' })
@@ -434,9 +435,9 @@ test("a channel says where it lives what its chat is doing: its step while it wo
 
   const approval = { id: 11, method: 'item/commandExecution/requestApproval', threadId: 'tripChannel', receivedAtIso: minutesAgo(1), params: { command: 'npm test' } }
   const question = { id: 12, method: 'item/tool/requestUserInput', threadId: 'everything', receivedAtIso: minutesAgo(1), params: { questions: [{ question: 'Which inbox should I clear first?' }] } }
-  assert.deepEqual(liveChannels({ pendingRequests: [approval] }).ch_trip, { state: 'needs_ok', label: 'Needs your OK' })
-  assert.deepEqual(liveChannels({ pendingRequests: [question] }).everything, { state: 'needs_answer', label: 'Needs your answer' }, 'a question outweighs its reply still running')
-  assert.deepEqual(liveChannels({ decisions: { tripChannel: { title: 'Which car should I book?', at: minutesAgo(1) } } }).ch_trip, { state: 'needs_answer', label: 'Needs your answer' }, 'an open decision once its reply has ended')
+  assert.deepEqual(liveChannels({ pendingRequests: [approval] }).ch_trip, { state: 'needs_ok', label: 'Needs input' })
+  assert.deepEqual(liveChannels({ pendingRequests: [question] }).everything, { state: 'needs_answer', label: 'Needs input' }, 'a question outweighs its reply still running')
+  assert.deepEqual(liveChannels({ decisions: { tripChannel: { title: 'Which car should I book?', at: minutesAgo(1) } } }).ch_trip, { state: 'needs_answer', label: 'Needs input' }, 'an open decision once its reply has ended')
   assert.deepEqual(liveChannels({ decisions: { everything: { title: 'Which card should I pay first?', at: minutesAgo(1) } } }).everything, { state: 'working', label: 'Searching the web' }, 'a decision posted mid-reply waits until the reply ends')
 
   // A channel resting while its helper works is at work, as the parent of a helper is in Chats.
@@ -447,12 +448,12 @@ test("a channel says where it lives what its chat is doing: its step while it wo
 
 test("the Chat tab's dot is amber while a channel needs Jo, orange while the channel it opens has news, blue while a channel works, and none on the Chat tab", () => {
   const working = { state: 'working', label: 'Searching Gmail' }
-  const asking = { state: 'needs_ok', label: 'Needs your OK' }
+  const asking = { state: 'needs_ok', label: 'Needs input' }
   const dot = (fields) => chatTabDot({ activity: {}, currentUnread: false, onChatTab: false, ...fields })
   assert.equal(dot({}), null)
   assert.equal(dot({ activity: { everything: working } }), 'working', 'Everything checking the mail while Jo is in Chats')
   assert.equal(dot({ activity: { everything: working, ch_trip: asking } }), 'attention', 'a channel waiting on Jo outweighs one at work')
-  assert.equal(dot({ activity: { ch_trip: { state: 'needs_answer', label: 'Needs your answer' } }, currentUnread: true }), 'attention', 'and news')
+  assert.equal(dot({ activity: { ch_trip: { state: 'needs_answer', label: 'Needs input' } }, currentUnread: true }), 'attention', 'and news')
   assert.equal(dot({ currentUnread: true }), 'unread')
   assert.equal(dot({ activity: { ch_trip: working }, currentUnread: true }), 'unread', 'news is for Jo to read; work elsewhere needs nothing from him')
   for (const fields of [{ activity: { everything: working } }, { activity: { ch_trip: asking } }, { currentUnread: true }]) {

@@ -28,7 +28,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import type { Channel } from '../../../types/channels'
-import { TASK_STATE_TONES, type TaskState } from '../../../utils/tasksView'
+import { TASK_STATE_TONES, type TaskState } from '../../../utils/taskStates'
 import TaskChannelTag from '../tasks/TaskChannelTag.vue'
 import InboxGlyph from './InboxGlyph.vue'
 

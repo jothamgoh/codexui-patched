@@ -1,12 +1,15 @@
-import { computed, inject, provide, type ComputedRef, type InjectionKey, type Ref } from 'vue'
+import { computed, inject, provide, ref, watch, type ComputedRef, type InjectionKey, type Ref } from 'vue'
+import { getClaudeUsage } from '../api/providerAccounts'
 import type { UiServerRequest, UiThread } from '../types/codex'
 import { chatStatusReader, selectNotificationActivity, type ChatActivityInput, type NotificationActivity } from '../utils/notificationActivity'
+import { claudeLimitWindowMinutes } from '../utils/phoneChrome'
 import type { TaskMessageSender } from '../utils/taskMessages'
 import { runningTasksFor, taskRowsByTodoId, type TaskRow } from '../utils/tasksView'
 import type { ThreadSourceMap } from '../utils/threadHelpers'
 import { useChatActivityFeed } from './useChatActivityFeed'
 import { useInboxCards } from './useInboxCards'
 import { useRelativeTimeClock } from './useRelativeTimeClock'
+import { useTaskSeen } from './useTaskSeen'
 import { useTodos } from './useTodos'
 
 /**
@@ -37,16 +40,51 @@ export type TaskStatesSources = {
   readAtByThreadId: Ref<Record<string, string>>
   /** The channel whose chat this is, for the live rows of a channel's tasks. */
   channelIdForThread: (threadId: string) => string | null
+  /** Chats stopped at a usage limit the page has heard of (thread/limitContinuation/updated). */
+  pausedThreadIds?: Ref<ReadonlySet<string>>
   openTask: (todoId: string) => void
   openSender: (from: TaskMessageSender) => void
+}
+
+/** How often a paused task asks again when Claude's 5-hour limit resets. */
+const LIMIT_RESET_REFRESH_MS = 5 * 60_000
+
+/**
+ * When Claude's 5-hour limit resets, read while a chat is paused at a usage limit: a paused task
+ * says it resumes then. Null when no chat is paused, or the usage can't be read.
+ */
+function useLimitReset(paused: ComputedRef<boolean>): Ref<string | null> {
+  const resetsAt = ref<string | null>(null)
+  let readAt = 0
+  const read = async () => {
+    readAt = Date.now()
+    try {
+      const usage = await getClaudeUsage()
+      resetsAt.value = usage?.limits.find((limit) => claudeLimitWindowMinutes(limit.label) === 300)?.resetsAt ?? null
+    } catch {
+      resetsAt.value = null
+    }
+  }
+  watch(paused, (isPaused) => {
+    if (isPaused && Date.now() - readAt > LIMIT_RESET_REFRESH_MS) void read()
+  }, { immediate: true })
+  return resetsAt
 }
 
 /** Builds the app's task states from its chats and provides them to every screen below. */
 export function provideTaskStates(sources: TaskStatesSources): TaskStates & { activity: ComputedRef<NotificationActivity> } {
   const feed = useChatActivityFeed()
-  const { todos } = useTodos()
+  const { todos, loaded } = useTodos()
   const inboxCards = useInboxCards()
   const now = useRelativeTimeClock()
+  const taskSeen = useTaskSeen()
+  // A device new to the seen list starts with today's results and returns seen: no old dots light.
+  watch(loaded, (isLoaded) => { if (isLoaded) taskSeen.primeSeen(todos.value, now.value) }, { immediate: true })
+  const pausedThreadIds = computed<ReadonlySet<string>>(() => new Set([
+    ...(sources.pausedThreadIds?.value ?? []),
+    ...sources.threads.value.filter((thread) => thread.needsLimitContinuation).map((thread) => thread.id),
+  ]))
+  const limitResetsAtIso = useLimitReset(computed(() => todos.value.some((todo) => todo.threadId && !todo.completedAtIso && pausedThreadIds.value.has(todo.threadId))))
   const activity = computed(() => selectNotificationActivity({
     threads: sources.threads.value,
     threadSources: sources.threadSources.value,
@@ -62,9 +100,11 @@ export function provideTaskStates(sources: TaskStatesSources): TaskStates & { ac
     threads: sources.threads.value,
     liveSteps: feed.liveSteps.value,
     latestByThreadId: feed.latestByThreadId.value,
+    pausedThreadIds: pausedThreadIds.value,
+    limitResetsAtIso: limitResetsAtIso.value,
   }))
   // A started task's chat's open decision is the task's question, on its row and its page.
-  const rowsById = computed(() => taskRowsByTodoId(todos.value, chatStatusReader(chatActivity.value), now.value, inboxCards.items.value))
+  const rowsById = computed(() => taskRowsByTodoId(todos.value, chatStatusReader(chatActivity.value), now.value, inboxCards.items.value, taskSeen.seenKeys.value))
   const states: TaskStates = {
     chatActivity,
     rowsById,

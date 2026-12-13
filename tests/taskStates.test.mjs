@@ -33,6 +33,8 @@ const {
   taskGroup,
   taskState,
 } = await loadModule('../src/utils/taskStates.ts')
+const { INBOX_NEED_LABELS } = await loadModule('../src/utils/inbox.ts')
+const { INBOX_STATE_LABELS } = await loadModule('../src/utils/notificationActivity.ts')
 
 /** Mon 14 Dec 2026, 9:00 AM in Singapore. */
 const NOW = Date.parse('2026-12-14T09:00:00+08:00')
@@ -92,6 +94,8 @@ test('Needs input is one word for an OK and a question; To do, Suggested and Rep
       idle: ['quiet', 'dotted'], not_yet: ['quiet', 'clock'], repeating: ['quiet', 'repeat'], done: ['quiet', 'check'], note: ['quiet', 'circle'],
     },
   )
+  assert.deepEqual(['decision', 'review', 'fyi'].map((kind) => INBOX_NEED_LABELS[kind]), [cardState({ kind: 'decision', status: 'open' }, NOW), cardState({ kind: 'review', status: 'open' }, NOW), cardState({ kind: 'fyi', status: 'open' }, NOW)].map((value) => TASK_STATE_LABELS[value]), 'a card says what its row on Tasks says')
+  assert.deepEqual([INBOX_STATE_LABELS.needs_ok, INBOX_STATE_LABELS.needs_answer], ['Needs input', 'Needs input'], 'a chat waiting on Jo, in Chats and the channels drawer, says the same word')
   for (const value of TASK_STATES) {
     assert.match(TASK_STATE_WORDS[value], /^[a-z][a-z ,']*$/u, `${value}: chats read lower-case words`)
     assert.ok(TASK_STATE_MEANINGS[value], `${value}: what it means, for chats`)

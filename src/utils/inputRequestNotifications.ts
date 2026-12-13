@@ -66,7 +66,8 @@ export function inputRequestSummary(asked: InputRequestDetail): string {
 }
 
 export function inputRequestNotificationCopy(event: InputRequestNotification, threadTitle: string): { title: string; body: string } {
-  const label = event.kind === 'question' ? 'Needs your answer' : 'Needs your OK'
+  // One word for an OK and an answer, as the chat's row, its task and its channel say it.
+  const label = 'Needs input'
   return {
     title: threadTitle.trim() ? `${label} · ${threadTitle.trim()}` : label,
     body: inputRequestSummary(event)

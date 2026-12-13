@@ -79,8 +79,8 @@ test('evidence lists pictures, files by name and web links', () => {
 test('a card’s status reads as the chat shows it', () => {
   const now = NOW
   assert.equal(inboxCardStatus(undefined, now), '')
-  assert.equal(inboxCardStatus(card('o'), now), 'Needs your answer')
-  assert.match(inboxCardStatus(card('s', { snoozedUntilIso: new Date(NOW + 3 * 60 * 60_000).toISOString() }), now), /^Snoozed until /u)
+  assert.equal(inboxCardStatus(card('o'), now), 'Needs input')
+  assert.match(inboxCardStatus(card('s', { snoozedUntilIso: new Date(NOW + 3 * 60 * 60_000).toISOString() }), now), /^Not yet · Back /u, 'put off, as its row in Tasks says it')
   assert.equal(inboxCardStatus(answered('c', {}, { verdict: 'choose', choice: 'Postgres' }), now), 'You chose: Postgres')
   assert.equal(inboxCardStatus(answered('c', {}, { verdict: 'choose', choice: '', comment: 'Use both' }), now), 'You answered')
   assert.equal(inboxCardStatus(answered('r', { kind: 'review' }), now), 'Approved')

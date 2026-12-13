@@ -10,7 +10,7 @@ export function shouldAlertInboxItem(item: Pick<InboxItem, 'kind' | 'priority'>)
   return item.kind !== 'fyi' && item.priority !== 'low'
 }
 
-/** "Needs your answer · <chat>", with the card's title as the body; it opens the card in Tasks. */
+/** "Needs input · <chat>", with the card's title as the body; it opens the card in Tasks. */
 export function inboxCardPush(item: InboxItem): CustomNotification {
   const chat = item.threadTitle.trim()
   return {

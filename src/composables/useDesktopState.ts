@@ -5480,6 +5480,8 @@ export function useDesktopState() {
     () => backgroundTasksByThreadId.value[selectedThreadId.value] ?? [],
   )
 
+  /** Every chat stopped at a usage limit that the page has heard of, for a task's Paused. */
+  const limitContinuationThreadIds = computed<ReadonlySet<string>>(() => new Set(Object.keys(limitContinuationByThreadId.value)))
   const selectedThreadNeedsLimitContinuation = computed(
     () => limitContinuationByThreadId.value[selectedThreadId.value] === true,
   )
@@ -5609,6 +5611,7 @@ export function useDesktopState() {
     selectedThreadBackgroundTasks,
     stopThreadBackgroundTask,
     selectedThreadNeedsLimitContinuation,
+    limitContinuationThreadIds,
     continueSelectedThreadAfterLimit,
     steerQueuedMessage,
     setSelectedModelId,

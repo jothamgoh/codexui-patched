@@ -281,7 +281,7 @@ watch(cardId, () => {
   viewing.value = null
 })
 
-/** An open card says what it needs ("Needs your answer"); an answered or replaced one, what it was ("Question"). */
+/** An open card says what it needs ("Needs input"); an answered or replaced one, what it was ("Question"). */
 const headLabel = computed(() => item.value ? (item.value.status === 'open' ? INBOX_NEED_LABELS : INBOX_KIND_LABELS)[item.value.kind] : '')
 const kindTone = computed(() => {
   const kind = item.value?.status === 'open' ? item.value.kind : undefined

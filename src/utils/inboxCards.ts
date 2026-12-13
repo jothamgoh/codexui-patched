@@ -8,7 +8,7 @@ import type {
 } from '../types/inbox'
 import { INBOX_KIND_NOUNS, INBOX_NEED_LABELS } from './inbox'
 import { compactNotificationText } from './notificationText'
-import { formatWhen } from './relativeTime'
+import { notYetBackLine, putOffUntil, TASK_STATE_LABELS } from './taskStates'
 
 export { INBOX_NEED_LABELS }
 
@@ -31,7 +31,7 @@ export function inboxPriorityLabel(priority: InboxPriority): string {
   return priority === 'urgent' ? 'Urgent' : priority === 'high' ? 'High priority' : ''
 }
 
-/** What an open card needs, on its row: "Needs your answer", or "Urgent: needs your answer" when it is urgent. */
+/** What an open card needs, on its row: "Needs input", or "Urgent: needs input" when it is urgent. */
 export function inboxRowKindLabel(item: Pick<InboxItem, 'kind' | 'priority'>): string {
   const need = INBOX_NEED_LABELS[item.kind]
   return item.priority === 'urgent' ? `Urgent: ${need.charAt(0).toLowerCase()}${need.slice(1)}` : need
@@ -180,8 +180,7 @@ export function inboxCardStatus(item: InboxItem | undefined, nowMs: number): str
   if (item.status === 'withdrawn') return 'Replaced'
   if (item.status === 'closed') return `Closed · ${item.reason}`
   if (item.status === 'resolved') return inboxAnswerSummary(item)
-  const until = Date.parse(item.snoozedUntilIso)
-  if (Number.isFinite(until) && until > nowMs) return `Snoozed until ${formatWhen(item.snoozedUntilIso, nowMs)}`
+  if (putOffUntil(item.snoozedUntilIso, nowMs) !== null) return `${TASK_STATE_LABELS.not_yet} · ${notYetBackLine(item.snoozedUntilIso, nowMs)}`
   return INBOX_NEED_LABELS[item.kind]
 }
 

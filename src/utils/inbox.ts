@@ -55,8 +55,12 @@ export function inboxCardLink(id: string): string {
 /** What each card is, as the answer message and an answered card's sheet name it. */
 export const INBOX_KIND_NOUNS: Record<InboxKind, string> = { decision: 'question', review: 'review', fyi: 'note' }
 
-/** What an open card needs from Jo, as its row, its sheet and its push say it: Duet's words, not the card's kind. */
-export const INBOX_NEED_LABELS: Record<InboxKind, string> = { decision: 'Needs your answer', review: 'Ready for review', fyi: 'No reply needed' }
+/**
+ * What an open card needs from Jo, as its row, its sheet and its push say it: Duet's words, not the
+ * card's kind, the same as its state's on Tasks (taskStates.ts cardState; tests/taskStates.test.mjs
+ * checks they agree). Written out, as this file imports nothing at run time.
+ */
+export const INBOX_NEED_LABELS: Record<InboxKind, string> = { decision: 'Needs input', review: 'Ready for review', fyi: 'No reply needed' }
 
 /**
  * The message that brings the user's answer back to the chat that posted the card. The server

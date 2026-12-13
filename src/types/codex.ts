@@ -77,6 +77,8 @@ export type UiThread = UiThreadSource & {
   inProgress: boolean
   /** Claude work still running after the reply ended. Shown as running, never as an active turn. */
   hasBackgroundTasks?: boolean
+  /** A Claude chat stopped at a usage limit, which goes on by itself once usage is back. */
+  needsLimitContinuation?: boolean
 }
 
 export type CommandExecutionData = {

@@ -809,7 +809,7 @@ test("while a check-in's reply runs in a chat, only its urgent cards alert; othe
 test('a card alert says what is needed and from which chat, and opens the card', () => {
   const item = { ...draft({ kind: 'decision', title: 'Pick a database' }), id: 'ibx_0123456789ab', status: 'open', snoozedUntilIso: '' }
   assert.deepEqual(inboxCardPush(item), {
-    title: 'Needs your answer · Dark mode',
+    title: 'Needs input · Dark mode',
     body: 'Pick a database',
     url: inboxCardLink('ibx_0123456789ab'),
     tag: 'inbox:ibx_0123456789ab',

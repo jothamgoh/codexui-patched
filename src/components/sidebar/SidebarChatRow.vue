@@ -144,7 +144,7 @@ import { Bot, ListChecks, Trash2 } from '@lucide/vue'
 import { useMobile } from '../../composables/useMobile'
 import type { DeleteRefusal } from '../../utils/chatDelete'
 import { chatRowMarks, type ChatRow, type ChatRowGlyph, type ChatRowLine, type ChatRowState } from '../../utils/chatsView'
-import type { InboxState } from '../../utils/notificationActivity'
+import type { TaskState } from '../../utils/taskStates'
 import BackgroundWorkMark from '../content/BackgroundWorkMark.vue'
 import DictationField from '../content/DictationField.vue'
 import InboxGlyph from '../content/inbox/InboxGlyph.vue'
@@ -157,7 +157,7 @@ import SidebarMenuRow from './SidebarMenuRow.vue'
 
 /**
  * One chat in the Chats list: its state's mark, its title with what kind of chat it is, and a line
- * in Duet's words ("Needs your OK · Run the tests", "Running a command", "Finished 2 h ago · web-app").
+ * in Duet's words ("Needs input · Run the tests", "Running a command", "Finished 2 h ago · web-app").
  * What sets a chat apart is a small quiet glyph after its title, which a screen reader reads as a
  * word: a started task's chat has the Tasks tab's checklist, and a helper the robot helpers have
  * under their chat. A Codex chat says Codex, since chats are Claude's unless they say otherwise.
@@ -212,15 +212,18 @@ const emit = defineEmits<{
 
 const { isMobile } = useMobile()
 
-/** The inbox's marks: amber when the chat needs Jo, a turning ring while it replies, grey once it rests. */
-const GLYPHS: Record<ChatRowState, InboxState> = {
-  needs_ok: 'needs_ok',
-  needs_answer: 'needs_answer',
-  decision: 'needs_answer',
+/**
+ * Tasks' marks, as a task's row draws the same state: amber half filled when the chat needs Jo, a
+ * turning ring while it replies, red when it failed, and the plain grey ring a note has once it rests.
+ */
+const GLYPHS: Record<ChatRowState, TaskState> = {
+  needs_ok: 'needs_input',
+  needs_answer: 'needs_input',
+  decision: 'needs_input',
   working: 'working',
   background: 'working',
   failed: 'failed',
-  finished: 'finished',
+  finished: 'note',
 }
 
 const LIVE_STATES: ReadonlySet<ChatRowState> = new Set(['needs_ok', 'needs_answer', 'decision', 'working', 'background'])
@@ -237,7 +240,7 @@ const glyph = computed(() => marks.value.glyph)
 const codex = computed(() => marks.value.codex)
 const hasMarks = computed(() => glyph.value !== null || codex.value)
 
-/** Read aloud as "Ship the payments cache, Needs your OK: Run the tests, payments-api, Task". */
+/** Read aloud as "Ship the payments cache, Needs input: Run the tests, payments-api". */
 const accessibleName = computed(() => [
   props.row.title,
   props.row.unread ? 'unread' : '',

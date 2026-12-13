@@ -1,6 +1,6 @@
 import type { TodoItem, TodoLink, TodoResource, TodoStep } from '../api/chatTasks'
 import type { Channel } from '../types/channels'
-import type { TaskState } from './tasksView'
+import type { TaskState } from './taskStates'
 import { daysFromNow, formatDay, formatWhen } from './relativeTime'
 import { chatPageHref } from './taskLinks'
 
@@ -382,19 +382,21 @@ export function chatResourceDetail(threadId: string, createdAtIso: string | null
  */
 export type TodoLinkState = 'open' | 'started' | 'working' | 'needs' | 'ready' | 'idle' | 'failed' | 'done' | 'missing'
 
-/** A started task's live state (its Tasks row's, from useTaskStates) as its link's glyph. */
+/** A started task's live state (its Tasks row's, from useTaskStates) as its link's glyph; a chat at rest, paused or put off reads as idle. */
 const LIVE_LINK_STATES: Readonly<Record<TaskState, TodoLinkState>> = {
+  todo: 'open',
+  suggested: 'open',
+  queued: 'open',
   working: 'working',
-  needs_ok: 'needs',
-  needs_answer: 'needs',
-  ready: 'ready',
-  failed: 'failed',
-  done: 'done',
-  idle: 'idle',
-  finished: 'idle',
   paused: 'idle',
-  todo: 'idle',
-  started: 'idle',
+  needs_input: 'needs',
+  failed: 'failed',
+  ready: 'ready',
+  idle: 'idle',
+  not_yet: 'idle',
+  repeating: 'idle',
+  done: 'done',
+  note: 'idle',
 }
 
 export function todoLinkState(todo: Pick<TodoItem, 'threadId' | 'completedAtIso'> | null | undefined, live?: TaskState | null): TodoLinkState {

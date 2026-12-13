@@ -5,12 +5,12 @@ import { useInboxCards } from '../../../composables/useInboxCards'
 import { useRelativeTimeClock } from '../../../composables/useRelativeTimeClock'
 import type { UiInboxPostCall } from '../../../types/codex'
 import { inboxCardStatus } from '../../../utils/inboxCards'
-import type { InboxState } from '../../../utils/notificationActivity'
+import { cardState, TASK_STATE_TONES, type TaskState } from '../../../utils/taskStates'
 import InboxGlyph from '../inbox/InboxGlyph.vue'
 
 /**
  * A card the chat posted for Jo, where the chat posted it: its title, and what it needs now, how
- * it was answered or why the chat closed it ("Needs your answer", "You chose: Postgres", "Closed ·
+ * it was answered or why the chat closed it ("Needs input", "You chose: Postgres", "Closed ·
  * You answered in chat"), kept live from Tasks. The chat closing a card shows as a row of its own,
  * where it closed it. A tap opens the card's sheet.
  */
@@ -23,22 +23,20 @@ const item = computed(() => props.call.cardId ? inbox.itemById(props.call.cardId
 const closing = computed(() => props.call.action === 'close')
 const title = computed(() => item.value?.title || props.call.title || (closing.value ? 'A card' : 'A card for you'))
 
-const presentation = computed((): { state: InboxState; status: string } => {
+/** The card's state, as its row on Tasks says it (taskStates.ts cardState), and what it needs now in words. */
+const presentation = computed((): { state: TaskState; status: string } => {
   const call = props.call
   if (call.status === 'inProgress') return { state: 'working', status: closing.value ? 'Closing the card…' : 'Posting a card…' }
   if (call.status === 'failed') return { state: 'failed', status: `Couldn't ${closing.value ? 'close' : 'post'} the card${call.resultText ? `: ${call.resultText}` : ''}` }
   const card = item.value
-  if (!card) return { state: closing.value ? 'done' : 'finished', status: inbox.loaded.value ? (closing.value ? 'Closed' : 'Posted to Tasks') : '' }
+  if (!card) return { state: closing.value ? 'done' : 'note', status: inbox.loaded.value ? (closing.value ? 'Closed' : 'Posted to Tasks') : '' }
   const status = inboxCardStatus(card, now.value)
-  if (card.status === 'resolved') return { state: card.delivery.state === 'failed' ? 'failed' : 'done', status }
-  if (card.status === 'withdrawn') return { state: 'finished', status }
-  if (card.status === 'closed') return { state: 'done', status }
-  if (Date.parse(card.snoozedUntilIso) > now.value) return { state: 'paused', status }
-  return { state: card.kind === 'decision' ? 'needs_answer' : card.kind === 'fyi' ? 'finished' : 'ready', status }
+  if (card.status === 'withdrawn') return { state: 'note', status }
+  return { state: cardState(card, now.value), status }
 })
 
 /** The line takes the colour of what the card needs now: amber for an answer, green for a review. */
-const tone = computed(() => presentation.value.state === 'needs_answer' ? 'attention' : presentation.value.state === 'ready' ? 'ready' : 'quiet')
+const tone = computed(() => presentation.value.state === 'needs_input' || presentation.value.state === 'ready' ? TASK_STATE_TONES[presentation.value.state] : 'quiet')
 </script>
 
 <template>

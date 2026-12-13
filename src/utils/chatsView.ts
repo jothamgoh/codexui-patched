@@ -288,7 +288,7 @@ export function chatRowMarks(row: Pick<ChatRow, 'threadId' | 'kind'>): { glyph: 
 
 export type ChatRowLine = { state: string; tone: InboxTone; detail: string }
 
-/** The words under a chat's title, Duet's way: "Needs your OK · npm test", "Running wc -l", "Finished 2 h ago". */
+/** The words under a chat's title, Duet's way: "Needs input · npm test", "Running wc -l", "Finished 2 h ago". */
 export function chatRowLine(row: Pick<ChatRow, 'state' | 'detail' | 'at'>, now: number): ChatRowLine {
   const ago = (word: string) => [word, formatTimeAgo(row.at, now)].filter(Boolean).join(' ')
   switch (row.state) {

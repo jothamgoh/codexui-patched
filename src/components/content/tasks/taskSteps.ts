@@ -1,7 +1,7 @@
 import type { TodoStep } from '../../../api/chatTasks'
 import { dueDateLabel, todoDue, type ChecklistProgress } from '../../../utils/inboxTasks'
 import type { InboxTone } from '../../../utils/notificationActivity'
-import type { TaskState } from '../../../utils/tasksView'
+import type { TaskState } from '../../../utils/taskStates'
 import { planProgress, type ChatPlan } from '../chat/plan'
 
 /**
@@ -25,13 +25,13 @@ export type StepView = { key: string; text: string; result: string; state: StepS
 
 /**
  * Before the task starts, or for one ticked off without starting, its steps are suggestions. Once
- * started they say what its chat is doing while it works or waits on Jo, and what it did once it
- * is over: ready for review, idle, failed or done.
+ * started they say what its chat is doing while it works, is paused or needs Jo's input, and what
+ * it did once it is over: ready for review, idle, failed or done.
  */
 export function stepsPhase(input: { started: boolean; done: boolean; state: TaskState | null }): StepsPhase {
   if (!input.started) return 'suggested'
   if (input.done) return 'did'
-  return input.state === null || input.state === 'started' || input.state === 'working' || input.state === 'needs_ok' || input.state === 'needs_answer' ? 'doing' : 'did'
+  return input.state === null || input.state === 'working' || input.state === 'paused' || input.state === 'needs_input' ? 'doing' : 'did'
 }
 
 export function stepsHeading(phase: StepsPhase, agent = 'Claude'): string {

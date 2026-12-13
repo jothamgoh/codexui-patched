@@ -21,6 +21,9 @@
       <span v-if="resting" class="todo-row-idea" aria-hidden="true">
         <Repeat />
       </span>
+      <span v-else-if="notYet" class="todo-row-glyph" aria-hidden="true" data-todo-not-yet>
+        <InboxGlyph state="not_yet" />
+      </span>
       <span v-else-if="idea" class="todo-row-idea" aria-hidden="true" :data-todo-source="todo.source ?? undefined">
         <Mail v-if="todo.source === 'mail'" />
         <Lightbulb v-else />
@@ -54,7 +57,7 @@
       >
         <span class="todo-row-top">
           <span class="todo-row-title">{{ row.title }}</span>
-          <span v-if="(todo.started && !completed) || (completed && time) || (resting && time)" class="todo-row-when">
+          <span v-if="(todo.started && !completed) || (completed && time) || (resting && time) || row.unread" class="todo-row-when">
             <kbd v-if="shortcut" class="todo-row-shortcut" :aria-label="`Command ${shortcut}`">⌘{{ shortcut }}</kbd>
             <span v-if="row.unread" class="todo-row-dot" />
             <span v-if="row.unread" class="sr-only">Unread,</span>
@@ -109,14 +112,16 @@ import { Check, FileText, Globe, Hourglass, Image, Lightbulb, Mail, Repeat, Rota
 import type { Channel } from '../../../types/channels'
 import type { MadeItem } from '../../../types/made'
 import type { InboxTone } from '../../../utils/notificationActivity'
-import { TASK_STATE_TONES, type TaskChecklist, type TaskRow, type TaskTodo } from '../../../utils/tasksView'
+import type { TaskChecklist, TaskRow, TaskTodo } from '../../../utils/tasksView'
+import { TASK_STATE_TONES } from '../../../utils/taskStates'
 import { madeKind } from '../chat/madeFiles'
 import InboxGlyph from '../inbox/InboxGlyph.vue'
 import { useRowGestures } from '../inbox/useRowGestures'
 import TaskChannelTag from './TaskChannelTag.vue'
 
 /**
- * A to-do in Tasks, as in Duet's list: one line for Jo about what matters now, under the title.
+ * A to-do in Tasks, as in Duet's list: one line for Jo about what matters now, under the title,
+ * and the mark of its state (taskStates.ts).
  * - His own to-do: a square tick box, its due date and its line or note, and a Start pill when he
  *   jotted it down himself. With a checklist, how far it has got and the next item with its date,
  *   "1 of 8 · Next: Book the rental car, Sun 20 Dec", whose words give way so the date shows; once
@@ -126,6 +131,8 @@ import TaskChannelTag from './TaskChannelTag.vue'
  * - Queued: an hourglass and why it waits ("Starts once the current work is done").
  * - Started: its state's glyph, its state word and its line ("Ready for review · Your unsubscribe
  *   reply to Citibank is ready to send").
+ * - Not yet: a grey clock and when it comes back ("Not yet · Back Mon 21 Dec, 9:00 AM"); back, it is
+ *   as it was, with a dot until Jo opens it.
  * - Done: a quiet grey check circle and who ticked it off when it was Jo ("Done by you"), else
  *   "Done", then the line it ended with; the title stays as it was, never struck through.
  * - Repeating, between runs: a repeat glyph and one line, its latest result with when it came as
@@ -170,10 +177,12 @@ const todo = computed(() => props.todo)
 const completed = computed(() => todo.value.stage === 'done')
 /** A repeating task between runs: its glyph and one line, done or not (tasksView's restingRowLine). */
 const resting = computed(() => todo.value.repeat?.resting === true)
+/** Put off with Not yet: a grey clock and when it comes back, whatever it was. */
+const notYet = computed(() => props.row.state === 'not_yet')
 /** A chat's idea nobody started: Duet's lightbulb and why it matters, which is the row's line. */
-const idea = computed(() => todo.value.stage === 'suggested' && !resting.value)
+const idea = computed(() => todo.value.stage === 'suggested' && !resting.value && !notYet.value)
 /** Queued: the chat that queued it starts it itself, so an hourglass rather than a lightbulb or Start. */
-const queued = computed(() => todo.value.stage === 'queued')
+const queued = computed(() => todo.value.stage === 'queued' && !notYet.value)
 const why = computed(() => props.row.update)
 /** A started task still open shows its chat's glyph: working, waiting on Jo, ready for review. */
 const live = computed(() => todo.value.started && !completed.value)
@@ -213,6 +222,8 @@ const lineParts = computed<LinePart[]>(() => {
   }
   // "Done by you · Your unsubscribe reply to Citibank is ready to send", or "Done", quiet.
   if (completed.value) return [{ text: props.row.stateLabel }, ...(props.row.update ? [{ text: props.row.update }] : [])].filter((part) => part.text)
+  // "Not yet · Back Mon 21 Dec, 9:00 AM", quiet: when it comes back says it all.
+  if (notYet.value) return [{ text: props.row.stateLabel }, ...(props.row.update ? [{ text: props.row.update }] : [])]
   const due = todo.value.due
   const dueParts: LinePart[] = due ? [{ text: due.label, tone: due.overdue ? 'overdue' : undefined }] : []
   // An idea's why takes two lines of its own; its due date follows on the line under it.
@@ -230,7 +241,7 @@ const lineParts = computed<LinePart[]>(() => {
   return [...dueParts, ...(said ? [{ text: said }] : [])]
 })
 
-const mainLabel = computed(() => `${resting.value ? 'Repeating task' : idea.value ? 'Idea' : queued.value ? 'Queued task' : 'Task'}: ${props.row.title}`)
+const mainLabel = computed(() => `${resting.value ? 'Repeating task' : notYet.value ? 'Put off' : idea.value ? 'Idea' : queued.value ? 'Queued task' : 'Task'}: ${props.row.title}`)
 
 const madeIcon = computed(() => {
   const preview = props.made?.preview

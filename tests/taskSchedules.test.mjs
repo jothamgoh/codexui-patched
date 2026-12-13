@@ -377,7 +377,7 @@ test("a run keeps the follower's notes as the user left them; a task nobody foll
   assert.deepEqual(env.sentTo(TRAVEL_CHAT), [], "a task in a channel nobody follows sends its channel's chat nothing")
 })
 
-test("a run that can't start leaves its task as it was, and the task's row comes up in Important saying why", async (t) => {
+test("a run that can't start leaves its task as it was, and the task's row comes up in Needs input as Failed, saying why", async (t) => {
   const env = await setUp(t)
   // Done by its last run's chat, which is still its chat.
   const radar = await env.task('Job radar daily summary', { follow: false })
@@ -395,9 +395,10 @@ test("a run that can't start leaves its task as it was, and the task's row comes
   const snapshot = await env.scheduler.read()
   const view = buildTasks({ todos: await env.todos.list(), cards: [], chatStatus: () => ({ state: 'finished', update: '', unread: false, at: '' }), chatTitle: () => '', repeats: repeatTimings(snapshot), timeZone: SINGAPORE, scope: EVERYTHING_SCOPE, now: env.clock.now })
   assert.equal(view.groups.some((group) => group.id === 'repeating'), false, 'a failed run needs the user, so it leaves the folded Repeating group')
-  const [row] = view.groups.find((group) => group.id === 'important').rows
-  assert.deepEqual([row.title, row.stateLabel, row.update, row.todo.repeat.failed], [
+  const [row] = view.groups.find((group) => group.id === 'needs_input').rows
+  assert.deepEqual([row.title, row.state, row.stateLabel, row.update, row.todo.repeat.failed], [
     'Job radar daily summary',
+    'failed',
     'Last run failed',
     `Its chat could not start: ${env.control.startFailure}`,
     `its chat could not start: ${env.control.startFailure}`,
@@ -410,7 +411,7 @@ test("a run that can't start leaves its task as it was, and the task's row comes
   const latest = await env.todo(radar.id)
   assert.deepEqual([(await env.runs()).at(-1).status, latest.threadId, latest.completedAtIso], ['started', 'claude-run-1', null])
   const next = buildTasks({ todos: [latest], cards: [], chatStatus: () => ({ state: 'working', update: 'Working', unread: false, at: '' }), chatTitle: () => '', repeats: repeatTimings(await env.scheduler.read()), timeZone: SINGAPORE, scope: EVERYTHING_SCOPE, now: env.clock.now })
-  assert.equal(next.groups.find((group) => group.id === 'important').rows[0].todo.repeat.failed, null, 'the failure goes once a run starts')
+  assert.equal(next.groups.find((group) => group.id === 'in_progress').rows[0].todo.repeat.failed, null, 'the failure goes once a run starts: the run is In progress')
 })
 
 test("a run in the task's own chat reopens the task only once the chat takes its message: a busy chat until too late, or one that refuses it, leaves it done", async (t) => {

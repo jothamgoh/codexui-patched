@@ -11,7 +11,8 @@ import type { InboxTone } from '../../../utils/notificationActivity'
 import { displayFolderPath } from '../../../utils/phoneChrome'
 import { linkFallbackLabel } from '../../../utils/taskLinks'
 import { taskRepeatLine } from '../../../utils/schedulesView'
-import { restingRepeatLine, TASK_STATE_TONES, taskDoneByLabel, taskStage } from '../../../utils/tasksView'
+import { restingRepeatLine, taskDoneByLabel } from '../../../utils/tasksView'
+import { TASK_STATE_NAMES, TASK_STATE_TONES } from '../../../utils/taskStates'
 import type { TaskChatState, TaskResourceView } from './TaskBrief.vue'
 import { useTaskChatPlan } from './useTaskChatPlan'
 
@@ -51,7 +52,7 @@ export function useTaskView(todoId: Readonly<Ref<string | null>>, options: { thr
     const item = todo.value
     if (!item?.threadId) return null
     const row = taskStates?.rowsById.value.get(item.id)
-    const state = row ? { label: row.stateLabel, state: row.state, tone: TASK_STATE_TONES[row.state], update: row.update } : { label: 'Started', state: 'started' as const, tone: 'quiet' as const, update: '' }
+    const state = row ? { label: row.stateLabel, state: row.state, tone: TASK_STATE_TONES[row.state], update: row.update } : { label: TASK_STATE_NAMES.idle, state: 'idle' as const, tone: 'quiet' as const, update: '' }
     return { ...state, agent: item.threadId.startsWith('claude-') ? 'Claude' : 'Codex' }
   })
 
@@ -66,9 +67,10 @@ export function useTaskView(todoId: Readonly<Ref<string | null>>, options: { thr
   })
 
   /**
-   * Where the task is, as its row in Tasks says it, with what rows leave to the page: "Not started"
-   * for an idea (its why is right below), who ticked it off by name ("Done by Everything"), and for
-   * a task that repeats, between runs, its schedule: "Repeats daily at 8:45 AM · next tomorrow".
+   * Where the task is: its one state, always named (taskStates.ts TASK_STATE_NAMES), as its row
+   * says it, with what rows leave to the page: "Suggested" or "To do" alone (the note is right
+   * below), who ticked it off by name ("Done by Everything"), and for a task that repeats, between
+   * runs, its schedule: "Repeats daily at 8:45 AM · next tomorrow".
    */
   const state = computed<TaskStateLine | null>(() => {
     const item = todo.value
@@ -76,8 +78,8 @@ export function useTaskView(todoId: Readonly<Ref<string | null>>, options: { thr
     if (!item || !row) return null
     if (resting.value) return { label: resting.value.label, tone: 'quiet', detail: resting.value.update }
     if (row.state === 'done' && item.completedAtIso) return { label: taskDoneByLabel(item, chatTitle), tone: 'quiet', detail: '' }
-    if (taskStage(item) === 'suggested') return { label: 'Not started', tone: 'quiet', detail: '' }
-    return { label: row.stateLabel, tone: TASK_STATE_TONES[row.state], detail: row.update }
+    if (row.state === 'todo' || row.state === 'suggested') return { label: TASK_STATE_NAMES[row.state], tone: 'quiet', detail: '' }
+    return { label: row.stateLabel || TASK_STATE_NAMES[row.state], tone: TASK_STATE_TONES[row.state], detail: row.update }
   })
 
   /**

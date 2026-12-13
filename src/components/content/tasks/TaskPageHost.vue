@@ -60,6 +60,7 @@ import { useChannels } from '../../../composables/useChannels'
 import { useInboxCards } from '../../../composables/useInboxCards'
 import { useMobile } from '../../../composables/useMobile'
 import { useTaskPage } from '../../../composables/useTaskPage'
+import { useTaskSeen } from '../../../composables/useTaskSeen'
 import { useTodos } from '../../../composables/useTodos'
 import { EVERYTHING_CHANNEL_ID } from '../../../types/channels'
 import type { UiThread } from '../../../types/codex'
@@ -196,6 +197,10 @@ watch(pageTodoId, (id) => {
   menuOpen.value = false
   if (id) void refresh()
 })
+
+// A task open on its page has nothing new for Jo: its result and its return from Not yet count as seen.
+const taskSeen = useTaskSeen()
+watch(() => page.todo.value, (todo) => { if (todo && pageTodoId.value) taskSeen.markTaskSeen(todo, props.now) }, { immediate: true })
 
 // `/#/?todo=<id>` opens the task wherever the app is, then leaves the address as it was.
 watch(() => route.query.todo, (value) => {

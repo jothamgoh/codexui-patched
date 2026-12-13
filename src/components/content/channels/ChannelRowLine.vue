@@ -14,7 +14,7 @@ import type { ChannelActivity } from '../../../utils/channelActivity'
 /**
  * The line under a channel's name in the drawer and the sidebar, in Duet's quiet way: while its
  * chat works, a small turning ring and what it is doing in the working blue ("Searching Gmail");
- * while it waits on Jo, what it needs in amber ("Needs your OK"); else the channel's own note.
+ * while it waits on Jo, what it needs in amber ("Needs input"); else the channel's own note.
  */
 const props = defineProps<{
   activity?: ChannelActivity

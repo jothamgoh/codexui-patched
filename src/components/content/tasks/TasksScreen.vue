@@ -86,7 +86,7 @@
             </span>
           </h2>
           <template v-for="entry in section.entries" :key="entry.key">
-            <h3 v-if="entry.kind === 'day'" class="tasks-day">{{ entry.label }}</h3>
+            <h3 v-if="entry.kind === 'day'" class="tasks-day" :data-task-label="section.fold">{{ entry.label }}</h3>
             <TodoRow
               v-else-if="entry.row.todo"
               :class="{ 'is-selected': entry.row.todo.item.id === selectedTodoId }"
@@ -187,6 +187,7 @@ import { useTaskPage } from '../../../composables/useTaskPage'
 import { useTaskStates } from '../../../composables/useTaskStates'
 import { useThreadOutcomes } from '../../../composables/useThreadOutcomes'
 import { useTodos } from '../../../composables/useTodos'
+import type { TodoItem } from '../../../api/chatTasks'
 import type { MadeAskResult } from '../../../types/made'
 import { EVERYTHING_CHANNEL_ID } from '../../../types/channels'
 import { chatStatusReader } from '../../../utils/notificationActivity'
@@ -195,13 +196,17 @@ import {
   buildTasks,
   cardInScope,
   EVERYTHING_SCOPE,
+  laterByMonth,
   openTaskFolds,
   resolvedByDay,
   searchTasks,
+  tasksCalm,
   todoChannelId,
   type TaskFold,
   type TaskRow,
 } from '../../../utils/tasksView'
+import { TASK_GROUP_LABELS } from '../../../utils/taskStates'
+import { useTaskSeen } from '../../../composables/useTaskSeen'
 import ChannelIcon from '../channels/ChannelIcon.vue'
 import FilePreviewSheet, { type FilePreview } from '../chat/FilePreviewSheet.vue'
 import { latestMadeByTask } from '../chat/madeFiles'
@@ -219,9 +224,10 @@ import TodoRow from './TodoRow.vue'
  * Duet's Tasks screen for the channel Jo is in: its title is the channel filter ("All channels ▾"
  * for Everything's, which holds every channel's tasks), then search. Then every open task in one
  * list, in the groups buildTasks makes (on Everything's screen every channel's, each from another
- * channel tagged with it), each under a header that folds it, as Duet's "Important · 9 ⌄":
- * Important open, Later and Repeating folded, then Resolved, folded, by day; each group stays as
- * Jo last left it on this device. "Add a task…" sits at the foot. Each row says its own state, and a
+ * channel tagged with it), each under a header with its count that folds it ("Needs input · 1 ⌄"):
+ * Needs input, Ready for review, To do, In progress and Suggested open; Later, by month, Repeating
+ * and Resolved, by day, folded; each group stays as Jo last left it on this device, and an empty one
+ * is left out. With nothing that needs him, the list says so calmly first. "Add a task…" sits at the foot. Each row says its own state, and a
  * task's newest page, document or picture shows as a small card under it, which opens its preview.
  * Rows open the task (its conversation once started, its page before) or a card's sheet; an idea's
  * Start starts it at once; a decision can be answered from its row, with a few seconds to undo.
@@ -249,7 +255,6 @@ const emit = defineEmits<{
 
 /** Where this device keeps which groups Jo left open: one setting for every channel's list. */
 const FOLDS_KEY = 'codexui.tasks.folds.v1'
-const FOLD_LABELS: Readonly<Record<TaskFold, string>> = { important: 'Important', suggested: 'Suggested', later: 'Later', repeating: 'Repeating', resolved: 'Resolved' }
 
 function readFolds(): Record<TaskFold, boolean> {
   try {
@@ -265,6 +270,7 @@ const { todos, loaded: todosLoaded, arrivedIds, isSaving, isStarting, startTask:
 const inboxCards = useInboxCards()
 const { openTask, openTaskPage } = useTaskPage()
 const taskStates = useTaskStates()
+const taskSeen = useTaskSeen()
 const channels = useChannels()
 const schedules = useSchedules()
 const { outcomes: lookedUpOutcomes, want: wantOutcomes } = useThreadOutcomes()
@@ -313,6 +319,7 @@ const tasksInput = computed(() => ({
   todos: todos.value,
   cards: inboxCards.items.value,
   openedCardIds: inboxCards.openedIds.value,
+  seenKeys: taskSeen.seenKeys.value,
   answeringCardIds: inboxCards.answeringIds.value,
   chatStatus: chatStatus.value,
   chatTitle: props.chatTitle,
@@ -324,8 +331,8 @@ const tasksInput = computed(() => ({
 const view = computed(() => buildTasks({ ...tasksInput.value, scope: scope.value }))
 const shown = computed(() => searching.value ? searchTasks(view.value, query.value) : view.value)
 const matching = computed(() => searching.value && query.value.trim() !== '')
-/** Nothing needs Jo: Important is empty, and the list says so calmly above the folded groups. */
-const calm = computed(() => !matching.value && !shown.value.groups.some((group) => group.id === 'important'))
+/** Nothing needs Jo now (tasksCalm): the list says so calmly, above the groups. */
+const calm = computed(() => !matching.value && tasksCalm(shown.value))
 
 type ListEntry = { kind: 'day'; key: string; label: string } | { kind: 'row'; key: string; row: TaskRow }
 /** A group on the list: its header's name and count, whether it's open, and the rows it shows then. */
@@ -333,22 +340,26 @@ type ListSection = { fold: TaskFold; label: string; count: number; open: boolean
 
 const rowEntries = (rows: TaskRow[]): ListEntry[] => rows.map((row) => ({ kind: 'row', key: row.key, row }))
 
+/** Rows under labels, each label a quiet heading: Later's months, Resolved's days. One label alone shows none. */
+const labelledEntries = (runs: Array<{ label: string; rows: TaskRow[] }>, always = false): ListEntry[] =>
+  runs.flatMap((run): ListEntry[] => [...(always || runs.length > 1 ? [{ kind: 'day' as const, key: `label:${run.label}`, label: run.label }] : []), ...rowEntries(run.rows)])
+
 /**
- * What the list shows, top to bottom: each group under its header, open or folded as Jo left it,
- * then Resolved, by the day each was resolved. A search shows every match, in its group, unfolded.
+ * What the list shows, top to bottom: each group under its header, open or folded as Jo left it;
+ * Later under the month each row comes back or is due in, and Resolved by the day each was
+ * resolved. A search shows every match, in its group, unfolded.
  */
 const listSections = computed<ListSection[]>(() => {
   const section = (fold: TaskFold, count: number, entries: () => ListEntry[]): ListSection => {
     const open = matching.value || folds.value[fold]
-    return { fold, label: FOLD_LABELS[fold], count, open, entries: open ? entries() : [] }
+    return { fold, label: TASK_GROUP_LABELS[fold], count, open, entries: open ? entries() : [] }
   }
-  const sections = shown.value.groups.map((group) => section(group.id, group.rows.length, () => rowEntries(group.rows)))
+  const sections = shown.value.groups.map((group) => section(group.id, group.rows.length, () => (
+    group.id === 'later' && !matching.value ? labelledEntries(laterByMonth(group.rows, props.now), true) : rowEntries(group.rows)
+  )))
   const resolved = shown.value.resolved
   if (resolved.length > 0) {
-    sections.push(section('resolved', resolved.length, () => {
-      const byDay = matching.value ? [{ label: '', rows: resolved }] : resolvedByDay(resolved, props.now)
-      return byDay.flatMap((day): ListEntry[] => [...(byDay.length > 1 ? [{ kind: 'day' as const, key: `day:${day.label}`, label: day.label }] : []), ...rowEntries(day.rows)])
-    }))
+    sections.push(section('resolved', resolved.length, () => (matching.value ? rowEntries(resolved) : labelledEntries(resolvedByDay(resolved, props.now)))))
   }
   return sections
 })
@@ -469,17 +480,19 @@ function failed(cause: unknown, fallback: string): void {
   error.value = cause instanceof Error ? cause.message : fallback
 }
 
-/** A to-do opens as its conversation once started, else as its page. */
+/** A to-do opens as its conversation once started, else as its page; its dot goes, its state stays. */
 function openTodo(row: TaskRow): void {
   const todo = row.todo?.item
   if (!todo || isSaving(todo.id)) return
+  taskSeen.markTaskSeen(todo, props.now)
   if (taskStates) taskStates.openTask(todo.id)
   else openTaskPage(todo.id)
 }
 
-/** A task added here is new today, so it's Important: open the group if Jo folded it, to show it. */
-function onAdded(): void {
-  if (!folds.value.important) toggleFold('important')
+/** A task added here shows at once: started, In progress; kept, in To do. Its group opens if Jo folded it. */
+function onAdded(todo: TodoItem | null): void {
+  const fold: TaskFold = todo?.threadId ? 'in_progress' : 'todo'
+  if (!folds.value[fold]) toggleFold(fold)
 }
 
 function openCard(id: string): void {

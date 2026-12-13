@@ -594,6 +594,7 @@ export function normalizeThreadV2(summary: Thread): UiThread {
     unread: false,
     inProgress: runtimeStatus === 'active',
     hasBackgroundTasks: Array.isArray(rawSummary.backgroundTasks) && rawSummary.backgroundTasks.length > 0,
+    ...(rawSummary.needsLimitContinuation === true ? { needsLimitContinuation: true } : {}),
   }
 }
 

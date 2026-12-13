@@ -28,7 +28,7 @@ test('the steps say "Suggested steps" before the start, "What Claude is doing" w
   const phase = (started, state, done = false) => stepsHeading(stepsPhase({ started, state, done }))
   assert.equal(phase(false, null), 'Suggested steps')
   assert.equal(phase(false, null, true), 'Suggested steps', 'ticked off without starting: nothing was done by Claude')
-  for (const state of ['working', 'needs_answer', 'needs_ok']) assert.equal(phase(true, state), 'What Claude is doing', state)
+  for (const state of ['working', 'paused', 'needs_input']) assert.equal(phase(true, state), 'What Claude is doing', state)
   for (const state of ['ready', 'idle', 'failed', 'done']) assert.equal(phase(true, state), 'What Claude did', state)
   assert.equal(phase(true, 'working', true), 'What Claude did', 'a done task is over')
   assert.equal(stepsHeading('doing', 'Codex'), 'What Codex is doing')

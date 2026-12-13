@@ -10,6 +10,8 @@ import {
 } from '../api/inbox'
 import type { InboxAnswer, InboxItem, InboxSnapshot } from '../types/inbox'
 import { createDeferredSender, INLINE_ANSWER_UNDO_MS, type DeferredSend } from '../utils/inboxCards'
+import { cardBackKey } from '../utils/tasksView'
+import { useTaskSeen } from './useTaskSeen'
 
 /**
  * The cards chats post to Jo's inbox, one copy for the page: the server's snapshot kept live by
@@ -162,7 +164,12 @@ export function useInboxCards() {
     sheetCardId: readonly(sheetCardId),
     openCard(id: string): void {
       sheetCardId.value = id.trim()
-      if (sheetCardId.value) markOpened([sheetCardId.value])
+      if (!sheetCardId.value) return
+      markOpened([sheetCardId.value])
+      // Back from Not yet, its dot goes once it is opened again.
+      const card = snapshot.value?.items.find((item) => item.id === sheetCardId.value)
+      const back = card?.status === 'open' ? cardBackKey(card, Date.now()) : null
+      if (back) useTaskSeen().markSeen([back])
     },
     closeCard(): void {
       sheetCardId.value = ''

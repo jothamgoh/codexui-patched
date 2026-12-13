@@ -480,8 +480,8 @@
             :description="requestCommandDescription(request)"
             @respond="onRespondApproval(request.id, $event)"
           />
-          <section v-else-if="requestQuickReplies(request)" class="pinned-question" :aria-label="`Needs your answer: ${requestQuickReplies(request)!.text}`">
-            <p class="pinned-question-kind">Needs your answer</p>
+          <section v-else-if="requestQuickReplies(request)" class="pinned-question" :aria-label="`Needs input: ${requestQuickReplies(request)!.text}`">
+            <p class="pinned-question-kind">Needs input</p>
             <QuickReplies
               :question="requestQuickReplies(request)!.text"
               :options="requestQuickReplies(request)!.options"
@@ -1218,8 +1218,9 @@ const openPinKey = computed(() => {
   const keys = pinnedRequests.value.map(pinKey)
   return keys.includes(pickedPinKey.value) ? pickedPinKey.value : keys[0] ?? ''
 })
-function pinnedKind(request: UiServerRequest): string {
-  return isApprovalRequest(request) ? 'Needs your OK' : 'Needs your answer'
+/** One word for an OK and an answer, as the chat's row and its task say it; the title says which. */
+function pinnedKind(_request: UiServerRequest): string {
+  return 'Needs input'
 }
 function pinnedTitle(request: UiServerRequest): string {
   if (isApprovalRequest(request)) return approvalSubject(request)

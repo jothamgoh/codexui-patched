@@ -13,7 +13,7 @@ export type ChannelActivityState = 'needs_ok' | 'needs_answer' | 'working'
 
 export type ChannelActivity = {
   state: ChannelActivityState
-  /** "Needs your OK", "Needs your answer", or what it is doing in plain words ("Searching Gmail"), else "Working". */
+  /** "Needs input", or what it is doing in plain words ("Searching Gmail"), else "Working". */
   label: string
 }
 

@@ -94,6 +94,8 @@ const STATE_FACTS: Readonly<Record<TaskState, StateFacts>> = {
 }
 
 export const TASK_STATE_LABELS: Readonly<Record<TaskState, string>> = mapStates((facts) => facts.label)
+/** Every state's name, as a task page's header says it, those a row leaves to its glyph included: "To do", "Suggested", "Repeating". */
+export const TASK_STATE_NAMES: Readonly<Record<TaskState, string>> = { ...mapStates((facts) => facts.label), todo: 'To do', suggested: 'Suggested', repeating: 'Repeating' }
 export const TASK_STATE_WORDS: Readonly<Record<TaskState, string>> = mapStates((facts) => facts.words)
 export const TASK_STATE_TONES: Readonly<Record<TaskState, TaskTone>> = mapStates((facts) => facts.tone)
 export const TASK_STATE_GLYPHS: Readonly<Record<TaskState, TaskGlyph>> = mapStates((facts) => facts.glyph)
@@ -180,7 +182,7 @@ function justStarted(todo: TaskStateTodo, now: number): boolean {
  * at work, an open decision card, paused, failed; then a result waiting for review, a chat just
  * started, and otherwise Idle.
  */
-function liveState(todo: TaskStateTodo, chat: TaskChatPhase | null, context: TaskStateContext): TaskState {
+export function liveTaskState(todo: TaskStateTodo, chat: TaskChatPhase | null, context: TaskStateContext): TaskState {
   if (todo.queued) return 'queued'
   if (!todo.threadId) return isSuggestedTodo(todo) ? 'suggested' : 'todo'
   if (todo.runHere) return todo.readyAtIso ? 'ready' : 'working'
@@ -197,12 +199,12 @@ function liveState(todo: TaskStateTodo, chat: TaskChatPhase | null, context: Tas
 /**
  * A task's one state, in this order: Done, or Repeating while it rests between runs (Failed when
  * its last run failed); then Not yet, while Jo has put it off and it waits on him; then its live
- * state (liveState). A task worked on here has no chat of its own: pass null for `chat`.
+ * state (liveTaskState). A task worked on here has no chat of its own: pass null for `chat`.
  */
 export function taskState(todo: TaskStateTodo, chat: TaskChatPhase | null, context: TaskStateContext): TaskState {
   const resting: TaskState = context.repeat?.failed ? 'failed' : 'repeating'
   if (todo.completedAtIso) return context.repeat ? resting : 'done'
-  const live = liveState(todo, chat, context)
+  const live = liveTaskState(todo, chat, context)
   if (context.repeat && (live === 'todo' || live === 'suggested' || live === 'idle')) return resting
   if (putOffUntil(todo.snoozedUntilIso, context.now) !== null && canPutOff(live)) return 'not_yet'
   return live

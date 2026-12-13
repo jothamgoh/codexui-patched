@@ -15,7 +15,7 @@
     />
     <div
       class="thread-composer-shell"
-      :class="{ 'is-duet': isPhone, 'is-pill': isPhone && !isStacked, 'is-stacked': isStacked, 'is-card': !isPhone }"
+      :class="{ 'is-duet': isPhone, 'is-pill': usesPill && !isStacked, 'is-stacked': isStacked, 'is-card': !isPhone, 'is-calm-desk': isCalmDesk }"
     >
       <div v-if="responseTextAnnotations.length > 0" class="thread-composer-response-annotations">
         <Popover @update:open="(open: boolean) => { if (!open) cancelAnnotationEdit() }">
@@ -396,6 +396,17 @@
               >
                 Take photo
               </button>
+              <!-- A calm chat keeps its skills here, as the phone's "+" sheet does, instead of a chip. -->
+              <button
+                v-if="isCalmDesk && (skills ?? []).length > 0"
+                class="thread-composer-attach-item thread-composer-attach-item--skills"
+                type="button"
+                :disabled="disabled || !activeThreadId || isTurnInProgress"
+                @click="isAttachMenuOpen = false; openSkillsSheet()"
+              >
+                <span>Skills</span>
+                <span v-if="selectedSkills.length > 0" class="thread-composer-attach-item-detail">{{ selectedSkills.length }} on</span>
+              </button>
               <div v-if="settingsEntry" class="thread-composer-attach-settings">
                 <button
                   class="thread-composer-attach-item thread-composer-attach-item--settings"
@@ -427,7 +438,7 @@
           />
 
           <ComposerSearchDropdown
-            v-if="!isPhone"
+            v-if="look.skillsChip"
             class="thread-composer-control thread-composer-control--skills"
             :options="skillDropdownOptions"
             :selected-values="selectedSkillPaths"
@@ -565,13 +576,14 @@
         @new-chat="isAddSheetOpen = false; emit('new-chat')"
         @model-and-effort="openModelSheet"
       />
-      <ComposerSkillsSheet
-        v-model:open="isSkillsSheetOpen"
-        :skills="skills ?? []"
-        :selected-paths="selectedSkillPaths"
-        @toggle="onSheetSkillToggle"
-      />
     </template>
+    <ComposerSkillsSheet
+      v-if="isPhone || isCalmDesk"
+      v-model:open="isSkillsSheetOpen"
+      :skills="skills ?? []"
+      :selected-paths="selectedSkillPaths"
+      @toggle="onSheetSkillToggle"
+    />
     <ComposerModelSheet
       v-if="!settingsLayout.chips"
       v-model:open="isModelSheetOpen"
@@ -625,7 +637,7 @@ import type {
 } from '../../types/codex'
 import { useDictation } from '../../composables/useDictation'
 import { useComposerDraftStore } from '../../stores/composerDrafts'
-import { composerActions, composerPlaceholder, composerSettingsLayout, contextNote, REASONING_EFFORT_LABELS, shortModelLabel } from '../../utils/phoneChrome'
+import { composerActions, composerLook, composerPlaceholder, composerSettingsLayout, contextNote, REASONING_EFFORT_LABELS, shortModelLabel } from '../../utils/phoneChrome'
 import { shouldSubmitComposerWithCommandEnter } from '../../utils/composerKeyboard'
 import { SHORTCUT_PLATFORM } from '../../utils/shortcutKeys'
 import { settleComposerFocusAfterSubmit } from '../../utils/mobileComposerFocus'
@@ -725,6 +737,15 @@ const emit = defineEmits<{
 }>()
 
 const isPhone = computed(() => props.phone === true)
+/**
+ * Wide screens: a channel's or a task's own chat gets the phone's calm composer too, as Duet's
+ * desktop does: the one-line pill of "+", the field, the mic and Send, with no Skills chip and no
+ * "@ to mention" hint. Its skills, model and effort sit in the "+" menu.
+ */
+const isCalmDesk = computed(() => !isPhone.value && props.calm === true)
+const look = computed(() => composerLook({ phone: isPhone.value, calm: props.calm === true }))
+/** Duet's one-line pill, which stacks once the message needs more room: phones, and calm chats on wide screens. */
+const usesPill = computed(() => look.value.pill)
 const composerDraftStore = useComposerDraftStore()
 const activeDraft = computed<ComposerDraftState>(() => composerDraftStore.draftFor(props.activeThreadId))
 const draft = computed({
@@ -929,7 +950,7 @@ const hasInlineItems = computed(() => responseTextAnnotations.value.length > 0
   || selectedPlugins.value.length > 0
   || selectedThreads.value.length > 0
   || Boolean(props.goal) || isGoalEditorOpen.value)
-const isStacked = computed(() => !isPhone.value || hasInlineItems.value || draftNeedsLines.value)
+const isStacked = computed(() => !usesPill.value || hasInlineItems.value || draftNeedsLines.value)
 /** The field's text width in the pill, measured while it shows, for deciding when the text fits it again. */
 let pillFieldWidth = 0
 let measureContext: CanvasRenderingContext2D | null = null
@@ -957,10 +978,10 @@ function measureTextWidth(text: string, style: CSSStyleDeclaration): number {
   return measureContext.measureText(text).width
 }
 
-/** Phones: switch to the stacked layout once the draft wraps in the pill, and back once it fits again. */
+/** The pill: switch to the stacked layout once the draft wraps in it, and back once it fits again. */
 function syncPhoneLines(input: HTMLTextAreaElement): void {
   const text = draft.value
-  if (!isPhone.value || !text) {
+  if (!usesPill.value || !text) {
     draftNeedsLines.value = false
     return
   }
@@ -1036,7 +1057,7 @@ let composerResizeObserver: ResizeObserver | null = null
 const placeholderText = computed(() => {
   if (!props.activeThreadId) return 'Choose a chat to send a message'
   const name = props.placeholder?.trim() || composerPlaceholder(props.provider)
-  return !isPhone.value && composerWidth.value >= 560 ? `${name} · @ to mention, / for commands` : name
+  return look.value.mentionHint && composerWidth.value >= 560 ? `${name} · @ to mention, / for commands` : name
 })
 
 const contextUsage = computed(() => {
@@ -3154,5 +3175,37 @@ watch(
   padding: 8px 10px;
   border-radius: 12px;
   font-size: 15px;
+}
+
+/*
+ * Wide screens, in a channel's or a task's chat: Duet's desktop composer, one row of "+", the field,
+ * the mic and Send in a softly rounded box, stacking like the phone's pill once the message needs
+ * more room or carries attachments.
+ */
+.thread-composer-shell.is-calm-desk.is-pill {
+  display: flex;
+  min-height: 46px;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 2px;
+  padding: 3px 5px;
+  border-radius: 14px;
+}
+
+.thread-composer-shell.is-calm-desk.is-pill .thread-composer-input {
+  min-height: 38px;
+  padding: 7px 6px;
+  overflow: hidden;
+}
+
+.thread-composer-shell.is-calm-desk.is-pill .thread-composer-attach-menu {
+  bottom: calc(100% + 10px);
+}
+
+.thread-composer-attach-item--skills {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
 }
 </style>

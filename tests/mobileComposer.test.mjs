@@ -54,6 +54,7 @@ const {
   chatHeaderStatus,
   claudeLimitWindowMinutes,
   composerActions,
+  composerLook,
   usageWarning,
   composerPlaceholder,
   displayFolderPath,
@@ -67,6 +68,15 @@ test('the phone model chip drops the provider and the default wrapper from model
   assert.equal(shortModelLabel('Claude Opus 5 (1M context)'), 'Opus 5 (1M context)')
   assert.equal(shortModelLabel('GPT-6-Luna'), 'GPT-6-Luna')
   assert.equal(shortModelLabel('  Claude  '), 'Claude')
+})
+
+test("a wide screen gives a channel's or a task's chat Duet's calm pill, without the Skills chip or the @ hint; other chats keep the card", () => {
+  assert.deepEqual(composerLook({ phone: false, calm: true }), { pill: true, skillsChip: false, mentionHint: false })
+  assert.deepEqual(composerLook({ phone: false, calm: false }), { pill: false, skillsChip: true, mentionHint: true }, 'a coding chat keeps its chips and the hint')
+  assert.deepEqual(composerLook({ phone: true, calm: true }), { pill: true, skillsChip: false, mentionHint: false })
+  assert.deepEqual(composerLook({ phone: true, calm: false }), { pill: true, skillsChip: false, mentionHint: false }, 'a phone always has the pill')
+  assert.match(threadComposerSource, /v-if="look\.skillsChip"/, 'the Skills chip follows the look')
+  assert.match(threadComposerSource, /look\.value\.mentionHint && composerWidth\.value >= 560/, 'so does the hint')
 })
 
 test('the phone placeholder names the agent of the chosen model', () => {

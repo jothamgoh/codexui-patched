@@ -65,5 +65,5 @@ test('new Codex chats no longer get the retired automation_update; an older chat
 test('the bridge still answers automation_update on both sides: a handler for older Codex chats, and the tool on the Claude chats\' codexui server', async () => {
   const source = await readFile(new URL('../src/server/codexAppServerBridge.ts', import.meta.url), 'utf8')
   assert.match(source, /appServer\.registerDynamicToolHandler\(RETIRED_AUTOMATION_TOOL_NAME, async \(\) => answerRetiredAutomationTool\(\)\)/u)
-  assert.match(source, /tools: \[createRetiredAutomationTool\(\), createClaudeTodoTool\(todoTool\), createClaudeInboxTool\(inboxTool\)\]/u)
+  assert.match(source, /tools: \[createRetiredAutomationTool\(\), createClaudeTodoTool\(todoTool\), createClaudeInboxTool\(inboxTool\), createClaudeChannelsTool\(channelsTool\)\]/u, "and Everything's channels tool beside them")
 })

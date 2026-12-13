@@ -3,7 +3,7 @@ import { describeFinishedCommand, summarizeShellCommand } from '../../../api/too
 import { isTaskNotesOnly, parseChatMail } from '../../../utils/chatMail'
 import { itemStep, WORKING_STEP } from '../../../utils/liveSteps'
 import { isSilentReply, mayBeSilentReply } from '../../../utils/silentReplies'
-import { isPlumbingToolCall, toolCallWords } from '../../../utils/toolWords'
+import { isPlumbingToolCall, toolArguments, toolCallWords } from '../../../utils/toolWords'
 import { browserStep, mcpCall, spanLabel } from './browserSteps'
 
 /**
@@ -196,7 +196,7 @@ function toolLabel(message: UiMessage, category: WorkStepCategory, running: bool
  */
 function plainToolLabel(message: UiMessage, running: boolean): string {
   const item = sourceItem(message)
-  const words = toolCallWords(textOf(item?.server), textOf(item?.tool))
+  const words = toolCallWords(textOf(item?.server), textOf(item?.tool), toolArguments(item))
   if (words) return running ? words.running : words.done
   return running ? 'Using a tool' : 'Used a tool'
 }
@@ -219,12 +219,13 @@ function channelsCallLabel(message: UiMessage, running: boolean): string {
 }
 
 /**
- * Which tool a call used, for telling a retry from other work: a to-do or inbox call by its tool,
- * another tool by its name and server, a command by its exact text. Null for anything else.
+ * Which tool a call used, for telling a retry from other work: a to-do call by its tool, an inbox
+ * call by whether it posts or closes a card, another tool by its name and server, a command by its
+ * exact text. Null for anything else.
  */
 function retryKey(message: UiMessage): string | null {
   if (message.todoTool) return 'todo_update'
-  if (message.inboxPost) return 'inbox_post'
+  if (message.inboxPost) return `inbox_post:${message.inboxPost.action}`
   if (message.commandExecution) return `command:${message.commandExecution.command.trim()}`
   if (message.toolCall) return `${message.toolCall.kind}:${message.toolCall.label}:${message.toolCall.detail}`
   return null
@@ -318,7 +319,7 @@ function retriedCallStep(message: UiMessage): WorkStep {
   return {
     id: message.id,
     category: 'tool',
-    label: todo ? 'Retried a task update' : 'Retried posting a card',
+    label: todo ? 'Retried a task update' : message.inboxPost?.action === 'close' ? 'Retried closing a card' : 'Retried posting a card',
     code: false,
     status: 'failed',
     message: { ...message, toolCall: { ...toolCall, description: toolCall.description || error } },

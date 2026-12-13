@@ -34,8 +34,10 @@ const {
   InboxService,
   createInboxTool,
   parseInboxPostArguments,
+  parseInboxToolArguments,
   INBOX_DYNAMIC_TOOL_SPEC,
   INBOX_TOOL_INSTRUCTIONS,
+  CLOSE_CARD_RULE,
   createClaudeInboxTool,
   createInboxRoutes,
   INBOX_ALERT_METHOD,
@@ -68,6 +70,11 @@ const { withCodexChatTools, TODO_TOOL_INSTRUCTIONS } = await loadModules(
   '../src/server/todoTool.ts',
 )
 const { createTurnNotificationRouter } = await loadModules('../src/server/turnNotificationRouter.ts')
+const { buildTasks, tasksNeedingYou, EVERYTHING_SCOPE, chatPipCandidates, shownInboxCards } = await loadModules(
+  '../src/utils/tasksView.ts',
+  '../src/utils/chatPip.ts',
+  '../src/utils/notificationActivity.ts',
+)
 const { BackendRouter } = await loadModules('../src/server/backendRouter.ts')
 
 const T0 = Date.parse('2026-12-12T02:00:00.000Z')
@@ -388,12 +395,21 @@ test('the tool tells agents when to post, how cards differ from to-dos and repli
   assert.match(text, /\[Inbox\]/u)
   assert.match(text, /don't wait or poll/u)
   assert.match(text, /Post a review when a \[Task\] note shows finished work the user should sign off\./u)
-  assert.ok(text.length < 1_000, `keep it short (${String(text.length)} characters)`)
+  assert.ok(text.length < 1_300, `keep it short (${String(text.length)} characters)`)
   const { summary, title, recommendation } = INBOX_DYNAMIC_TOOL_SPEC.inputSchema.properties
   assert.match(summary.description, /Lead with the outcome in one sentence, then one item per line as "Topic: plain sentence" with the real numbers and dates/u)
   assert.match(summary.description, /what you didn't do or couldn't check/u)
   assert.match(title.description, /The question or the outcome in plain words/u)
   assert.match(recommendation.description, /I suggest the JR Fit, since/u)
+})
+
+test('the tool tells agents to close a card once the user answers it in chat or it no longer applies, and never to decide one for the user', () => {
+  assert.equal(CLOSE_CARD_RULE, "When the user answers a card's question in chat, or it no longer applies, close the card with a few words why instead of leaving it open. Never close a card the user still has to decide, and never answer a card for them.")
+  assert.ok(INBOX_TOOL_INSTRUCTIONS.includes(` ${CLOSE_CARD_RULE} `), 'every chat with the tool reads it')
+  assert.match(INBOX_DYNAMIC_TOOL_SPEC.description, /To close a card this chat posted, give only closeItemId and closeReason\.$/u)
+  const { closeItemId, closeReason } = INBOX_DYNAMIC_TOOL_SPEC.inputSchema.properties
+  assert.match(closeItemId.description, /when the user answered its question in chat, or it no longer applies\. No alert goes out and no answer comes back\./u)
+  assert.match(closeReason.description, /"You answered in chat", "No longer needed: the trip is cancelled"/u)
 })
 
 test('Claude chats get the same tool, with the instructions in its description', async (t) => {
@@ -402,7 +418,7 @@ test('Claude chats get the same tool, with the instructions in its description',
   const claudeTool = createClaudeInboxTool(createInboxTool(service))
   assert.equal(claudeTool.name, 'inbox_post')
   assert.ok(claudeTool.description.endsWith(INBOX_TOOL_INSTRUCTIONS))
-  assert.deepEqual(Object.keys(claudeTool.shape), ['kind', 'title', 'summary', 'recommendation', 'options', 'evidence', 'priority', 'replacesItemId'])
+  assert.deepEqual(Object.keys(claudeTool.shape), ['kind', 'title', 'summary', 'recommendation', 'options', 'evidence', 'priority', 'replacesItemId', 'closeItemId', 'closeReason'])
   assert.equal(claudeTool.shape.kind.safeParse('review').success, true)
   assert.equal(claudeTool.shape.kind.safeParse('memo').success, false)
   assert.equal(claudeTool.shape.evidence.safeParse([{ url: 'https://example.com' }]).success, true)
@@ -514,6 +530,165 @@ test('a plain "got it" on an FYI sends nothing to the chat', async (t) => {
   await delay(30)
   assert.deepEqual(chats.calls, [])
   assert.deepEqual((await itemById(store, item.id)).delivery, { state: 'none' })
+})
+
+// ── A chat closing a card it posted ──
+
+/** A posted card's own fields, as a closed card keeps them. */
+const postedFields = ({ status: _status, snoozedUntilIso: _snoozed, ...fields }) => fields
+
+test('only the chat that posted a card closes it, open or snoozed, with when and why; a card no longer open stays as it was', async (t) => {
+  const { store, stateFilePath, advance } = await setUpStore(t)
+  const decision = (await store.post(draft({ kind: 'decision', title: 'Which change next?', options: ['Calm task page', 'Not yet'] }))).item
+  const snoozed = (await store.post(draft({ title: 'Trip budget' }))).item
+  await store.snooze(snoozed.id, new Date(T0 + 3_600_000).toISOString())
+  const answered = (await store.post(draft({ title: 'Login fix' }))).item
+  await store.resolve(answered.id, { verdict: 'approve' })
+  const replaced = (await store.post(draft({ title: 'v1' }))).item
+  await store.post(draft({ title: 'v2', replacesItemId: replaced.id }))
+
+  await assert.rejects(store.close(decision.id, 'thread-b', 'You answered in chat'), (error) => rejectsWith(403)(error) && /Only the chat that posted a card can close it/u.test(error.message))
+  assert.equal((await itemById(store, decision.id)).status, 'open', "another chat's try changes nothing")
+  await assert.rejects(store.close('ibx_000000000000', 'thread-a', 'You answered in chat'), rejectsWith(404))
+
+  advance(60_000)
+  const closedAtIso = new Date(T0 + 60_000).toISOString()
+  const closed = await store.close(decision.id, 'thread-a', 'You answered in chat')
+  assert.equal(closed.closed, true)
+  assert.deepEqual(closed.item, { ...postedFields(decision), updatedAtIso: closedAtIso, status: 'closed', closedAtIso, reason: 'You answered in chat' })
+  assert.deepEqual(closed.snapshot.items.find((item) => item.id === decision.id), closed.item)
+  assert.equal((await store.close(snoozed.id, 'thread-a', 'No longer needed: the trip is cancelled')).item.status, 'closed', 'a snoozed card is still open')
+
+  const version = (await store.read()).version
+  for (const [id, status] of [[decision.id, 'closed'], [answered.id, 'resolved'], [replaced.id, 'withdrawn']]) {
+    const again = await store.close(id, 'thread-a', 'Never mind')
+    assert.deepEqual([again.closed, again.item.status], [false, status], `a ${status} card stays ${status}`)
+  }
+  assert.equal((await store.read()).version, version, 'and nothing is written')
+  assert.equal((await itemById(store, decision.id)).reason, 'You answered in chat', 'the first reason stands')
+
+  await assert.rejects(store.resolve(decision.id, { verdict: 'choose', choice: 'Not yet' }), (error) => rejectsWith(409)(error) && error.message === 'Its chat already closed this card (You answered in chat).')
+  await assert.rejects(store.snooze(decision.id, ''), rejectsWith(409))
+  assert.deepEqual(await itemById(new InboxStore({ stateFilePath }), decision.id), closed.item, 'read back by a new store')
+})
+
+test('a closed card reads back as saved, beside replaced cards saved before cards could be closed', async (t) => {
+  const { store, stateFilePath } = await setUpStore(t)
+  const { replacesItemId: _replaces, ...fields } = draft()
+  const base = { ...fields, createdAtIso: '2026-12-12T01:00:00.000Z', updatedAtIso: '2026-12-12T01:30:00.000Z' }
+  const closed = { ...base, id: 'ibx_aaaaaaaaaaaa', status: 'closed', closedAtIso: '2026-12-12T01:30:00.000Z', reason: 'You answered in chat' }
+  const replaced = { ...base, id: 'ibx_bbbbbbbbbbbb', status: 'withdrawn', withdrawnAtIso: '2026-12-12T01:30:00.000Z', replacedById: 'ibx_cccccccccccc' }
+  await writeFile(stateFilePath, JSON.stringify({ schemaVersion: 1, version: 4, items: [closed, replaced] }))
+  assert.deepEqual((await store.read()).items, [closed, replaced])
+})
+
+test("a chat closing its card sends nothing back to the chat and alerts nobody; open pages see it closed", async (t) => {
+  const { store } = await setUpStore(t)
+  const { service, mailbox, chats, published } = setUpService(store)
+  const harness = routerHarness()
+  t.after(() => harness.router.dispose())
+  const { item } = await service.post('thread-a', draft({ kind: 'decision', title: 'Which change next?', options: ['Calm task page', 'Not yet'] }))
+  published.length = 0
+  chats.calls.length = 0
+
+  const result = await service.close('thread-a', item.id, 'You answered in chat')
+  assert.equal(result.closed, true)
+  assert.deepEqual(published.map((entry) => entry.method), [INBOX_UPDATED_METHOD], 'pages hear of it; no alert is published')
+  assert.equal(published[0].params.snapshot.items.find((card) => card.id === item.id).status, 'closed')
+  for (const entry of published) harness.emit({ ...entry, atIso: new Date(T0).toISOString() })
+  mailbox.handleNotification({ method: 'turn/completed', params: { threadId: 'thread-a', turn: { id: 'turn-2' } } })
+  await delay(30)
+  assert.deepEqual(chats.calls, [], 'no [Inbox] message goes to the chat, now or after its reply')
+  assert.deepEqual([harness.webPush, harness.telegram, harness.held], [[], [], []], 'no push, no Telegram message')
+
+  published.length = 0
+  assert.equal((await service.close('thread-a', item.id, 'You answered in chat')).closed, false)
+  assert.deepEqual(published, [], 'closing it again changes nothing, so nothing is published')
+})
+
+test('a call that closes a card gives only its id and a few words why; a call that mixes it with a card to post is refused, saying how to fix it', () => {
+  assert.deepEqual(parseInboxToolArguments({ closeItemId: ' ibx_0123456789ab ', closeReason: ' You answered\nin chat. ' }), { action: 'close', itemId: 'ibx_0123456789ab', reason: 'You answered in chat' })
+  assert.deepEqual(parseInboxToolArguments({ closeItemId: 'ibx_0123456789ab', closeReason: 'No longer needed', title: '', options: [], evidence: [] }).action, 'close', 'empty card fields are not a card')
+  assert.deepEqual(parseInboxToolArguments({ kind: 'fyi', title: 'Backup done', summary: 'Nothing failed.' }), { action: 'post', card: parseInboxPostArguments({ kind: 'fyi', title: 'Backup done', summary: 'Nothing failed.' }) })
+
+  const shortened = []
+  const long = parseInboxToolArguments({ closeItemId: 'ibx_0123456789ab', closeReason: 'No longer needed now that the trip is off, '.repeat(4) }, shortened)
+  assert.ok(long.reason.length <= 120 && long.reason.endsWith('…'), long.reason)
+  assert.deepEqual(shortened, [{ field: 'closeReason', limit: 120 }])
+
+  assert.throws(() => parseInboxToolArguments({ closeItemId: 'ibx_0123456789ab', closeReason: 'x', kind: 'decision', title: 'Which?', summary: 's' }),
+    /^Error: A call closes a card or posts one: to close ibx_0123456789ab, give only closeItemId and closeReason, and leave out kind, title, summary\. To swap a card for a new one, post the new card with replacesItemId\.$/u)
+  assert.throws(() => parseInboxToolArguments({ closeItemId: 'ibx_0123456789ab', closeReason: 'x', priority: 'low' }), /leave out priority\./u)
+  assert.throws(() => parseInboxToolArguments({ closeItemId: 'ibx_0123456789ab' }), /closeReason is required: a few words why, as the user reads them, such as "You answered in chat"\./u)
+  assert.throws(() => parseInboxToolArguments({ closeItemId: 'ibx_0123456789ab', closeReason: ' . ' }), /closeReason is required/u)
+  assert.throws(() => parseInboxToolArguments({ closeReason: 'You answered in chat' }), /closeReason goes with closeItemId, the id of the card to close\./u)
+  assert.throws(() => parseInboxToolArguments({}), /kind must be one of/u, 'with nothing to close, a call posts a card, which needs one')
+})
+
+test('a chat closes its card through the tool, as Codex and Claude call it: nothing is posted, and the answer says what happened', async (t) => {
+  const { store } = await setUpStore(t)
+  const { service, chats, published } = setUpService(store)
+  const tool = createInboxTool(service)
+  const asked = (await service.post('thread-a', draft({ kind: 'decision', title: 'Which change next?', options: ['Calm task page', 'Not yet'] }))).item
+  published.length = 0
+
+  const result = await tool.handleDynamicToolCall({ threadId: 'thread-a', turnId: 'turn-2', arguments: { closeItemId: asked.id, closeReason: 'You answered in chat' } })
+  assert.deepEqual(result, { contentItems: [{ type: 'inputText', text: `Closed ${asked.id} (“Which change next?”). No alert goes out, and no answer will come.` }], success: true })
+  const [only] = (await store.read()).items
+  assert.deepEqual([(await store.read()).items.length, only.status, only.reason], [1, 'closed', 'You answered in chat'], 'closed, and no card posted')
+  assert.deepEqual(published.map((entry) => entry.method), [INBOX_UPDATED_METHOD])
+  assert.equal(await tool.run('thread-a', { closeItemId: asked.id, closeReason: 'Never mind' }), `${asked.id} (“Which change next?”) was already closed (“You answered in chat”), so nothing changed.`)
+
+  const review = (await service.post('thread-a', draft({ title: 'Login fix' }))).item
+  chats.replying.add('thread-a')
+  await service.answer(review.id, { verdict: 'approve' })
+  assert.equal(await tool.run('thread-a', { closeItemId: review.id, closeReason: 'You answered in chat' }),
+    `${review.id} (“Login fix”) was already answered, so nothing changed. The answer will arrive as a message in this chat starting with [Inbox].`)
+  assert.equal((await itemById(store, review.id)).status, 'resolved', 'the answer stands')
+  const first = (await service.post('thread-a', draft({ title: 'Budget v1' }))).item
+  const second = (await service.post('thread-a', { ...draft({ title: 'Budget v2' }), replacesItemId: first.id })).item
+  assert.equal(await tool.run('thread-a', { closeItemId: first.id, closeReason: 'No longer needed' }),
+    `${first.id} (“Budget v1”) was replaced by ${second.id}, so nothing changed. Close ${second.id} instead if it no longer applies.`)
+
+  const theirs = (await service.post('thread-b', draft({ title: 'Theirs' }))).item
+  await assert.rejects(tool.run('thread-a', { closeItemId: theirs.id, closeReason: 'You answered in chat' }), /Only the chat that posted a card can close it, and another chat posted this one\./u)
+  assert.equal((await itemById(store, theirs.id)).status, 'open')
+  await assert.rejects(tool.run('thread-a', { closeItemId: 'ibx_000000000000', closeReason: 'You answered in chat' }), /^Error: No card has the id ibx_000000000000: use the id inbox_post answered with when it posted the card\.$/u)
+
+  const claudeTool = createClaudeInboxTool(tool)
+  for (const field of ['kind', 'title', 'summary']) assert.equal(claudeTool.shape[field].safeParse(undefined).success, true, `closing leaves ${field} out`)
+  const hotel = (await service.post('claude-session-1', draft({ kind: 'decision', title: 'Which hotel?', options: ['Hilton', 'Marriott'] }))).item
+  const answer = await claudeTool.handler({ threadId: 'claude-session-1', turnId: 'turn-1', model: 'claude-opus-5-5' }, { closeItemId: hotel.id, closeReason: 'No longer needed: the trip is cancelled' })
+  assert.equal(answer, `Closed ${hotel.id} (“Which hotel?”). No alert goes out, and no answer will come.`)
+  assert.equal((await itemById(store, hotel.id)).reason, 'No longer needed: the trip is cancelled')
+})
+
+test("a decision its chat closes stops floating, leaves the Tasks tab's dot and the queue, and shows under Resolved", async (t) => {
+  const { store } = await setUpStore(t)
+  const tool = createInboxTool(setUpService(store).service)
+  await tool.run('claude-everything', { kind: 'decision', title: 'Which change next?', summary: 'Two ideas.', options: ['Calm task page', 'Not yet'] })
+  const [card] = (await store.read()).items
+  const nowMs = T0 + 60_000
+  // As App feeds the floating card and the Tasks tab: the open decisions, and the Tasks list's rows.
+  const floating = (items) => chatPipCandidates({ waiting: [], decisions: shownInboxCards(items, nowMs).filter((item) => item.kind === 'decision') })
+  const tasks = (items) => buildTasks({
+    todos: [],
+    cards: items,
+    chatStatus: () => ({ state: 'started', update: '', unread: false, at: '' }),
+    chatTitle: (threadId) => (threadId === 'claude-everything' ? 'Everything' : ''),
+    scope: EVERYTHING_SCOPE,
+    filter: 'all',
+    now: nowMs,
+  })
+  const open = (await store.read()).items
+  assert.deepEqual([floating(open).map((pip) => pip.cardId), tasksNeedingYou(tasks(open)), waitingInboxItems(open, nowMs).length], [[card.id], 1, 1])
+
+  await tool.run('claude-everything', { closeItemId: card.id, closeReason: 'You answered in chat' })
+  const closed = (await store.read()).items
+  assert.deepEqual(floating(closed), [], 'nothing floats')
+  assert.equal(tasksNeedingYou(tasks(closed)), 0, "the Tasks tab's dot has nothing to count")
+  assert.deepEqual(waitingInboxItems(closed, nowMs), [], 'nor does the queue')
+  assert.deepEqual(tasks(closed).resolved.map((row) => `${row.stateLabel} · ${row.update}`), ['Closed by Everything · You answered in chat'])
 })
 
 // ── HTTP routes ──

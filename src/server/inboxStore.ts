@@ -6,6 +6,7 @@ import {
   INBOX_PRIORITIES,
   INBOX_VERDICTS,
   INBOX_VERDICTS_BY_KIND,
+  type ClosedInboxItem,
   type InboxAnswer,
   type InboxDelivery,
   type InboxEvidence,
@@ -18,7 +19,7 @@ import {
 } from '../types/inbox'
 import { deliveryAfterSend } from './chatMailbox'
 
-/** Answered and replaced cards kept as history, besides every open card and every answer still on its way. */
+/** Answered, replaced and closed cards kept as history, besides every open card and every answer still on its way. */
 export const MAX_CLOSED_ITEMS = 50
 /** Stops a looping agent from flooding the inbox. */
 export const MAX_OPEN_ITEMS_PER_CHAT = 20
@@ -27,9 +28,9 @@ const MAX_SNOOZE_MS = 30 * 24 * 60 * 60_000
 
 /** A request the user or an agent can fix; `status` is the HTTP status to answer with. */
 export class InboxRequestError extends Error {
-  readonly status: 400 | 404 | 409
+  readonly status: 400 | 403 | 404 | 409
 
-  constructor(message: string, status: 400 | 404 | 409) {
+  constructor(message: string, status: 400 | 403 | 404 | 409) {
     super(message)
     this.status = status
   }
@@ -39,6 +40,14 @@ export type InboxPostDraft = Omit<InboxItemFields, 'id' | 'createdAtIso' | 'upda
   /** An open card from the same chat that this one replaces, or ''. */
   replacesItemId: string
 }
+
+/**
+ * What closing a card did: closed it, or found it no longer open (answered, replaced or closed
+ * already) and left it as it was, with nothing written.
+ */
+export type InboxCloseResult =
+  | { closed: true; snapshot: InboxSnapshot; item: ClosedInboxItem }
+  | { closed: false; item: Exclude<InboxItem, OpenInboxItem> }
 
 type InboxStoreOptions = {
   stateFilePath: string
@@ -115,6 +124,7 @@ function readStoredItem(value: unknown): InboxItem | null {
   if (record.status === 'withdrawn') {
     return { ...fields, status: 'withdrawn', withdrawnAtIso: readString(record.withdrawnAtIso), replacedById: readString(record.replacedById) }
   }
+  if (record.status === 'closed') return { ...fields, status: 'closed', closedAtIso: readString(record.closedAtIso), reason: readString(record.reason) }
   const resolution = asRecord(record.resolution)
   const delivery = readDelivery(record.delivery)
   if (record.status !== 'resolved' || !resolution || !isOneOf(INBOX_VERDICTS, resolution.verdict) || !delivery) return null
@@ -237,6 +247,7 @@ export class InboxStore {
   async resolve(id: string, answer: InboxAnswer): Promise<{ snapshot: InboxSnapshot; item: ResolvedInboxItem }> {
     const { snapshot, result } = await this.mutate((items, nowIso) => {
       const current = findItem(items, id)
+      if (current.status === 'closed') throw new InboxRequestError(`Its chat already closed this card (${current.reason}).`, 409)
       if (current.status !== 'open') throw new InboxRequestError('That inbox card was already answered.', 409)
       const resolution = readResolution(current, answer, nowIso)
       const silent = resolution.verdict === 'ack' && !resolution.comment
@@ -250,6 +261,22 @@ export class InboxStore {
       return { items: replaceItem(items, current, item), result: item }
     })
     return { snapshot, item: result }
+  }
+
+  /**
+   * The chat `threadId` closes a card it posted, open or snoozed, saying why (`reason`, one line). A
+   * card no longer open stays as it was: closing is done once, and an answer is never undone.
+   */
+  async close(id: string, threadId: string, reason: string): Promise<InboxCloseResult> {
+    return this.enqueue(async () => {
+      const current = await this.load()
+      const item = findItem(current.items, id)
+      if (item.threadId !== threadId) throw new InboxRequestError('Only the chat that posted a card can close it, and another chat posted this one.', 403)
+      if (item.status !== 'open') return { closed: false, item }
+      const nowIso = this.now().toISOString()
+      const closed: ClosedInboxItem = { ...itemFields(item), updatedAtIso: nowIso, status: 'closed', closedAtIso: nowIso, reason }
+      return { closed: true, snapshot: await this.save(current, replaceItem(current.items, item, closed), nowIso), item: closed }
+    })
   }
 
   /** Hides an open card until `untilIso`; '' brings it back now. */
@@ -304,10 +331,15 @@ export class InboxStore {
       const current = await this.load()
       const nowIso = this.now().toISOString()
       const { items, result } = mutator(current.items, nowIso)
-      const snapshot: InboxSnapshot = { schemaVersion: 1, version: current.version + 1, updatedAtIso: nowIso, items: prune(items) }
-      await this.write(snapshot)
-      return { snapshot, result }
+      return { snapshot: await this.save(current, items, nowIso), result }
     })
+  }
+
+  /** Writes `items` as the next version after `current`. */
+  private async save(current: InboxSnapshot, items: InboxItem[], nowIso: string): Promise<InboxSnapshot> {
+    const snapshot: InboxSnapshot = { schemaVersion: 1, version: current.version + 1, updatedAtIso: nowIso, items: prune(items) }
+    await this.write(snapshot)
+    return snapshot
   }
 
   private enqueue<T>(operation: () => Promise<T>): Promise<T> {

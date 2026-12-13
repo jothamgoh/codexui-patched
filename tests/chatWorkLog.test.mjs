@@ -371,7 +371,7 @@ test('to-do tool calls stay out of work logs and follow their turn\'s reply', ()
 })
 
 test('inbox cards a chat posted follow their turn\'s reply, like to-do calls', () => {
-  const card = { id: 'ib1', role: 'system', text: 'Which cache?', messageType: 'dynamicToolCall', turnId: 't1', turnIndex: 0, inboxPost: { cardId: 'ibx_1', kind: 'decision', title: 'Which cache?', status: 'completed', resultText: '' } }
+  const card = { id: 'ib1', role: 'system', text: 'Which cache?', messageType: 'dynamicToolCall', turnId: 't1', turnIndex: 0, inboxPost: { action: 'post', cardId: 'ibx_1', kind: 'decision', title: 'Which cache?', status: 'completed', resultText: '' } }
   const result = conversation([user('u1', 't1'), command('c1', 't1'), card, command('c2', 't1'), say('a1', 't1', 'I asked you in the inbox.', 'final_answer')])
   assert.deepEqual(result.rows.map((row) => row.id), ['u1', 'work:c1', 'a1', 'ib1'])
 })
@@ -382,7 +382,7 @@ const todoCall = (id, turnId, action, status, resultText = '') => ({
 })
 const cardCall = (id, turnId, status, resultText = '') => ({
   id, role: 'system', text: '', messageType: 'dynamicToolCall', turnId, turnIndex: 0,
-  inboxPost: { cardId: status === 'completed' ? 'ibx_1' : '', kind: 'review', title: 'Report', status, resultText },
+  inboxPost: { action: 'post', cardId: status === 'completed' ? 'ibx_1' : '', kind: 'review', title: 'Report', status, resultText },
 })
 const rowIds = (result) => result.rows.map((row) => row.messageType === 'workLog' ? 'work' : row.id)
 const loggedSteps = (result) => [...result.runs.values()].flatMap((run) => run.parts)
@@ -484,6 +484,18 @@ test('an inbox card retried and a tool retried show no failure: the card folds i
   assert.deepEqual(run.parts.map((part) => part.kind === 'pill' ? `pill:${part.pill.step.id}` : 'segment'), ['segment', 'pill:x1'], 'only the failure nothing fixed is a pill')
   assert.deepEqual(loggedSteps(result).map((step) => `${step.id}:${step.status}`), ['w1:failed', 'w2:done', 'ib1:failed'])
   assert.equal(loggedSteps(result)[2].label, 'Retried posting a card')
+})
+
+test("a chat closing its card says so in the live pill, and a close it retried folds into the log as one; a post doesn't fix a failed close", () => {
+  const closing = claudeHistory([['mcp__codexui__inbox_post', { closeItemId: 'ibx_0123456789ab', closeReason: 'You answered in chat' }]], 'inProgress')
+  assert.equal(liveActivityLabel(closing, 'Thinking'), 'Closing a card')
+  assert.equal(closing.find((message) => message.inboxPost)?.inboxPost.action, 'close')
+
+  const closeCall = (id, status, resultText = '') => ({ ...cardCall(id, 't1', status, resultText), inboxPost: { action: 'close', cardId: status === 'failed' ? '' : 'ibx_1', kind: '', title: '', status, resultText } })
+  const retried = conversation([user('u1', 't1'), command('c1', 't1'), closeCall('x1', 'failed', 'closeReason is required.'), closeCall('x2', 'completed'), say('a1', 't1', 'Closed it.', 'final_answer')])
+  assert.deepEqual(rowIds(retried), ['u1', 'work', 'a1', 'x2'], 'the close that worked stands as a row where the chat closed the card')
+  assert.equal(loggedSteps(retried).find((step) => step.id === 'x1').label, 'Retried closing a card')
+  assert.deepEqual([...recoveredFailureIds([closeCall('x1', 'failed'), cardCall('p1', 't1', 'completed')])], [], 'posting a card is not closing one')
 })
 
 test('plan updates do not show as work log steps', () => {

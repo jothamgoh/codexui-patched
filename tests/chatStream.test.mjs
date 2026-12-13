@@ -134,12 +134,25 @@ test('inbox_post calls from Codex and Claude name the card they posted', () => {
     { type: 'mcpToolCall', id: 'm3', server: 'elsewhere', tool: 'inbox_post', arguments: {}, status: 'completed', result: null, error: null },
   ] }]))
   const byId = Object.fromEntries(messages.map((m) => [m.id, m]))
-  assert.deepEqual(byId.d1.inboxPost, { cardId: 'ibx_3f9a0c1d2e4b', kind: 'decision', title: 'Which cache?', status: 'completed', resultText: posted })
+  assert.deepEqual(byId.d1.inboxPost, { action: 'post', cardId: 'ibx_3f9a0c1d2e4b', kind: 'decision', title: 'Which cache?', status: 'completed', resultText: posted })
   assert.equal(byId.d1.role, 'system')
   assert.deepEqual([byId.m1.inboxPost.cardId, byId.m1.inboxPost.kind], ['ibx_3f9a0c1d2e4b', 'review'])
   assert.deepEqual([byId.m2.inboxPost.status, byId.m2.inboxPost.cardId, byId.m2.inboxPost.resultText], ['failed', '', 'summary is required.'])
   assert.deepEqual([byId.d2.inboxPost.status, byId.d2.inboxPost.title, byId.d2.inboxPost.cardId], ['inProgress', 'Still posting', ''])
   assert.equal(byId.m3.inboxPost, undefined, 'only CodexUI’s own tool')
+})
+
+test('inbox_post calls that close a card name the card they close, as Codex and Claude make them', () => {
+  const closed = 'Closed ibx_3f9a0c1d2e4b (“Which cache?”). No alert goes out, and no answer will come.'
+  const messages = normalizeThreadMessagesV2(threadWith([{ id: 'a', status: 'completed', items: [
+    { type: 'dynamicToolCall', id: 'd1', tool: 'inbox_post', arguments: { closeItemId: 'ibx_3f9a0c1d2e4b', closeReason: 'You answered in chat' }, status: 'completed', contentItems: [{ type: 'inputText', text: closed }], success: true },
+    { type: 'mcpToolCall', id: 'm1', server: 'codexui', tool: 'inbox_post', arguments: '{"closeItemId":"ibx_3f9a0c1d2e4b","closeReason":"You answered in chat"}', status: 'inProgress', result: null, error: null },
+    { type: 'mcpToolCall', id: 'm2', server: 'codexui', tool: 'inbox_post', arguments: { closeItemId: 'ibx_000000000000', closeReason: 'x' }, status: 'failed', result: null, error: { message: 'No card has the id ibx_000000000000.' } },
+  ] }]))
+  const byId = Object.fromEntries(messages.map((m) => [m.id, m]))
+  assert.deepEqual(byId.d1.inboxPost, { action: 'close', cardId: 'ibx_3f9a0c1d2e4b', kind: '', title: '', status: 'completed', resultText: closed })
+  assert.deepEqual([byId.m1.inboxPost.action, byId.m1.inboxPost.cardId, byId.m1.inboxPost.status], ['close', 'ibx_3f9a0c1d2e4b', 'inProgress'], 'its card, while it runs')
+  assert.deepEqual([byId.m2.inboxPost.action, byId.m2.inboxPost.cardId, byId.m2.inboxPost.resultText], ['close', '', 'No card has the id ibx_000000000000.'], 'a close that failed names no card')
 })
 
 const row = (id, turnId, role = 'assistant') => ({ id, role, text: id, turnId })

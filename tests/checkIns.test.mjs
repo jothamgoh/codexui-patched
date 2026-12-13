@@ -422,6 +422,20 @@ How to reply:
   assert.deepEqual(parseChatMail(message.text).map((part) => part.kind), ['checkIn'], 'still one part')
 })
 
+test('a card its chat closed is no longer in the morning brief, and its channel lists only what is still open', async (t) => {
+  const env = await setUp(t)
+  const { travel, ids } = await seed(env)
+  const ryokan = (await env.inbox.read()).items.find((item) => item.title === 'Ryokan or hotel?')
+  assert.equal((await env.inbox.close(travel.threadId, ryokan.id, 'You answered in chat')).closed, true)
+  env.clock.now = sgt('2026-12-14T08:00:00')
+  await env.checkIns.runNow('everything')
+  await eventually(() => assert.equal(env.sent().length, 1))
+  const text = env.sent()[0].text
+  assert.equal(text.includes('Ryokan or hotel?'), false, text)
+  assert.ok(text.includes(`Channel “Travel”, linked as [Travel](#/thread/claude-travel-chat):\n\nWaiting on the user (1):\n- ${link(ids.kyoto)}: its chat waits for the user's answer or OK.\n\n`), text)
+  assert.ok(text.includes('Open cards (1):\n- “Dark mode” is ready for the user\'s review'), 'the cards still open stay')
+})
+
 test("Everything's brief names the channels with nothing open in one line, links only a channel with a chat, and says so when nothing is open anywhere", async (t) => {
   const env = await setUp(t)
   const garden = await env.channel('Garden')

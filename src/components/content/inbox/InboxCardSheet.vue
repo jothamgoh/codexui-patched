@@ -198,6 +198,15 @@
           <p v-if="delivery.detail" class="card-sheet-delivery-detail">{{ delivery.detail }}</p>
           <p v-if="error" class="card-sheet-error" role="alert">{{ error }}</p>
         </footer>
+
+        <!-- The chat that asked closed it: who, and why, in place of the answers. -->
+        <footer v-else-if="item.status === 'closed'" class="card-sheet-footer is-result" aria-live="polite">
+          <p class="card-sheet-result is-closed">
+            <CircleCheck class="card-sheet-result-icon" aria-hidden="true" />
+            <span class="card-sheet-result-text">{{ closedBy }}<span class="card-sheet-result-why"> · {{ item.reason }}</span></span>
+            <time class="card-sheet-result-time" :datetime="item.closedAtIso" :title="formatDayTime(item.closedAtIso, { nowMs: now })">{{ ago(item.closedAtIso) }}</time>
+          </p>
+        </footer>
       </template>
     </article>
     <InboxImageViewer :image="viewing" @close="viewing = null" />
@@ -216,6 +225,7 @@ import { inboxSnoozeChoices } from '../../../utils/inbox'
 import {
   decisionCanSend,
   inboxAnswerSummary,
+  inboxClosedBy,
   inboxDeliveryView,
   inboxEvidenceViews,
   inboxPriorityLabel,
@@ -234,8 +244,9 @@ import InboxImageViewer from './InboxImageViewer.vue'
 /**
  * One card, as Duet's task details: what it needs from Jo, the chat that posted it, the summary
  * as the chat renders replies, the recommendation, the proof, and the answers its kind offers.
- * After an answer it shows how the answer is getting back to the chat. A card the inbox no
- * longer holds reads "This card was already answered".
+ * After an answer it shows how the answer is getting back to the chat; a card its chat closed says
+ * so and why ("Closed by Everything · You answered in chat") in place of the answers. A card the
+ * inbox no longer holds reads "This card was already answered".
  */
 const props = defineProps<{ threads: UiThread[] }>()
 const emit = defineEmits<{ (event: 'openChat', threadId: string): void }>()
@@ -277,12 +288,15 @@ const kindTone = computed(() => {
   return kind === 'decision' ? 'attention' : kind === 'review' ? 'ready' : 'quiet'
 })
 const priorityLabel = computed(() => item.value ? inboxPriorityLabel(item.value.priority) : '')
-const chatTitle = computed(() => {
+/** The chat that posted the card, by name; '' when it has none. */
+const postingChat = computed(() => {
   const card = item.value
   if (!card) return ''
   const thread = props.threads.find((entry) => entry.id === card.threadId)
-  return thread ? activityThreadTitle(thread) : card.threadTitle.trim() || 'the chat'
+  return thread ? activityThreadTitle(thread) : card.threadTitle.trim()
 })
+const chatTitle = computed(() => postingChat.value || 'the chat')
+const closedBy = computed(() => inboxClosedBy(postingChat.value))
 const summaryHtml = computed(() => renderChatMarkdown(item.value?.summary ?? ''))
 const evidence = computed(() => inboxEvidenceViews(item.value?.evidence ?? []))
 const images = computed(() => evidence.value.flatMap((view) => view.kind === 'image' ? [view] : []))
@@ -1121,6 +1135,16 @@ html[data-theme='light'] .card-sheet-later {
   flex: none;
   color: var(--text-tertiary);
   font-size: 14px;
+  font-weight: 400;
+}
+
+/* A card its chat closed reads quietly: a grey check, and why in plain weight. */
+.card-sheet-result.is-closed .card-sheet-result-icon {
+  color: var(--text-tertiary);
+}
+
+.card-sheet-result-why {
+  color: var(--text-secondary);
   font-weight: 400;
 }
 

@@ -317,7 +317,7 @@ export type UiMessage = {
   planUpdate?: UiPlanUpdate
   /** A call of the to-do tool chats use for Jo's to-dos. */
   todoTool?: UiTodoToolCall
-  /** A call of the inbox_post tool: the chat put a card in Jo's inbox. */
+  /** A call of the inbox_post tool: the chat put a card in Jo's inbox, or closed one it put there. */
   inboxPost?: UiInboxPostCall
 }
 
@@ -352,7 +352,12 @@ export type UiTodoToolCall = {
 }
 
 export type UiInboxPostCall = {
-  /** The card the tool answered with, such as "ibx_3f9a…"; '' while it runs or when it failed. */
+  /** post: the chat put a card on Jo's Tasks list; close: it closed a card it posted, saying why. */
+  action: 'post' | 'close'
+  /**
+   * A post's card, as the tool's answer names it ("ibx_3f9a…"), '' while it runs or when it failed;
+   * the card a close names, '' when it failed.
+   */
   cardId: string
   /** decision, review or fyi, as the chat asked; '' when it did not say. */
   kind: string

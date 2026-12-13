@@ -1,9 +1,10 @@
 import type { TodoItem } from '../api/chatTasks'
 import { EVERYTHING_CHANNEL_ID, type Channel } from '../types/channels'
-import type { InboxItem, OpenInboxItem, ResolvedInboxItem } from '../types/inbox'
+import type { ClosedInboxItem, InboxItem, OpenInboxItem, ResolvedInboxItem } from '../types/inbox'
 import {
   inboxAnswerSummary,
   inboxCardLine,
+  inboxClosedBy,
   inboxCardThumbnail,
   inboxDeliveryView,
   inboxRowKindLabel,
@@ -108,7 +109,7 @@ export type TaskRow = {
   card?: TaskCard
   /** A started task's chat whose last reply is unknown: the screen looks it up. */
   lookupThreadId?: string
-  /** When it was resolved: ticked off, its chat marked done, or its card answered. */
+  /** When it was resolved: ticked off, its chat marked done, or its card answered or closed by its chat. */
   resolvedAt?: string
   /** On Everything's screen, the channel of a row from another channel, which its line ends with ("#holiday-plans"). */
   channelId?: string
@@ -151,7 +152,7 @@ export type TasksInput = {
 export type TasksView = {
   /** Open rows, in one section (TaskSection), or none when there are none. */
   sections: TaskSection[]
-  /** Ticked-off tasks, started tasks whose chat is marked done, and answered cards; newest first. */
+  /** Ticked-off tasks, started tasks whose chat is marked done, and cards answered or closed by their chat; newest first. */
   resolved: TaskRow[]
   /** Rows Today leaves to All: to-dos due after today, and what was resolved before today. */
   hiddenToday: number
@@ -449,9 +450,10 @@ function sameRankOrder(left: Ranked, right: Ranked): number {
  * - Idle: started tasks whose chat is at rest with nothing new for Jo, last of all.
  * Within each, most recently updated first. Everything's screen shows every channel's rows in this
  * one order, as Duet's list does, each from another channel tagged with it; a card belongs to the
- * channel whose chat, or whose task's chat, posted it. Resolved rows come apart, newest first. Today leaves out to-dos due more
- * than a week out that were added before today, repeats that neither run nor ran today, Idle tasks
- * that last moved before today, and what was resolved before today; All shows them.
+ * channel whose chat, or whose task's chat, posted it. Resolved rows come apart, newest first: done
+ * tasks, answered cards, and cards their chat closed. Today leaves out to-dos due more than a week
+ * out that were added before today, repeats that neither run nor ran today, Idle tasks that last
+ * moved before today, and what was resolved before today; All shows them.
  */
 export function buildTasks(input: TasksInput): TasksView {
   const { scope, now } = input
@@ -499,6 +501,19 @@ export function buildTasks(input: TasksInput): TasksView {
     unread: false,
     card: { item: card, options: [], thumbnail: null },
     resolvedAt: card.resolution.resolvedAtIso,
+  })
+  // Quietly, as Duet clears a question answered in chat: "Closed by Everything · You answered in chat".
+  const closedRow = (card: ClosedInboxItem): TaskRow => ({
+    key: `card:${card.id}`,
+    title: cardTitle(card),
+    state: 'done',
+    stateLabel: inboxClosedBy(input.chatTitle(card.threadId) || normalizeActivityLabel(card.threadTitle)),
+    update: card.reason,
+    context: '',
+    at: card.closedAtIso,
+    unread: false,
+    card: { item: card, options: [], thumbnail: null },
+    resolvedAt: card.closedAtIso,
   })
 
   const ranked: Ranked[] = []
@@ -559,6 +574,7 @@ export function buildTasks(input: TasksInput): TasksView {
   }
   for (const card of scopedCards) {
     if (card.status === 'resolved' && card.delivery.state !== 'failed' && !input.answeringCardIds?.has(card.id)) resolved.push(answeredRow(card))
+    if (card.status === 'closed') resolved.push(closedRow(card))
   }
 
   let hiddenToday = 0

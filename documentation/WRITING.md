@@ -35,6 +35,11 @@ to tasks and cards, which you clear; a chat is never marked done. A working chat
 it's doing in plain words ("Running the test suite", "Messaging a helper"), never a tool's name or a
 command.
 
+Nothing that waits on you leaves on its own. A card stays until you answer it or the chat that asked
+closes it, once you've answered in the chat or it no longer applies, saying why in words you read:
+"Closed by Everything · You answered in chat". A chat never closes a card you still have to decide,
+and never answers one for you.
+
 | Status word | Means |
 |---|---|
 | Needs you | The section for everything waiting on you |
@@ -48,6 +53,7 @@ command.
 | Failed | Stopped with an error |
 | Finished 2 h ago | A chat's reply ended |
 | Done | A task is over: you or its chat marked it done |
+| Closed by Everything | The chat that asked closed its card, saying why; it no longer waits on you |
 | To do | Your own to-do; a chat's idea has a lightbulb and its why, and no word |
 
 ## Tasks are yours

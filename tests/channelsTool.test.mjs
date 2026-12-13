@@ -24,9 +24,10 @@ async function loadModules(...paths) {
 
 const {
   createChannelsTool, createClaudeChannelsTool, recentReplies, CHANNELS_TOOL_DESCRIPTION,
-  TaskMessageStore, taskMessageMail, ChatMailbox, parseChatMail,
+  TaskMessageStore, taskMessageMail, ChatMailbox, parseChatMail, InboxStore,
 } = await loadModules(
   '../src/server/channelsTool.ts',
+  '../src/server/inboxStore.ts',
   '../src/server/claudeChannelsTool.ts',
   '../src/server/taskMessageStore.ts',
   '../src/server/chatMailbox.ts',
@@ -134,7 +135,7 @@ async function setUp(t) {
     },
     timeZone: () => ZONE,
   })
-  return { tool, channels, turns, sent, made, messages }
+  return { tool, channels, cards, turns, sent, made, messages, directory }
 }
 
 async function eventually(check) {
@@ -176,6 +177,29 @@ test('Everything lists each channel under it: its purpose, open tasks and cards 
   ], "Everything's own tasks and cards, done tasks and resolved cards are left out")
   const words = listed.channels.flatMap((entry) => Object.keys(entry.tasks))
   assert.deepEqual(words.filter((word) => /\bidle\b|not started|hasn't started|\bdone\b/u.test(word)), [], 'no state word says or suggests a task that ran has not started, or that an open one is done')
+})
+
+test('a card its chat closed no longer counts as waiting for an answer', async (t) => {
+  const { tool, cards, directory } = await setUp(t)
+  const store = new InboxStore({ stateFilePath: join(directory, 'codexui-inbox.json'), now: () => new Date(NOW) })
+  const { item } = await store.post({
+    kind: 'decision', priority: 'normal', title: 'Which lodge?', summary: 'Two lodges fit.', recommendation: '', options: ['Lodge A', 'Lodge B'], evidence: [],
+    threadId: HOLIDAY_CHAT, threadTitle: 'holiday plans', cwd: '/work', replacesItemId: '',
+  })
+  /** The tool reads the store's cards beside the others. */
+  const sync = async () => {
+    for (const stored of (await store.read()).items) {
+      const at = cards.findIndex((entry) => entry.id === stored.id)
+      if (at >= 0) cards[at] = stored
+      else cards.push(stored)
+    }
+  }
+  const holidayCards = async () => JSON.parse(await tool.run(EVERYTHING_CHAT, { action: 'list' })).channels[0].cards
+  await sync()
+  assert.deepEqual(await holidayCards(), { 'waiting for an answer': 2, notes: 1 })
+  assert.equal((await store.close(item.id, HOLIDAY_CHAT, 'You answered in chat')).closed, true)
+  await sync()
+  assert.deepEqual(await holidayCards(), { 'waiting for an answer': 1, notes: 1 })
 })
 
 test("Everything reads a channel's recent replies as text, newest first, saying what each answered, capped", async (t) => {

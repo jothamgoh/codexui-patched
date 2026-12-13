@@ -3,13 +3,16 @@
 Chats post cards to the inbox when they need the user: a decision, a review of
 finished work with proof, or an FYI. The user answers them in Tasks, from any
 device, and the answer goes back to the chat that posted the card as a new
-message starting with `[Inbox]`, so the chat carries on.
+message starting with `[Inbox]`, so the chat carries on. Nothing pending leaves
+on its own: a card stays open until someone closes it on purpose, the user by
+answering it, or the chat that posted it (see [Closing a card](#closing-a-card)).
 
 Tasks lists cards beside to-dos: decisions under Needs you (answered from the
 row, with a few seconds to undo), reviews and FYIs under Ready for review, and
-answered cards under Resolved. In a channel's Tasks, the channel's chat's cards
-and its tasks' chats' cards show. Chats lists the chats themselves: those that
-need the user, those at work, and the rest, each with only its live state.
+answered cards, and cards their chat closed, under Resolved. In a channel's
+Tasks, the channel's chat's cards and its tasks' chats' cards show. Chats lists
+the chats themselves: those that need the user, those at work, and the rest,
+each with only its live state.
 
 ## Cards
 
@@ -24,7 +27,8 @@ A chat posts a card with the `inbox_post` tool. A card has one of three kinds.
 A card also has a one-line title, a markdown summary, an optional
 recommendation, a priority (`urgent`, `high`, `normal` or `low`), and evidence:
 absolute paths of files on the CodexUI computer, and http(s) links. The tool
-rejects evidence files that do not exist.
+rejects evidence files that do not exist. `kind`, `title` and `summary` are
+needed to post; a call that closes a card leaves them out.
 
 One chat can have at most 20 open cards. To change a card, the chat posts a new
 one with `replacesItemId`; the old card is marked as replaced.
@@ -33,6 +37,36 @@ Cards are not tasks: `todo_update` keeps the user's tasks, while a card asks
 for an answer that comes back to the chat. To propose new work, a chat adds it
 to the user's Tasks list with `todo_update` instead of posting a card. A chat
 the user is talking to right now asks in its reply instead.
+
+## Closing a card
+
+A chat closes a card it posted when the user answers the card's question in
+the chat, or the card no longer applies, as Duet clears a question once it is
+answered in chat. It calls `inbox_post` with only `closeItemId` and
+`closeReason`: a few words why, as the user reads them ("You answered in
+chat", "No longer needed: the trip is cancelled"). It never closes a card the
+user still has to decide, and never answers a card for them. The tool's
+instructions and every channel's say so in the same words (`CLOSE_CARD_RULE`
+in `src/server/inboxTool.ts`).
+
+- Only the chat that posted a card can close it, and only while it is open; a
+  snoozed card is still open. A card already answered, replaced or closed
+  stays as it was, and the tool's answer says so. Another chat's card and an
+  unknown id are refused.
+- A closed card keeps when and why: `status: 'closed'`, `closedAtIso` and
+  `reason`. Nothing goes back to the chat (no `[Inbox]` message) and nothing
+  alerts; open pages get the new snapshot.
+- It no longer waits on the user: it leaves the open list in Tasks, the
+  floating card, the Tasks tab's dot, the morning brief, the `channels`
+  tool's counts, and a started task's open question. It shows under Resolved,
+  quietly, as "Closed by Everything · You answered in chat", and its sheet
+  shows that line in place of the answers. The user can no longer answer it.
+- In the posting chat's feed, the close is a row of its own ("Closing the
+  card…", then the card's state), the row of the card it posted says
+  "Closed · You answered in chat", and the live step says "Closing a card".
+
+There is no route for closing: the browser can't close a card for a chat. The
+user ends a card by answering it.
 
 ## Who gets the tool
 
@@ -64,8 +98,8 @@ without a push.
 Quiet hours do not hold card alerts back: a card asks for an answer, so like a
 question or an approval it alerts at once.
 
-Answering a card sends no push. The chat's reply to the answer alerts as any
-finished reply does.
+Answering a card sends no push, and neither does a chat closing one. The
+chat's reply to the answer alerts as any finished reply does.
 
 ## Getting the answer back
 
@@ -211,6 +245,7 @@ damaged file is reported and never overwritten.
 | `POST /codex-api/inbox/<id>/retry` | Retries an answer that could not be delivered |
 
 Each answers `{ data: snapshot }`, or `{ error }` with status 400, 404 or 409.
+Answering a card its chat closed answers 409.
 Every change publishes `codexui/inbox/updated` with `{ snapshot }` to open pages.
 
 The shared types, client and helpers are in `src/types/inbox.ts`,

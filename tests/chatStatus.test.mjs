@@ -117,6 +117,13 @@ test('a live step names no tool and no command: "Using SendMessage" and "Running
   assert.equal(step({ type: 'dynamicToolCall', tool: 'automation_update' }), null, 'in a Codex chat too')
 })
 
+test('a chat closing a card it posted says so while it runs, in Claude and Codex chats; posting one still says posting', () => {
+  const step = (item) => readLiveStep({ method: 'item/started', params: { threadId: 'chat', turnId: 't', item } })?.step ?? null
+  assert.equal(step({ type: 'mcpToolCall', server: 'codexui', tool: 'inbox_post', arguments: { closeItemId: 'ibx_0123456789ab', closeReason: 'You answered in chat' } }), 'Closing a card')
+  assert.equal(step({ type: 'dynamicToolCall', tool: 'inbox_post', arguments: '{"closeItemId":"ibx_0123456789ab","closeReason":"You answered in chat"}' }), 'Closing a card', 'Codex may send the arguments as text')
+  assert.equal(step({ type: 'mcpToolCall', server: 'codexui', tool: 'inbox_post', arguments: { kind: 'decision', title: 'Which car?', summary: 's' } }), 'Posting a card')
+})
+
 test('a chat waiting on Jo says what it waits on; one at work says the step it is on', () => {
   const status = statusOf({
     threads: [

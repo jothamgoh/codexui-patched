@@ -203,7 +203,7 @@
                   Show more
                 </button>
                 <button v-if="canShowFewer(folder)" class="thread-show-more-button" type="button" @click="showFewerThreads(folder.projectName)">
-                  Show less
+                  Show fewer
                 </button>
               </div>
             </SidebarMenuRow>

@@ -1,28 +1,33 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { CalendarCheck, Repeat } from '@lucide/vue'
+import { CalendarCheck, ChevronRight, Repeat, TextAlignStart } from '@lucide/vue'
 import { useTodos } from '../../../composables/useTodos'
 import { todoLinkState } from '../../../utils/inboxTasks'
 import { withTaskLinkStates } from './appLinks'
 import { renderChatMarkdown } from './chatMarkdown'
 
 /**
- * A run CodexUI started in this chat, where the chat got its message: a task's repeat ("Repeats
- * daily at 8:45 AM · run 3") or a channel's check-in ("Check-in · 8:00 AM"), as one small marker in
- * place of the message CodexUI sent for the user. Both sit where the chat's reply starts. Tapping
- * it shows what the chat was sent, its links working as a reply's do.
+ * A message CodexUI sent this chat in the user's place, as one small marker where the chat's reply
+ * starts: a task's repeat ("Repeats daily at 8:45 AM · run 3"), a channel's check-in ("Check-in ·
+ * 8:00 AM"), or the brief a task's chat starts with ("Task brief · Explain how a heat pump works").
+ * Tapping it shows what the chat was sent, its links working as a reply's do, and `linkLabel`
+ * under it when given, such as "Open task".
  */
 const props = withDefaults(defineProps<{
-  kind: 'repeat' | 'checkIn'
-  /** "Repeats daily at 8:45 AM", "Check-in". */
+  kind: 'repeat' | 'checkIn' | 'brief'
+  /** "Repeats daily at 8:45 AM", "Check-in", "Task brief". */
   label: string
-  /** "run 3", "8:00 AM". */
+  /** "run 3", "8:00 AM", the task's title. */
   detail: string
   /** What the chat was sent, as markdown; '' when the marker is all there was. */
   text: string
   /** The marker's tooltip, such as the check-in's day and time. */
   title?: string
-}>(), { title: undefined })
+  /** A link under what the chat was sent, which emits `link`. */
+  linkLabel?: string
+}>(), { title: undefined, linkLabel: '' })
+
+const emit = defineEmits<{ link: [] }>()
 
 const open = ref(false)
 const { todos } = useTodos()
@@ -43,12 +48,17 @@ const html = computed(() => open.value && props.text
       @click="open = !open"
     >
       <Repeat v-if="kind === 'repeat'" class="scheduled-run-icon" aria-hidden="true" />
+      <TextAlignStart v-else-if="kind === 'brief'" class="scheduled-run-icon" aria-hidden="true" />
       <CalendarCheck v-else class="scheduled-run-icon" aria-hidden="true" />
       <span class="scheduled-run-label">{{ label }}</span>
       <span class="scheduled-run-sep" aria-hidden="true">·</span>
       <span class="scheduled-run-detail">{{ detail }}</span>
     </button>
     <div v-if="html" class="scheduled-run-text" v-html="html" />
+    <button v-if="html && linkLabel" type="button" class="scheduled-run-link" @click="emit('link')">
+      <span>{{ linkLabel }}</span>
+      <ChevronRight aria-hidden="true" />
+    </button>
   </div>
 </template>
 
@@ -108,6 +118,42 @@ const html = computed(() => open.value && props.text
 .scheduled-run-detail {
   flex: none;
   white-space: nowrap;
+}
+
+/* A brief names its task, which may be long: the title gives way, not "Task brief". */
+.scheduled-run[data-scheduled-run='brief'] .scheduled-run-label {
+  flex: none;
+}
+
+.scheduled-run[data-scheduled-run='brief'] .scheduled-run-detail {
+  min-width: 0;
+  flex: 0 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.scheduled-run-link {
+  display: inline-flex;
+  min-height: 36px;
+  align-items: center;
+  gap: 4px;
+  padding: 0 4px;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.scheduled-run-link svg {
+  width: 15px;
+  height: 15px;
+}
+
+.scheduled-run-link:focus-visible {
+  border-radius: 8px;
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 .scheduled-run-head:focus-visible {

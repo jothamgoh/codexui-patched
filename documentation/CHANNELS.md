@@ -27,6 +27,16 @@ A channel's chat lives under its channel: the chat list shows it only while it
 needs the user or is replying (under Needs you or Running, marked Channel), and
 opening it, or a link to it, opens the channel.
 
+A started task's page, as in Duet, opens with the task's brief (title, note,
+steps, decisions and updates, resources, what it made), and its chat goes on
+below. The message that carried the brief into the chat (the chat's first,
+found by the task's chat and its first reply, never by its words) stays out of
+the feed there, behind "What Claude was asked"; the same chat opened from Chats
+shows it as a small "Task brief" marker. A channel's chat and a task's own chat
+get Duet's calm composer, with the model and effort in its + sheet, and in a
+task's own chat a changes card whose files all show as Made cards folds into
+the reply's work log.
+
 ## The channel's chat
 
 Opening a channel calls `POST /codex-api/channels/<id>/chat`. The first call

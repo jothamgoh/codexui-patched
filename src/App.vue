@@ -418,6 +418,7 @@
                   :model-options="availableModels"
                   :thread-has-worktree="selectedThread?.hasWorktree === true"
                   :pin-requests-to="isTaskRoute && taskThreadId ? '#task-pinned-requests' : ''"
+                  :brief-above="isTaskRoute"
                   @update-scroll-state="onUpdateThreadScrollState"
                   @load-earlier="loadEarlierMessages()"
                   @respond-server-request="onRespondServerRequest"
@@ -425,14 +426,14 @@
                   @fork="onForkThread"
                   @rollback="onRollback"
                 >
-                  <template v-if="isTaskRoute && routeTodo" #before>
+                  <template v-if="isTaskRoute && routeTodo" #before="{ brief }">
                     <p v-if="shownTaskError" class="task-action-error is-page" role="alert">{{ shownTaskError }}</p>
                     <TaskDetails
-                      v-model:open="taskDetailsOpen"
                       :todo="routeTodo"
                       :now="clockNow"
                       :threads="notificationThreads"
                       :home-directory="homeDirectory"
+                      :asked="brief?.text ?? ''"
                       @save="void saveRouteTask($event)"
                       @open-thread="onSelectThread"
                       @copy-path="void copyText($event)"
@@ -924,7 +925,6 @@ const channelSheet = ref<{ open: boolean; channel: Channel | null }>({ open: fal
 const pipPlaceInChat = ref<HTMLElement | null>(null)
 const pipPlaceInNewChat = ref<HTMLElement | null>(null)
 watchEffect(() => { pipPlace.value = pipPlaceInChat.value ?? pipPlaceInNewChat.value })
-const taskDetailsOpen = ref(false)
 const taskMenuOpen = ref(false)
 const taskDeleteConfirming = ref(false)
 /** Why marking a task done, saving or deleting it failed, shown on that task's page. */
@@ -946,9 +946,8 @@ watch([routeChannelId, channelsLoaded, routeChannelKnown], ([channelId, loaded])
   void openChannelChat(channelId)
 }, { immediate: true })
 
-// Each task's page opens with its details folded, and without another task's error.
+// Each task's page opens without another task's error.
 watch(routeTodoId, (todoId) => {
-  taskDetailsOpen.value = false
   if (taskActionError.value?.todoId !== todoId) taskActionError.value = null
 })
 
@@ -1632,9 +1631,9 @@ function openRouteTaskAsChat(): void {
   if (taskThreadId.value) void router.push({ name: 'thread', params: { threadId: taskThreadId.value } })
 }
 
+/** The task's brief heads its page: Details, and a tap on the title, scroll back up to it. */
 function openRouteTaskDetails(): void {
   taskMenuOpen.value = false
-  taskDetailsOpen.value = true
   void nextTick(() => document.querySelector('.task-details')?.scrollIntoView({ block: 'start', behavior: 'smooth' }))
 }
 

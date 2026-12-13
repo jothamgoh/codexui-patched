@@ -8,7 +8,7 @@
     >
       <!-- A started task's details show even when its chat has nothing to show. -->
       <div v-if="$slots.before" class="conversation-before-item is-empty">
-        <slot name="before" />
+        <slot name="before" :brief="null" />
       </div>
       <slot name="empty">No messages in this chat yet.</slot>
     </div>
@@ -29,10 +29,10 @@
       </li>
 
       <li v-if="$slots.before" class="conversation-item conversation-before-item">
-        <slot name="before" />
+        <slot name="before" :brief="briefMessage" />
       </li>
 
-      <li v-else-if="chatTodo" class="conversation-item todo-origin-item">
+      <li v-else-if="chatTodo && !briefMarkerId" class="conversation-item todo-origin-item">
         <button type="button" class="todo-origin" data-todo-origin @click="openTask(chatTodo.id)">
           <CircleCheck v-if="chatTodo.completedAtIso" class="todo-origin-icon" aria-hidden="true" />
           <Circle v-else class="todo-origin-icon" aria-hidden="true" />
@@ -95,6 +95,15 @@
               v-else-if="taskMailFor(message).length > 0"
               :parts="taskMailFor(message)"
               @open-card="openInboxCard"
+            />
+            <ScheduledRunNote
+              v-else-if="message.id === briefMarkerId && ownTask"
+              kind="brief"
+              label="Task brief"
+              :detail="ownTask.text"
+              :text="message.text"
+              link-label="Open task"
+              @link="openTask(ownTask.id)"
             />
             <article
               v-else
@@ -939,6 +948,8 @@ import { useChannels } from '../../composables/useChannels'
 import FilePreviewSheet, { type FilePreview } from './chat/FilePreviewSheet.vue'
 import InboxImageViewer from './inbox/InboxImageViewer.vue'
 import { changesShownAsMade, madeCardsByMessage, madeItemForPath } from './chat/madeFiles'
+import ScheduledRunNote from './chat/ScheduledRunNote.vue'
+import { taskBriefView } from './chat/taskBrief'
 import { fileLinkFromClick } from './chat/appLinks'
 import { fetchChatMade } from '../../api/madeFiles'
 import type { MadeItem } from '../../types/made'
@@ -1160,6 +1171,12 @@ const props = defineProps<{
    * approvals and questions above its reply bar instead of at the end of the feed.
    */
   pinRequestsTo?: string
+  /**
+   * The page shows the task's brief above the conversation (a started task's page): the message
+   * that carried it into the chat leaves the feed, and the `before` slot gets it as `brief`.
+   * Without it, that message shows as a small "Task brief" marker.
+   */
+  briefAbove?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -1435,6 +1452,10 @@ const answeredApprovals = computed(() => {
   return answeredApprovalRecords.value.filter((record) =>
     record.threadId === props.activeThreadId && !pendingKeys.has(record.key))
 })
+/** The to-do this chat was started from, the task whose own chat it is, and to-dos by id for the to-do tool's rows. */
+const { chatTodo, ownTask, todoById } = useChatTodos(toRef(props, 'activeThreadId'))
+/** The files this chat made or changed, for the cards under its replies and its file links. */
+const madeItems = ref<MadeItem[]>([])
 const foldedConversation = computed(() => {
   const superseded = supersededAppMessageIds(sourceMessages.value)
   return buildFoldedConversation({
@@ -1456,15 +1477,29 @@ const unplacedApprovalRun = computed<WorkRun | null>(() => {
     parts: approvals.map((approval) => ({ kind: 'pill' as const, pill: { kind: 'approval' as const, key: `approval:${approval.key}`, approval } })),
   }
 })
+/** The Made cards under each turn's reply (madeCardsByMessage). */
+const madeCards = computed(() => madeCardsByMessage(foldedConversation.value.rows, madeItems.value))
 /**
- * What the list renders: Duet's conversation, with each turn's work folded into work logs. In a
- * task's own chat, a changes card whose files all show as Made cards under its reply folds into
- * its turn's work log as one step, since it would only repeat them.
+ * Duet's conversation, with each turn's work folded into work logs. In a task's own chat, a changes
+ * card whose files all show as Made cards under its reply folds into its turn's work log as one
+ * step, since it would only repeat them.
  */
 const conversation = computed(() => (ownTask.value
   ? foldChangesIntoWorkLog(foldedConversation.value, changesShownAsMade(foldedConversation.value.rows, madeCards.value))
   : foldedConversation.value))
-const streamMessages = computed(() => conversation.value.rows)
+/**
+ * The message that carried a task's brief into its own chat, and where it shows (taskBriefView):
+ * above, in the brief the page draws (briefAbove), so it leaves the feed; else as a "Task brief"
+ * marker, or as its scheduled run's marker when a [Repeat] part leads it.
+ */
+const brief = computed(() => taskBriefView(sourceMessages.value, { isTaskChat: ownTask.value !== null, briefAbove: props.briefAbove === true }))
+const briefMessage = computed(() => brief.value?.message ?? null)
+const briefMarkerId = computed(() => (brief.value?.shown === 'marker' ? brief.value.message.id : null))
+/** What the list renders: the conversation, without a brief the page shows above it. */
+const streamMessages = computed(() => {
+  const hidden = brief.value?.shown === 'above' ? brief.value.message.id : null
+  return hidden ? conversation.value.rows.filter((row) => row.id !== hidden) : conversation.value.rows
+})
 
 /**
  * The answers the chat's last reply offers, as chips under it, when it ends by asking Jo to pick
@@ -1502,8 +1537,6 @@ const openChatContext = inject(OPEN_CHAT_CONTEXT_KEY, null)
 const openChat = computed(() => openChatContext?.value.thread?.id === props.activeThreadId ? openChatContext.value : null)
 const { detailsThreadId, openChatDetails, closeChatDetails } = useChatDetailsSheet()
 
-/** The to-do this chat was started from, the task whose own chat it is, and to-dos by id for the to-do tool's rows. */
-const { chatTodo, ownTask, todoById } = useChatTodos(toRef(props, 'activeThreadId'))
 const router = useRouter()
 const { openTask } = useTaskPage()
 const taskStates = useTaskStates()
@@ -1749,10 +1782,10 @@ const messageMenu = useMessageMenu({
 /** The start of the message the phone menu acts on. */
 const messageMenuPreview = computed(() => messageMenu.menuMessage.value?.text.replace(/\s+/gu, ' ').trim().slice(0, 200) ?? '')
 
-/** Jo's messages and the agent's replies get the "⋯" menu; background task notes and task updates do not. */
+/** Jo's messages and the agent's replies get the "⋯" menu; background task notes, task updates and a task's brief do not. */
 function hasMessageActions(message: UiMessage): boolean {
   if (message.role !== 'user' && message.role !== 'assistant') return false
-  if (isTaskNotification(message) || taskMailFor(message).length > 0 || message.asyncQuestions?.length) return false
+  if (isTaskNotification(message) || taskMailFor(message).length > 0 || message.asyncQuestions?.length || message.id === briefMarkerId.value) return false
   return messageMenu.actionsFor(message).length > 0
 }
 
@@ -1786,8 +1819,6 @@ function onConversationClick(event: MouseEvent): void {
   }
 }
 
-/** The files this chat made or changed, for the cards under its replies and its file links. */
-const madeItems = ref<MadeItem[]>([])
 const filePreview = ref<FilePreview | null>(null)
 const replyImage = ref<{ src: string; label: string } | null>(null)
 /** Changes cards so far: a new one means a turn wrote files, and the list is read again. */
@@ -1800,7 +1831,6 @@ watch([() => props.activeThreadId, changedTurns], async ([threadId, turns]) => {
   const items = await fetchChatMade(threadId).catch(() => [] as MadeItem[])
   if (threadId === props.activeThreadId) madeItems.value = items
 }, { immediate: true })
-const madeCards = computed(() => madeCardsByMessage(foldedConversation.value.rows, madeItems.value))
 
 function isMessagePinned(message: UiMessage): boolean {
   return Boolean(message.mcpApp)
@@ -1819,7 +1849,7 @@ function isMessagePinned(message: UiMessage): boolean {
 
 function estimateMessageHeight(message: UiMessage): number {
   if (message.messageType === 'worked') return 24
-  if (message.todoTool) return 44
+  if (message.todoTool || message.id === briefMarkerId.value) return 44
   const run = workRunFor(message)
   if (run) return Math.max(44, run.parts.length * 46)
   if (message.subAgentActivity) return message.subAgentActivity.task ? 96 : 64

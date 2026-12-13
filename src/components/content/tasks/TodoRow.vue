@@ -68,7 +68,10 @@
             <span :class="part.tone ? `is-${part.tone}` : undefined">{{ part.text }}</span>
           </template>
         </span>
-        <span v-if="idea && why && !resting" class="todo-row-why">{{ why }}</span>
+        <span v-if="idea && why" class="todo-row-why">{{ why }}</span>
+        <span v-if="resting && todo.repeat" class="todo-row-next" :class="{ 'is-danger': todo.repeat.failed }" data-todo-next-run>
+          {{ todo.repeat.failed ? `Last run failed: ${todo.repeat.failed}` : todo.repeat.nextRun }}
+        </span>
       </button>
       <button
         v-if="todo.startable"
@@ -93,15 +96,20 @@ import InboxGlyph from '../inbox/InboxGlyph.vue'
 import { useRowGestures } from '../inbox/useRowGestures'
 
 /**
- * A to-do in Tasks, as in Duet's list: a square tick box, the text, then its due date and note
- * on one line, and a Start pill. A task a chat suggested shows a lightbulb, "Suggested · waiting
- * for you to start" and why it matters instead; one a chat queued, an hourglass and which chat
- * starts it. Once started, it leads with its chat's status glyph and the line is its chat's state
- * ("Working · in Everything" for a task a chat works on itself); once done, who ticked it off and
- * when. A task that repeats shows a repeat glyph between runs, and when it runs next ("Repeats
- * daily at 8:45 AM · next tomorrow"); while a run is live, its chat's line with a small
- * repeat mark. Only Jo's own to-dos offer Start. A tap or a long press opens the task; a swipe to the
- * left deletes it (dismisses a suggestion), a swipe to the right ticks it off.
+ * A to-do in Tasks, as in Duet's list: one line for Jo about what matters now, under the title.
+ * - His own to-do: a square tick box, its due date and its line or note, and a Start pill when he
+ *   jotted it down himself.
+ * - A chat's idea: Duet's lightbulb and why it matters, two lines and no state word: only an idea
+ *   that nobody started has a lightbulb.
+ * - Queued: an hourglass and why it waits ("Starts once the current work is done").
+ * - Started: its state's glyph, its state word and its line ("Ready for review · Your unsubscribe
+ *   reply to Citibank is ready to send").
+ * - Done: who ticked it off when it was Jo ("Done by you"), else "Done".
+ * - Repeating, between runs: a repeat glyph, its last run's line, and when it runs next under it;
+ *   while a run is live or its result waits for review, its state's row with a small repeat mark.
+ * Rows name no chat: who and which chat are on the task's page. A tap or a long press opens the
+ * task; a swipe to the left deletes it (dismisses an idea), a swipe to the right ticks it off, which
+ * clears a result waiting for review.
  */
 const props = withDefaults(defineProps<{
   row: Pick<TaskRow, 'title' | 'state' | 'stateLabel' | 'update' | 'unread'>
@@ -125,34 +133,38 @@ const emit = defineEmits<{
 
 const todo = computed(() => props.todo)
 const completed = computed(() => todo.value.stage === 'done')
-/** A suggested task not started yet: Duet's lightbulb, the words saying it waits for Jo, and why it matters. */
-const idea = computed(() => todo.value.stage === 'suggested')
+/** A repeating task between runs: its glyph, its last run's line, and when it runs next, done or not. */
+const resting = computed(() => todo.value.repeat?.resting === true)
+/** A chat's idea nobody started: Duet's lightbulb and why it matters, which is the row's line. */
+const idea = computed(() => todo.value.stage === 'suggested' && !resting.value)
 /** Queued: the chat that queued it starts it itself, so an hourglass rather than a lightbulb or Start. */
 const queued = computed(() => todo.value.stage === 'queued')
-const why = computed(() => todo.value.item.note?.replace(/\s+/gu, ' ').trim() ?? '')
-/** A repeating task between runs: its glyph and line say when it runs next, done or not. */
-const resting = computed(() => todo.value.repeat?.resting === true)
+const why = computed(() => props.row.update)
 /** A started task still open shows its chat's glyph: working, waiting on Jo, ready for review. */
 const live = computed(() => todo.value.started && !completed.value)
 
 type LinePart = { text: string; tone?: InboxTone | 'overdue' }
 const lineParts = computed<LinePart[]>(() => {
-  // "Repeats daily at 8:45 AM · next tomorrow", or "… · last run failed: …" in red.
-  if (resting.value) return [{ text: props.row.stateLabel }, { text: props.row.update, tone: todo.value.repeat?.failed ? 'danger' : undefined }]
-  // Who ticked it off: "Done by the task's chat".
+  // Its last run's line, or what its repeat is; when it runs next goes under it.
+  if (resting.value) return props.row.update ? [{ text: props.row.update }] : []
+  // "Done by you", or "Done".
   if (completed.value) return props.row.update ? [{ text: props.row.update }] : []
   const due = todo.value.due
   const dueParts: LinePart[] = due ? [{ text: due.label, tone: due.overdue ? 'overdue' : undefined }] : []
-  // "Working · in Everything", "Suggested · waiting for you to start", "Queued · Everything starts it".
+  // An idea's why takes two lines of its own, under any due date.
+  if (idea.value) return dueParts
+  // "Working · Comparing winter cars for 23 to 30 Jan", "Queued · Starts once the current work is done".
   if (todo.value.stage !== 'todo') {
     const tone = INBOX_STATE_TONES[props.row.state]
-    return [{ text: props.row.stateLabel, tone: tone === 'quiet' ? undefined : tone }, ...(props.row.update ? [{ text: props.row.update }] : []), ...(todo.value.started ? [] : dueParts)]
+    const state: LinePart[] = props.row.stateLabel ? [{ text: props.row.stateLabel, tone: tone === 'quiet' ? undefined : tone }] : []
+    return [...state, ...(props.row.update ? [{ text: props.row.update }] : []), ...(todo.value.started ? [] : dueParts)]
   }
-  const note = todo.value.item.note?.trim()
-  return [...dueParts, ...(note ? [{ text: note }] : [])]
+  // Jo's own: its due date, then its line, else its note.
+  const said = props.row.update || todo.value.item.note?.trim()
+  return [...dueParts, ...(said ? [{ text: said }] : [])]
 })
 
-const mainLabel = computed(() => `${resting.value ? 'Repeating task' : idea.value ? 'Suggested task' : queued.value ? 'Queued task' : 'Task'}: ${props.row.title}`)
+const mainLabel = computed(() => `${resting.value ? 'Repeating task' : idea.value ? 'Idea' : queued.value ? 'Queued task' : 'Task'}: ${props.row.title}`)
 
 const gestures = useRowGestures({
   canLongPress: () => !props.saving,
@@ -410,6 +422,18 @@ function onClick(): void {
   white-space: nowrap;
   -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 36px), transparent);
   mask-image: linear-gradient(to right, #000 calc(100% - 36px), transparent);
+}
+
+/* A resting repeat's next run, under its last run's line. */
+.todo-row-next {
+  display: block;
+  margin-top: 2px;
+  overflow: hidden;
+  color: var(--text-faint);
+  font-size: var(--inbox-meta-size, 13px);
+  line-height: 18px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .todo-row-why {

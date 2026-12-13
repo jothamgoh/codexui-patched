@@ -288,10 +288,10 @@ test('the daily job becomes a task in Everything that repeats at 8:45 AM in a ne
   )
   assert.equal(snapshot.nextRuns[schedule.id], sgtIso('2026-12-13T08:45:00'), 'next: tomorrow at 8:45 AM')
 
-  // On the Tasks screen: in Repeating, saying when it runs next.
+  // On the Tasks screen: quiet in Repeating, saying what it is and when it runs next, until a run leaves a line.
   const view = buildTasks({ todos: await env.todos.list(), cards: [], chatStatus: () => ({ state: 'started', update: '', unread: false, at: '' }), chatTitle: () => '', repeats: repeatTimings(snapshot), timeZone: SINGAPORE, scope: EVERYTHING_SCOPE, filter: 'all', now: env.clock.now })
   const [row] = view.sections[0].rows
-  assert.deepEqual([view.sections[0].rows.length, row.title, row.stateLabel, row.update, row.todo.repeat.resting], [1, 'Job radar daily summary', 'Repeats daily at 8:45 AM', 'next tomorrow', true])
+  assert.deepEqual([view.sections[0].rows.length, row.title, row.stateLabel, row.update, row.todo.repeat.resting, row.todo.repeat.nextRun], [1, 'Job radar daily summary', '', 'Repeats daily at 8:45 AM', true, 'Next run tomorrow 8:45 AM'])
   assert.deepEqual(view.resolved.map((entry) => entry.title), ['Verify the 4 AM deploy', 'Verify the 3 AM deploy', 'Check the staging deploy', 'Audit the booking flow', 'Audit the payment flow'], 'the one-offs are resolved, newest first')
 })
 

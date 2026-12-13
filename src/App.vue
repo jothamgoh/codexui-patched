@@ -897,7 +897,6 @@ const taskStates = provideTaskStates({
   pinnedThreadIds: computed(() => pinnedThreadIds.value),
   readAtByThreadId: computed(() => readStateByThreadId.value),
   channelIdForThread: (threadId) => channelForThread(threadId)?.id ?? null,
-  chatTitle: chatTitleFor,
   openTask,
   openSender: openRelaySender,
 })
@@ -1091,19 +1090,22 @@ const chatStatus = computed(() => {
   // A channel's chat is never done: its header says only when it works or needs Jo.
   return route.name === 'channel' && status.tone !== 'working' && status.tone !== 'attention' ? null : status
 })
-/** A started task's state, as its row in Tasks says it. */
+/**
+ * A started task's state, as its row in Tasks says it: its chat's open decision, pinned above the
+ * reply bar (TaskOpenQuestion), makes it need Jo. Done, it says who ticked it off.
+ */
 const taskHeaderState = computed(() => {
   const todo = routeTodo.value
   if (!todo) return null
   if (todo.completedAtIso) return { label: taskDoneByLabel(todo, chatTitleFor), tone: 'quiet' as const }
-  // Its chat's open decision is pinned above the reply bar (TaskOpenQuestion), waiting on Jo.
-  if (todo.threadId && decisionCardThreadIds.value.includes(todo.threadId)) return { label: 'Needs you', tone: 'attention' as const }
   const row = taskStates.rowsById.value.get(todo.id)
   return row ? { label: row.stateLabel, tone: INBOX_STATE_TONES[row.state] } : null
 })
-/** "3 updates" once the task has some; else its chat's latest line. */
+/** The task's line for Jo, as its row says it; else "3 updates" once it has some. */
 const taskHeaderDetail = computed(() => {
   const todo = routeTodo.value
+  const line = todo && !todo.completedAtIso ? taskStates.rowsById.value.get(todo.id)?.update ?? '' : ''
+  if (line) return line
   const count = todo?.updates.length ?? 0
   if (count > 0) return `${count.toString()} ${count === 1 ? 'update' : 'updates'}`
   return ''

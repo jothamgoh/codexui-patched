@@ -5,6 +5,7 @@ import type { TaskMessageSender } from '../utils/taskMessages'
 import { runningTasksFor, taskRowsByTodoId, type TaskRow } from '../utils/tasksView'
 import type { ThreadSourceMap } from '../utils/threadHelpers'
 import { useChatActivityFeed } from './useChatActivityFeed'
+import { useInboxCards } from './useInboxCards'
 import { useRelativeTimeClock } from './useRelativeTimeClock'
 import { useThreadDone } from './useThreadDone'
 import { useTodos } from './useTodos'
@@ -37,8 +38,6 @@ export type TaskStatesSources = {
   readAtByThreadId: Ref<Record<string, string>>
   /** The channel whose chat this is, for the live rows of a channel's tasks. */
   channelIdForThread: (threadId: string) => string | null
-  /** A chat's name, for rows that name one: "Queued · Everything starts it", "Working · in Everything". */
-  chatTitle: (threadId: string) => string
   openTask: (todoId: string) => void
   openSender: (from: TaskMessageSender) => void
 }
@@ -48,6 +47,7 @@ export function provideTaskStates(sources: TaskStatesSources): TaskStates & { ac
   const feed = useChatActivityFeed()
   const { todos } = useTodos()
   const { doneAtByThreadId } = useThreadDone()
+  const inboxCards = useInboxCards()
   const now = useRelativeTimeClock()
   const activity = computed(() => selectNotificationActivity({
     threads: sources.threads.value,
@@ -66,7 +66,8 @@ export function provideTaskStates(sources: TaskStatesSources): TaskStates & { ac
     doneAtByThreadId: doneAtByThreadId.value,
     latestByThreadId: feed.latestByThreadId.value,
   }))
-  const rowsById = computed(() => taskRowsByTodoId(todos.value, chatStatusReader(chatActivity.value), now.value, sources.chatTitle))
+  // A started task's chat's open decision is the task's question, on its row and its page.
+  const rowsById = computed(() => taskRowsByTodoId(todos.value, chatStatusReader(chatActivity.value), now.value, inboxCards.items.value))
   const states: TaskStates = {
     chatActivity,
     rowsById,

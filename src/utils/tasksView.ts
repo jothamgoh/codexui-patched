@@ -23,7 +23,7 @@ import {
   type InboxTone,
 } from './notificationActivity'
 import { compactNotificationText } from './notificationText'
-import { daysFromToday, nextRunWords } from './scheduleParts'
+import { dayClockWords, daysFromToday, nextRunWords } from './scheduleParts'
 import type { RepeatTiming } from './schedulesView'
 
 /**
@@ -41,9 +41,9 @@ export type TaskRank = 'needs_you' | 'working' | 'queued' | 'ready' | 'repeating
 export const TASK_RANKS: readonly TaskRank[] = ['needs_you', 'working', 'queued', 'ready', 'repeating', 'todo', 'suggested']
 
 /**
- * Where a to-do is, so nobody wonders whether it ran: Jo's own to do; a chat's suggestion waiting
- * for him to start it; queued by a chat that starts it itself; started in a chat of its own;
- * worked on in a chat that took it on itself ("here"); or done.
+ * Where a to-do is, so nobody wonders whether it ran: Jo's own to do; a chat's idea waiting for
+ * him to start it (only an idea shows a lightbulb); queued by a chat that starts it itself;
+ * started in a chat of its own; worked on in a chat that took it on itself ("here"); or done.
  */
 export type TaskStage = 'todo' | 'suggested' | 'queued' | 'chat' | 'here' | 'done'
 
@@ -59,13 +59,12 @@ export type TaskTodo = {
   stage: TaskStage
   startable: boolean
   /**
-   * The task's repeat, switched on with a run to come. `resting` between runs: the row waits in
-   * Repeating and says when ("Repeats daily at 8:45 AM · next tomorrow", "Repeats every hour at
-   * :30 · next 11:30 PM"), or why its last run failed (`failed`): "Repeats daily at 8:45 AM · last
-   * run failed: …". Otherwise a run is live, and the row is its chat's, in that chat's group, with a
-   * small repeat mark.
+   * The task's repeat, switched on with a run to come. `resting` between runs: the row waits,
+   * quiet, in Repeating with its last run's line and when it runs next (`nextRun`: "Next run
+   * tomorrow 8:45 AM"), or why its last run failed (`failed`). Otherwise a run is live or its result
+   * waits for review, and the row is the task's, in its state's group, with a small repeat mark.
    */
-  repeat?: { when: string; next: string; resting: boolean; failed: string | null }
+  repeat?: { when: string; next: string; nextRun: string; resting: boolean; failed: string | null }
 }
 
 /** A card on a row: a decision's options (recommended first) and the picture a review shows. */
@@ -75,8 +74,12 @@ export type TaskRow = {
   key: string
   title: string
   state: InboxState
+  /** The state word before the line, such as "Ready for review"; '' for an idea, whose lightbulb says it. */
   stateLabel: string
-  /** One line of what happened last: a started task's step or reply, a card's recommendation, who ticked a task off. */
+  /**
+   * The one line for the user about what matters now (todoRowFacts): a task's line from its chat,
+   * else what its state says; a card's recommendation.
+   */
   update: string
   /** What the row belongs to, named before its update: the chat a card came from. */
   context: string
@@ -168,9 +171,9 @@ export function cardInScope(card: Pick<InboxItem, 'threadId'>, scope: TaskScope,
 }
 
 /**
- * Who ticked a done task off, as its Resolved row says: "Done by the task's chat", "Done by you",
- * or the chat that coordinates it by name ("Done by Everything"), as for a task a chat worked on
- * itself; "Done" when nobody was recorded.
+ * Who ticked a done task off, as its page says: "Done by the task's chat", "Done by you", or the
+ * chat that coordinates it by name ("Done by Everything"), as for a task a chat worked on itself;
+ * "Done" when nobody was recorded. Rows name no chat: "Done by you", else "Done" (doneLine).
  */
 export function taskDoneByLabel(todo: Pick<TodoItem, 'completedBy' | 'threadId' | 'runHere'>, chatTitle: (threadId: string) => string): string {
   const by = todo.completedBy
@@ -180,53 +183,115 @@ export function taskDoneByLabel(todo: Pick<TodoItem, 'completedBy' | 'threadId' 
   return `Done by ${chatTitle(by.threadId) || 'another chat'}`
 }
 
+/** A done task's line on its row: "Done by you" when the user ticked it, else "Done". */
+export function doneLine(todo: Pick<TodoItem, 'completedBy'>): string {
+  return todo.completedBy?.kind === 'user' ? 'Done by you' : 'Done'
+}
+
 /** Where a to-do is (TaskStage). */
-export function taskStage(todo: Pick<TodoItem, 'completedAtIso' | 'queued' | 'threadId' | 'runHere' | 'suggestedByThreadId'>): TaskStage {
+export function taskStage(todo: Pick<TodoItem, 'completedAtIso' | 'queued' | 'threadId' | 'runHere' | 'suggestedByThreadId' | 'userDoes'>): TaskStage {
   if (todo.completedAtIso) return 'done'
   if (todo.queued) return 'queued'
   if (!todo.threadId) return isSuggestedTodo(todo) ? 'suggested' : 'todo'
   return todo.runHere ? 'here' : 'chat'
 }
 
+function sentenceCase(text: string): string {
+  return text ? `${text.charAt(0).toLocaleUpperCase()}${text.slice(1)}` : text
+}
+
 /**
- * The row of one to-do, saying where it is: "Suggested · waiting for you to start", "Queued ·
- * Everything starts it · <why>", its own chat's live state, "Working · in Everything" for a task
- * a chat works on itself (whatever else that chat is doing), or who ticked it off.
+ * A queued task's line: why it waits, as a start. "Starts once the current work is done" when its
+ * chat gave no reason; "Starts after the current builders finish" from "after the current builders
+ * finish"; any other reason as it reads.
  */
-function taskTodoRow(todo: TodoItem, chatStatus: TasksInput['chatStatus'], now: number, chatTitle: TasksInput['chatTitle'] = () => ''): TaskRow & { todo: TaskTodo } {
+export function queuedLine(reason: string | null | undefined): string {
+  const said = (reason ?? '').replace(/\s+/gu, ' ').trim().replace(/\.$/u, '')
+  if (!said) return 'Starts once the current work is done'
+  if (/^(after|once|when|as soon|before|on|at|by|tomorrow|tonight|next|this|later)\b/iu.test(said)) return `Starts ${said}`
+  return sentenceCase(said)
+}
+
+/** A started task's chat's open question: the newest decision card it posted, which the task's row says. */
+export type TaskQuestion = { title: string; at: string; unread: boolean }
+
+/** What a to-do's row says: its state, the word for it, its one line and when, as todoRowFacts works them out. */
+type TodoRowFacts = Pick<TaskRow, 'state' | 'stateLabel' | 'update' | 'at' | 'unread'> & Partial<Pick<TaskRow, 'lookupThreadId' | 'resolvedAt'>>
+
+/**
+ * What a to-do's row says, by its stage. Every line speaks to the user about what matters now, and
+ * names no chat and no tool; the line its chat wrote (headline) leads wherever it fits:
+ * - an idea: its line, else why it matters (its note); no state word, its lightbulb says it;
+ * - the user's own to-do: its line (the row adds its due date, and its note when it has no line);
+ * - queued: why it waits ("Starts once the current work is done");
+ * - working: its line, else its latest update; never the step its chat's tool is on;
+ * - needs you: the exact question or approval its chat waits on, else its open decision card;
+ * - failed: what went wrong;
+ * - ready for review: what is ready (its line), else its chat's last reply;
+ * - done: "Done by you" or "Done".
+ */
+export function todoRowFacts(todo: TodoItem, chat: ChatStatus | null, question: TaskQuestion | null = null): TodoRowFacts {
+  const line = todo.headline?.text ?? ''
+  const working = line || todo.updates.at(-1)?.text || ''
+  const quiet = { at: '', unread: false }
+  switch (taskStage(todo)) {
+    case 'done':
+      return { state: 'done', stateLabel: INBOX_STATE_LABELS.done, update: doneLine(todo), at: todo.completedAtIso ?? '', unread: false, resolvedAt: todo.completedAtIso ?? '' }
+    case 'todo':
+      return { state: 'todo', stateLabel: INBOX_STATE_LABELS.todo, update: line, ...quiet }
+    case 'suggested':
+      return { state: 'todo', stateLabel: '', update: line || (todo.note ?? '').replace(/\s+/gu, ' ').trim(), ...quiet }
+    case 'queued':
+      return { state: 'todo', stateLabel: 'Queued', update: queuedLine(todo.queued?.reason), at: todo.updatedAtIso, unread: false }
+    case 'here':
+      return todo.readyAtIso
+        ? { state: 'ready', stateLabel: INBOX_STATE_LABELS.ready, update: line, at: todo.readyAtIso, unread: false }
+        : { state: 'working', stateLabel: INBOX_STATE_LABELS.working, update: working, at: todo.updatedAtIso, unread: false }
+    case 'chat':
+      break
+  }
+  const status: ChatStatus = chat ?? { state: 'started', update: '', unread: false, at: '' }
+  const looked = (shown: string) => (!shown && status.lookupThreadId ? { lookupThreadId: status.lookupThreadId } : {})
+  switch (status.state) {
+    case 'needs_ok':
+    case 'needs_answer':
+      return { state: status.state, stateLabel: INBOX_STATE_LABELS[status.state], update: status.update || line, at: status.at, unread: false }
+    case 'working':
+      return { state: 'working', stateLabel: INBOX_STATE_LABELS.working, update: working, at: status.at, unread: false }
+    case 'done':
+      // Its chat was marked done: the task is over too.
+      return { state: 'done', stateLabel: INBOX_STATE_LABELS.done, update: doneLine(todo), at: status.at, unread: false, resolvedAt: status.at }
+    default:
+      break
+  }
+  if (question) return { state: 'needs_answer', stateLabel: INBOX_STATE_LABELS.needs_answer, update: question.title, at: question.at, unread: question.unread }
+  if (status.state === 'failed') return { state: 'failed', stateLabel: INBOX_STATE_LABELS.failed, update: status.update, at: status.at, unread: status.unread, ...looked(status.update) }
+  const update = line || status.update
+  if (todo.readyAtIso) return { state: 'ready', stateLabel: INBOX_STATE_LABELS.ready, update, at: todo.readyAtIso, unread: status.unread, ...looked(update) }
+  return { state: status.state, stateLabel: INBOX_STATE_LABELS[status.state], update, at: status.at, unread: status.unread, ...looked(update) }
+}
+
+/** The row of one to-do: its title, its stage, and what todoRowFacts says of it. */
+function taskTodoRow(todo: TodoItem, chatStatus: TasksInput['chatStatus'], now: number, question: TaskQuestion | null = null): TaskRow & { todo: TaskTodo } {
   const title = normalizeActivityLabel(todo.text) || 'Untitled task'
   const stage = taskStage(todo)
   const chat = stage === 'chat' && todo.threadId ? chatStatus(todo.threadId, title) : null
-  const state: InboxState = stage === 'done' ? 'done' : stage === 'here' ? 'working' : chat?.state ?? 'todo'
-  const named = (threadId: string, fallback: string) => chatTitle(threadId) || fallback
-  const own: Record<Exclude<TaskStage, 'chat'>, { label: string; update: string; at: string }> = {
-    todo: { label: INBOX_STATE_LABELS.todo, update: '', at: '' },
-    suggested: { label: 'Suggested', update: 'waiting for you to start', at: '' },
-    queued: { label: 'Queued', update: [`${named(todo.queued?.byThreadId ?? '', 'Its chat')} starts it`, todo.queued?.reason ?? ''].filter(Boolean).join(' · '), at: todo.updatedAtIso },
-    here: { label: INBOX_STATE_LABELS.working, update: `in ${named(todo.threadId ?? '', 'its chat')}`, at: todo.updatedAtIso },
-    done: { label: INBOX_STATE_LABELS.done, update: taskDoneByLabel(todo, chatTitle), at: todo.completedAtIso ?? '' },
-  }
-  const shown = stage === 'chat' ? { label: INBOX_STATE_LABELS[state], update: chat?.update ?? '', at: chat?.at ?? '' } : own[stage]
+  const facts = todoRowFacts(todo, chat, question)
   return {
     key: `todo:${todo.id}`,
     title,
-    state,
-    stateLabel: shown.label,
-    update: shown.update,
     context: '',
-    at: shown.at,
-    unread: chat?.unread ?? false,
-    todo: { item: todo, due: stage === 'done' ? null : todoDue(todo.dueAtIso, new Date(now)), started: Boolean(todo.threadId), stage, startable: stage === 'todo' },
-    ...(chat?.lookupThreadId ? { lookupThreadId: chat.lookupThreadId } : {}),
-    ...(stage === 'done' ? { resolvedAt: todo.completedAtIso ?? '' } : chat?.state === 'done' ? { resolvedAt: chat.at } : {}),
+    ...facts,
+    // Only the user's own to-do they jotted down offers Start: an idea starts from its page, a
+    // queued task's chat starts it, and one a chat wrote down for them is theirs to do.
+    todo: { item: todo, due: stage === 'done' ? null : todoDue(todo.dueAtIso, new Date(now)), started: Boolean(todo.threadId), stage, startable: stage === 'todo' && !todo.userDoes },
   }
 }
 
-/** An open to-do's place, by its stage, and once in a chat of its own by that chat's state. A failed chat needs Jo. */
+/** An open to-do's place, by its stage, and once at work by its row's state. A failed chat needs Jo. */
 function todoRank(todo: TodoItem, row: TaskRow): TaskRank {
   const stage = row.todo?.stage ?? taskStage(todo)
   if (stage === 'todo' || stage === 'suggested' || stage === 'queued') return stage
-  if (stage === 'here') return 'working'
   if (row.state === 'needs_ok' || row.state === 'needs_answer' || row.state === 'failed') return 'needs_you'
   return row.state === 'working' ? 'working' : 'ready'
 }
@@ -237,8 +302,10 @@ export function taskLiveState(row: Pick<TaskRow, 'state' | 'stateLabel'>): { lab
 }
 
 /**
- * Whether a task that repeats waits between runs, in Repeating: done, or not started (Jo's own or
- * suggested), or its chat's last reply over. While a run of it is live, its row is its chat's.
+ * Whether a task that repeats rests between runs, quiet in Repeating: done (its last result
+ * cleared, or a run with nothing new), or not started. A run at work, waiting on the user or
+ * failed, a result waiting for review, or a reply that ended without finishing shows in its
+ * state's group instead.
  */
 function restsBetweenRuns(todo: TodoItem, row: TaskRow): boolean {
   if (todo.completedAtIso || row.state === 'done') return true
@@ -246,17 +313,26 @@ function restsBetweenRuns(todo: TodoItem, row: TaskRow): boolean {
   return rank === 'todo' || rank === 'suggested'
 }
 
-/** A repeating task's words between runs, as its row in Repeating says them: "Repeats daily at 8:45 AM" and "next tomorrow". */
-function restingWords(timing: RepeatTiming, now: number, zone: string): { repeat: NonNullable<TaskTodo['repeat']>; label: string; update: string } {
-  const repeat = { when: timing.when, next: nextRunWords(timing.nextAtIso, now, zone, timing.when), resting: true, failed: timing.failure }
-  return { repeat, label: `Repeats ${repeat.when}`, update: repeat.failed ? `last run failed: ${repeat.failed}` : `next ${repeat.next}` }
+/** A repeating task's repeat as its row and page say it: "daily at 8:45 AM", "next tomorrow", "Next run tomorrow 8:45 AM". */
+function repeatWords(timing: RepeatTiming, now: number, zone: string, resting: boolean): NonNullable<TaskTodo['repeat']> {
+  return {
+    when: timing.when,
+    next: nextRunWords(timing.nextAtIso, now, zone, timing.when),
+    nextRun: `Next run ${dayClockWords(timing.nextAtIso, now, zone)}`,
+    resting,
+    failed: timing.failure,
+  }
 }
 
-/** What a repeating task's page says under its title between runs, as its row does; null while a run is live. */
+/**
+ * What a repeating task's page says under its title between runs: its schedule, "Repeats daily at
+ * 8:45 AM · next tomorrow", or why its last run failed; null while a run is live or its result
+ * waits for review. Its row says the last run's line instead (buildTasks).
+ */
 export function restingRepeatLine(todo: TodoItem, row: TaskRow, timing: RepeatTiming, now: number, timeZone: string): { label: string; update: string } | null {
   if (!restsBetweenRuns(todo, row)) return null
-  const { label, update } = restingWords(timing, now, timeZone)
-  return { label, update }
+  const repeat = repeatWords(timing, now, timeZone, true)
+  return { label: `Repeats ${repeat.when}`, update: repeat.failed ? `last run failed: ${repeat.failed}` : `next ${repeat.next}` }
 }
 
 /** An open row and where it goes; a repeating one sorts by its next run (`nextAt`) and shows in Today when it runs or ran today. */
@@ -341,40 +417,54 @@ export function buildTasks(input: TasksInput): TasksView {
   const ranked: Ranked[] = []
   const resolved: TaskRow[] = []
   const zone = input.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone
-  const repeatOf = (timing: RepeatTiming): NonNullable<TaskTodo['repeat']> => ({ ...restingWords(timing, now, zone).repeat, resting: false })
   /**
-   * A repeating task between runs: in Repeating, saying when it runs next, whatever its chat did
-   * last, or why its last run failed: a run that couldn't start leaves its task as it was.
+   * A repeating task between runs: quiet in Repeating, with its last run's line, else what its
+   * repeat is, and when it runs next, or why its last run failed: a run that couldn't start leaves
+   * its task as it was. Its schedule's details stay on its page.
    */
   const resting = (item: TodoItem, row: TaskRow & { todo: TaskTodo }, timing: RepeatTiming): Ranked => {
     const { lookupThreadId: _lookup, resolvedAt: _resolved, ...kept } = row
-    const { repeat, label, update } = restingWords(timing, now, zone)
+    const repeat = repeatWords(timing, now, zone, true)
     const ranToday = timing.lastRunAtIso !== null && daysFromToday(timing.lastRunAtIso, now, zone) === 0
     return {
       rank: 'repeating',
       channelId: todoChannelId(item),
-      row: { ...kept, stateLabel: label, update, at: timing.lastRunAtIso ?? '', todo: { ...row.todo, due: null, startable: false, repeat } },
+      row: { ...kept, stateLabel: '', update: item.headline?.text || `Repeats ${repeat.when}`, at: timing.lastRunAtIso ?? '', todo: { ...row.todo, due: null, startable: false, repeat } },
       updatedAt: timeOrZero(item.updatedAtIso),
       nextAt: timeOrZero(timing.nextAtIso),
       today: ranToday || daysFromToday(timing.nextAtIso, now, zone) <= 0,
     }
   }
+  const openCards = shownInboxCards(scopedCards, now, input.answeringCardIds)
+  // A started task's open question is its row's: its chat's newest decision card, folded into the row.
+  const taskChats = new Set(scopedTodos.flatMap((todo) => todo.threadId && !todo.completedAtIso && !todo.runHere ? [todo.threadId] : []))
+  const questions = new Map<string, OpenInboxItem>()
+  for (const card of openCards) {
+    const newest = questions.get(card.threadId)
+    if (card.kind === 'decision' && taskChats.has(card.threadId) && (!newest || card.createdAtIso > newest.createdAtIso)) questions.set(card.threadId, card)
+  }
+  const questionOf = (todo: TodoItem): TaskQuestion | null => {
+    const card = todo.threadId && !todo.runHere ? questions.get(todo.threadId) : undefined
+    return card ? { title: cardTitle(card), at: card.createdAtIso, unread: !opened.has(card.id) } : null
+  }
   // sortOpenTodos puts Jo's own to-dos in due order; the sort below keeps it.
   for (const item of sortOpenTodos(scopedTodos.filter((entry) => !entry.completedAtIso))) {
-    const row = taskTodoRow(item, input.chatStatus, now, input.chatTitle)
+    const row = taskTodoRow(item, input.chatStatus, now, questionOf(item))
     const timing = input.repeats?.get(item.id)
     if (timing && restsBetweenRuns(item, row)) ranked.push(resting(item, row, timing))
     else if (row.state === 'done') resolved.push(row)
-    else ranked.push({ rank: todoRank(item, row), channelId: todoChannelId(item), row: timing ? { ...row, todo: { ...row.todo, repeat: repeatOf(timing) } } : row, updatedAt: timeOrZero(item.updatedAtIso) })
+    else ranked.push({ rank: todoRank(item, row), channelId: todoChannelId(item), row: timing ? { ...row, todo: { ...row.todo, repeat: repeatWords(timing, now, zone, false) } } : row, updatedAt: timeOrZero(item.updatedAtIso) })
   }
   for (const item of scopedTodos) {
     if (!item.completedAtIso) continue
-    const row = taskTodoRow(item, input.chatStatus, now, input.chatTitle)
+    const row = taskTodoRow(item, input.chatStatus, now)
     const timing = input.repeats?.get(item.id)
     if (timing) ranked.push(resting(item, row, timing))
     else resolved.push(row)
   }
-  for (const card of shownInboxCards(scopedCards, now, input.answeringCardIds)) {
+  const folded = new Set([...questions.values()].map((card) => card.id))
+  for (const card of openCards) {
+    if (folded.has(card.id)) continue
     ranked.push({ rank: card.kind === 'decision' ? 'needs_you' : 'ready', channelId: cardChannel(card), row: openCardRow(card), updatedAt: timeOrZero(card.updatedAtIso) })
   }
   for (const card of undeliveredInboxCards(scopedCards, input.answeringCardIds)) {
@@ -447,9 +537,21 @@ export function searchTasks(view: TasksView, query: string): TasksView {
   }
 }
 
-/** Every task's row by to-do id, whatever its channel: what a chat that follows a task, and a task's page, show of it. */
-export function taskRowsByTodoId(todos: readonly TodoItem[], chatStatus: TasksInput['chatStatus'], now: number, chatTitle: TasksInput['chatTitle'] = () => ''): Map<string, TaskRow> {
-  return new Map(todos.map((todo) => [todo.id, taskTodoRow(todo, chatStatus, now, chatTitle)]))
+/**
+ * Every task's row by to-do id, whatever its channel: what a chat that follows a task, and a task's
+ * page, show of it. A started task's chat's open decision card (`cards`) is its question.
+ */
+export function taskRowsByTodoId(todos: readonly TodoItem[], chatStatus: TasksInput['chatStatus'], now: number, cards: readonly InboxItem[] = []): Map<string, TaskRow> {
+  const newest = new Map<string, OpenInboxItem>()
+  for (const card of shownInboxCards(cards, now)) {
+    const known = newest.get(card.threadId)
+    if (card.kind === 'decision' && (!known || card.createdAtIso > known.createdAtIso)) newest.set(card.threadId, card)
+  }
+  return new Map(todos.map((todo) => {
+    const card = todo.threadId && !todo.runHere && !todo.completedAtIso ? newest.get(todo.threadId) : undefined
+    const question = card ? { title: normalizeActivityLabel(card.title) || 'Untitled card', at: card.createdAtIso, unread: false } : null
+    return [todo.id, taskTodoRow(todo, chatStatus, now, question)]
+  }))
 }
 
 /**

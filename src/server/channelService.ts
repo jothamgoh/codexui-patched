@@ -28,6 +28,29 @@ function warn(error: unknown): void {
 }
 
 /**
+ * What a chat does with what it finds on its own, such as in the user's mail: what they clearly
+ * have to do by a date becomes their own to-do, one per goal; only what's optional or uncertain is
+ * a suggestion. The morning brief (checkIns.ts) says the same.
+ */
+export const FINDINGS_RULE =
+  "Use judgment with what you find on your own: add what the user clearly has to do by a date (a deadline, a payment, a booking at risk, a reply they owe) as their own to-do (todo_update add with userDoes: true), grouping several that serve one goal into one to-do with steps, and suggest (add without userDoes) only what's optional or what you're unsure they want. Ask only for a real choice between options, or before anything that spends, sends or can't be undone; put what matters now first, say in one line what you added, and don't repeat what's already on their list."
+
+/** How a channel's chat searches the user's mail when asked, as the morning brief does. */
+const MAIL_SEARCH_RULE = "Retry a failed search with a simpler query, start your reply with anything you still couldn't check, and never send, reply to, archive or delete anything."
+
+/**
+ * What a channel's chat does when the user asks it to check their mail or what they have to do.
+ * Everything's, whose check-in is the morning brief, reads mail since it last looked, or takes the
+ * brief's first look when it never has.
+ */
+function mailLine(root: boolean): string {
+  const look = root
+    ? ' and read mail since you last looked here, such as at the last [Check-in]; if you never have, take a first look: 6 months back for anything still ahead, 4 weeks back for mail awaiting their reply, and the calendar 3 months ahead'
+    : ''
+  return `- When the user asks you to check their mail or what they have to do, check their calendar too${look}. ${MAIL_SEARCH_RULE}`
+}
+
+/**
  * What Everything's chat is told beyond any channel's: every other channel sits under it, it reads
  * them with the channels tool, and hands a topic with its own channel to that channel.
  */
@@ -39,10 +62,10 @@ const EVERYTHING_LINES = [
 
 /**
  * What a channel's chat is told, as its system prompt, at the start of every reply: who it is, the
- * channel's purpose, and how it coordinates the channel's work. Everything's chat is told it is the
- * main channel over the others; every other channel's, that it is part of Everything (named
- * `rootName`), which reads it and may hand it work. Kept short and in line with the tools'
- * descriptions, which carry the details.
+ * channel's purpose, how it coordinates the channel's work, and how it checks the user's mail when
+ * asked. Everything's chat is told it is the main channel over the others; every other channel's,
+ * that it is part of Everything (named `rootName`), which reads it and may hand it work. Kept short
+ * and in line with the tools' descriptions, which carry the details.
  */
 export function channelInstructions(channel: Pick<Channel, 'id' | 'name' | 'purpose'>, rootName = 'Everything'): string {
   const root = isRootChannel(channel)
@@ -58,11 +81,14 @@ export function channelInstructions(channel: Pick<Channel, 'id' | 'name' | 'purp
     "- The user reads a task's title and note as written: title it as their outcome in plain words, with no file names or paths, and write the note to them (\"your …\"). Put how its chat should do the work in instructions, which only that chat reads.",
     "- Route the user's follow-ups about a started task to its chat with todo_update message, instead of doing that work here.",
     "- Add an idea with todo_update add only for work nobody asked for that the user would want. When something needs the user's explicit permission (spending money, sending messages for them, anything that can't be undone), suggest it and say why in its note, or post a decision card.",
+    mailLine(root),
+    `- ${FINDINGS_RULE}`,
     root
       ? "- todo_update list shows each task's channel; tasks you add or start here stay in this channel unless you hand them to another."
       : "- todo_update list shows each task's channel; tasks you add or start here belong to this channel.",
     `- Post decisions and reviews with inbox_post. ${CLOSE_CARD_RULE}`,
     `- A [Task] note shows the user the task's reply as a card in this chat, so never restate it, re-check the task's work, or say that you checked it. Write only to add what the card doesn't give, such as a decision, a review card or a next step; otherwise reply with only ${SILENT_REPLY}, which the user never sees.`,
+    `- Every message from the user gets an answer: ${SILENT_REPLY} is only for [Task] notes. When a message looks meant for another chat, say so and offer to pass it on.`,
     "- Reply with the result, not the bookkeeping: when you start or add a task, say so in one line with its link; never describe the Tasks list, task states (Working, Ready for review) or clearing a task.",
     '- Keep replies short and easy to read on a phone, in plain everyday words. Lead with the outcome in one sentence ("Your list for today is ready, led by the insurance deal that ends Monday."), then give one item per line as "Topic: plain sentence" with the real numbers, dates and deadlines.',
     `- ${FILE_NAMES_RULE}`,

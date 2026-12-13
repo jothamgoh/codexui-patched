@@ -89,7 +89,10 @@ the voice [WRITING.md](WRITING.md) sets out. A channel's feed shows task
 results and questions, not chatter: the chat never restates a task's note,
 whose card already shows the task's reply, and when it has nothing to add it
 replies with only `NO_REPLY`, which no screen shows and which alerts nobody
-and marks nothing unread (see [Task follow-ups](INBOX.md#task-follow-ups)). Everything's chat is also told
+and marks nothing unread (see [Task follow-ups](INBOX.md#task-follow-ups)).
+Silence is only for those notes: every message from the user gets an answer,
+and one that looks meant for another chat gets a reply saying so and offering
+to pass it on. Everything's chat is also told
 that every other channel sits under it: it answers quick things itself, hands
 a topic that has its own channel to that channel and says so in one line ("I've
 handed this to holiday plans."), and suggests a channel for a new topic that
@@ -102,6 +105,20 @@ the start of every reply. When the name or purpose changes, the next reply
 starts a new Claude Code process with the new prompt. No chat's prompt is
 recorded in its session (`snapshot: false`), so the change applies to a resumed
 chat too. Ordinary chats get no system prompt, as before.
+
+When the user asks a channel's chat to check their mail or what they have to
+do, its instructions say to check their calendar too, retry a failed search
+with a simpler query, start the reply with anything it still couldn't check,
+and never send, reply to, archive or delete anything. Everything's chat reads
+mail since it last looked, such as at the last `[Check-in]`, or takes the
+morning brief's first look when it never has (see [Schedules](SCHEDULES.md#the-morning-brief)).
+What a chat finds on its own gets the brief's judgment, word for word
+(`FINDINGS_RULE`): what the user clearly has to do by a date (a deadline, a
+payment, a booking at risk, a reply they owe) becomes their own to-do, several
+for one goal as one to-do with steps; only what's optional or uncertain is a
+suggestion. The chat asks only for a real choice, or before anything that
+spends, sends or can't be undone, leads with what matters now, says in one
+line what it added, and doesn't repeat what's already on the list.
 
 ## Everything and the channels under it
 
@@ -125,7 +142,8 @@ Reading flows up and work stays where it belongs:
   no Codex chat gets it.
 - Nothing a channel does is copied into Everything's chat: a task's `[Task]`
   notes go only to the chat that follows it. Everything reads on demand, and
-  its morning brief covers every channel (see [Schedules](SCHEDULES.md)).
+  its morning brief covers every channel, and the user's mail and calendar
+  (see [Schedules](SCHEDULES.md)).
 
 ## Tasks in channels
 

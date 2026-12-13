@@ -27,6 +27,7 @@ const {
   MAX_TODO_RESOURCES,
   MAX_TODO_STEPS,
   MAX_TODO_STEP_LENGTH,
+  MAX_TODO_STEP_RESULT_LENGTH,
   MAX_TODO_TEXT_LENGTH,
   MAX_TODO_UPDATES,
   TodoInputError,
@@ -199,8 +200,8 @@ test('to-dos saved before briefs read as plain ones, and edit and save without l
   const store = new TodoStore({ stateFilePath, now: tickingClock() })
 
   assert.deepEqual(await store.list(), [{ ...old, ...NO_BRIEF }])
-  const { todo } = await store.update('old', { steps: ['Check the log'] })
-  assert.deepEqual(todo, { ...old, ...NO_BRIEF, steps: ['Check the log'], updatedAtIso: at(0) })
+  const { todo } = await store.update('old', { steps: [{ text: 'Check the log' }] })
+  assert.deepEqual(todo, { ...old, ...NO_BRIEF, steps: [{ text: 'Check the log', status: 'todo' }], updatedAtIso: at(0) })
   assert.deepEqual(JSON.parse(await readFile(stateFilePath, 'utf8')).todos, [todo])
 })
 
@@ -260,7 +261,7 @@ test("keeps a suggested task's brief, stamps its updates and appends to it witho
 test("parses a brief's lists strictly, naming what is wrong", () => {
   const brief = (fields) => parseNewTodo({ text: 'x', ...fields })
   assert.deepEqual(brief({}), { text: 'x', note: null, cwd: null, dueAtIso: null }, 'lists left out stay out')
-  assert.deepEqual(brief({ steps: [' One ', '   ', 'Two'] }).steps, ['One', 'Two'])
+  assert.deepEqual(brief({ steps: [' One ', '   ', 'Two'] }).steps, [{ text: 'One' }, { text: 'Two' }])
   assert.deepEqual(brief({ resources: [{ link: 'https://example.com/a b' }] }).resources[0].link, { kind: 'url', target: 'https://example.com/a%20b' })
   assert.deepEqual(brief({ resources: ['~/notes/trip.md'] }).resources[0].link, { kind: 'file', target: '~/notes/trip.md' })
   assert.equal(brief({ updates: [{ text: 'x', link: '' }] }).updates[0].link, null)
@@ -294,11 +295,11 @@ test('text past its limit is cut at a word with "…", and lists past theirs kee
     resources: Array.from({ length: MAX_TODO_RESOURCES + 1 }, (_, index) => ({ link: `https://example.com/${String(index)}`, label: words(40) })),
   }, shortened)
 
-  for (const [text, limit] of [[todo.text, MAX_TODO_TEXT_LENGTH], [todo.note, MAX_TODO_NOTE_LENGTH], [todo.steps[0], MAX_TODO_STEP_LENGTH]]) {
+  for (const [text, limit] of [[todo.text, MAX_TODO_TEXT_LENGTH], [todo.note, MAX_TODO_NOTE_LENGTH], [todo.steps[0].text, MAX_TODO_STEP_LENGTH]]) {
     assert.ok(text.length <= limit, `${String(text.length)} <= ${String(limit)}`)
     assert.match(text, /^word0 word1 .* word\d+…$/u, 'cut after a whole word')
   }
-  assert.deepEqual(todo.steps.slice(1, 3), ['Short step', 'Step 0'], 'what fits stays as it was')
+  assert.deepEqual(todo.steps.slice(1, 3), [{ text: 'Short step' }, { text: 'Step 0' }], 'what fits stays as it was')
   assert.equal(todo.steps.length, MAX_TODO_STEPS, 'the first steps are kept')
   assert.equal(todo.updates.length, MAX_TODO_UPDATES, 'the newest updates are kept')
   assert.equal(todo.updates[0].text, 'Update 2')
@@ -314,8 +315,53 @@ test('text past its limit is cut at a word with "…", and lists past theirs kee
   const patched = []
   assert.equal(parseTodoPatch({ note: 'n'.repeat(MAX_TODO_NOTE_LENGTH + 1) }, patched).note.length, MAX_TODO_NOTE_LENGTH, 'one long word is cut where it must be')
   assert.deepEqual(patched, [{ field: 'note', limit: MAX_TODO_NOTE_LENGTH }])
-  assert.deepEqual(parseNewTodo({ text: 'Fits', steps: ['One'] }, patched), draft('Fits', { steps: ['One'] }))
+  assert.deepEqual(parseNewTodo({ text: 'Fits', steps: ['One'] }, patched), draft('Fits', { steps: [{ text: 'One' }] }))
   assert.equal(patched.length, 1, 'nothing that fits is noted')
+})
+
+test("a task's steps are live: each has a status and, once done, a result; old steps read as still to do", async (t) => {
+  const { stateFilePath } = await scratchFile(t)
+  await writeFile(stateFilePath, JSON.stringify({ todos: [storedTodo('car', {
+    suggestedByThreadId: 'chat-1',
+    steps: ['Compare winter cars', { text: 'Pick the pickup point', status: 'doing' }, { text: 'Book the car', status: 'nonsense' }],
+  })] }))
+  const store = new TodoStore({ stateFilePath, now: tickingClock() })
+  const [saved] = await store.list()
+  assert.deepEqual(saved.steps, [
+    { text: 'Compare winter cars', status: 'todo' },
+    { text: 'Pick the pickup point', status: 'doing' },
+    { text: 'Book the car', status: 'todo' },
+  ], "old steps saved as words, and a status the store doesn't know, read as still to do")
+
+  // A chat ticks one step off alone: the rest stay as they were.
+  const ticked = (await store.update('car', { steps: parseTodoPatch({ steps: [{ text: 'compare  winter cars', status: 'done', result: 'The JR Fit is cheapest, S$419' }] }).steps })).todo
+  assert.deepEqual(ticked.steps, [
+    { text: 'Compare winter cars', status: 'done', result: 'The JR Fit is cheapest, S$419' },
+    { text: 'Pick the pickup point', status: 'doing' },
+    { text: 'Book the car', status: 'todo' },
+  ], 'matched by its words, whatever the case and spacing')
+
+  // A new list replaces the steps; a step with the same words keeps its status and result.
+  const replaced = (await store.update('car', { steps: parseTodoPatch({ steps: ['Compare winter cars', 'Book the car at Iiyama'] }).steps })).todo
+  assert.deepEqual(replaced.steps, [
+    { text: 'Compare winter cars', status: 'done', result: 'The JR Fit is cheapest, S$419' },
+    { text: 'Book the car at Iiyama', status: 'todo' },
+  ])
+  const cleared = (await store.update('car', { steps: parseTodoPatch({ steps: [{ text: 'Compare winter cars', status: 'doing', result: '' }] }).steps })).todo
+  assert.deepEqual(cleared.steps[0], { text: 'Compare winter cars', status: 'doing' }, 'an empty result clears it')
+  assert.deepEqual((await new TodoStore({ stateFilePath }).list())[0].steps, cleared.steps, 'kept across a reload')
+
+  const shortened = []
+  const long = parseTodoPatch({ steps: [{ text: 'Check the log', status: 'done', result: `${'word '.repeat(80)}end` }] }, shortened)
+  assert.ok(long.steps[0].result.length <= MAX_TODO_STEP_RESULT_LENGTH && long.steps[0].result.endsWith('…'), 'a long result is cut at a word')
+  assert.deepEqual(shortened, [{ field: 'steps[0].result', limit: MAX_TODO_STEP_RESULT_LENGTH }])
+  for (const [steps, message] of [
+    [[{ text: 'Check', status: 'finished' }], /steps\[0\]\.status must be one of todo, doing, done, skipped/u],
+    [[7], /steps\[0\] must be the step's words, or an object with text/u],
+    [[{ text: 'Check', result: 7 }], /steps\[0\]\.result must be a string/u],
+  ]) {
+    assert.throws(() => parseTodoPatch({ steps }), (error) => error instanceof TodoInputError && message.test(error.message), JSON.stringify(steps))
+  }
 })
 
 test('stored briefs drop entries that no longer parse, one by one', async (t) => {
@@ -329,7 +375,7 @@ test('stored briefs drop entries that no longer parse, one by one', async (t) =>
 
   const [todo] = await new TodoStore({ stateFilePath }).list()
   assert.equal(todo.suggestedByThreadId, 'chat-1')
-  assert.deepEqual(todo.steps, ['Good step'])
+  assert.deepEqual(todo.steps, [{ text: 'Good step', status: 'todo' }], 'a step saved as its words alone is still to do')
   assert.deepEqual(todo.updates, [{ text: 'Good', source: 'mail', atIso: at(3), link: { kind: 'chat', target: 'chat-2' } }])
   assert.deepEqual(todo.resources, [{ label: 'Good', detail: null, link: { kind: 'url', target: 'https://example.com/' } }])
 })

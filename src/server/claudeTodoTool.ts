@@ -1,9 +1,9 @@
 import { z } from 'zod'
-import { TODO_TOOL_NAME } from '../api/chatTasks'
+import { TODO_STEP_STATUSES, TODO_TOOL_NAME } from '../api/chatTasks'
 import type { ClaudeHostTool } from './claudeBackend'
 import { SCHEDULE_CHAT_MODES } from '../types/schedules'
 import { REPEAT_EVERY } from './taskSchedules'
-import { TODO_ACTIONS, TODO_DYNAMIC_TOOL_SPEC, TODO_TOOL_INSTRUCTIONS, type TodoTool } from './todoTool'
+import { STEP_RESULT_DESCRIPTION, TODO_ACTIONS, TODO_DYNAMIC_TOOL_SPEC, TODO_TOOL_INSTRUCTIONS, type TodoTool } from './todoTool'
 
 const { properties } = TODO_DYNAMIC_TOOL_SPEC.inputSchema
 const updateFields = properties.updates.items.properties
@@ -32,7 +32,14 @@ export function createClaudeTodoTool(tool: TodoTool): ClaudeHostTool {
       separate: z.boolean().optional().describe(properties.separate.description),
       dueAtIso: z.string().optional().describe(properties.dueAtIso.description),
       cwd: z.string().optional().describe(properties.cwd.description),
-      steps: z.array(z.string()).optional().describe(properties.steps.description),
+      steps: z.array(z.union([
+        z.string(),
+        z.object({
+          text: z.string(),
+          status: z.enum(TODO_STEP_STATUSES).optional(),
+          result: z.string().optional().describe(STEP_RESULT_DESCRIPTION),
+        }),
+      ])).optional().describe(properties.steps.description),
       updates: z.array(z.object({
         text: z.string().describe(updateFields.text.description),
         source: z.string().optional().describe(updateFields.source.description),

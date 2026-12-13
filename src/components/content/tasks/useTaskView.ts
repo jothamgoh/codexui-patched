@@ -47,7 +47,7 @@ export function useTaskView(todoId: Readonly<Ref<string | null>>, options: { thr
     const item = todo.value
     if (!item?.threadId) return null
     const row = taskStates?.rowsById.value.get(item.id)
-    const state = row ? { label: row.stateLabel, tone: TASK_STATE_TONES[row.state], update: row.update } : { label: 'Started', tone: 'quiet' as const, update: '' }
+    const state = row ? { label: row.stateLabel, state: row.state, tone: TASK_STATE_TONES[row.state], update: row.update } : { label: 'Started', state: 'started' as const, tone: 'quiet' as const, update: '' }
     return { ...state, agent: item.threadId.startsWith('claude-') ? 'Claude' : 'Codex' }
   })
 

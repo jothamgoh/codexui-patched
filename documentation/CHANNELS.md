@@ -145,6 +145,19 @@ Telegram. Rows never name a chat or a tool: a working task says its line or its
 latest update, one waiting on the user says the exact question or approval (its
 chat's newest open decision card folds into its row), a queued one why it waits.
 
+## A task's steps
+
+A task has up to 8 steps, each its words, where it stands (to do, doing, done
+or skipped) and, once done, a short result (`TodoStep` in
+`src/api/chatTasks.ts`). The task's chat ticks them with `update` as each
+starts and ends: steps it already has, given alone, change alone, and any
+other list replaces them, each keeping the status of a step with the same
+words. Steps saved as words alone read as still to do. The task's page says
+"Suggested steps" before it starts, "What Claude is doing" while it runs, with
+the step at work spinning, and "What Claude did" once it is over, done steps
+ticked with their result in grey. A chat that never ticks them has its
+TodoWrite plan mapped onto them.
+
 ## Finishing a task
 
 A task a chat suggested or started ends its brief by asking that chat to finish

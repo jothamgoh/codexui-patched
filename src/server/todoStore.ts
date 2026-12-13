@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto'
 import { readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { basename } from 'node:path'
-import type { TodoCompletedBy, TodoHeadline, TodoItem, TodoLink, TodoMade, TodoMadeDraft, TodoPatch, TodoQueue, TodoResource, TodoUpdate, TodoUpdateDraft } from '../api/chatTasks'
+import { TODO_STEP_STATUSES, type TodoCompletedBy, type TodoHeadline, type TodoItem, type TodoLink, type TodoMade, type TodoMadeDraft, type TodoPatch, type TodoQueue, type TodoResource, type TodoStepStatus, type TodoUpdate, type TodoUpdateDraft } from '../api/chatTasks'
 import { clipAtWord, type Shortening } from '../utils/clipText'
 import { classifyTodoLink } from '../utils/taskLinks'
+import { isStepStatus, mergeSteps, readSteps, type TodoStepDraft } from '../utils/taskSteps'
 
 /*
  * Text longer than its limit is cut at a word with "…" and lists longer than theirs keep their
@@ -23,6 +24,8 @@ export const MAX_TODO_HEADLINE_LENGTH = 200
 /** A list keeps its first steps past this. */
 export const MAX_TODO_STEPS = 8
 export const MAX_TODO_STEP_LENGTH = 200
+/** A done step's result is a short grey line under it: longer ones are cut at a word. */
+export const MAX_TODO_STEP_RESULT_LENGTH = 200
 /** Past this, adding an update drops the oldest. */
 export const MAX_TODO_UPDATES = 20
 export const MAX_TODO_UPDATE_LENGTH = 500
@@ -48,7 +51,7 @@ export type NewTodo = Pick<TodoItem, 'text' | 'note' | 'cwd' | 'dueAtIso'> & {
   follow?: boolean
   /** Queued by the chat that adds it, which starts it itself later. */
   queued?: TodoQueue
-  steps?: string[]
+  steps?: TodoStepDraft[]
   updates?: TodoUpdateDraft[]
   resources?: TodoResource[]
   /** What it made, from a chat's todo_update only: pages never send paths. */
@@ -80,7 +83,7 @@ export type TodoStoreChange = {
  * review (ready), say it is the user's own to-do (userDoes), and leave instructions for its chat
  * (null clears them).
  */
-export type TodoStorePatch = TodoPatch & {
+export type TodoStorePatch = ParsedTodoPatch & {
   channelId?: string | null
   suggestedByThreadId?: string | null
   queued?: TodoQueue | null
@@ -91,6 +94,8 @@ export type TodoStorePatch = TodoPatch & {
   userDoes?: boolean
   instructions?: string | null
 }
+/** A page's or a chat's patch once read: its steps as drafts, which keep the status of steps with their words. */
+export type ParsedTodoPatch = Omit<TodoPatch, 'steps'> & { steps?: TodoStepDraft[] }
 /** A patch, or one worked out from the to-do as it is now: how additions append without a race. */
 export type TodoPatchInput = TodoStorePatch | ((current: TodoItem) => TodoStorePatch)
 
@@ -198,10 +203,30 @@ function keepAtMost<T>(entries: T[], name: string, max: number, kept: 'first' | 
   return kept === 'first' ? entries.slice(0, max) : entries.slice(-max)
 }
 
-/** Each step one short line; blank ones are dropped, and the first MAX_TODO_STEPS kept. */
-export function parseSteps(value: unknown, shortened: Shortening[] = []): string[] {
-  const steps = readList(value, 'steps').flatMap((entry, index) =>
-    readOptionalString(entry, `steps[${index.toString()}]`, MAX_TODO_STEP_LENGTH, shortened) ?? [])
+/** A step's status as given; left out, the step keeps the status of the step with its words. */
+function readStepStatus(value: unknown, name: string): TodoStepStatus | undefined {
+  if (value === undefined || value === null) return undefined
+  if (!isStepStatus(value)) throw new TodoInputError(`${name} must be one of ${TODO_STEP_STATUSES.join(', ')}.`)
+  return value
+}
+
+/**
+ * Each step one short line, as its words or as { text, status?, result? }: blank ones are dropped,
+ * and the first MAX_TODO_STEPS kept. A result past MAX_TODO_STEP_RESULT_LENGTH is cut at a word;
+ * an empty one clears the step's result, and one left out keeps it.
+ */
+export function parseSteps(value: unknown, shortened: Shortening[] = []): TodoStepDraft[] {
+  const steps = readList(value, 'steps').flatMap((entry, index): TodoStepDraft[] => {
+    const name = `steps[${index.toString()}]`
+    const record = typeof entry === 'string' ? null : asRecord(entry)
+    if (typeof entry !== 'string' && !record) throw new TodoInputError(`${name} must be the step's words, or an object with text.`)
+    const text = readOptionalString(record ? record.text : entry, record ? `${name}.text` : name, MAX_TODO_STEP_LENGTH, shortened)
+    if (!text) return []
+    if (!record) return [{ text }]
+    const status = readStepStatus(record.status, `${name}.status`)
+    const result = record.result === undefined ? undefined : readOptionalString(record.result, `${name}.result`, MAX_TODO_STEP_RESULT_LENGTH, shortened)
+    return [{ text, ...(status ? { status } : {}), ...(result === undefined ? {} : { result }) }]
+  })
   return keepAtMost(steps, 'steps', MAX_TODO_STEPS, 'first', shortened)
 }
 
@@ -322,7 +347,7 @@ export function parseNewTodo(value: unknown, shortened: Shortening[] = []): NewT
 }
 
 /** The fields a patch sets; fields it leaves out stay as they are. What was shortened goes in `shortened`. */
-export function parseTodoPatch(value: unknown, shortened: Shortening[] = []): TodoPatch {
+export function parseTodoPatch(value: unknown, shortened: Shortening[] = []): ParsedTodoPatch {
   const record = asRecord(value)
   if (!record) throw new TodoInputError('Expected a JSON object.')
   const completed = record.completed
@@ -489,7 +514,8 @@ function normalizeTodo(value: unknown): TodoItem | null {
     ...(readyAtIso ? { readyAtIso } : {}),
     // Suggested to-dos saved before following existed are followed, as new ones are.
     follow: storedString(record.suggestedByThreadId) !== null && record.follow !== false,
-    steps: storedEntries(record.steps, (entry) => parseSteps([entry])).slice(0, MAX_TODO_STEPS),
+    // Steps saved before they had a status, or with one this version doesn't know, are still to do.
+    steps: readSteps(record.steps).slice(0, MAX_TODO_STEPS),
     updates: storedEntries(record.updates, storedUpdate).slice(-MAX_TODO_UPDATES),
     resources: storedEntries(record.resources, (entry) => parseResources([entry])).slice(-MAX_TODO_RESOURCES),
     // Left out for Everything, as on to-dos saved before channels.
@@ -631,7 +657,7 @@ export class TodoStore {
       ...(input.userDoes ? { userDoes: true as const } : {}),
       ...(input.headline ? { headline: { text: input.headline, atIso: nowIso } } : {}),
       follow: Boolean(input.suggestedByThreadId) && input.follow !== false,
-      steps: input.steps ?? [],
+      steps: mergeSteps([], input.steps ?? []),
       updates: stampUpdates(input.updates ?? [], nowIso),
       resources: input.resources ?? [],
       ...(input.channelId ? { channelId: input.channelId } : {}),
@@ -670,7 +696,7 @@ export class TodoStore {
         ...(patch.dueAtIso === undefined ? {} : { dueAtIso: patch.dueAtIso }),
         suggestedByThreadId,
         follow: Boolean(suggestedByThreadId) && (patch.follow ?? existing.follow),
-        ...(patch.steps === undefined ? {} : { steps: patch.steps.slice(0, MAX_TODO_STEPS) }),
+        ...(patch.steps === undefined ? {} : { steps: mergeSteps(existing.steps, patch.steps).slice(0, MAX_TODO_STEPS) }),
         ...(patch.updates === undefined ? {} : { updates: stampUpdates(patch.updates, nowIso).slice(-MAX_TODO_UPDATES) }),
         ...(patch.resources === undefined ? {} : { resources: patch.resources.slice(-MAX_TODO_RESOURCES) }),
       }

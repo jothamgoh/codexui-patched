@@ -59,22 +59,27 @@
       @update:model-value="emit('save', { todoId: todo.id, patch: { dueAtIso: $event } })"
     />
 
-    <section v-if="stepViews.length > 0" class="task-section" :aria-label="stepsTitle">
+    <section v-if="steps.length > 0" class="task-section" :aria-label="stepsTitle" data-task-steps :data-steps-phase="phase">
       <h2 class="task-section-title">{{ stepsTitle }}</h2>
       <ol class="task-steps">
-        <li v-for="step in stepViews" :key="step.key" class="task-step" :class="`is-${step.state}`">
+        <li v-for="step in steps" :key="step.key" class="task-step" :class="`is-${step.state}`">
           <span class="task-step-glyph" aria-hidden="true">
             <svg v-if="step.state === 'done'" viewBox="0 0 20 20" class="task-glyph-done"><circle cx="10" cy="10" r="8" /><path d="M6.4 10.3l2.4 2.3 4.8-4.9" /></svg>
             <svg v-else-if="step.state === 'working'" viewBox="0 0 20 20" class="task-glyph-working"><circle cx="10" cy="10" r="7.5" /></svg>
             <svg v-else-if="step.state === 'waiting'" viewBox="0 0 20 20" class="task-glyph-waiting"><circle cx="10" cy="10" r="7.5" /></svg>
+            <svg v-else-if="step.state === 'current'" viewBox="0 0 20 20" class="task-glyph-current"><circle cx="10" cy="10" r="7.5" /></svg>
+            <svg v-else-if="step.state === 'skipped'" viewBox="0 0 20 20" class="task-glyph-skipped"><circle cx="10" cy="10" r="7.5" /><path d="M6.8 10h6.4" /></svg>
             <svg v-else viewBox="0 0 20 20" class="task-glyph-todo"><circle cx="10" cy="10" r="7.5" /></svg>
           </span>
-          <span class="task-step-text">{{ step.text }}<span v-if="step.state !== 'todo'" class="sr-only"> ({{ STEP_STATE_WORDS[step.state] }})</span></span>
+          <span class="task-step-body">
+            <span class="task-step-text">{{ step.text }}<span v-if="step.state !== 'todo'" class="sr-only"> ({{ STEP_STATE_WORDS[step.state] }})</span></span>
+            <span v-if="step.result" class="task-step-result">{{ step.result }}</span>
+          </span>
         </li>
       </ol>
     </section>
 
-    <div v-if="stepViews.length > 0 && (todo.updates.length > 0 || resources.length > 0)" class="task-wave" aria-hidden="true" />
+    <div v-if="steps.length > 0 && (todo.updates.length > 0 || resources.length > 0)" class="task-wave" aria-hidden="true" />
 
     <section v-if="todo.updates.length > 0" class="task-section" aria-label="Decisions and updates">
       <h2 class="task-section-title">Decisions and updates</h2>
@@ -135,13 +140,15 @@ import { ArrowUpRight, CalendarDays, FileText, Globe, MessageCircle } from '@luc
 import type { TodoItem, TodoLink, TodoPatch } from '../../../api/chatTasks'
 import { isSuggestedTodo, taskTimeLabel, todoDue } from '../../../utils/inboxTasks'
 import type { InboxTone } from '../../../utils/notificationActivity'
-import { planProgress, type ChatPlan } from '../chat/plan'
+import type { TaskState } from '../../../utils/tasksView'
+import type { ChatPlan } from '../chat/plan'
 import DictationField from '../DictationField.vue'
+import { stepsHeading, stepsPhase, stepViews, type StepState } from './taskSteps'
 import TaskRepeatControl from './TaskRepeatControl.vue'
 import DueChips from './DueChips.vue'
 import TaskMadeSection from './TaskMadeSection.vue'
 
-export type TaskChatState = { label: string; tone: InboxTone; update: string; agent: 'Claude' | 'Codex' }
+export type TaskChatState = { label: string; state: TaskState; tone: InboxTone; update: string; agent: 'Claude' | 'Codex' }
 export type TaskResourceView = { key: string; title: string; detail: string; link: TodoLink }
 /**
  * An edit to one task, named by id: a brief saves as it closes, by when the page may show
@@ -149,20 +156,19 @@ export type TaskResourceView = { key: string; title: string; detail: string; lin
  */
 export type TaskEdit = { todoId: string; patch: TodoPatch }
 
-type StepState = 'todo' | 'working' | 'waiting' | 'current' | 'done'
-
 const STEP_STATE_WORDS: Record<Exclude<StepState, 'todo'>, string> = {
   working: 'in progress',
   waiting: 'waiting for you',
   current: 'next',
   done: 'done',
+  skipped: 'skipped',
 }
 
 /**
  * A task's brief, as Duet's task page lists it: the title and description (both editable in
- * place), when it was noticed, who follows it and when it is due, the suggested steps (once
- * started, its chat's plan with the current step lit), a wavy line, the decisions and updates
- * behind it, and the chats, files and links it came from. The task page shows it for a task not
+ * place), when it was noticed, who follows it and when it is due, its steps (taskSteps.ts:
+ * suggested, then what Claude is doing and did, ticked as its chat goes), a wavy line, the
+ * decisions and updates behind it, and the chats, files and links it came from. The task page shows it for a task not
  * started; a started task's conversation shows it under "Details".
  */
 const props = withDefaults(defineProps<{
@@ -202,26 +208,9 @@ const suggested = computed(() => isSuggestedTodo(props.todo))
 const nowDate = computed(() => new Date(props.now))
 const due = computed(() => todoDue(props.todo.dueAtIso, nowDate.value))
 const noticed = computed(() => taskTimeLabel(props.todo.createdAtIso, nowDate.value))
-const stepsTitle = computed(() => started.value ? `What ${props.chat?.agent ?? 'Claude'} is doing` : 'Suggested steps')
-
-/**
- * Before the start, the suggested steps. Once started, the chat's plan when it has one, its
- * current step lit as the chat is: working, waiting for Jo, or between replies.
- */
-const stepViews = computed<Array<{ key: string; text: string; state: StepState }>>(() => {
-  const plan = started.value ? props.plan : null
-  if (plan && plan.steps.length > 0) {
-    const current = planProgress(plan).number - 1
-    const tone = props.chat?.tone
-    const currentState: StepState = tone === 'working' ? 'working' : tone === 'attention' ? 'waiting' : 'current'
-    return plan.steps.map((step, index) => ({
-      key: `plan:${index.toString()}`,
-      text: step.status === 'inProgress' && step.activeText ? step.activeText : step.text,
-      state: step.status === 'completed' ? 'done' : index === current ? currentState : 'todo',
-    }))
-  }
-  return props.todo.steps.map((text, index) => ({ key: `step:${index.toString()}`, text, state: 'todo' }))
-})
+const phase = computed(() => stepsPhase({ started: started.value, done: Boolean(props.todo.completedAtIso), state: props.chat?.state ?? null }))
+const stepsTitle = computed(() => stepsHeading(phase.value, props.chat?.agent ?? 'Claude'))
+const steps = computed(() => stepViews({ steps: props.todo.steps, plan: started.value ? props.plan : null, phase: phase.value, tone: props.chat?.tone ?? null }))
 
 function fit(field: HTMLTextAreaElement | null | undefined): void {
   if (!field) return
@@ -544,16 +533,28 @@ defineExpose({ saveText, reset, typedTitle })
   stroke-width: 2;
 }
 
+.task-glyph-current {
+  stroke: var(--text-secondary);
+  stroke-width: 2;
+}
+
+/* Duet's done step: a grey filled circle with the tick cut out in the page's colour. */
 .task-glyph-done circle {
-  fill: color-mix(in srgb, var(--status-ready) 18%, transparent);
+  fill: var(--text-tertiary);
   stroke: none;
 }
 
 .task-glyph-done path {
-  stroke: var(--status-ready);
-  stroke-width: 1.8;
+  stroke: var(--task-page-bg, var(--content-bg));
+  stroke-width: 1.9;
   stroke-linecap: round;
   stroke-linejoin: round;
+}
+
+.task-glyph-skipped circle,
+.task-glyph-skipped path {
+  stroke: var(--text-faint);
+  stroke-linecap: round;
 }
 
 @keyframes task-spin {
@@ -570,7 +571,27 @@ defineExpose({ saveText, reset, typedTitle })
 }
 
 .task-step.is-done {
+  color: var(--text-secondary);
+}
+
+.task-step.is-skipped {
   color: var(--text-tertiary);
+}
+
+.task-step-body {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 2px;
+}
+
+/* What came of a done step, as Duet's grey line under it. */
+.task-step-result {
+  color: var(--text-tertiary);
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 1.38;
+  overflow-wrap: anywhere;
 }
 
 /* Duet's wavy rule between what Claude will do and what it knows. */

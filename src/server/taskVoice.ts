@@ -73,8 +73,11 @@ export function voiceRefusal(words: Words): string {
   if (typeof words.text === 'string') problems.push(...problemsIn('the title', words.text, true))
   if (typeof words.note === 'string') problems.push(...problemsIn('the note', words.note, false))
   if (Array.isArray(words.steps)) {
-    words.steps.forEach((step, index) => {
-      if (typeof step === 'string') problems.push(...problemsIn(`step ${String(index + 1)}`, step, false))
+    words.steps.forEach((step: unknown, index) => {
+      // A step is its words, or { text, status, result }: the user reads its words and its result.
+      const record = step !== null && typeof step === 'object' ? step as Record<string, unknown> : null
+      const said = typeof step === 'string' ? [step] : [record?.text, record?.result].filter((value): value is string => typeof value === 'string')
+      for (const text of said) problems.push(...problemsIn(`step ${String(index + 1)}`, text, false))
     })
   }
   if (problems.length === 0) return ''

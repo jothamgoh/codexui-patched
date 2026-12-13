@@ -1,4 +1,4 @@
-import { TODO_TOOL_NAME, todoPageHref, type TodoItem, type TodoQueue, type TodoResource } from '../api/chatTasks'
+import { TODO_STEP_STATUSES, TODO_TOOL_NAME, todoPageHref, type TodoItem, type TodoQueue, type TodoResource } from '../api/chatTasks'
 import { EVERYTHING_CHANNEL_ID, type Channel } from '../types/channels'
 import type { ReasoningEffort } from '../types/codex'
 import { DEFAULT_HOME_TIME_ZONE } from '../types/schedules'
@@ -23,6 +23,7 @@ export const MAX_TASK_MESSAGE_LENGTH = 16_000
 export const MAX_QUEUE_REASON_LENGTH = 120
 
 const LINK_DESCRIPTION = 'An http(s) URL, an absolute file path, or a chat id.'
+export const STEP_RESULT_DESCRIPTION = 'For a done step: what came of it, in a few words.'
 
 export const TODO_DYNAMIC_TOOL_SPEC = {
   name: TODO_TOOL_NAME,
@@ -30,7 +31,7 @@ export const TODO_DYNAMIC_TOOL_SPEC = {
     "Manage the user's Tasks list in CodexUI. Every task is the user's: work they asked for (one task per ask), something only they can do, or an idea they'd want for their own life or work. Never add one for your own steps, fixes, tests, checks or follow-ups: those go in the steps and updates of the task you're working on. "
     + "Write to the user in plain words, with the real numbers and dates: they read text, note and steps as written. text is their outcome as one plain action, with no file names or paths (\"Book the Nagano rental car\", not \"Car booking\" or \"Run the car search\"); the note speaks to them about why it matters now, what you'll do, and what stays theirs (\"Your Madarao stay runs 23 to 30 Jan. Once you start, I'll compare winter cars and pickup points, and leave the booking to you.\"). How the task's chat should do the work, such as files to write or how to finish, goes in instructions, which only that chat reads. "
     + 'add puts an idea on their list for them to start, or with userDoes: true their own to-do (paying a bill, signing in on their phone, a reminder they asked for). start runs work the user asked for in a new Claude chat whose first message is the task\'s brief; with here: true, you work on it in this chat; add with queue: true and a queueReason starts it later. message sends a follow-up to a started task\'s chat once it is not replying. repeat runs a task again on a schedule the user asks for. '
-    + "While you work on a task, keep its headline current: one line on their list about what matters now, such as what you're doing (\"Comparing winter cars for 23 to 30 Jan\"), what you need from them (\"Which car should I book, the JR Fit or the Toyota?\"), or what's ready (\"Your unsubscribe reply to Citibank is ready to send\"). Add decisions and updates with update. "
+    + "While you work on a task, keep its headline current: one line on their list about what matters now, such as what you're doing (\"Comparing winter cars for 23 to 30 Jan\"), what you need from them (\"Which car should I book, the JR Fit or the Toyota?\"), or what's ready (\"Your unsubscribe reply to Citibank is ready to send\"). Tick its steps as you go, and add decisions and updates with update. "
     + "Finish with complete and a headline saying what's ready when the work leaves the user something to look at, such as a report, draft, answer, file or list; a chore with nothing for them to see, such as a restart or a clean-up, completes with review: false. Your replies give the result itself, never the bookkeeping: don't describe the Tasks list, task states or clearing a task. "
     + "List what the work made with made when your file edits don't show it, such as renders, screenshots and pages you put online. Link each task you add or start in your reply with the markdown link the result gives. "
     + 'You follow the tasks you suggest or start: this chat gets a [Task] note each time the task\'s chat finishes a reply, and when someone else marks it done or deletes it; notes can share a message with [Inbox] answers. On a note, check the outcome, then do one thing: record a decision or update with update, post a review card with inbox_post when the user should sign off, or end your turn with one line that leads with the outcome. Don\'t repeat the outcome at length: the task\'s chat already alerted the user. list shows each task\'s state, line, channel and repeat; follow: false stops the notes.',
@@ -76,8 +77,22 @@ export const TODO_DYNAMIC_TOOL_SPEC = {
       cwd: { type: 'string', description: "The folder its chat should start in. add uses this chat's folder when it is left out." },
       steps: {
         type: 'array',
-        items: { type: 'string' },
-        description: "Suggested steps: 2 to 5 short actions you would take once the user starts it, each under 200 characters (\"Compare winter cars with snow tyres for 23 to 30 Jan\"). update replaces the list.",
+        items: {
+          anyOf: [
+            { type: 'string' },
+            {
+              type: 'object',
+              additionalProperties: false,
+              required: ['text'],
+              properties: {
+                text: { type: 'string' },
+                status: { type: 'string', enum: [...TODO_STEP_STATUSES] },
+                result: { type: 'string', description: STEP_RESULT_DESCRIPTION },
+              },
+            },
+          ],
+        },
+        description: "Steps: 2 to 5 short actions the user would see happen, never tool calls, each under 200 characters (\"Compare winter cars with snow tyres for 23 to 30 Jan\"). While you work on the task, give each step its status as it starts and ends (doing, done or skipped), and a done step a short result (\"The JR Fit is cheapest, S$419\"). Steps it has, given alone, change alone; any other list replaces them.",
       },
       updates: {
         type: 'array',
@@ -327,6 +342,7 @@ function describeTodos(todos: TodoItem[], progress: Map<string, TaskProgress>, t
         ...(repeats.has(todo.id) ? { repeat: repeats.get(todo.id) } : {}),
         cwd: todo.cwd,
         steps: todo.steps.length,
+        ...(todo.steps.some((step) => step.status === 'done') ? { stepsDone: todo.steps.filter((step) => step.status === 'done').length } : {}),
         updates: todo.updates.length,
         ...(todo.made ? { made: todo.made.length } : {}),
       }

@@ -16,6 +16,7 @@ import {
 } from '../api/chatTasks'
 import { subscribeCodexInPageNotifications } from '../api/codexGateway'
 import { arrivedTodoIds } from '../utils/inboxTasks'
+import { mergeSteps, readSteps } from '../utils/taskSteps'
 
 /**
  * Jo's to-dos, one copy for the page: the server's list kept live by `codexui/todos/updated`
@@ -54,7 +55,7 @@ function readBrief(raw: Record<string, unknown>): Pick<TodoItem, 'suggestedByThr
   return {
     suggestedByThreadId: text(raw.suggestedByThreadId),
     follow: raw.follow === true,
-    steps: Array.isArray(raw.steps) ? raw.steps.filter((step): step is string => typeof step === 'string' && step.trim() !== '') : [],
+    steps: readSteps(raw.steps),
     updates: list(raw.updates).flatMap((entry): TodoUpdate[] => typeof entry.text === 'string' && entry.text.trim()
       ? [{ text: entry.text, source: text(entry.source), atIso: text(entry.atIso) ?? '', link: isLink(entry.link) ? entry.link : null }]
       : []),
@@ -252,7 +253,7 @@ function patched(todo: TodoItem, patch: TodoPatch): TodoItem {
     delete next.readyAtIso
     if (!patch.completed && todo.completedAtIso) delete next.headline
   }
-  if (patch.steps !== undefined) next.steps = patch.steps
+  if (patch.steps !== undefined) next.steps = mergeSteps(todo.steps, patch.steps.map((step) => typeof step === 'string' ? { text: step } : step))
   if (patch.updates !== undefined) next.updates = patch.updates.map((update) => ({ ...update, atIso: update.atIso ?? next.updatedAtIso }))
   if (patch.resources !== undefined) next.resources = patch.resources
   return next

@@ -129,7 +129,7 @@ const suggestedTask = {
   text: 'Book the Nagano rental car',
   note: "Your Madarao stay runs 23 to 30 Jan. Once you start, I'll compare winter cars and pickup points, and leave the booking to you.",
   suggestedByThreadId: REVIEW_CHAT,
-  steps: ['Compare winter cars with snow tyres for 23 to 30 Jan', 'Pick the best pickup point', 'Book the car once you choose one'],
+  steps: ['Compare winter cars with snow tyres for 23 to 30 Jan', 'Pick the best pickup point', 'Book the car once you choose one'].map((text) => ({ text, status: 'todo' })),
   updates: [
     { text: 'Stay booked for 23 to 30 Jan, two guests (mail, 2 Dec)', source: 'Finance Tracker', atIso: '2026-12-12T00:24:00.000Z', link: { kind: 'url', target: 'https://example.com/stay' } },
     { text: 'Mac Mini review listed the car as unbooked (11 Dec)', source: 'Mac Mini session', atIso: '2026-12-12T00:24:00.000Z', link: { kind: 'chat', target: REVIEW_CHAT } },
@@ -157,7 +157,7 @@ test("a chat started from a suggested task gets its whole brief, its chats as in
     ['Resources:', `- [Mac Mini \\[workspace\\] review](#/thread/${REVIEW_CHAT})`, '- Trip plan: /work/trip/plan.md', '- Tabirai [JP]: https://example.com/cars'].join('\n'),
     [
       "This task is the user's, and you run it. Each time where it stands changes, set its headline with todo_update update: one line in their words on what you're doing, what you need from them, or what's ready.",
-      'Add decisions and updates as you go; your own steps, checks and follow-ups go there, not in new tasks.',
+      'Tick its steps with update as each starts and ends, a done one with a short result, and add decisions and updates as you go; your own steps, checks and follow-ups go there, not in new tasks.',
       "When the work is done, finish with todo_update complete (your own task needs no todoId) and a headline saying what's ready; a chore with nothing for them to see completes with review: false.",
       "If they must sign off on something that can't be undone, such as a draft to send or a purchase, also post a review card with inbox_post: approving it marks the task done.",
       "Reply with the result itself, as you would to someone reading on a phone: lead with it, give the real numbers and dates, and say what you didn't do and any step left for them, such as sending a draft.",

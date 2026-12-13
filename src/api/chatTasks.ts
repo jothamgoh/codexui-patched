@@ -58,6 +58,24 @@ export type TodoMade = {
 /** A made item as a chat sends it: the server stamps the time when `atIso` is missing. */
 export type TodoMadeDraft = Omit<TodoMade, 'atIso'> & { atIso: string | null }
 
+/** Where one step of a task stands: still to do, being done now, done, or skipped. */
+export const TODO_STEP_STATUSES = ['todo', 'doing', 'done', 'skipped'] as const
+export type TodoStepStatus = (typeof TODO_STEP_STATUSES)[number]
+
+/**
+ * One step of a task, as Duet lists them: what Claude does, written to Jo ("Compare winter cars for
+ * 23 to 30 Jan"), where it stands, and once done what came of it ("The JR Fit is cheapest, S$419").
+ * Steps saved before they had a status read as still to do.
+ */
+export type TodoStep = { text: string; status: TodoStepStatus; result?: string }
+
+/**
+ * A step as a chat or a page sends it: its words alone, as steps were before they had a status, or
+ * with a status and a result. Left out, the status and result stay as the step with those words has
+ * them; an empty result clears it.
+ */
+export type TodoStepInput = string | { text: string; status?: TodoStepStatus; result?: string | null }
+
 /**
  * Who ticked a to-do off: the user (on a page, or by approving a review its chat posted), or a
  * chat with todo_update, such as the task's own chat once its work is done.
@@ -142,8 +160,11 @@ export type TodoItem = {
    * false for Jo's own to-dos.
    */
   follow: boolean
-  /** "Suggested steps": what the chat would do once started. */
-  steps: string[]
+  /**
+   * Its steps: before it starts, "Suggested steps"; then what its chat is doing and did, each
+   * ticked as its chat goes (TodoStep).
+   */
+  steps: TodoStep[]
   /** "Decisions and updates", oldest first. */
   updates: TodoUpdate[]
   resources: TodoResource[]
@@ -163,8 +184,8 @@ export type TodoPatch = {
   dueAtIso?: string | null
   /** Only a suggested to-do can be followed. */
   follow?: boolean
-  /** Each list replaces the to-do's own. */
-  steps?: string[]
+  /** Each list replaces the to-do's own; steps keep the status of a step with the same words. */
+  steps?: TodoStepInput[]
   updates?: TodoUpdateDraft[]
   resources?: TodoResource[]
 }

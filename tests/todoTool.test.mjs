@@ -123,12 +123,32 @@ test('update adds updates and resources, replaces steps, and finds the to-do its
 
   assert.equal(await call({ action: 'update', updates: [{ text: 'Tabirai has a 4WD with snow tyres (14 Dec)', source: 'Tabirai', link: 'https://example.com/car' }], resources: [{ link: 'https://example.com/a' }, { link: '/work/trip/cars.md', label: 'Car comparison' }], steps: ['Pick the pickup point', 'Book it'] }, 'chat-work'), 'Updated: "Book the rental car".')
   const [todo] = await store.list()
-  assert.deepEqual(todo.steps, ['Pick the pickup point', 'Book it'])
+  assert.deepEqual(todo.steps, [{ text: 'Pick the pickup point', status: 'todo' }, { text: 'Book it', status: 'todo' }])
   assert.deepEqual(todo.updates.map((update) => update.text), ['Stay booked (mail, 2 Dec)', 'Tabirai has a 4WD with snow tyres (14 Dec)'])
   assert.deepEqual(todo.resources.map((resource) => resource.link.target), ['https://example.com/a', '/work/trip/cars.md'], 'a resource already listed is not added twice')
 
   const listed = JSON.parse(await call({ action: 'list' }))
   assert.deepEqual(listed.todos.map(({ state, chatId, steps, updates }) => ({ state, chatId, steps, updates })), [{ state: 'started', chatId: 'chat-work', steps: 2, updates: 2 }])
+})
+
+test("a task's chat ticks its steps with update: one alone, with a short result the user reads as written", async (t) => {
+  const { store, call } = await setUp(t)
+  await call({ action: 'add', text: 'Book the rental car', steps: ['Compare winter cars for 23 to 30 Jan', 'Pick the pickup point', 'Book the car once you choose one'] })
+  const [{ id }] = await store.list()
+  await store.update(id, { threadId: 'chat-work' })
+
+  assert.equal(await call({ action: 'update', steps: [{ text: 'Compare winter cars for 23 to 30 Jan', status: 'done', result: 'The JR Fit is cheapest, S$419' }, { text: 'Pick the pickup point', status: 'doing' }] }, 'chat-work'), 'Updated: "Book the rental car".')
+  assert.deepEqual((await store.list())[0].steps, [
+    { text: 'Compare winter cars for 23 to 30 Jan', status: 'done', result: 'The JR Fit is cheapest, S$419' },
+    { text: 'Pick the pickup point', status: 'doing' },
+    { text: 'Book the car once you choose one', status: 'todo' },
+  ], 'the steps it gave changed; the one it left out stays')
+  assert.deepEqual(JSON.parse(await call({ action: 'list' })).todos.map(({ steps, stepsDone }) => [steps, stepsDone]), [[3, 1]])
+
+  const refusal = await createTodoTool({ store, publish() {}, readThreadCwd: async () => '/work/app' }).run('chat-work', { action: 'update', steps: [{ text: 'Pick the pickup point', status: 'done', result: 'Listed it with todo_update made' }] }).catch((error) => error.message)
+  assert.match(refusal, /step 1 names todo_update/u, 'a result is read as written, so it names no tool either')
+  await assert.rejects(call({ action: 'update', todoId: id, steps: [{ text: 'Pick the pickup point', status: 'finished' }] }), /steps\[0\]\.status must be one of todo, doing, done, skipped/u)
+  assert.equal(TODO_DYNAMIC_TOOL_SPEC.inputSchema.properties.steps.description.includes('never tool calls'), true, 'steps are what the user would see happen')
 })
 
 test("made lists what a task's work made: add and update take it, an item listed again moves to the end, and list counts it", async (t) => {
@@ -217,15 +237,15 @@ test('a call with text past its limits is kept, cut at a word, and its answer sa
   assert.equal(reply, `Added "Test a sharper positioning" as an idea for the user to start. To-do id: ${todo.id}. `
     + 'Shortened to fit: steps[0] to 200 characters, cut at a word and ending in "…". '
     + `Its task page is #/?todo=${todo.id}; link it in your reply as [Test a sharper positioning](#/?todo=${todo.id})`)
-  assert.equal(todo.steps[0], 'Split our Stripe sales by product and channel for the last twelve months, including the Telegram bot, the website checkout and the school bulk licences, so we can see which of them grew, which fell…')
-  assert.equal(todo.steps[1], 'Fill in the five positioning parts')
+  assert.equal(todo.steps[0].text, 'Split our Stripe sales by product and channel for the last twelve months, including the Telegram bot, the website checkout and the school bulk licences, so we can see which of them grew, which fell…')
+  assert.equal(todo.steps[1].text, 'Fill in the five positioning parts')
 
   const nine = Array.from({ length: 9 }, (_, index) => `Step ${String(index + 1)}`)
   assert.equal(await call({ action: 'update', todoId: todo.id, note: 'n'.repeat(1001), steps: nine }),
     'Updated: "Test a sharper positioning". Shortened to fit: note to 1000 characters, cut at a word and ending in "…"; kept only the first 8 steps.')
   const [updated] = await store.list()
   assert.equal(updated.note.length, 1000)
-  assert.deepEqual(updated.steps, nine.slice(0, 8))
+  assert.deepEqual(updated.steps.map((step) => step.text), nine.slice(0, 8))
 
   assert.equal(await call({ action: 'update', todoId: todo.id, updates: [{ text: 'Sales fell in November (Stripe, 12 Dec)' }] }), 'Updated: "Test a sharper positioning".', 'nothing shortened, nothing said')
 })
@@ -312,7 +332,7 @@ test('Claude chats get the same tool, with the instructions in its description',
   assert.match(reply, /^Added "Reply to the landlord" as an idea for the user to start\. To-do id: ([0-9a-f-]{36})\. Its task page is #\/\?todo=\1; link it in your reply as \[Reply to the landlord\]\(#\/\?todo=\1\)$/u)
   assert.deepEqual(cwdLookups, ['chat-1'])
   const [added] = await store.list()
-  assert.deepEqual([added.cwd, added.suggestedByThreadId, added.steps], ['/work/app', 'chat-1', ['Draft the reply']])
+  assert.deepEqual([added.cwd, added.suggestedByThreadId, added.steps], ['/work/app', 'chat-1', [{ text: 'Draft the reply', status: 'todo' }]])
 })
 
 test('every Codex chat CodexUI starts gets the tool and its instructions', () => {
@@ -440,7 +460,7 @@ test("a chat working on a task can't add or start another unless it says the new
 
   // Its own work goes in its task.
   assert.equal(await tool.run('chat-t', { action: 'update', steps: ['Compare pickup points', 'Retry the search'], updates: [{ text: 'Iiyama has the most 4WDs (Tabirai, 13 Dec)' }] }), 'Updated: "Book the rental car".')
-  assert.deepEqual((await store.list())[0].steps, ['Compare pickup points', 'Retry the search'])
+  assert.deepEqual((await store.list())[0].steps.map((step) => step.text), ['Compare pickup points', 'Retry the search'])
 
   // Something of the user's beyond this task goes on their list once the chat says so.
   assert.match(await tool.run('chat-t', { action: 'add', text: 'Renew your passport before 20 Jan', userDoes: true, separate: true }), /^Added "Renew your passport before 20 Jan" as the user's own to-do\./u)

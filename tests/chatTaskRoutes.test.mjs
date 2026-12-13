@@ -207,13 +207,13 @@ test("POST and PATCH /codex-api/todos take a suggested task's brief", async (t) 
   })
   assert.equal(created.status, 200)
   const { todo } = created.body.data
-  assert.deepEqual(todo.steps, ['Compare winter cars', 'Pick the pickup point'])
+  assert.deepEqual(todo.steps, [{ text: 'Compare winter cars', status: 'todo' }, { text: 'Pick the pickup point', status: 'todo' }])
   assert.deepEqual(todo.updates, [{ text: 'Stay booked for 23 to 30 Jan (mail, 2 Dec)', source: 'Finance Tracker', atIso: NOW, link: { kind: 'url', target: 'https://example.com/stay' } }])
   assert.deepEqual(todo.resources, [{ label: 'Trip plan', detail: null, link: { kind: 'file', target: '/work/trip/plan.md' } }])
   assert.equal(todo.suggestedByThreadId, null, 'only a chat suggests; a request cannot claim to')
 
   const patched = await call('PATCH', `/codex-api/todos/${todo.id}`, { steps: ['Book it'], resources: [] })
-  assert.deepEqual([patched.body.data.todo.steps, patched.body.data.todo.resources, patched.body.data.todo.updates], [['Book it'], [], todo.updates])
+  assert.deepEqual([patched.body.data.todo.steps, patched.body.data.todo.resources, patched.body.data.todo.updates], [[{ text: 'Book it', status: 'todo' }], [], todo.updates])
 })
 
 test('a page cannot list what a task made: POST and PATCH /codex-api/todos leave made alone', async (t) => {

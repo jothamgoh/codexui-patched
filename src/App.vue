@@ -497,7 +497,7 @@
                   :turn-activity-label="composerTurnActivityLabel"
                   :is-turn-in-progress="isSelectedThreadInProgress" :is-interrupting-turn="isInterruptingTurn"
                   :placeholder="isTaskRoute ? 'Add a reply' : isChannelRoute && routeChannel ? `Message ${routeChannel.name}` : undefined"
-                  :channel-chat="Boolean(channelForThread(composerThreadContextId))"
+                  :calm="composerCalm"
                   new-chat-available
                   @new-chat="onStartNewThreadFromToolbar"
                   @submit="onSubmitThreadMessage" @update:selected-model="onSelectModel"
@@ -627,7 +627,8 @@ import { chatStatusReader, INBOX_STATE_TONES, shownInboxCards } from './utils/no
 import { refreshProviderHealth } from './composables/useProviderHealth'
 import BottomSheet from './components/ui/sheet/BottomSheet.vue'
 import { useChatDetailsSheet } from './composables/useChatDetailsSheet'
-import { chatHeaderStatus } from './utils/phoneChrome'
+import { chatHeaderStatus, isCalmChat } from './utils/phoneChrome'
+import { taskChatIds } from './utils/inboxTasks'
 import ThreadConversation from './components/content/ThreadConversation.vue'
 import ThreadComposer from './components/content/ThreadComposer.vue'
 import { useComposerDraftStore } from './stores/composerDrafts'
@@ -811,10 +812,13 @@ const decisionCardThreadIds = computed(() => {
 /** Channels' chats, by the channel's name. */
 const channelNameByThreadId = computed(() => Object.fromEntries(channelList.value.flatMap((channel) => channel.threadId ? [[channel.threadId, channel.name]] : [])))
 /** Started tasks' chats; a chat that took a task on itself (runHere) stays one of Jo's chats. */
-const taskChatThreadIds = computed(() => todosForTasks.value.flatMap((todo) => todo.threadId && !todo.runHere ? [todo.threadId] : []))
+const taskChatThreadIdSet = computed(() => taskChatIds(todosForTasks.value))
+const taskChatThreadIds = computed(() => [...taskChatThreadIdSet.value])
 // A chat blocked on the user's answer is not working.
 // A channel's chat lives under Channels, not among the chats; a deleted channel's chat comes back here.
 const channelThreadIds = computed(() => new Set(Object.keys(channelNameByThreadId.value)))
+/** Duet's calm composer, without the model and effort chips: a channel's chat, or a task's own chat. */
+const composerCalm = computed(() => isCalmChat(composerThreadContextId.value, { channelThreadIds: channelThreadIds.value, taskThreadIds: taskChatThreadIdSet.value }))
 const sidebarProjectGroups = computed<UiProjectGroup[]>(() => projectGroups.value.map((group) => ({
   ...group,
   threads: group.threads

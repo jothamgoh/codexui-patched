@@ -162,6 +162,20 @@ export function isSuggestedTodo(todo: Pick<TodoItem, 'suggestedByThreadId'> & Pa
   return Boolean(todo.suggestedByThreadId) && !todo.userDoes
 }
 
+/**
+ * The task whose own chat this is: the chat it was started as, whether it is working, waiting for
+ * review or done. A chat that took a task on itself among its other work (runHere) is no task's
+ * own chat. Null for every other chat.
+ */
+export function taskOfChat<T extends Pick<TodoItem, 'threadId' | 'runHere'>>(threadId: string, todos: readonly T[]): T | null {
+  return threadId ? todos.find((todo) => todo.threadId === threadId && !todo.runHere) ?? null : null
+}
+
+/** Every task's own chat (taskOfChat), whatever its task's state. */
+export function taskChatIds(todos: readonly Pick<TodoItem, 'threadId' | 'runHere'>[]): Set<string> {
+  return new Set(todos.flatMap((todo) => todo.threadId && !todo.runHere ? [todo.threadId] : []))
+}
+
 /** A chat's name in a brief: its title, cut short when a chat never got a short one. */
 const BRIEF_CHAT_NAME_LENGTH = 60
 

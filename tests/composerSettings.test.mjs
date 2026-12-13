@@ -30,14 +30,29 @@ globalThis.fetch = async () => ({
 })
 
 const { useChannels } = await loadModule('../src/composables/useChannels.ts')
-const { composerSettingsLayout, contextNote } = await loadModule('../src/utils/phoneChrome.ts')
+const { composerSettingsLayout, contextNote, isCalmChat } = await loadModule('../src/utils/phoneChrome.ts')
+const { taskChatIds } = await loadModule('../src/utils/inboxTasks.ts')
 
 const channels = useChannels()
 await channels.refresh()
 
-/** What the composer shows for a chat: App asks the channels snapshot, and the composer lays out by the answer. */
+function todo(id, overrides = {}) {
+  return { id, text: id, note: null, createdAtIso: '', updatedAtIso: '', completedAtIso: null, threadId: null, cwd: null, dueAtIso: null, suggestedByThreadId: 'claude-everything', follow: true, steps: [], updates: [], resources: [], ...overrides }
+}
+
+/** The tasks: one working in its own chat, one waiting for review, one done, one a chat took on itself, one not started. */
+const todos = [
+  todo('working', { threadId: 'claude-task-working' }),
+  todo('ready', { threadId: 'claude-task-ready', readyAtIso: '2026-12-13T09:00:00.000Z', headline: { text: 'Your heat pump note is ready to read', atIso: '2026-12-13T09:00:00.000Z' } }),
+  todo('done', { threadId: 'claude-task-done', completedAtIso: '2026-12-13T09:00:00.000Z', completedBy: { kind: 'chat', threadId: 'claude-task-done' } }),
+  todo('here', { threadId: 'claude-ordinary-working-here', runHere: true }),
+  todo('idea'),
+]
+
+/** What the composer shows for a chat: App decides whether it is calm, and the composer lays out by the answer. */
 function layoutFor(threadId, contextPercent = 10) {
-  return composerSettingsLayout({ isChannel: Boolean(channels.channelForThread(threadId)), contextPercent })
+  const channelThreadIds = new Set(channels.channels.value.flatMap((channel) => channel.threadId ? [channel.threadId] : []))
+  return composerSettingsLayout({ calm: isCalmChat(threadId, { channelThreadIds, taskThreadIds: taskChatIds(todos) }), contextPercent })
 }
 
 test('chips are hidden in a channel’s chat, which offers the model and effort in its "+" sheet', () => {
@@ -45,14 +60,22 @@ test('chips are hidden in a channel’s chat, which offers the model and effort 
   assert.deepEqual(layoutFor('claude-trip'), { chips: false, contextNote: false })
 })
 
+test('chips are hidden in a task’s own chat, whether the task is working, ready for review or done', () => {
+  for (const threadId of ['claude-task-working', 'claude-task-ready', 'claude-task-done']) {
+    assert.deepEqual(layoutFor(threadId), { chips: false, contextNote: false }, threadId)
+    assert.deepEqual(layoutFor(threadId, 82), { chips: false, contextNote: true }, `${threadId}, nearly full`)
+  }
+})
+
 test('chips are shown in ordinary chats, which have no "Model and effort" entry or context note', () => {
   // Names don't make a channel: a chat titled "Everything" is ordinary unless the snapshot names it.
-  for (const threadId of ['claude-ordinary', 'everything', 'Everything', '__new-thread__', '']) {
+  // A chat that took a task on itself (runHere) is still an ordinary chat, doing more than the task.
+  for (const threadId of ['claude-ordinary', 'claude-ordinary-working-here', 'idea', 'everything', 'Everything', '__new-thread__', '']) {
     assert.deepEqual(layoutFor(threadId, 90), { chips: true, contextNote: false }, threadId)
   }
 })
 
-test('a channel mentions its context use only once it passes 70%', () => {
+test('a calm chat mentions its context use only once it passes 70%', () => {
   assert.equal(layoutFor('claude-everything', null).contextNote, false, 'unknown use says nothing')
   assert.equal(layoutFor('claude-everything', 69).contextNote, false)
   assert.equal(layoutFor('claude-everything', 70).contextNote, true)

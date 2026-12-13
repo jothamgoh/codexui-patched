@@ -691,10 +691,10 @@ const props = defineProps<{
   /** Phones: offer "New chat" in the "+" sheet. */
   newChatAvailable?: boolean
   /**
-   * A channel's chat, as the channels snapshot names it: Claude Duet's calm composer, with the
-   * model and effort in the "+" sheet instead of chips.
+   * A channel's chat or a task's own chat, as App decides it (isCalmChat): Claude Duet's calm
+   * composer, with the model and effort in the "+" sheet instead of chips.
    */
-  channelChat?: boolean
+  calm?: boolean
   /** What the empty field says instead of naming the agent: "Add a reply" on a task's page. */
   placeholder?: string
 }>()
@@ -1116,10 +1116,10 @@ const contextUsageChip = computed<ComposerContextUsage | null>(() => {
 })
 
 const settingsLayout = computed(() => composerSettingsLayout({
-  isChannel: props.channelChat === true,
+  calm: props.calm === true,
   contextPercent: contextUsageChip.value ? contextUsage.value?.roundedPercent ?? null : null,
 }))
-/** A channel's "Model and effort" entry in the "+" sheet or menu, when the chat has a model or effort to pick. */
+/** A calm chat's "Model and effort" entry in the "+" sheet or menu, when the chat has a model or effort to pick. */
 const settingsEntry = computed<ComposerSettingsEntry | null>(() => {
   if (settingsLayout.value.chips) return null
   if (modelChoiceOptions.value.length === 0 && effortChoiceOptions.value.length === 0) return null
@@ -1377,7 +1377,7 @@ function openSkillsSheet(): void {
   isSkillsSheetOpen.value = true
 }
 
-/** A channel's "Model and effort", from the "+" sheet or a wide composer's "+" menu. */
+/** A calm chat's "Model and effort", from the "+" sheet or a wide composer's "+" menu. */
 function openModelSheet(): void {
   isAddSheetOpen.value = false
   isAttachMenuOpen.value = false
@@ -2574,7 +2574,7 @@ watch(
   color: var(--text-faint);
 }
 
-/* A channel's model and effort, under the attachments. */
+/* A calm chat's model and effort, under the attachments. */
 .thread-composer-attach-settings {
   @apply mt-1.5 border-t pt-1.5;
   border-color: var(--border-soft);

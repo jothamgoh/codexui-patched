@@ -540,3 +540,63 @@ test('add may give an idea its line for the row, why it matters now, apart from 
   await call({ action: 'add', text: 'Settle two personal year-end items' })
   assert.equal((await store.list())[0].headline, undefined, 'none unless given')
 })
+
+test('complete saves every field it takes in the same change: the steps ticked off, updates, what it made and the line', async (t) => {
+  const { store, tool } = await setUp(t)
+  await tool.run('chat-c', { action: 'add', text: 'Make a beach day packing list' })
+  const [task] = await store.list()
+  await store.update(task.id, { threadId: 'chat-t' })
+
+  // The call a live task chat made on 13 Dec, whose steps were dropped.
+  await tool.run('chat-t', {
+    action: 'complete',
+    headline: 'Your three-item beach list is ready',
+    steps: [{ text: 'Pick the three things you need most', status: 'done', result: 'Sunscreen, water, towel' }],
+    updates: [{ text: 'You asked for three items (chat, 13 Dec)' }],
+    made: [{ link: '/work/app/beach-list.md', label: 'Beach day list' }],
+  })
+  const ready = (await store.list())[0]
+  assert.deepEqual(ready.steps, [{ text: 'Pick the three things you need most', status: 'done', result: 'Sunscreen, water, towel' }])
+  assert.deepEqual(ready.updates.map((update) => update.text), ['You asked for three items (chat, 13 Dec)'])
+  assert.deepEqual(ready.made.map((entry) => [entry.label, entry.link.target]), [['Beach day list', '/work/app/beach-list.md']])
+  assert.equal(ready.headline.text, 'Your three-item beach list is ready')
+  assert.equal(ready.readyAtIso, '2026-12-12T09:00:00.000Z', 'and it waits for review')
+
+  // Once done, complete still saves what it gives.
+  await tool.run('chat-t', { action: 'complete', review: false })
+  assert.equal(await tool.run('chat-t', { action: 'complete', steps: [{ text: 'Pick the three things you need most', status: 'done', result: 'Sunscreen, water, hat' }] }),
+    '"Make a beach day packing list" was finished already. What you gave is saved on it.')
+  assert.equal((await store.list())[0].steps[0].result, 'Sunscreen, water, hat')
+  await assert.rejects(tool.run('chat-t', { action: 'complete', note: 'The user wants it short.' }), /Nothing was saved: the user reads/u, 'its words are checked as update checks them')
+})
+
+test('a field an action does not take is refused before anything is saved, saying which actions take it', async (t) => {
+  const { store, tool, published } = await setUp(t)
+  await tool.run('chat-1', { action: 'add', text: 'Renew the domain' })
+  const [kept] = await store.list()
+  const before = published.length
+
+  await assert.rejects(tool.run('chat-1', { action: 'update', todoId: kept.id, note: 'Due Friday.', review: false }), {
+    message: "Nothing was saved: update doesn't take review. It takes todoId, text, note, instructions, headline, userDoes, dueAtIso, cwd, steps, updates, resources, made, follow, queue, queueReason and reason. review goes with complete.",
+  })
+  await assert.rejects(tool.run('chat-1', { action: 'reopen', todoId: kept.id, headline: 'Back on it' }), /^Error: Nothing was saved: reopen doesn't take headline\. It takes todoId\. headline goes with add, complete or update\.$/u)
+  await assert.rejects(tool.run('chat-1', { action: 'complete', todoId: kept.id, queue: true }), /complete doesn't take queue\. .+ queue goes with add or update\./u)
+  await assert.rejects(tool.run('chat-1', { action: 'list', todoId: kept.id }), /^Error: Nothing was saved: list doesn't take todoId\. It takes no other fields\./u)
+  await assert.rejects(tool.run('chat-1', { action: 'add', text: 'Plan the trip', here: true }), /add doesn't take here\. .+ here goes with start\./u)
+  await assert.rejects(tool.run('chat-1', { action: 'start', todoId: kept.id, note: 'Use the cheaper registrar.' }), {
+    message: "Nothing was saved: start with a todoId doesn't take note. It takes todoId, here, instructions, follow and separate. To change the task, update it first, then start it.",
+  })
+  await assert.rejects(tool.run('chat-1', { action: 'update', todoId: kept.id, title: 'Renew it' }), /update doesn't take title\./u, 'a field no action takes is refused too')
+  assert.deepEqual(await store.list(), [kept], 'nothing changed')
+  assert.equal(published.length, before)
+  assert.match(await tool.run('chat-1', { action: 'update', todoId: kept.id, note: 'Due Friday.', review: undefined }), /^Updated/u, 'a field left undefined is no field')
+})
+
+test('start by id keeps the follow and instructions it is given, here or in a chat of its own', async (t) => {
+  const { store, tool } = await setUp(t)
+  await tool.run('chat-1', { action: 'add', text: 'Sort the photo library' })
+  const [task] = await store.list()
+  assert.match(await tool.run('chat-1', { action: 'start', todoId: task.id, here: true, instructions: 'Keep the originals.', follow: false }), /^You work on "Sort the photo library" here now/u)
+  const started = (await store.list())[0]
+  assert.deepEqual([started.instructions, started.follow, started.runHere], ['Keep the originals.', false, true])
+})

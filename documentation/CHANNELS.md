@@ -183,6 +183,11 @@ with the result itself, never the list's bookkeeping; `complete` answers
 working on the task, that leaves it Ready for review, with a line saying what's
 ready, until the user clears it with ✓ or a swipe; `review: false` closes a
 chore with nothing to look at at once, as `complete` from any other chat does.
+`complete` takes everything `update` takes, so a chat ticks off its last steps,
+adds updates and lists what it made in the same call, and all of it is saved
+with the finish. Every action refuses a field it doesn't take, before anything
+is saved, and says which actions take it ("review goes with complete"), so
+nothing a chat writes is dropped without a word.
 When the user must sign off on something that can't be undone, the chat also
 posts a review card: approving it marks the task done; asking for changes or
 rejecting leaves it open. Opening a result leaves it Ready for review, as Duet

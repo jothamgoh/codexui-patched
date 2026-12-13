@@ -1,4 +1,4 @@
-import { TODO_STEP_STATUSES, TODO_TOOL_NAME, todoPageHref, type TodoItem, type TodoQueue, type TodoResource } from '../api/chatTasks'
+import { TODO_STEP_STATUSES, TODO_TOOL_NAME, todoPageHref, type TodoItem, type TodoMadeDraft, type TodoQueue, type TodoResource, type TodoUpdateDraft } from '../api/chatTasks'
 import { EVERYTHING_CHANNEL_ID, type Channel } from '../types/channels'
 import type { ReasoningEffort } from '../types/codex'
 import { DEFAULT_HOME_TIME_ZONE } from '../types/schedules'
@@ -15,6 +15,60 @@ import { voiceRefusal } from './taskVoice'
 import { parseHeadline, parseInstructions, parseMade, parseNewTodo, parseResources, parseTodoPatch, parseUpdates, sameMadeLink, type NewTodo, type TodoChange, type TodoStore, type TodoStorePatch } from './todoStore'
 
 export const TODO_ACTIONS = ['add', 'list', 'complete', 'reopen', 'update', 'delete', 'start', 'message', 'repeat'] as const
+export type TodoAction = (typeof TODO_ACTIONS)[number]
+
+/** What every new task takes, from add or start. */
+const NEW_TASK_FIELDS = ['text', 'note', 'instructions', 'userDoes', 'dueAtIso', 'cwd', 'steps', 'updates', 'resources', 'follow', 'separate'] as const
+/** What update writes on a task, and complete with it as it finishes the task. */
+const CHANGE_FIELDS = ['text', 'note', 'instructions', 'headline', 'userDoes', 'dueAtIso', 'cwd', 'steps', 'updates', 'resources', 'made', 'follow'] as const
+const QUEUE_FIELDS = ['queue', 'queueReason', 'reason'] as const
+
+/**
+ * The fields each action takes besides `action`. A call that gives any other is refused before
+ * anything is saved (fieldRefusal), so nothing a chat wrote is ever dropped without a word.
+ */
+export const ACTION_FIELDS: Readonly<Record<TodoAction, readonly string[]>> = {
+  list: [],
+  add: [...NEW_TASK_FIELDS, 'headline', 'made', ...QUEUE_FIELDS],
+  start: [...NEW_TASK_FIELDS, 'todoId', 'here'],
+  update: ['todoId', ...CHANGE_FIELDS, ...QUEUE_FIELDS],
+  complete: ['todoId', ...CHANGE_FIELDS, 'review'],
+  reopen: ['todoId'],
+  delete: ['todoId'],
+  message: ['todoId', 'message'],
+  repeat: ['todoId', 'repeat'],
+}
+/** start with a todoId starts the task as it is: only these go with it. */
+const START_BY_ID_FIELDS = ['todoId', 'here', 'instructions', 'follow', 'separate'] as const
+
+function isTodoAction(value: string): value is TodoAction {
+  return (TODO_ACTIONS as readonly string[]).includes(value)
+}
+
+/** "a", "a and b", "a, b and c" (or "a, b or c"). */
+function listed(words: readonly string[], last = 'and'): string {
+  return words.length < 2 ? words.join('') : `${words.slice(0, -1).join(', ')} ${last} ${words.at(-1) ?? ''}`
+}
+
+/**
+ * Why a call can't go ahead because it gives fields its action doesn't take, saying which actions
+ * take them; '' when the action takes every field the call gives.
+ */
+export function fieldRefusal(action: TodoAction, args: Record<string, unknown>): string {
+  const byId = action === 'start' && typeof args.todoId === 'string' && args.todoId.trim() !== ''
+  const taken: readonly string[] = byId ? START_BY_ID_FIELDS : ACTION_FIELDS[action]
+  const extra = Object.keys(args).filter((key) => key !== 'action' && args[key] !== undefined && !taken.includes(key))
+  if (extra.length === 0) return ''
+  const elsewhere = extra.flatMap((field) => {
+    const actions = TODO_ACTIONS.filter((other) => other !== action && ACTION_FIELDS[other].includes(field))
+    return actions.length > 0 ? [`${field} goes with ${listed(actions, 'or')}`] : []
+  })
+  const hint = byId
+    ? 'To change the task, update it first, then start it.'
+    : elsewhere.length > 0 ? `${elsewhere.join('; ')}.` : ''
+  const takes = taken.length > 0 ? `It takes ${listed(taken)}.` : 'It takes no other fields.'
+  return [`Nothing was saved: ${action}${byId ? ' with a todoId' : ''} doesn't take ${listed(extra)}.`, takes, hint].filter(Boolean).join(' ')
+}
 
 /** How many tasks one reply may start, so a chat cannot start tasks in a loop. */
 export const MAX_STARTS_PER_TURN = 3
@@ -248,6 +302,8 @@ export type StartTaskInput = ({ todoId: string } | { create: NewTodo }) & {
   lead?: string
   /** Instructions for the new chat that replace the task's own (null clears them), kept on the task as it starts. */
   instructions?: string | null
+  /** Whether the chat that starts it follows it: true unless set, or as the task to create says. */
+  follow?: boolean
   /**
    * Where the task's chat runs when the task names no folder: its channel's, for a task the user
    * starts from Tasks, which no chat starts.
@@ -409,9 +465,62 @@ function readQueue(args: Record<string, unknown>, threadId: string): TodoQueue |
   return { byThreadId: threadId, reason: reason || null }
 }
 
-function readUserDoes(value: unknown): boolean {
-  if (typeof value !== 'boolean') throw new Error('userDoes must be true or false.')
+function readFlag(value: unknown, name: string): boolean {
+  if (typeof value !== 'boolean') throw new Error(`${name} must be true or false.`)
   return value
+}
+
+function readUserDoes(value: unknown): boolean {
+  return readFlag(value, 'userDoes')
+}
+
+/**
+ * What update writes on a task, and complete with it: the fields it sets, and what adds to its
+ * lists (updates, resources, made), read from a call before anything is saved.
+ */
+type TaskChanges = {
+  patch: TodoStorePatch
+  updates: TodoUpdateDraft[]
+  resources: TodoResource[]
+  made: TodoMadeDraft[]
+  /** A queue for the calling chat, null to take it off the queue, undefined to leave it. */
+  queued: TodoQueue | null | undefined
+}
+
+/** Reads what a call writes on a task (TaskChanges); throws why its words or values can't be saved. */
+function readChanges(args: Record<string, unknown>, threadId: string, shortened: Shortening[]): TaskChanges {
+  checkVoice(args)
+  return {
+    patch: {
+      ...parseTodoPatch({ text: args.text, note: args.note, dueAtIso: args.dueAtIso, cwd: args.cwd, steps: args.steps, follow: args.follow }, shortened),
+      ...(args.headline === undefined ? {} : { headline: parseHeadline(args.headline, shortened) }),
+      ...(args.userDoes === undefined ? {} : { userDoes: readUserDoes(args.userDoes) }),
+      ...(args.instructions === undefined ? {} : { instructions: parseInstructions(args.instructions) }),
+    },
+    updates: args.updates === undefined ? [] : parseUpdates(args.updates, shortened),
+    resources: args.resources === undefined ? [] : parseResources(args.resources, shortened),
+    made: args.made === undefined ? [] : parseMade(args.made, threadId || null, shortened),
+    queued: readQueue(args, threadId),
+  }
+}
+
+function hasChanges(changes: TaskChanges): boolean {
+  return Object.keys(changes.patch).length > 0 || changes.updates.length > 0 || changes.resources.length > 0 || changes.made.length > 0 || changes.queued !== undefined
+}
+
+/**
+ * The changes as a patch on the task as the store has it then, so additions never race: updates
+ * add to its list, a resource or made item listed again replaces the one before, as made anew.
+ */
+function applyChanges(changes: TaskChanges, current: TodoItem): TodoStorePatch {
+  const { patch, updates, resources, made, queued } = changes
+  return {
+    ...patch,
+    ...(queued === undefined ? {} : { queued }),
+    ...(updates.length > 0 ? { updates: [...current.updates, ...updates] } : {}),
+    ...(resources.length > 0 ? { resources: [...current.resources, ...resources.filter((resource) => !current.resources.some((known) => known.link.kind === resource.link.kind && known.link.target === resource.link.target))] } : {}),
+    ...(made.length > 0 ? { made: [...(current.made ?? []).filter((known) => !made.some((entry) => sameMadeLink(known, entry))), ...made] } : {}),
+  }
 }
 
 function readMessage(value: unknown): string {
@@ -548,7 +657,7 @@ export function createTodoTool(options: TodoToolOptions) {
         threadId: chat.threadId,
         cwd,
         ...(input.instructions === undefined ? {} : { instructions: input.instructions }),
-        ...(threadId ? { suggestedByThreadId: threadId, follow: true } : {}),
+        ...(threadId ? { suggestedByThreadId: threadId, follow: input.follow ?? fields?.follow ?? true } : {}),
         ...(input.reopen ? { completed: false } : {}),
         resources,
         ...(current.channelId || !channelId ? {} : { channelId }),
@@ -571,6 +680,11 @@ export function createTodoTool(options: TodoToolOptions) {
     if (todo?.completedAtIso) throw new Error(`"${todo.text}" is done. Reopen it with reopen before starting it again.`)
     if (todo?.runHere && todo.threadId === threadId) return `You work on "${todo.text}" here already. Mark it done with complete once it is finished.`
     if (todo?.threadId) throw new Error(`"${todo.text}" already has a chat, ${todo.threadId}. Send it what to do with message instead.`)
+    // A task taken on by id keeps the instructions and follow a call gives with it; a new one takes them with its fields.
+    const given: TodoStorePatch = todo ? {
+      ...(args.instructions === undefined ? {} : { instructions: parseInstructions(args.instructions) }),
+      ...(args.follow === undefined ? {} : { follow: readFlag(args.follow, 'follow') }),
+    } : {}
     const channelId = taskChannelId(channelOf(await channelsNow(), threadId))
     let duplicate = false
     if (!todo) {
@@ -585,6 +699,7 @@ export function createTodoTool(options: TodoToolOptions) {
     }
     const before = todo.suggestedByThreadId
     const change = await store.update(todo.id, (current) => ({
+      ...given,
       threadId,
       runHere: true,
       suggestedByThreadId: threadId,
@@ -609,10 +724,16 @@ export function createTodoTool(options: TodoToolOptions) {
     const shortened: Shortening[] = []
     if (!todoId) await checkNewTask(threadId, args)
     // A task started by id may get its chat's instructions as it starts; a new one takes them with its fields.
-    const given = todoId && args.instructions !== undefined ? { instructions: parseInstructions(args.instructions) } : {}
+    const given = {
+      ...(todoId && args.instructions !== undefined ? { instructions: parseInstructions(args.instructions) } : {}),
+      ...(todoId && args.follow !== undefined ? { follow: readFlag(args.follow, 'follow') } : {}),
+    }
     const { todo, threadId: chatId, duplicate } = await startTask({ threadId, ...(todoId ? { todoId } : { create: newTodoFrom(args, shortened) }), toolCall: { turnId }, ...given })
+    const follows = todo.follow && todo.suggestedByThreadId === threadId
     return (duplicate ? `"${todo.text}" was open already (to-do id ${todo.id}), so no new task was added: that one started. ` : '')
-      + `Started "${todo.text}" in a new Claude chat, ${chatId}, with its brief as the first message.${shortenedNote(shortened)} You follow it: a [Task] note comes each time its chat finishes a reply. Send it follow-ups with message. `
+      + `Started "${todo.text}" in a new Claude chat, ${chatId}, with its brief as the first message.${shortenedNote(shortened)} `
+      + (follows ? 'You follow it: a [Task] note comes each time its chat finishes a reply. ' : "You don't follow it, so no [Task] notes come here. ")
+      + 'Send it follow-ups with message. '
       + `Its task page is ${todoPageHref(todo.id)}; link it in your reply as ${todoMarkdownLink(todo.text, todo.id)}`
   }
 
@@ -670,6 +791,9 @@ export function createTodoTool(options: TodoToolOptions) {
   /** Carries out one call from the chat `threadId`, in its reply `turnId`, and answers with what to tell the model. */
   const run = async (threadId: string, args: Record<string, unknown>, turnId = ''): Promise<string> => {
     const action = typeof args.action === 'string' ? args.action : ''
+    if (!isTodoAction(action)) throw new Error(`Unsupported to-do action: ${action || '(missing)'}. Use one of ${TODO_ACTIONS.join(', ')}.`)
+    const refusal = fieldRefusal(action, args)
+    if (refusal) throw new Error(refusal)
     if (action === 'list') {
       const todos = await store.list()
       const channels = readChannels ? await channelsNow() : null
@@ -699,44 +823,22 @@ export function createTodoTool(options: TodoToolOptions) {
     if (action === 'start') return start(threadId, turnId, args)
     if (action === 'message') return message(threadId, args)
     if (action === 'repeat') return repeat(threadId, args)
-    if (action !== 'complete' && action !== 'reopen' && action !== 'update' && action !== 'delete') {
-      throw new Error(`Unsupported to-do action: ${action || '(missing)'}. Use one of ${TODO_ACTIONS.join(', ')}.`)
-    }
     const todoId = readTodoId(args) || (action === 'delete' ? '' : await ownTaskId(threadId, action))
     if (!todoId) throw new Error(`todoId is required to ${action} a to-do${action === 'delete' ? '' : ' that this chat was not started from'}.`)
     if (action === 'delete') return `Deleted: "${settle(await store.delete(todoId, threadId || null), todoId).text}".`
     if (action === 'complete') return complete(threadId, todoId, args)
     if (action === 'reopen') return reopen(threadId, todoId)
     const shortened: Shortening[] = []
-    checkVoice(args)
-    const patch: TodoStorePatch = {
-      ...parseTodoPatch({ text: args.text, note: args.note, dueAtIso: args.dueAtIso, cwd: args.cwd, steps: args.steps, follow: args.follow }, shortened),
-      ...(args.headline === undefined ? {} : { headline: parseHeadline(args.headline, shortened) }),
-      ...(args.userDoes === undefined ? {} : { userDoes: readUserDoes(args.userDoes) }),
-      ...(args.instructions === undefined ? {} : { instructions: parseInstructions(args.instructions) }),
-    }
-    const updates = args.updates === undefined ? [] : parseUpdates(args.updates, shortened)
-    const resources = args.resources === undefined ? [] : parseResources(args.resources, shortened)
-    const made = args.made === undefined ? [] : parseMade(args.made, threadId || null, shortened)
-    const queued = readQueue(args, threadId)
-    if (Object.keys(patch).length === 0 && updates.length === 0 && resources.length === 0 && made.length === 0 && queued === undefined) {
+    const changes = readChanges(args, threadId, shortened)
+    if (!hasChanges(changes)) {
       throw new Error('Give text, note, instructions, headline, dueAtIso, cwd, steps, updates, resources, made, follow or queue to update.')
     }
-    if (queued) {
+    if (changes.queued) {
       const current = await findTodo(todoId)
       if (current.completedAtIso) throw new Error(`"${current.text}" is done, so it can't be queued. Reopen it first.`)
       if (current.threadId) throw new Error(`"${current.text}" has started already, so it can't be queued.`)
     }
-    // Updates, resources and made items add to the lists; the store works them out from the to-do as it is then.
-    // An item listed again replaces the one before, as made anew.
-    const withAdditions = (current: TodoItem): TodoStorePatch => ({
-      ...patch,
-      ...(queued === undefined ? {} : { queued }),
-      ...(updates.length > 0 ? { updates: [...current.updates, ...updates] } : {}),
-      ...(resources.length > 0 ? { resources: [...current.resources, ...resources.filter((resource) => !current.resources.some((known) => known.link.kind === resource.link.kind && known.link.target === resource.link.target))] } : {}),
-      ...(made.length > 0 ? { made: [...(current.made ?? []).filter((known) => !made.some((entry) => sameMadeLink(known, entry))), ...made] } : {}),
-    })
-    const todo = settle(await store.update(todoId, withAdditions, threadId || null), todoId)
+    const todo = settle(await store.update(todoId, (current) => applyChanges(changes, current), threadId || null), todoId)
     return `Updated: "${todo.text}"${dueSuffix(todo)}.${shortenedNote(shortened)}`
   }
 
@@ -759,22 +861,23 @@ export function createTodoTool(options: TodoToolOptions) {
    * complete: the work on a task is over. A task this chat works on (its own, or one it took on
    * here) waits as Ready for review with its headline, as any task does that complete asks to with
    * review: true, until the user clears it; review: false, or a task this chat doesn't work on, is
-   * done at once. Repeating it changes only the line.
+   * done at once. Whatever else it gives that update takes (its steps ticked off, updates, what it
+   * made) is saved in the same change. Repeating it changes only what it gives.
    */
   const complete = async (threadId: string, todoId: string, args: Record<string, unknown>): Promise<string> => {
     if (args.review !== undefined && typeof args.review !== 'boolean') throw new Error('review must be true or false.')
     const shortened: Shortening[] = []
-    const headline = args.headline === undefined ? undefined : parseHeadline(args.headline, shortened)
-    const line: TodoStorePatch = headline === undefined ? {} : { headline }
+    const changes = readChanges(args, threadId, shortened)
     const was = { done: false, review: false }
     const todo = settle(await store.update(todoId, (current) => {
       was.done = Boolean(current.completedAtIso)
       was.review = args.review === true || (args.review === undefined && Boolean(threadId) && current.threadId === threadId)
-      if (was.done) return line
-      return was.review ? { ...line, ready: true } : { ...line, completed: true }
+      const written = applyChanges(changes, current)
+      if (was.done) return written
+      return was.review ? { ...written, ready: true } : { ...written, completed: true }
     }, threadId || null), todoId)
     const said = shortenedNote(shortened)
-    if (was.done) return `"${todo.text}" was finished already.${headline === undefined ? '' : ' Its line is updated.'}${said}`
+    if (was.done) return `"${todo.text}" was finished already.${hasChanges(changes) ? ' What you gave is saved on it.' : ''}${said}`
     if (!was.review) return `Finished "${todo.text}".${said} ${REPLY_WITH_RESULT}`
     const lead = todo.headline ? '' : " Lead your reply with what's ready: its first plain sentence becomes the task's line."
     // A task worked on here stays as it is when the user writes: this chat's replies are about more than it.

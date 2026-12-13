@@ -36,7 +36,7 @@
 
         <p v-if="snoozedUntil" class="card-sheet-notice">
           <AlarmClock aria-hidden="true" />
-          <span>Snoozed until {{ snoozedUntil }}.</span>
+          <span>Not yet: back {{ snoozedUntil }}.</span>
           <button type="button" class="card-sheet-notice-action" :disabled="busy" @click="void wake()">Bring it back now</button>
         </p>
         <p v-else-if="item.status === 'withdrawn'" class="card-sheet-notice">
@@ -170,13 +170,13 @@
               <MessageSquare aria-hidden="true" />Reply
             </button>
             <button type="button" class="card-sheet-quiet-button is-later" :aria-expanded="laterOpen" :disabled="busy" @click="laterOpen = !laterOpen">
-              <AlarmClock aria-hidden="true" />Later
+              <AlarmClock aria-hidden="true" />Not yet
             </button>
           </div>
-          <div v-if="laterOpen" class="card-sheet-later" role="group" aria-label="Snooze until">
+          <div v-if="laterOpen" class="card-sheet-later" role="group" aria-label="Put it off until">
             <button v-for="choice in snoozeChoices" :key="choice.label" type="button" class="card-sheet-later-choice" :disabled="busy" @click="void snoozeUntil(choice.untilIso)">
               <span>{{ choice.label }}</span>
-              <span class="card-sheet-later-time">{{ clockTime(choice.untilIso) }}</span>
+              <span class="card-sheet-later-time">{{ choiceTime(choice.untilIso) }}</span>
             </button>
           </div>
         </footer>
@@ -221,7 +221,7 @@ import { useInboxCards } from '../../../composables/useInboxCards'
 import { useRelativeTimeClock } from '../../../composables/useRelativeTimeClock'
 import type { InboxAnswer } from '../../../types/inbox'
 import type { UiThread } from '../../../types/codex'
-import { inboxSnoozeChoices } from '../../../utils/inbox'
+import { notYetChoices } from '../../../utils/inbox'
 import {
   decisionCanSend,
   inboxAnswerSummary,
@@ -234,7 +234,7 @@ import {
   orderedInboxOptions,
 } from '../../../utils/inboxCards'
 import { activityThreadTitle } from '../../../utils/notificationActivity'
-import { formatClock, formatDayTime, formatTimeAgo, formatWhen } from '../../../utils/relativeTime'
+import { capitalized, formatDayTime, formatTimeAgo, formatWhen } from '../../../utils/relativeTime'
 import { renderChatMarkdown } from '../chat/chatMarkdown'
 import { copyText } from '../chat/clipboard'
 import { handleCodeBlockClick } from '../chat/markdownBlocks'
@@ -314,7 +314,8 @@ const replacementId = computed(() => {
   return card?.status === 'withdrawn' && card.replacedById && inbox.itemById(card.replacedById) ? card.replacedById : ''
 })
 const delivery = computed(() => item.value?.status === 'resolved' ? inboxDeliveryView(item.value.delivery) : { tone: 'none' as const, text: '', detail: '' })
-const snoozeChoices = computed(() => inboxSnoozeChoices(new Date(now.value)))
+/** Not yet's choices, as a task's ⋯ offers them; a card put off waits in Tasks' Later until then. */
+const snoozeChoices = computed(() => notYetChoices(new Date(now.value)))
 /** A decision takes a note with its option, or words alone in place of one. A review's note asks what should change. */
 const notePlaceholder = computed(() => {
   if (item.value?.kind === 'review') return 'What should change?'
@@ -329,8 +330,9 @@ function ago(iso: string): string {
 }
 
 /** A snooze choice's time; its label already names the day. */
-function clockTime(iso: string): string {
-  return formatClock(iso)
+/** When a choice brings the card back: "6:00 PM" today, "Tomorrow 9:00 AM", "Sat 9:00 AM". */
+function choiceTime(iso: string): string {
+  return capitalized(formatWhen(iso, now.value))
 }
 
 function folderOf(path: string): string {

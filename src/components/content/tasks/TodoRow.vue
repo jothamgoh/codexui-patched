@@ -143,8 +143,8 @@ import TaskChannelTag from './TaskChannelTag.vue'
  * Jo's own jotted to-do have a Start pill that starts it at once; and the newest thing a task made
  * shows as a small card under the row, joined to its glyph by a thread, that opens its preview.
  * Rows name no chat: who and which chat are on the task's page. A tap or a long press opens the
- * task; a swipe to the left deletes it (dismisses an idea), a swipe to the right ticks it off, which
- * clears a result waiting for review.
+ * task; a swipe to the left deletes it, or dismisses an idea, which resolves it as Dismissed with
+ * Undo; a swipe to the right ticks it off, which clears a result waiting for review.
  */
 const props = withDefaults(defineProps<{
   row: Pick<TaskRow, 'title' | 'state' | 'stateLabel' | 'update' | 'unread'>
@@ -170,6 +170,8 @@ const emit = defineEmits<{
   (event: 'toggle'): void
   (event: 'start'): void
   (event: 'delete'): void
+  /** A left swipe on an idea: it is dismissed, not deleted. */
+  (event: 'dismiss'): void
   (event: 'openMade'): void
 }>()
 
@@ -254,7 +256,11 @@ const gestures = useRowGestures({
   // Between runs a repeating task has nothing to tick off: its runs reopen it and its chat finishes it.
   canSwipe: (direction) => !props.saving && !(resting.value && direction === 'right'),
   onLongPress: () => emit('details'),
-  onSwipe: (direction) => direction === 'left' ? emit('delete') : emit('toggle'),
+  onSwipe: (direction) => {
+    if (direction === 'right') emit('toggle')
+    else if (idea.value) emit('dismiss')
+    else emit('delete')
+  },
 })
 const offset = gestures.offset
 

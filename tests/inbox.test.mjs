@@ -49,6 +49,8 @@ const {
   inboxCardLink,
   inboxReplyText,
   inboxSnoozeChoices,
+  notYetChoices,
+  notYetFromDate,
   parseChatMail,
   snoozedInboxItems,
   waitingInboxItems,
@@ -941,4 +943,22 @@ test('snooze choices skip "This evening" once it is close', () => {
   const late = new Date(2026, 11, 12, 17, 0)
   assert.deepEqual(inboxSnoozeChoices(late).map((choice) => choice.label), ['In 1 hour', 'Tomorrow morning'])
   assert.equal(new Date(inboxSnoozeChoices(late)[1].untilIso).getHours(), 9)
+})
+
+test("Not yet offers Duet's choices: In 1 hour, This evening until 4:30 PM, Tomorrow morning, This weekend on a weekday, Next week, each at 9:00 AM where it is a day", () => {
+  const monday = new Date(2026, 11, 14, 9, 0)
+  const offered = notYetChoices(monday)
+  assert.deepEqual(offered.map((choice) => choice.label), ['In 1 hour', 'This evening', 'Tomorrow morning', 'This weekend', 'Next week'])
+  const at = (label) => new Date(offered.find((choice) => choice.label === label).untilIso)
+  assert.deepEqual([at('This weekend').getDay(), at('This weekend').getDate(), at('This weekend').getHours()], [6, 19, 9], 'Saturday 9:00 AM')
+  assert.deepEqual([at('Next week').getDay(), at('Next week').getDate(), at('Next week').getHours()], [1, 21, 9], 'next Monday 9:00 AM')
+  assert.deepEqual(notYetChoices(new Date(2026, 11, 14, 17, 0)).map((choice) => choice.label), ['In 1 hour', 'Tomorrow morning', 'This weekend', 'Next week'], 'no This evening once it is close')
+  const saturday = notYetChoices(new Date(2026, 11, 19, 10, 0))
+  assert.deepEqual(saturday.map((choice) => choice.label), ['In 1 hour', 'This evening', 'Tomorrow morning', 'Next week'], 'at the weekend, no This weekend')
+  assert.equal(new Date(saturday.at(-1).untilIso).getDate(), 21, 'Next week from a Saturday is the Monday after')
+  assert.equal(new Date(notYetChoices(new Date(2026, 11, 20, 10, 0)).at(-1).untilIso).getDate(), 21, 'from a Sunday, tomorrow')
+  const picked = new Date(notYetFromDate('2026-12-24'))
+  assert.deepEqual([picked.getFullYear(), picked.getMonth(), picked.getDate(), picked.getHours()], [2026, 11, 24, 9], 'a picked date comes back at 9:00 AM that day')
+  assert.equal(notYetFromDate('2026-02-31'), null)
+  assert.equal(notYetFromDate('next week'), null)
 })

@@ -103,6 +103,7 @@
               @toggle="void toggleTodo(entry.row)"
               @start="void startNow(entry.row)"
               @delete="void deleteTodo(entry.row)"
+              @dismiss="void dismissTodo(entry.row)"
               @open-made="openMade(entry.row)"
             />
             <InboxRow
@@ -165,7 +166,7 @@
     </div>
 
     <div class="tasks-bottom">
-      <InboxUndoToast class="tasks-bottom-undo" :offer="undoOffer" @undo="undo" @expire="inboxCards.sendWaitingAnswer()" />
+      <InboxUndoToast class="tasks-bottom-undo" :offer="undoOffer" @undo="undo" @expire="onUndoExpired" />
       <div v-if="!searching && mode === 'page'" class="tasks-bottom-add">
         <AddTodoField placement="bottom" :now="now" :channel-id="addChannelId" @added="onAdded" />
       </div>
@@ -449,11 +450,20 @@ async function focusComposer(): Promise<void> {
   screenRef.value?.querySelector<HTMLElement>('.add-todo [data-dictation-target]')?.focus()
 }
 
-/** The undo at the foot: a decision answered from its row, for a few seconds. */
+/** An idea just dismissed from its row, which Undo brings back. */
+const dismissed = ref<{ todoId: string; title: string } | null>(null)
+
+/** The undo at the foot, for a few seconds: a decision answered from its row, else an idea just dismissed. */
 const undoOffer = computed(() => {
   const waiting = inboxCards.waitingAnswer.value
-  return waiting ? { id: `card:${waiting.id.toString()}`, message: waiting.message } : null
+  if (waiting) return { id: `card:${waiting.id.toString()}`, message: waiting.message }
+  return dismissed.value ? { id: `dismissed:${dismissed.value.todoId}`, message: `Dismissed “${dismissed.value.title}”` } : null
 })
+
+function onUndoExpired(): void {
+  if (inboxCards.waitingAnswer.value) inboxCards.sendWaitingAnswer()
+  else dismissed.value = null
+}
 
 watch(() => inboxCards.inlineError.value, (message) => { if (message) error.value = message })
 
@@ -505,7 +515,26 @@ function chooseOption(row: TaskRow, option: string): void {
 
 function undo(): void {
   const waiting = inboxCards.waitingAnswer.value
-  if (waiting) inboxCards.undoWaitingAnswer(waiting.id)
+  if (waiting) {
+    inboxCards.undoWaitingAnswer(waiting.id)
+    return
+  }
+  const gone = dismissed.value
+  dismissed.value = null
+  if (gone) void updateTodo(gone.todoId, { completed: false }).catch((cause: unknown) => failed(cause, 'Couldn’t bring the idea back'))
+}
+
+/** ✕ on an idea: done, as Dismissed, under Resolved, with a few seconds to undo; never deleted. */
+async function dismissTodo(row: TaskRow): Promise<void> {
+  const todo = row.todo?.item
+  if (!todo) return
+  error.value = ''
+  try {
+    await updateTodo(todo.id, { dismissed: true })
+    dismissed.value = { todoId: todo.id, title: row.title }
+  } catch (cause) {
+    failed(cause, 'Couldn’t dismiss the idea')
+  }
 }
 
 /** Ticks a task off, or brings it back. Its chat stays as it is. */

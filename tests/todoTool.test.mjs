@@ -265,7 +265,7 @@ test('a bad call fails with a message the model can act on and changes nothing',
   await assert.rejects(run({ action: 'delete', todoId: 'missing' }), /No to-do has the id missing/u)
   await tool.run('chat-1', { action: 'add', text: 'Keep me' })
   const [kept] = await store.list()
-  await assert.rejects(run({ action: 'update', todoId: kept.id }), /Give text, note, instructions, headline, dueAtIso, cwd, steps, updates, resources, made, follow or queue to update/u)
+  await assert.rejects(run({ action: 'update', todoId: kept.id }), /Give text, note, instructions, headline, dueAtIso, cwd, steps, updates, resources, made, follow, queue or notYet to update/u)
   await assert.rejects(run({ action: 'update', todoId: kept.id, headline: 7 }), /headline must be a string/u)
   await assert.rejects(run({ action: 'update', todoId: kept.id, userDoes: 'yes' }), /userDoes must be true or false/u)
   await assert.rejects(run({ action: 'complete', todoId: kept.id, review: 'no' }), /review must be true or false/u)
@@ -582,7 +582,7 @@ test('a field an action does not take is refused before anything is saved, sayin
   const before = published.length
 
   await assert.rejects(tool.run('chat-1', { action: 'update', todoId: kept.id, note: 'Due Friday.', review: false }), {
-    message: "Nothing was saved: update doesn't take review. It takes todoId, text, note, instructions, headline, userDoes, dueAtIso, cwd, steps, updates, resources, made, follow, queue, queueReason and reason. review goes with complete.",
+    message: "Nothing was saved: update doesn't take review. It takes todoId, text, note, instructions, headline, userDoes, dueAtIso, cwd, steps, updates, resources, made, follow, queue, queueReason, reason and notYet. review goes with complete.",
   })
   await assert.rejects(tool.run('chat-1', { action: 'reopen', todoId: kept.id, headline: 'Back on it' }), /^Error: Nothing was saved: reopen doesn't take headline\. It takes todoId\. headline goes with add, complete or update\.$/u)
   await assert.rejects(tool.run('chat-1', { action: 'complete', todoId: kept.id, queue: true }), /complete doesn't take queue\. .+ queue goes with add or update\./u)
@@ -639,4 +639,21 @@ test("a chat adds the user's checklist with dated items, list shows each item, a
 
   const idea = await call({ action: 'add', text: 'Compare travel insurance', steps: ['Compare Income and AIG'] })
   assert.doesNotMatch(idea, /checklist/u, "an idea's steps are what its chat would do, no checklist")
+})
+
+test('update takes notYet when the user asks to put a task off: a time to come, or an empty string to bring it back; nothing else takes it', async (t) => {
+  const { store, call, tool } = await setUp(t)
+  const added = await call({ action: 'add', text: 'Find newsletters you no longer read' })
+  const todoId = /To-do id: ([^.\s]+)/u.exec(added)[1]
+  const answer = await call({ action: 'update', todoId, notYet: '2027-01-04T09:00:00+08:00' })
+  assert.match(answer, /waits in Later until Mon 4 Jan, 9:00 AM and comes back by itself then/u)
+  assert.equal((await store.list())[0].snoozedUntilIso, '2027-01-04T01:00:00.000Z')
+  assert.match(await call({ action: 'update', todoId, notYet: '' }), /back on their list now/u)
+  assert.equal((await store.list())[0].snoozedUntilIso, undefined)
+  const refused = (args) => tool.run('chat-1', args).then(() => 'saved', (error) => error.message)
+  assert.match(await refused({ action: 'update', todoId, notYet: '2020-01-01T09:00:00+08:00' }), /notYet must be a time to come/u)
+  assert.match(await refused({ action: 'update', todoId, notYet: 'after Christmas' }), /ISO 8601/u)
+  assert.match(await refused({ action: 'add', text: 'Something else', notYet: '2027-01-04T09:00:00+08:00' }), /notYet goes with update/u, 'a chat puts off only what the user asks to, on a task that exists')
+  assert.match(await refused({ action: 'complete', todoId, notYet: '2027-01-04T09:00:00+08:00' }), /doesn't take notYet/u)
+  assert.match(TODO_DYNAMIC_TOOL_SPEC.inputSchema.properties.notYet.description, /only when the user asks/u)
 })

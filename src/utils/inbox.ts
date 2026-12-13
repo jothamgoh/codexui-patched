@@ -44,6 +44,37 @@ export function inboxSnoozeChoices(now: Date): Array<{ label: string; untilIso: 
 }
 
 /**
+ * Not yet's choices, as Duet's task ⋯ offers them, in the browser's local time: In 1 hour, This
+ * evening (6:00 PM, offered until 4:30 PM), Tomorrow morning (9:00 AM), This weekend (Saturday 9:00
+ * AM, on a weekday) and Next week (Monday 9:00 AM). "Pick a date" (notYetFromDate) comes last.
+ */
+export function notYetChoices(now: Date): Array<{ label: string; untilIso: string }> {
+  const at9 = (daysAhead: number) => {
+    const day = new Date(now)
+    day.setDate(day.getDate() + daysAhead)
+    day.setHours(9, 0, 0, 0)
+    return day.toISOString()
+  }
+  const weekday = now.getDay()
+  const toSaturday = 6 - weekday
+  const toMonday = ((8 - weekday) % 7) || 7
+  return [
+    ...inboxSnoozeChoices(now),
+    ...(weekday >= 1 && weekday <= 5 ? [{ label: 'This weekend', untilIso: at9(toSaturday) }] : []),
+    { label: 'Next week', untilIso: at9(toMonday) },
+  ]
+}
+
+/** A date picked for Not yet (`<input type="date">`, "2026-12-21") as 9:00 AM that day; null when it is no date. */
+export function notYetFromDate(value: string): string | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/u.exec(value.trim())
+  if (!match) return null
+  const [year, month, day] = [Number(match[1]), Number(match[2]) - 1, Number(match[3])]
+  const date = new Date(year, month, day, 9, 0, 0, 0)
+  return date.getFullYear() === year && date.getMonth() === month && date.getDate() === day ? date.toISOString() : null
+}
+
+/**
  * The link a card's push notification opens: the Tasks tab with that card's sheet open. Pushes
  * sent before cards moved to Tasks say `/#/?activity=all&card=<id>`; the app still opens those
  * on the card (see landingRoute).

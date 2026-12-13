@@ -93,3 +93,19 @@ test("an idea's page offers \"Add to my list\" beside Start, which makes it Jo's
   assert.ok(brief.indexOf('data-task-checklist') >= 0 && brief.indexOf('data-task-checklist') < brief.indexOf('data-task-steps'), 'the checklist sits where the steps do')
   assert.match(brief, /<section v-else-if="shownSteps\.length > 0"[^>]*data-task-steps/u, 'one or the other, never both')
 })
+
+test("Not yet comes first in a task's ⋯ while it waits on Jo, says when it comes back once put off, and an idea can be dismissed from there", () => {
+  assert.deepEqual(ids(rows({ notYet: 'offer' })).slice(0, 2), ['not-yet', 'rename'], "Duet's order: Not yet first")
+  const offer = rows({ notYet: 'offer' })[0]
+  assert.deepEqual([offer.label, offer.note, offer.opens], ['Not yet', 'Put it off until a time', true], 'it opens its option sheet')
+  const back = rows({ notYet: { back: 'Back Mon 21 Dec, 9:00 AM' } })[0]
+  assert.deepEqual([back.id, back.label, back.note], ['not-yet', 'Back Mon 21 Dec, 9:00 AM', 'Change it or bring it back now'])
+  assert.equal(ids(rows({ notYet: null })).includes('not-yet'), false, 'a task at work, queued or repeating waits on nobody')
+  assert.deepEqual(ids(rows({ idea: true, extra: [{ id: 'delete', label: 'Delete task' }] })).slice(-2), ['dismiss', 'delete'], 'an idea is dismissed, not deleted, from its ⋯ too')
+  assert.equal(ids(rows()).includes('dismiss'), false)
+  const sheet = readFileSync(`${root}src/components/content/tasks/NotYetSheet.vue`, 'utf8')
+  assert.match(sheet, /notYetChoices\(/u, 'its choices are the card snooze choices and Duet\'s weekend and next week')
+  assert.match(sheet, /type="date"/u, 'and Pick a date')
+  assert.match(sheet, /Bring it back now/u)
+  assert.match(template('src/components/content/tasks/TaskBrief.vue'), /data-task-not-yet/u, 'the page says when it comes back, under Noticed')
+})

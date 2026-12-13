@@ -47,6 +47,10 @@
       <button v-if="repeatLine" type="button" class="task-meta-line" title="Change the repeat" data-task-repeat @click="openTaskSheet('repeat', todo.id)">
         {{ repeatLine }}
       </button>
+      <!-- Put off: when it comes back, a tap to change it or bring it back now, as its ⋯ does. -->
+      <button v-if="notYetLine" type="button" class="task-meta-line" title="Change when it comes back" data-task-not-yet @click="openTaskSheet('notYet', todo.id)">
+        {{ notYetLine }}
+      </button>
       <span v-if="byChat" class="task-followed" data-task-by-chat>
         {{ byChat.words }}
         <button type="button" class="task-followed-chat" :title="`Open ${byChat.title}`" @click="emit('openThread', byChat.threadId)">{{ byChat.title }}</button>
@@ -206,7 +210,7 @@ import { useTodos } from '../../../composables/useTodos'
 import { checklistProgress, isSuggestedTodo, stepsAreChecklist, taskDueLine, taskTimeLabel, todoLinkState } from '../../../utils/inboxTasks'
 import { capitalized } from '../../../utils/relativeTime'
 import type { InboxTone } from '../../../utils/notificationActivity'
-import type { TaskState } from '../../../utils/taskStates'
+import { notYetBackLine, putOffUntil, TASK_STATE_LABELS, type TaskState } from '../../../utils/taskStates'
 import ChannelIcon from '../channels/ChannelIcon.vue'
 import { withTaskLinkStates } from '../chat/appLinks'
 import { renderChatMarkdown } from '../chat/chatMarkdown'
@@ -278,6 +282,11 @@ const started = computed(() => Boolean(props.todo.threadId))
 const suggested = computed(() => isSuggestedTodo(props.todo))
 const nowDate = computed(() => new Date(props.now))
 const due = computed(() => taskDueLine(props.todo, nowDate.value))
+/** "Not yet · Back Mon 21 Dec, 9:00 AM", while it is put off. */
+const notYetLine = computed(() => {
+  const until = props.todo.snoozedUntilIso
+  return until && !props.todo.completedAtIso && putOffUntil(until, props.now) !== null ? `${TASK_STATE_LABELS.not_yet} · ${notYetBackLine(until, props.now)}` : ''
+})
 const noticed = computed(() => taskTimeLabel(props.todo.createdAtIso, nowDate.value))
 const phase = computed(() => stepsPhase({ started: started.value, done: Boolean(props.todo.completedAtIso), state: props.chat?.state ?? null }))
 const stepsTitle = computed(() => stepsHeading(phase.value, props.chat?.agent ?? 'Claude'))

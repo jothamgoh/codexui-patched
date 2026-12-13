@@ -34,7 +34,7 @@ export const ACTION_FIELDS: Readonly<Record<TodoAction, readonly string[]>> = {
   list: ['channel'],
   add: [...NEW_TASK_FIELDS, 'headline', 'made', ...QUEUE_FIELDS],
   start: [...NEW_TASK_FIELDS, 'todoId', 'here'],
-  update: ['todoId', ...CHANGE_FIELDS, ...QUEUE_FIELDS],
+  update: ['todoId', ...CHANGE_FIELDS, ...QUEUE_FIELDS, 'notYet'],
   complete: ['todoId', ...CHANGE_FIELDS, 'review'],
   reopen: ['todoId'],
   delete: ['todoId'],
@@ -201,6 +201,10 @@ export const TODO_DYNAMIC_TOOL_SPEC = {
         description: "For add or update: true queues the task for this chat to start itself later, with start, instead of leaving it for the user to start; false takes it off the queue. The user sees it as queued by this chat, not as a suggestion.",
       },
       queueReason: { type: 'string', description: 'With queue: why it waits, as a short phrase: "after the current builders finish".' },
+      notYet: {
+        type: 'string',
+        description: 'For update, only when the user asks to put a task off ("not now", "after Christmas"), never on your own judgment: when it comes back, an ISO 8601 date-time with an offset, in Singapore time. It waits in Later until then and comes back by itself, as it was. An empty string brings it back now.',
+      },
       reason: { type: 'string', description: 'Same as queueReason.' },
       here: {
         type: 'boolean',
@@ -537,12 +541,25 @@ type TaskChanges = {
   queued: TodoQueue | null | undefined
 }
 
+/**
+ * When a task the user asked to put off comes back (notYet): a time to come, or '' to bring it back
+ * now; null for a call that gives none.
+ */
+function readNotYet(value: unknown, now: number): { snoozedUntilIso: string | null } | null {
+  if (value === undefined) return null
+  if (value === '') return { snoozedUntilIso: null }
+  const { snoozedUntilIso } = parseTodoPatch({ snoozedUntilIso: value })
+  if (!snoozedUntilIso || Date.parse(snoozedUntilIso) <= now) throw new Error('notYet must be a time to come, such as 2026-12-21T09:00:00+08:00, or an empty string to bring the task back now.')
+  return { snoozedUntilIso }
+}
+
 /** Reads what a call writes on a task (TaskChanges); throws why its words or values can't be saved. */
-function readChanges(args: Record<string, unknown>, threadId: string, shortened: Shortening[]): TaskChanges {
+function readChanges(args: Record<string, unknown>, threadId: string, shortened: Shortening[], now = Date.now()): TaskChanges {
   checkVoice(args)
   return {
     patch: {
       ...parseTodoPatch({ text: args.text, note: args.note, dueAtIso: args.dueAtIso, cwd: args.cwd, steps: args.steps, follow: args.follow }, shortened),
+      ...readNotYet(args.notYet, now),
       ...(args.headline === undefined ? {} : { headline: parseHeadline(args.headline, shortened) }),
       ...(args.userDoes === undefined ? {} : { userDoes: readUserDoes(args.userDoes) }),
       ...(args.instructions === undefined ? {} : { instructions: parseInstructions(args.instructions) }),
@@ -942,7 +959,7 @@ export function createTodoTool(options: TodoToolOptions) {
     const shortened: Shortening[] = []
     const changes = readChanges(args, threadId, shortened)
     if (!hasChanges(changes)) {
-      throw new Error('Give text, note, instructions, headline, dueAtIso, cwd, steps, updates, resources, made, follow or queue to update.')
+      throw new Error('Give text, note, instructions, headline, dueAtIso, cwd, steps, updates, resources, made, follow, queue or notYet to update.')
     }
     if (changes.queued) {
       const current = await findTodo(todoId)
@@ -950,7 +967,8 @@ export function createTodoTool(options: TodoToolOptions) {
       if (current.threadId) throw new Error(`"${current.text}" has started already, so it can't be queued.`)
     }
     const todo = settle(await store.update(todoId, (current) => applyChanges(changes, current), threadId || null), todoId)
-    return `Updated: "${todo.text}"${dueSuffix(todo)}.${shortenedNote(shortened)}`
+    const putOff = typeof changes.patch.snoozedUntilIso === 'string' ? ` It waits in Later until ${formatDayTime(changes.patch.snoozedUntilIso, HOME_CLOCK)} and comes back by itself then.` : changes.patch.snoozedUntilIso === null ? ' It is back on their list now.' : ''
+    return `Updated: "${todo.text}"${dueSuffix(todo)}.${putOff}${shortenedNote(shortened)}`
   }
 
   /**

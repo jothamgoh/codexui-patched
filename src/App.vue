@@ -1820,9 +1820,8 @@ async function saveRouteTask(edit: TaskEdit): Promise<void> {
 }
 
 /**
- * A started task's own rows in its ⋯ (TaskMenu), after Rename and Move to another channel: its
- * details, its chat on its own, and Delete, after a second tap. Duet's Not yet (snooze) is left
- * out: a task has nothing that keeps it off the list until a time.
+ * A started task's own rows in its ⋯ (TaskMenu), after the task's own (Not yet first, Rename, Move
+ * to another channel): its details, its chat on its own, and Delete, after a second tap.
  */
 const routeTaskMenuRows = computed<MoreAction[]>(() => [
   { id: 'details', label: 'Details', note: 'Steps, decisions and updates, resources', icon: TextAlignStart, opens: true },
@@ -1831,7 +1830,8 @@ const routeTaskMenuRows = computed<MoreAction[]>(() => [
 ])
 
 function onTaskMenuAction(id: string): void {
-  if (id === 'note') (taskDetailsRef.value ?? taskDeskRef.value)?.editNote()
+  if (id === 'dismiss') void leaveTask()
+  else if (id === 'note') (taskDetailsRef.value ?? taskDeskRef.value)?.editNote()
   else if (id === 'details') openRouteTaskDetails()
   else if (id === 'chat') openRouteTaskAsChat()
   else if (id === 'delete') void deleteRouteTask()

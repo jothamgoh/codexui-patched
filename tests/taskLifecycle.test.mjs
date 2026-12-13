@@ -385,3 +385,15 @@ test("a started task's new title renames its own chat, as starting it named it; 
   await todos.update(here.id, { text: 'Clear out the Downloads folder' }, 'chat-main')
   await eventually(() => assert.deepEqual(renamed, [['chat-t', 'Make a beach day packing list']]))
 })
+
+test("a new reply in a task's chat ends Not yet: its chat is at work, so the task waits on nobody", async (t) => {
+  const { todos, lifecycle, task, find, started } = await lineSetUp(t)
+  const job = await task('Find newsletters you no longer read')
+  await todos.update(job.id, { snoozedUntilIso: '2027-01-04T01:00:00.000Z' })
+  const other = await task('Compare ski passes', { threadId: 'chat-other' })
+  await todos.update(other.id, { snoozedUntilIso: '2027-01-04T01:00:00.000Z' })
+  await lifecycle.start()
+  started()
+  await eventually(async () => assert.equal((await find(job.id)).snoozedUntilIso, undefined))
+  assert.equal((await find(other.id)).snoozedUntilIso, '2027-01-04T01:00:00.000Z', "another chat's reply leaves it put off")
+})

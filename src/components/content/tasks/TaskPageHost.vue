@@ -28,7 +28,7 @@
     @delete="void remove()"
   />
   <TaskMenu v-model:open="menuOpen" :todo="page.todo.value" :now="now" :error="error" @select="onMenu" @failed="(_todoId, message) => { error = message }" />
-  <!-- A task's sheets, opened from its ⋯ or its page's lines on any task page: its due date, its repeat, the channel it moves to. -->
+  <!-- A task's sheets, opened from its ⋯ or its page's lines on any task page: Not yet, its due date, its repeat, the channel it moves to. -->
   <BottomSheet :open="sheetTodo !== null && taskSheet?.kind === 'due'" title="Due date" @update:open="!$event && closeTaskSheet()">
     <div v-if="sheetTodo" class="task-due-sheet">
       <p v-if="sheetDue" class="task-due-sheet-line" :class="{ 'is-overdue': sheetDue.overdue }">{{ sheetDue.text }}</p>
@@ -36,6 +36,7 @@
     </div>
   </BottomSheet>
   <TaskRepeatSheet :open="taskSheet?.kind === 'repeat'" :todo="taskSheet?.kind === 'repeat' ? sheetTodo : null" :now="now" @update:open="!$event && closeTaskSheet()" />
+  <NotYetSheet :todo="taskSheet?.kind === 'notYet' ? sheetTodo : null" :now="now" @close="closeTaskSheet" />
   <BottomSheet :open="sheetTodo !== null && taskSheet?.kind === 'move'" title="Move to another channel" @update:open="!$event && closeTaskSheet()">
     <ChannelList variant="sheet" picking :channels="channels" :selected-id="sheetTodo ? taskHome(sheetTodo, channels) : ''" @select="void moveTask($event)" />
   </BottomSheet>
@@ -72,6 +73,7 @@ import { showLatestMessage } from '../chat/latestMessage'
 import { copyText } from '../chat/clipboard'
 import ChannelList from '../channels/ChannelList.vue'
 import DueChips from './DueChips.vue'
+import NotYetSheet from './NotYetSheet.vue'
 import StartTodoSheet from './StartTodoSheet.vue'
 import type { TaskEdit } from './TaskBrief.vue'
 import TaskMenu from './TaskMenu.vue'
@@ -233,9 +235,10 @@ function failed(cause: unknown, fallback: string): void {
   error.value = cause instanceof Error ? cause.message : fallback
 }
 
-/** The page's own rows in its ⋯: the note, which becomes a field on the page. */
+/** The page's own rows in its ⋯: the note, which becomes a field on the page; a dismissed idea's page closes. */
 function onMenu(id: string): void {
   if (id === 'note') pageRef.value?.editNote()
+  else if (id === 'dismiss') closeTaskPage()
 }
 
 /** Why a task sheet's change failed: on the task's page when it shows, else on its conversation. */

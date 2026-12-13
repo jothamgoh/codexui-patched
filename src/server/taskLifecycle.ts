@@ -52,7 +52,7 @@ function turnReply(turn: Record<string, unknown> | null): string {
  * - Writing into the chat of a done task opens it again, so the chat finishes it once that work is
  *   handled.
  * - A new reply in the task's chat puts it back to work: the line it had for the user, and any
- *   result waiting for review, give way to what this reply writes.
+ *   result waiting for review, give way to what this reply writes, and Not yet is over.
  * - A reply that ends without writing a line gives the task back the line it had before, as Duet's
  *   Idle rows keep their last result ("Your six-item list for Saturday is ready"), however it ended;
  *   only a task with no line yet, or one the reply marked ready without one, gets the reply's first
@@ -144,17 +144,18 @@ export class TaskLifecycle {
   }
 
   /**
-   * A new reply in a task's chat: the task's line and its wait for review give way to it. The line
-   * is put aside for the reply's end (replyEnded).
+   * A new reply in a task's chat: the task's line and its wait for review give way to it, and a
+   * task Jo put off is put off no more, since its chat is at work. The line is put aside for the
+   * reply's end (replyEnded).
    */
   private backToWork(threadId: string): void {
     for (const task of this.tasksByChat.get(threadId) ?? []) {
-      if (!task.headline && !task.readyAtIso) continue
+      if (!task.headline && !task.readyAtIso && !task.snoozedUntilIso) continue
       // Worked out from the task as it is when the store gets to it, so a line this reply writes stays.
       void this.change(task.id, (current) => {
         if (current.threadId !== threadId || current.completedAtIso) return {}
         if (current.headline) this.putLineAside(current.id, current.headline.text)
-        return { headline: null, ready: false }
+        return { headline: null, ready: false, ...(current.snoozedUntilIso ? { snoozedUntilIso: null } : {}) }
       }).catch(warn)
     }
   }

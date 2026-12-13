@@ -228,6 +228,7 @@ test('the details sheet reads the outcome, changes and a tool summary from the m
   ]
   const times = new Map([['a', { startedAtMs: 0, completedAtMs: 120_000 }], ['b', { startedAtMs: 200_000, completedAtMs: 260_000 }]])
   assert.equal(goalFrom(messages[0].text), 'Fix the finance job.')
+  assert.equal(goalFrom('[Task] “Write a birthday toast” was marked done (task td1).\n(The user sees this note as a card. If you have nothing to add, reply with only NO_REPLY.)'), 'Task update · Write a birthday toast', 'a first message CodexUI sent, as Chats says it')
   // A reply's first sentence is no decision ("Stopped."): only what a chat noted on its task is.
   const now = new Date(2026, 11, 13, 16, 30).getTime()
   assert.deepEqual(taskUpdatesFrom([

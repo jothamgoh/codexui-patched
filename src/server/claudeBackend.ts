@@ -23,6 +23,7 @@ import type {
 } from '@anthropic-ai/claude-agent-sdk'
 import type { TurnContinuation } from '../utils/turnContinuation'
 import { LIMIT_CONTINUE_TEXT } from '../utils/continueNotes'
+import { withoutTaskNoteReminders } from '../utils/taskNotes'
 import { getCodexUiChildEnv } from './envFile'
 import { claudeComputerUseNeedsApproval, loadClaudeComputerUseMcpConfig } from './claudeComputerUse'
 import { CLAUDE_HOST_DOWN_MESSAGE, isClaudeHostReachable, spawnThroughHost } from './claudeProcessHost'
@@ -509,7 +510,7 @@ function readTitle(entries: TranscriptEntry[]): { title: string; firstPrompt: st
         : Array.isArray(content)
           ? content.map((block) => readString(asRecord(block)?.text)).filter(Boolean).join('\n')
           : ''
-      const request = text.split(MY_REQUEST_MARKER).at(-1) ?? text
+      const request = withoutTaskNoteReminders(text.split(MY_REQUEST_MARKER).at(-1) ?? text)
       if (request.trim() && !request.includes('<local-command')) firstPrompt = request.trim().slice(0, 300)
     }
   }
@@ -664,18 +665,21 @@ export async function forgetKeptToolDefinitions(path: string, toolPrefix: string
   }
 }
 
-/** Text around `term` (lowercase) in a message a person or Claude wrote, or '' if it has none. */
+/**
+ * Text around `term` (lowercase) in a message a person or Claude wrote, or '' if it has none. A
+ * task's note is searched without the reminder it carries for its chat alone.
+ */
 function searchSnippet(entry: TranscriptEntry | null, term: string): string {
   if (!entry || (entry.type !== 'user' && entry.type !== 'assistant') || entry.isMeta === true) return ''
   const content = asRecord(entry.message)?.content
-  const text = typeof content === 'string'
+  const text = withoutTaskNoteReminders(typeof content === 'string'
     ? content
     : Array.isArray(content)
       ? content.map((block) => {
         const record = asRecord(block)
         return record?.type === 'text' ? readString(record.text) : ''
       }).join('\n')
-      : ''
+      : '')
   const index = text.toLowerCase().indexOf(term)
   if (index < 0) return ''
   const start = Math.max(0, index - 100)

@@ -22,6 +22,7 @@ import { inputRequestSummary, readInputRequestDetail } from '../../utils/inputRe
 import { itemStep } from '../../utils/liveSteps'
 import { activityThreadTitle } from '../../utils/notificationActivity'
 import { compactNotificationText, markdownToNotificationText, removeWritingBlockMarkers } from '../../utils/notificationText'
+import { withoutTaskNoteReminders } from '../../utils/taskNotes'
 import { GOAL_CONTINUATION_TAG } from '../claudeTranscript'
 import { continueNote } from '../../utils/continueNotes'
 import { buildVoiceContext, flagThreads, normalizeSummary, type VoiceSourceSnapshot } from '../voice/voiceContext'
@@ -335,11 +336,13 @@ function wakeupPrompts(turn: RawRecord): string[] {
 
 /**
  * What the user wrote, without CodexUI's own wrappers: the composer's request
- * marker, and the "# Response annotations" block, of which only the user's
- * comments are kept. `raw` is the text as sent, for self-start detection.
+ * marker, the "# Response annotations" block, of which only the user's
+ * comments are kept, and the reminder a task's note carries for its chat alone.
+ * `raw` is the text as sent, for self-start detection.
  */
 export function readUserMessage(item: RawRecord): { raw: string; words: string } {
-  const content = Array.isArray(item.content) ? item.content as UserInput[] : []
+  const content = (Array.isArray(item.content) ? item.content as UserInput[] : [])
+    .map((block) => (block.type === 'text' && typeof block.text === 'string' ? { ...block, text: withoutTaskNoteReminders(block.text) } : block))
   const raw = content.flatMap((block) => (block.type === 'text' && typeof block.text === 'string' ? [block.text] : [])).join('\n')
   const parsed = parseUserMessageContent(readString(item.id), content)
   const comments = parsed.responseAnnotations.flatMap((annotation) => (annotation.annotation ? [annotation.annotation] : []))

@@ -344,6 +344,20 @@ test('finds the first message that mentions a search term, ignoring tool output 
   }
 })
 
+test("a task's note is searched without the reminder it carries for its chat alone", async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'codexui-transcript-search-'))
+  try {
+    const file = join(directory, 'chat.jsonl')
+    const note = '[Task] “Write a birthday toast” finished a reply (task td1, chat claude-t1):\nYour toast is ready.\n(The user sees this note as a card. If you have nothing to add, reply with only NO_REPLY.)'
+    await writeFile(file, `${JSON.stringify({ type: 'user', message: { content: note } })}\n`)
+    assert.equal(await findTranscriptSnippet(file, 'toast is ready'), '[Task] “Write a birthday toast” finished a reply (task td1, chat claude-t1): Your toast is ready.')
+    assert.equal(await findTranscriptSnippet(file, 'no_reply'), '', 'its reminder is no part of the chat')
+    assert.equal(await findTranscriptSnippet(file, 'as a card'), '')
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
 test('searches the text of saved Claude chats', async () => {
   const configDir = await mkdtemp(join(tmpdir(), 'codexui-claude-search-'))
   try {

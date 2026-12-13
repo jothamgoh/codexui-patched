@@ -463,6 +463,8 @@ test("CodexUI's response-annotation wrapper shrinks to the user's own comment an
   assert.equal(read(annotatedRequest([comment], '', 'Codex')).words, 'Use the existing job queue', 'a comment without a request')
   assert.equal(read(annotatedRequest([{ text: 'use a queue' }], '', 'Codex')).words, '“use a queue”', 'only a selection')
   assert.equal(read('Plain request').words, 'Plain request')
+  const note = '[Task] “Write a birthday toast” was marked done (task td1).'
+  assert.deepEqual(read(`${note}\n(The user sees this note as a card. If you have nothing to add, reply with only NO_REPLY.)`), { raw: `${note}\n`, words: note }, "a task's note, without the reminder it carries for its chat alone")
 })
 
 // --- Steps --------------------------------------------------------------------------

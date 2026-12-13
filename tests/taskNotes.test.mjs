@@ -20,11 +20,15 @@ async function loadModules(...paths) {
 
 const {
   TASK_NOTE_EXCERPT_LENGTH,
+  TASK_NOTE_REMINDER,
+  chatPreviewText,
+  isTaskNotesOnly,
   parseChatMail,
   parseTaskNote,
   taskNoteExcerpt,
   taskNoteText,
   taskNoteTitle,
+  withoutTaskNoteReminders,
   inboxReplyText,
   parseTaskMessage,
   taskMessageText,
@@ -33,17 +37,49 @@ const {
 const TODO = '6f1c2a9e-0b7d-4c55-9a43-2f8e1d0c7b61'
 const CHAT = 'claude-0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0'
 
-test('a note reads as the brief describes it', () => {
+const REMINDER = '(The user sees this note as a card. If you have nothing to add, reply with only NO_REPLY.)'
+
+test('a note reads as the brief describes it, its reminder for the chat last', () => {
+  assert.equal(TASK_NOTE_REMINDER, REMINDER)
   assert.equal(
     taskNoteText({ event: 'finished', todoId: TODO, title: 'Book the Nagano rental car', chatId: CHAT, excerpt: 'Booked a 4WD at Iiyama station.\nPickup 23 Jan, 10:00.' }),
-    `[Task] “Book the Nagano rental car” finished a reply (task ${TODO}, chat ${CHAT}):\nBooked a 4WD at Iiyama station.\nPickup 23 Jan, 10:00.`,
+    `[Task] “Book the Nagano rental car” finished a reply (task ${TODO}, chat ${CHAT}):\nBooked a 4WD at Iiyama station.\nPickup 23 Jan, 10:00.\n${REMINDER}`,
   )
   assert.equal(
     taskNoteText({ event: 'failed', todoId: TODO, title: 'Book the Nagano rental car', chatId: CHAT, excerpt: 'Claude stopped with an error.' }),
-    `[Task] “Book the Nagano rental car” stopped with an error (task ${TODO}, chat ${CHAT}):\nClaude stopped with an error.`,
+    `[Task] “Book the Nagano rental car” stopped with an error (task ${TODO}, chat ${CHAT}):\nClaude stopped with an error.\n${REMINDER}`,
   )
-  assert.equal(taskNoteText({ event: 'done', todoId: TODO, title: 'Book the Nagano rental car', chatId: '', excerpt: '' }), `[Task] “Book the Nagano rental car” was marked done (task ${TODO}).`)
-  assert.equal(taskNoteText({ event: 'deleted', todoId: TODO, title: 'Book the Nagano rental car', chatId: '', excerpt: '' }), `[Task] “Book the Nagano rental car” was deleted (task ${TODO}).`)
+  assert.equal(taskNoteText({ event: 'done', todoId: TODO, title: 'Book the Nagano rental car', chatId: '', excerpt: '' }), `[Task] “Book the Nagano rental car” was marked done (task ${TODO}).\n${REMINDER}`)
+  assert.equal(taskNoteText({ event: 'deleted', todoId: TODO, title: 'Book the Nagano rental car', chatId: '', excerpt: '' }), `[Task] “Book the Nagano rental car” was deleted (task ${TODO}).\n${REMINDER}`)
+})
+
+test("a note's reminder is for its chat alone: reading a note back, or showing its text anywhere, drops it", () => {
+  const finished = { event: 'finished', todoId: TODO, title: 'Write a birthday toast', chatId: CHAT, excerpt: "Your birthday toast is ready in birthday-toast.md, and it's yours to read." }
+  const done = { event: 'done', todoId: TODO, title: 'Write a birthday toast', chatId: '', excerpt: '' }
+  const answer = '[Inbox] Approved your review “The toast” (card ibx_0123456789ab).'
+  const message = [taskNoteText(finished), answer, taskNoteText(done)].join('\n\n')
+  const parts = parseChatMail(message)
+  assert.deepEqual(parts.map((part) => part.note ?? part.reply.headline), [finished, 'Approved your review “The toast” (card ibx_0123456789ab).', done], "the card's excerpt is the reply's words, as before")
+  assert.ok(!JSON.stringify(parts).includes('NO_REPLY'), 'no part shows the reminder')
+
+  const before = `[Task] “Write a birthday toast” finished a reply (task ${TODO}, chat ${CHAT}):\n${finished.excerpt}`
+  assert.deepEqual(parseTaskNote(before), finished, 'a note sent before notes had a reminder reads as it did')
+  assert.equal(parseTaskNote(`${before}\nIf this adds nothing, say so.`).excerpt, `${finished.excerpt}\nIf this adds nothing, say so.`, 'only the reminder itself is dropped')
+
+  assert.equal(withoutTaskNoteReminders(message.replace(/\s+/gu, ' ')).includes('NO_REPLY'), false, 'a search snippet with its lines run together')
+  assert.equal(withoutTaskNoteReminders('Book the car'), 'Book the car')
+  assert.equal(chatPreviewText(message), 'Task update · Write a birthday toast', 'a chat whose first message is a note')
+  assert.equal(chatPreviewText(message.replace(/\s+/gu, ' ').slice(0, 300)), 'Task update · Write a birthday toast', 'cut short with its lines run together')
+  assert.equal(chatPreviewText(taskNoteText({ ...done, title: 'Say “hi” finished a reply (task x) to Ana' })), 'Task update · Say “hi” finished a reply (task x) to Ana')
+  assert.equal(chatPreviewText(`…the toast ${taskNoteText(done)}`), `…the toast [Task] “Write a birthday toast” was marked done (task ${TODO}).\n`, 'a snippet from inside a message, without the reminder')
+})
+
+test('a message of notes alone is told apart from one that asks the chat something', () => {
+  const finished = { event: 'finished', todoId: TODO, title: 'Book the car', chatId: CHAT, excerpt: 'Booked it.' }
+  assert.equal(isTaskNotesOnly(taskNoteText(finished)), true)
+  assert.equal(isTaskNotesOnly([taskNoteText(finished), taskNoteText({ ...finished, event: 'done', chatId: '', excerpt: '' })].join('\n\n')), true)
+  assert.equal(isTaskNotesOnly(`${taskNoteText(finished)}\n\n[Inbox] Approved your review “The car” (card ibx_0123456789ab).`), false, 'an answer from the user rides along')
+  assert.equal(isTaskNotesOnly('Thanks for booking it'), false)
 })
 
 test('every note reads back as it was written', () => {

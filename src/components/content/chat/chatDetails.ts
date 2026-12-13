@@ -1,5 +1,6 @@
 import type { TodoUpdate } from '../../../api/chatTasks'
 import type { UiMessage } from '../../../types/codex'
+import { chatPreviewText } from '../../../utils/chatMail'
 import { splitSentences } from '../../../utils/notificationText'
 import { capitalized, formatWhen } from '../../../utils/relativeTime'
 import type { TurnTimes } from './streamMarks'
@@ -38,9 +39,13 @@ export function firstSentences(text: string, count = 1, maxChars = 220): string 
   return `${(lastSpace > maxChars * 0.6 ? cut.slice(0, lastSpace) : cut).replace(/[,;:\s]+$/u, '')}…`
 }
 
-/** Jo's request as the goal: his first message without attached-file lists or quoted selections. */
+/**
+ * Jo's request as the goal: his first message without attached-file lists or quoted selections; a
+ * first message CodexUI sent, such as a task's note, as its row in Chats says it.
+ */
 export function goalFrom(prompt: string): string {
-  const withoutAttachments = prompt.split(/^#\s*files mentioned by the user/imu)[0] ?? prompt
+  const shown = chatPreviewText(prompt)
+  const withoutAttachments = shown.split(/^#\s*files mentioned by the user/imu)[0] ?? shown
   return firstSentences(withoutAttachments, 3, 320)
 }
 

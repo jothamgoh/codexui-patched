@@ -24,7 +24,7 @@ async function loadModules(...paths) {
 
 const {
   TodoStore, createTodoTool, MAX_STARTS_PER_TURN, TaskMessageStore, taskMessageMail, ChatMailbox, TaskFollower, TaskNoteStore,
-  checkHostFolder, todoChatMessage, isFollowedTodo, parseChatMail,
+  checkHostFolder, todoChatMessage, isFollowedTodo, parseChatMail, TASK_NOTE_REMINDER,
 } = await loadModules(
   '../src/server/todoStore.ts',
   '../src/server/todoTool.ts',
@@ -36,6 +36,7 @@ const {
   '../src/utils/inboxTasks.ts',
   '../src/api/chatTasks.ts',
   '../src/utils/chatMail.ts',
+  '../src/utils/taskNotes.ts',
 )
 
 const NOW = '2026-12-12T09:00:00.000Z'
@@ -206,7 +207,7 @@ test('start runs a new task now as a Claude chat with its brief; the chat that s
   })
   await eventually(() => assert.deepEqual(chats.sent, [{
     threadId: TRAVEL_CHAT,
-    text: `[Task] “Book the Nagano rental car” finished a reply (task ${todo.id}, chat claude-task-1):\nThe JR Fit at the station is best.`,
+    text: `[Task] “Book the Nagano rental car” finished a reply (task ${todo.id}, chat claude-task-1):\nThe JR Fit at the station is best.\n${TASK_NOTE_REMINDER}`,
   }]))
   // The send is recorded after it goes out: let that write land before the test ends.
   await eventually(async () => assert.equal((await notes.ready()).every((note) => note.delivery.state !== 'waiting'), true))
@@ -312,7 +313,7 @@ test("a fresh start gives a task with a chat a new one, which becomes the task's
   }
   await eventually(() => assert.deepEqual(chats.sent, [{
     threadId: TRAVEL_CHAT,
-    text: `[Task] “Check the job boards” finished a reply (task ${todo.id}, chat claude-task-2):\nTwo new roles.`,
+    text: `[Task] “Check the job boards” finished a reply (task ${todo.id}, chat claude-task-2):\nTwo new roles.\n${TASK_NOTE_REMINDER}`,
   }]))
   // The send is recorded after it goes out: let that write land before the test ends.
   await eventually(async () => assert.equal((await notes.ready()).every((note) => note.delivery.state !== 'waiting'), true))

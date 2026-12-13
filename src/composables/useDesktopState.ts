@@ -96,7 +96,8 @@ import {
 } from '../utils/conversationMessages'
 import { providerForModelId, providerForThreadId, type ChatProvider } from '../utils/chatProvider'
 import { readTurnContinuation } from '../utils/turnContinuation'
-import { turnAlerts } from '../utils/turnAlerts'
+import { isSilentReply } from '../utils/silentReplies'
+import { isSilentCompletion, turnAlerts } from '../utils/turnAlerts'
 
 function flattenThreads(groups: UiProjectGroup[]): UiThread[] {
   return groups.flatMap((group) => group.threads)
@@ -1259,6 +1260,8 @@ export function useDesktopState() {
   }
   const queuedMessagesByThreadId = ref<Record<string, QueuedMessage[]>>({})
   const eventUnreadByThreadId = ref<Record<string, boolean>>({})
+  /** Each chat's time as its running reply started, for a reply that turns out to say nothing (restoreThreadActivity). */
+  const activityBeforeTurnByThreadId = new Map<string, string>()
   const manuallyRenamedThreadIds = new Set<string>()
   const availableModelIds = ref<string[]>([])
   const availableModels = ref<AvailableModel[]>([])
@@ -1879,6 +1882,23 @@ export function useDesktopState() {
       threadOrder.value = nextOrder
       saveThreadOrder(nextOrder)
     }
+    applyThreadFlags()
+  }
+
+  /**
+   * Gives a chat back the time it had before a reply that said nothing to the user (isSilentCompletion)
+   * started and moved it, so that reply marks it unread nowhere, as the server's own time for it has it.
+   */
+  function restoreThreadActivity(threadId: string, updatedAtIso: string): void {
+    let restored = false
+    const nextGroups = sourceGroups.value.map((group) => {
+      const thread = group.threads.find((candidate) => candidate.id === threadId)
+      if (!thread || thread.updatedAtIso === updatedAtIso) return group
+      restored = true
+      return { ...group, threads: group.threads.map((candidate) => (candidate === thread ? { ...thread, updatedAtIso } : candidate)) }
+    })
+    if (!restored) return
+    sourceGroups.value = nextGroups
     applyThreadFlags()
   }
 
@@ -3159,11 +3179,12 @@ export function useDesktopState() {
     }
   }
 
+  /** The chat's newest reply that said something, for its alert: never NO_REPLY (silentReplies.ts). */
   function readLatestAssistantMessageText(threadId: string): string {
     const liveMessages = liveAgentMessagesByThreadId.value[threadId] ?? []
     for (let index = liveMessages.length - 1; index >= 0; index -= 1) {
       const message = liveMessages[index]
-      if (message.role === 'assistant' && message.text.trim()) {
+      if (message.role === 'assistant' && !isSilentReply(message.text)) {
         return message.text
       }
     }
@@ -3171,7 +3192,7 @@ export function useDesktopState() {
     const persistedMessages = persistedMessagesByThreadId.value[threadId] ?? []
     for (let index = persistedMessages.length - 1; index >= 0; index -= 1) {
       const message = persistedMessages[index]
-      if (message.role === 'assistant' && message.text.trim()) {
+      if (message.role === 'assistant' && !isSilentReply(message.text)) {
         return message.text
       }
     }
@@ -3815,6 +3836,8 @@ export function useDesktopState() {
     const startedTurn = readTurnStartedInfo(notification)
     if (startedTurn) {
       realtimeMessageVersionByThreadId.set(startedTurn.threadId, ++historyReadSequence)
+      const timeBefore = flattenThreads(sourceGroups.value).find((thread) => thread.id === startedTurn.threadId)?.updatedAtIso
+      if (timeBefore && !activityBeforeTurnByThreadId.has(startedTurn.threadId)) activityBeforeTurnByThreadId.set(startedTurn.threadId, timeBefore)
       promoteThreadForActivity(startedTurn.threadId, new Date(startedTurn.startedAtMs).toISOString())
       pendingTurnStartsById.set(startedTurn.turnId, startedTurn)
       rememberRealtimeTurnIndex(startedTurn.threadId, startedTurn.turnId)
@@ -3857,8 +3880,15 @@ export function useDesktopState() {
       setActiveTurnIdForThread(completedTurn.threadId, null)
       setThreadInProgress(completedTurn.threadId, false)
       setTurnActivityForThread(completedTurn.threadId, null)
-      promoteThreadForActivity(completedTurn.threadId, new Date(completedTurn.completedAtMs).toISOString())
-      void handleCompletedTurnAttention(completedTurn, notification)
+      const timeBefore = activityBeforeTurnByThreadId.get(completedTurn.threadId)
+      activityBeforeTurnByThreadId.delete(completedTurn.threadId)
+      if (isSilentCompletion(notification.params)) {
+        // A reply that said nothing to the user: the chat keeps its time, its place and its read state.
+        if (timeBefore) restoreThreadActivity(completedTurn.threadId, timeBefore)
+      } else {
+        promoteThreadForActivity(completedTurn.threadId, new Date(completedTurn.completedAtMs).toISOString())
+        void handleCompletedTurnAttention(completedTurn, notification)
+      }
       void processQueuedMessages(completedTurn.threadId)
       void continueActiveThreadGoal(completedTurn.threadId)
     }

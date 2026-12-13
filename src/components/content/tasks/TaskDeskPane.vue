@@ -25,7 +25,14 @@
         <Repeat aria-hidden="true" />
         <span>{{ nextRun }}</span>
       </p>
-      <button v-if="action === 'openChat'" type="button" class="task-desk-primary" :title="`Open chat (${enterLabel})`" @click="openChat">Open chat</button>
+      <!-- A chat's idea: Start, or keep it as Jo's own to-do without starting a chat. -->
+      <button v-if="idea" type="button" class="task-desk-primary is-secondary" title="Add to my list: yours to do, with no chat started" data-task-add-to-list @click="addToList">
+        <SquareCheck aria-hidden="true" />
+        Add to my list
+      </button>
+      <!-- Every item of Jo's checklist ticked: the wide button closes his to-do. -->
+      <button v-if="checklistDone" type="button" class="task-desk-primary" :title="`Mark done (${enterLabel})`" data-task-close-checklist @click="emit('toggleDone')">Mark done</button>
+      <button v-else-if="action === 'openChat'" type="button" class="task-desk-primary" :title="`Open chat (${enterLabel})`" @click="openChat">Open chat</button>
       <button v-else-if="action === 'runNow' || action === 'runStarting'" type="button" class="task-desk-primary" :disabled="runBusy" :title="`Run it now, as its repeat does (${enterLabel})`" data-task-run-now @click="void runNow()">
         <Play v-if="!runBusy" aria-hidden="true" />
         {{ runBusy ? 'Starting…' : 'Run now' }}
@@ -38,10 +45,11 @@
 
 <script setup lang="ts">
 import { computed, ref, toRef, watch } from 'vue'
-import { Play, Repeat } from '@lucide/vue'
+import { Play, Repeat, SquareCheck } from '@lucide/vue'
 import type { TodoItem } from '../../../api/chatTasks'
 import { useTaskPage } from '../../../composables/useTaskPage'
 import type { UiThread } from '../../../types/codex'
+import { checklistReady, ideaToKeep } from '../../../utils/taskPane'
 import { SHORTCUT_PLATFORM, shortcutLabel } from '../../../utils/shortcutKeys'
 import type { TaskEdit } from './TaskBrief.vue'
 import TaskDetails from './TaskDetails.vue'
@@ -66,6 +74,8 @@ const emit = defineEmits<{
   (event: 'save', edit: TaskEdit): void
   (event: 'openThread', threadId: string): void
   (event: 'copyPath', path: string): void
+  /** Mark done, once every item of Jo's checklist is ticked: the header's ✓ does the same. */
+  (event: 'toggleDone'): void
 }>()
 
 const { startTask, openTask } = useTaskPage()
@@ -79,6 +89,14 @@ const { action, nextRun, running, runNow } = useTaskPrimaryAction(toRef(props, '
   openRunChat: () => openChat(),
 })
 const runBusy = computed(() => running.value || action.value === 'runStarting')
+/** A chat's idea nobody started, which Add to my list makes Jo's own to-do. */
+const idea = computed(() => Boolean(props.todo && ideaToKeep(props.todo)))
+/** Jo's open checklist with every item ticked, for him to close. */
+const checklistDone = computed(() => Boolean(props.todo && checklistReady(props.todo)))
+
+function addToList(): void {
+  if (props.todo) emit('save', { todoId: props.todo.id, patch: { userDoes: true } })
+}
 
 watch(() => props.todo?.id, () => { error.value = '' })
 
@@ -99,7 +117,8 @@ function openChat(): void {
 function onKeydown(event: KeyboardEvent): void {
   if (event.key !== 'Enter' || !(event.metaKey || event.ctrlKey) || !props.todo) return
   event.preventDefault()
-  if (action.value === 'openChat') openChat()
+  if (checklistDone.value) emit('toggleDone')
+  else if (action.value === 'openChat') openChat()
   else if (action.value === 'runNow' || action.value === 'runStarting') void runNow()
   else start()
 }
@@ -212,6 +231,11 @@ defineExpose({ editNote })
   background: transparent;
   box-shadow: inset 0 0 0 1px var(--border-strong);
   color: var(--text-primary);
+}
+
+.task-desk-primary.is-secondary:hover:not(:disabled) {
+  background: var(--surface-hover);
+  opacity: 1;
 }
 
 .task-desk-primary:disabled {

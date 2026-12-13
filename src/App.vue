@@ -220,7 +220,7 @@
           </template>
           <template v-if="isTaskRoute && taskHeaderState" #meta>
             <span class="task-header-state">
-              <span :class="`is-${taskHeaderState?.tone}`">{{ taskHeaderState?.label }}</span><template v-if="taskHeaderDetail"> · {{ taskHeaderDetail }}</template>
+              <span :class="`is-${taskHeaderState?.tone}`">{{ taskHeaderState?.label }}</span><template v-if="taskHeaderDetail">{{ taskHeaderState?.label ? ' · ' : '' }}{{ taskHeaderDetail }}</template>
             </span>
           </template>
           <template v-else-if="Boolean(selectedThreadProjectLabel || chatStatus)" #meta>
@@ -231,7 +231,7 @@
               <HeaderRoundButton class="phone-header-more" title="More for this task" aria-label="More for this task" @click="taskMenuOpen = true">
                 <Ellipsis :stroke-width="1.75" aria-hidden="true" />
               </HeaderRoundButton>
-              <TaskDoneButton :done="Boolean(routeTodo.completedAtIso)" @click="void toggleRouteTaskDone()" />
+              <TaskDoneButton :done="Boolean(routeTodo.completedAtIso)" :ready="!isMobile && checklistReady(routeTodo)" @click="void toggleRouteTaskDone()" />
             </div>
             <div v-else class="content-header-tools" :class="{ 'is-phone': isMobile }">
             <!-- Phones reach a chat's actions, its changes and its summary from a "⋯" sheet, to leave the title room. -->
@@ -379,6 +379,7 @@
               @save="void saveRouteTask($event)"
               @open-thread="onSelectThread"
               @copy-path="void copyText($event)"
+              @toggle-done="void toggleRouteTaskDone()"
             />
           </template>
           <template v-else-if="isChatsRoute">
@@ -642,6 +643,7 @@ import MoreSheet, { type MoreAction } from './components/content/chrome/MoreShee
 import { useChatDetailsSheet } from './composables/useChatDetailsSheet'
 import { chatHeaderStatus, isCalmChat } from './utils/phoneChrome'
 import { deleteRefusal, stopThenDelete, type DeleteRefusal } from './utils/chatDelete'
+import { checklistReady } from './utils/taskPane'
 import { primaryModifierKey, SHORTCUT_PLATFORM, shortcutLabel } from './utils/shortcutKeys'
 import { taskChatIds, taskOfChat } from './utils/inboxTasks'
 import ThreadConversation from './components/content/ThreadConversation.vue'

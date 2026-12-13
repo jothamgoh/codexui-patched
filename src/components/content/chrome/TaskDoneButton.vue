@@ -2,7 +2,7 @@
   <button
     type="button"
     class="task-done-button"
-    :class="{ 'is-done': done }"
+    :class="{ 'is-done': done, 'is-ready': ready && !done }"
     :aria-pressed="done"
     :aria-label="done ? 'Task done. Mark not done' : 'Mark the task done'"
     :title="error || (done ? 'Mark not done' : 'Mark the task done')"
@@ -20,6 +20,8 @@ import { Check } from '@lucide/vue'
  */
 defineProps<{
   done: boolean
+  /** Every item of Jo's checklist is ticked: the ✓ stands out, for him to close the to-do. */
+  ready?: boolean
   /** Why the last click didn't save, shown as its tooltip. */
   error?: string
 }>()
@@ -54,6 +56,11 @@ defineProps<{
 .task-done-button.is-done {
   background: var(--status-ready);
   color: #fff;
+}
+
+.task-done-button.is-ready {
+  box-shadow: inset 0 0 0 1.5px var(--status-ready);
+  color: var(--status-ready);
 }
 
 .task-done-button:focus-visible {

@@ -182,3 +182,34 @@ test('no page that shows a task reads its instructions: only the brief does', as
   }
   assert.deepEqual(offenders, [], 'a page names instructions; show a task the way the user reads it (todoBriefParts().shown)')
 })
+
+test("no answer of todo_update describes the user's list, a task's state or clearing it, which replies would echo", async (t) => {
+  const { store, tool } = await setUp(t)
+  const answers = []
+  const run = async (args, threadId = CHANNEL_CHAT) => {
+    const answer = await tool.run(threadId, args, 'turn-1')
+    answers.push(answer)
+    return answer
+  }
+  await run({ action: 'add', text: 'Explain how a heat pump works', note: DUET_NOTES[6] })
+  await run({ action: 'add', text: 'Explain how a heat pump works' })
+  await run({ action: 'add', text: 'Book the lodge dinner', queue: true, queueReason: 'once the car is booked' })
+  await run({ action: 'add', text: 'Pay the MyRepublic bill', userDoes: true, separate: true })
+  await run({ action: 'start', text: 'Compare ski passes', here: true, separate: true })
+  const here = (await store.list()).find((todo) => todo.text === 'Compare ski passes')
+  await run({ action: 'complete', todoId: here.id })
+  await run({ action: 'complete', todoId: here.id, review: false })
+  await run({ action: 'complete', todoId: here.id })
+  await run({ action: 'reopen', todoId: here.id })
+  await run({ action: 'start', text: 'Delete the heat pump note', note: 'Once you start, I’ll delete that one file and nothing else.', separate: true })
+  const started = (await store.list()).find((todo) => todo.text === 'Delete the heat pump note')
+  await run({ action: 'complete' }, started.threadId)
+  await run({ action: 'update', todoId: started.id, headline: 'Deleted heat-pump.md' })
+  await run({ action: 'delete', todoId: started.id })
+  assert.equal(answers.length, 13)
+  for (const answer of answers) {
+    assert.doesNotMatch(answer, /Ready for review|Tasks list|the user's list|open tasks|clear|sees it as|waits there/iu, answer)
+  }
+  assert.match(answers[10], /^Finished "Delete the heat pump note" for the user to look over\. Lead your reply with what's ready/u)
+  assert.match(answers[10], /Now reply with the result itself in plain words\.$/u, 'it asks for the result, right before the reply is written')
+})

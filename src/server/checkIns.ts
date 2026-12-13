@@ -243,6 +243,7 @@ export function checkInMessage(digest: CheckInDigest): string {
     '- Make any tool calls first, then write your reply.',
     '- Start with one line of at most 80 characters on what needs the user, such as "Two things need you: the hotel choice and the visa form."',
     "- Then at most 5 bullets, one task each, with the task's link as written above.",
+    '- Say what each has ready or needs in plain words ("Your heat pump note is ready to read"), never its state on the list ("Ready for review") or how to clear it.',
     "- Suggest at most 3 new ideas for the user with todo_update add, each about their own life or work, never your own steps or checks. You can't start tasks during a check-in.",
     '- Post a decision card with inbox_post only for a choice only the user can make.',
     '- If you have mail or calendar tools, use them to find what needs the user today.',

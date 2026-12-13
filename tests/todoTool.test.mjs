@@ -53,7 +53,7 @@ test("add puts a to-do in the chat's folder and broadcasts the whole list", asyn
 
   const reply = await call({ action: 'add', text: ' Sign in on the Mac mini ', note: 'Claude is signed out there.', dueAtIso: '2026-12-13T09:00:00+08:00' })
   const [todo] = await store.list()
-  assert.equal(reply, `Added to the user's Tasks list as an idea for them to start: "Sign in on the Mac mini" (due Sun 13 Dec, 09:00). To-do id: ${todo.id}. `
+  assert.equal(reply, `Added "Sign in on the Mac mini" (due Sun 13 Dec, 09:00) as an idea for the user to start. To-do id: ${todo.id}. `
     + `Its task page is #/?todo=${todo.id}; link it in your reply as [Sign in on the Mac mini](#/?todo=${todo.id})`)
   assert.deepEqual({ text: todo.text, note: todo.note, cwd: todo.cwd, dueAtIso: todo.dueAtIso, threadId: todo.threadId, suggestedByThreadId: todo.suggestedByThreadId }, {
     text: 'Sign in on the Mac mini', note: 'Claude is signed out there.', cwd: '/work/app', dueAtIso: '2026-12-13T01:00:00.000Z', threadId: null, suggestedByThreadId: 'chat-1',
@@ -61,7 +61,7 @@ test("add puts a to-do in the chat's folder and broadcasts the whole list", asyn
   assert.deepEqual(cwdLookups, ['chat-1'])
   assert.deepEqual(published, [await store.list()])
 
-  assert.match(await call({ action: 'add', text: 'Back up the photos', cwd: '/work/photos', dueAtIso: '2026-12-14T00:00:00+08:00' }), /^Added to the user's Tasks list as an idea for them to start: "Back up the photos" \(due Mon 14 Dec\)\. To-do id: /u)
+  assert.match(await call({ action: 'add', text: 'Back up the photos', cwd: '/work/photos', dueAtIso: '2026-12-14T00:00:00+08:00' }), /^Added "Back up the photos" \(due Mon 14 Dec\) as an idea for the user to start\. To-do id: /u)
   assert.deepEqual(cwdLookups, ['chat-1'], 'a given folder needs no lookup')
   assert.match(await call({ action: 'add', text: 'From a chat that cannot be read' }, 'gone'), /^Added/u)
   assert.equal((await store.list())[0].cwd, null)
@@ -74,7 +74,7 @@ test('complete, reopen, update and delete find the to-do by id and say what chan
   await call({ action: 'add', text: 'Renew the domain', dueAtIso: '2026-12-20T10:30:00+08:00' })
   const { id } = (await store.list())[0]
 
-  assert.equal(await call({ action: 'complete', todoId: id }), 'Marked done: "Renew the domain". It left the user\'s open tasks.', 'a chat not working on it closes it')
+  assert.equal(await call({ action: 'complete', todoId: id }), 'Finished "Renew the domain". Now reply with the result itself in plain words.', 'a chat not working on it closes it')
   assert.notEqual((await store.list())[0].completedAtIso, null)
   assert.equal(await call({ action: 'reopen', todoId: ` ${id} ` }), 'Reopened: "Renew the domain".')
   assert.equal((await store.list())[0].completedAtIso, null)
@@ -111,7 +111,7 @@ test("add suggests a task with its whole brief, and the reply's link names it", 
   ])
   assert.deepEqual(todo.resources[0].link, { kind: 'chat', target: 'claude-0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0' })
 
-  assert.match(await call({ action: 'add', text: 'From no chat' }, ''), /^Added to the user's Tasks list as an idea for them to start: "From no chat"\./u)
+  assert.match(await call({ action: 'add', text: 'From no chat' }, ''), /^Added "From no chat" as an idea for the user to start\./u)
   assert.equal((await store.list())[0].suggestedByThreadId, null, 'a call from no chat suggests nothing')
 })
 
@@ -214,7 +214,7 @@ test('a call with text past its limits is kept, cut at a word, and its answer sa
 
   const reply = await call({ action: 'add', text: 'Test a sharper positioning', steps: [longStep, 'Fill in the five positioning parts'] })
   const [todo] = await store.list()
-  assert.equal(reply, `Added to the user's Tasks list as an idea for them to start: "Test a sharper positioning". To-do id: ${todo.id}. `
+  assert.equal(reply, `Added "Test a sharper positioning" as an idea for the user to start. To-do id: ${todo.id}. `
     + 'Shortened to fit: steps[0] to 200 characters, cut at a word and ending in "…". '
     + `Its task page is #/?todo=${todo.id}; link it in your reply as [Test a sharper positioning](#/?todo=${todo.id})`)
   assert.equal(todo.steps[0], 'Split our Stripe sales by product and channel for the last twelve months, including the Telegram bot, the website checkout and the school bulk licences, so we can see which of them grew, which fell…')
@@ -276,8 +276,10 @@ test('Claude chats get the same tool, with the instructions in its description',
   assert.match(claudeTool.description, /How the task's chat should do the work, such as files to write or how to finish, goes in instructions, which only that chat reads\./u)
   assert.equal(claudeTool.shape.instructions.safeParse('Write it to heat-pump.md.').success, true)
   assert.match(claudeTool.description, /keep its headline current/u)
-  assert.match(claudeTool.description, /waits as Ready for review with its headline saying what's ready, until they clear it/u)
-  assert.match(claudeTool.description, /completes with review: false and leaves their list/u)
+  assert.match(claudeTool.description, /Finish with complete and a headline saying what's ready when the work leaves the user something to look at/u)
+  assert.match(claudeTool.description, /a chore with nothing for them to see, such as a restart or a clean-up, completes with review: false\./u)
+  assert.match(claudeTool.description, /Your replies give the result itself, never the bookkeeping: don't describe the Tasks list, task states or clearing a task\./u)
+  assert.match(claudeTool.description, /Reply with the result itself in plain words, never with the task's state on their list or how to clear it\./u, 'and so do its instructions')
   assert.match(claudeTool.description, /follow: false stops the notes/u)
   assert.deepEqual(Object.keys(claudeTool.shape), ['action', 'todoId', 'text', 'note', 'instructions', 'headline', 'review', 'userDoes', 'separate', 'dueAtIso', 'cwd', 'steps', 'updates', 'resources', 'made', 'queue', 'queueReason', 'reason', 'here', 'follow', 'message', 'repeat'])
   assert.match(claudeTool.description, /List what the work made with made when your file edits don't show it, such as renders, screenshots and pages you put online\./u)
@@ -307,7 +309,7 @@ test('Claude chats get the same tool, with the instructions in its description',
   assert.equal(claudeTool.shape.resources.safeParse([{ label: 'No link' }]).success, false)
 
   const reply = await claudeTool.handler({ threadId: 'chat-1', turnId: 'turn-1', model: 'claude-opus-5-5' }, { action: 'add', text: 'Reply to the landlord', steps: ['Draft the reply'] })
-  assert.match(reply, /^Added to the user's Tasks list as an idea for them to start: "Reply to the landlord"\. To-do id: ([0-9a-f-]{36})\. Its task page is #\/\?todo=\1; link it in your reply as \[Reply to the landlord\]\(#\/\?todo=\1\)$/u)
+  assert.match(reply, /^Added "Reply to the landlord" as an idea for the user to start\. To-do id: ([0-9a-f-]{36})\. Its task page is #\/\?todo=\1; link it in your reply as \[Reply to the landlord\]\(#\/\?todo=\1\)$/u)
   assert.deepEqual(cwdLookups, ['chat-1'])
   const [added] = await store.list()
   assert.deepEqual([added.cwd, added.suggestedByThreadId, added.steps], ['/work/app', 'chat-1', ['Draft the reply']])
@@ -345,12 +347,12 @@ test("a task's own chat finishes it as Ready for review without a todoId, reopen
   await store.update(task.id, { threadId: 'chat-t' })
 
   assert.equal(await tool.run('chat-t', { action: 'complete', headline: 'Your car shortlist is ready: the JR Fit leads at S$419' }),
-    '"Book the rental car" is Ready for review on the user\'s list, with the line "Your car shortlist is ready: the JR Fit leads at S$419". It waits there until they clear it. If they write to you about it, it opens again: complete it again once that is handled.')
+    'Finished "Book the rental car" for the user to look over. If the user writes to you about it, finish it again once that\'s handled. Now reply with the result itself in plain words.')
   const ready = (await store.list())[0]
   assert.deepEqual([ready.completedAtIso, ready.readyAtIso, ready.headline], [null, '2026-12-12T09:00:00.000Z', { text: 'Your car shortlist is ready: the JR Fit leads at S$419', atIso: '2026-12-12T09:00:00.000Z' }],
     'work with a result waits for the user, open, with its line')
   assert.deepEqual(published.at(-1), await store.list(), 'open pages hear it')
-  assert.match(await tool.run('chat-t', { action: 'complete' }), /^"Book the rental car" is Ready for review on the user's list, with the line "Your car shortlist is ready: the JR Fit leads at S\$419"\./u, 'completing again keeps its line')
+  assert.match(await tool.run('chat-t', { action: 'complete' }), /^Finished "Book the rental car" for the user to look over\. If the user/u, 'completing again keeps its line')
   assert.equal(await tool.run('chat-t', { action: 'reopen' }), 'Reopened: "Book the rental car".')
   const reopened = (await store.list())[0]
   assert.deepEqual([reopened.readyAtIso, reopened.headline], [undefined, undefined], 'back at work: no wait for review, no line')
@@ -358,22 +360,22 @@ test("a task's own chat finishes it as Ready for review without a todoId, reopen
   assert.equal(await tool.run('chat-t', { action: 'update', note: 'Prefers an automatic.' }), 'Updated: "Book the rental car".')
   assert.equal((await store.list())[0].note, 'Prefers an automatic.')
 
-  assert.equal(await tool.run('chat-t', { action: 'complete', review: false, headline: 'Cancelled the old booking' }), 'Marked done: "Book the rental car". It left the user\'s open tasks.', 'a chore closes at once')
+  assert.equal(await tool.run('chat-t', { action: 'complete', review: false, headline: 'Cancelled the old booking' }), 'Finished "Book the rental car". Now reply with the result itself in plain words.', 'a chore closes at once')
   const done = (await store.list())[0]
   assert.deepEqual([done.completedAtIso, done.completedBy, done.readyAtIso, done.headline?.text], ['2026-12-12T09:00:00.000Z', { kind: 'chat', threadId: 'chat-t' }, undefined, 'Cancelled the old booking'])
-  assert.equal(await tool.run('chat-t', { action: 'complete' }), '"Book the rental car" is done already.', 'its done task is still its own')
+  assert.equal(await tool.run('chat-t', { action: 'complete' }), '"Book the rental car" was finished already.', 'its done task is still its own')
   assert.equal(await tool.run('chat-t', { action: 'reopen' }), 'Reopened: "Book the rental car".')
 
   await assert.rejects(tool.run('chat-c', { action: 'complete' }), { message: 'todoId is required to complete a to-do that this chat was not started from.' })
   await assert.rejects(tool.run('chat-c', { action: 'reopen' }), { message: 'todoId is required to reopen a to-do that this chat was not started from.' })
-  assert.equal(await tool.run('chat-c', { action: 'complete', todoId: task.id }), 'Marked done: "Book the rental car". It left the user\'s open tasks.', 'another chat names it, and closes it')
+  assert.equal(await tool.run('chat-c', { action: 'complete', todoId: task.id }), 'Finished "Book the rental car". Now reply with the result itself in plain words.', 'another chat names it, and closes it')
   await tool.run('chat-c', { action: 'reopen', todoId: task.id })
-  assert.match(await tool.run('chat-c', { action: 'complete', todoId: task.id, review: true }), /^"Book the rental car" is Ready for review/u, 'another chat may ask for a review')
+  assert.match(await tool.run('chat-c', { action: 'complete', todoId: task.id, review: true }), /^Finished "Book the rental car" for the user to look over\./u, 'another chat may ask for a review')
 
   // Jo's own to-do started as a chat: its chat finishes it as any task's chat does.
   const own = (await store.create({ text: 'Renew the passport', note: null, cwd: null, dueAtIso: null })).todo
   await store.update(own.id, { threadId: 'chat-own' })
-  assert.match(await tool.run('chat-own', { action: 'complete' }), /^"Renew the passport" is Ready for review on the user's list, with the first plain sentence of your reply as its line/u)
+  assert.match(await tool.run('chat-own', { action: 'complete' }), /^Finished "Renew the passport" for the user to look over\. Lead your reply with what's ready: its first plain sentence becomes the task's line\./u)
 })
 
 test('a chat running several open tasks names the one to complete', async (t) => {
@@ -391,13 +393,13 @@ test('add returns an open to-do with the same text in the same channel instead o
   await call({ action: 'add', text: 'Book the rental car' })
   const [todo] = await store.list()
   const reply = await call({ action: 'add', text: '  book the  RENTAL car', note: 'Another try.' })
-  assert.equal(reply, `"Book the rental car" is on the user's Tasks list already (to-do id ${todo.id}), so nothing was added: change that one with update instead of adding another. `
+  assert.equal(reply, `"Book the rental car" is open already (to-do id ${todo.id}), so nothing was added: change that one with update instead of adding another. `
     + `Its task page is #/?todo=${todo.id}; link it in your reply as [Book the rental car](#/?todo=${todo.id})`)
   assert.deepEqual(await store.list(), [todo], 'nothing added or changed')
   assert.equal(published.length, 1, 'nothing to tell open pages')
   await call({ action: 'complete', todoId: todo.id })
   assert.equal((await store.list())[0].completedAtIso, '2026-12-12T09:00:00.000Z')
-  assert.match(await call({ action: 'add', text: 'Book the rental car' }), /^Added to the user's Tasks list/u, 'a done one is no duplicate')
+  assert.match(await call({ action: 'add', text: 'Book the rental car' }), /^Added "Book the rental car"/u, 'a done one is no duplicate')
 })
 
 test("the tool tells chats to list before adding, that tasks are the user's, and how a task's own chat finishes it", () => {
@@ -441,7 +443,7 @@ test("a chat working on a task can't add or start another unless it says the new
   assert.deepEqual((await store.list())[0].steps, ['Compare pickup points', 'Retry the search'])
 
   // Something of the user's beyond this task goes on their list once the chat says so.
-  assert.match(await tool.run('chat-t', { action: 'add', text: 'Renew your passport before 20 Jan', userDoes: true, separate: true }), /^Added to the user's Tasks list as their own to-do: "Renew your passport before 20 Jan"\./u)
+  assert.match(await tool.run('chat-t', { action: 'add', text: 'Renew your passport before 20 Jan', userDoes: true, separate: true }), /^Added "Renew your passport before 20 Jan" as the user's own to-do\./u)
   await assert.rejects(tool.run('chat-t', { action: 'start', text: 'Book the hotel', separate: true }, 'turn-1'), /Starting tasks is not available here/u, 'past the guard, start goes on as before')
 
   // Starting a task that exists adds nothing.
@@ -453,7 +455,7 @@ test("a chat working on a task can't add or start another unless it says the new
 
   // Once its tasks are done, the chat is an ordinary chat again.
   for (const todo of await store.list()) if (todo.threadId === 'chat-t') await store.update(todo.id, { completed: true })
-  assert.match(await tool.run('chat-t', { action: 'add', text: 'Book the ski lessons' }), /^Added to the user's Tasks list as an idea for them to start/u)
+  assert.match(await tool.run('chat-t', { action: 'add', text: 'Book the ski lessons' }), /^Added "Book the ski lessons" as an idea for the user to start/u)
 
   // A chat that only follows tasks, such as the one that suggested them, adds as before.
   assert.match(await tool.run('chat-c', { action: 'add', text: 'Pick a ski school' }), /^Added/u)

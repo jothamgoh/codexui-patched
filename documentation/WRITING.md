@@ -63,6 +63,10 @@ never in new tasks.
 - Finishing: work that leaves you something to look at waits as Ready for review until you clear
   it; a chore with nothing to see leaves the list. A repeat shows its latest result, never its
   schedule.
+- Replies: a chat's reply gives the result itself ("Here's how a heat pump works, in two
+  sentences: …"), never the bookkeeping around it ("It's on your Tasks list as Ready for review",
+  "All that's left is to clear the task"). The tool's answers, the brief and every chat's
+  instructions say so, and say nothing of the list's states themselves, since chats echo them.
 
 ## Words to use
 

@@ -263,7 +263,8 @@ function taskCallLabel(call: UiTodoToolCall): string {
   const words = TASK_STEP_WORDS[call.action] ?? { done: 'Updated your tasks', running: 'Updating your tasks', failed: 'Couldn’t update your tasks' }
   if (call.status === 'inProgress') return words.running
   if (call.status === 'failed') return words.failed
-  if (call.action === 'complete') return /Ready for review/u.test(call.resultText) ? 'Marked the task ready for review' : 'Marked the task done'
+  // "Finished … for the user to look over"; older servers said "is Ready for review".
+  if (call.action === 'complete') return /for the user to look over|Ready for review/u.test(call.resultText) ? 'Marked the task ready for review' : 'Marked the task done'
   return words.done
 }
 

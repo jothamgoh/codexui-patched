@@ -223,13 +223,18 @@ export function todoBriefParts(todo: TodoBrief, chatTitle: (threadId: string) =>
   return { shown: parts.join('\n\n'), told: told.join('\n\n') }
 }
 
-/** How a chat started as a task runs it to the end: the brief's last lines. */
+/**
+ * How a chat started as a task runs it to the end: the brief's last lines. Its replies give the
+ * result itself: models echo what they are told about the list, so this says how to finish, not
+ * what the user's list then shows.
+ */
 export const TASK_BRIEF_LIFECYCLE = [
-  "This task is the user's, and you run it. Each time where it stands changes, set its headline with todo_update update: one line for their Tasks list, in their words, on what you're doing, what you need from them, or what's ready.",
+  "This task is the user's, and you run it. Each time where it stands changes, set its headline with todo_update update: one line in their words on what you're doing, what you need from them, or what's ready.",
   'Add decisions and updates as you go; your own steps, checks and follow-ups go there, not in new tasks.',
-  "Report as you would to someone reading on a phone: lead with the outcome, give the real numbers and dates, and say what's left for the user and what you didn't do.",
-  "When the work is done, finish with todo_update complete (your own task needs no todoId) and a headline saying what's ready: it waits as Ready for review until the user clears it. A chore with nothing for them to see completes with review: false and leaves their list.",
+  "When the work is done, finish with todo_update complete (your own task needs no todoId) and a headline saying what's ready; a chore with nothing for them to see completes with review: false.",
   "If they must sign off on something that can't be undone, such as a draft to send or a purchase, also post a review card with inbox_post: approving it marks the task done.",
+  "Reply with the result itself, as you would to someone reading on a phone: lead with it, give the real numbers and dates, and say what you didn't do and any step left for them, such as sending a draft.",
+  'Never describe the Tasks list, the task\'s state (Working, Ready for review, Done) or clearing it.',
 ].join(' ')
 
 /** What a task page lists under Resources: the chat that suggested it first, then its own, each link once. */

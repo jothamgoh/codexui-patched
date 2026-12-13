@@ -28,6 +28,7 @@ const {
   chatResourceDetail,
   isSuggestedTodo,
   sortOpenTodos,
+  TASK_BRIEF_LIFECYCLE,
   taskTimeLabel,
   todoChatMessage,
   todoDue,
@@ -155,13 +156,15 @@ test("a chat started from a suggested task gets its whole brief, its chats as in
     ].join('\n'),
     ['Resources:', `- [Mac Mini \\[workspace\\] review](#/thread/${REVIEW_CHAT})`, '- Trip plan: /work/trip/plan.md', '- Tabirai [JP]: https://example.com/cars'].join('\n'),
     [
-      "This task is the user's, and you run it. Each time where it stands changes, set its headline with todo_update update: one line for their Tasks list, in their words, on what you're doing, what you need from them, or what's ready.",
+      "This task is the user's, and you run it. Each time where it stands changes, set its headline with todo_update update: one line in their words on what you're doing, what you need from them, or what's ready.",
       'Add decisions and updates as you go; your own steps, checks and follow-ups go there, not in new tasks.',
-      "Report as you would to someone reading on a phone: lead with the outcome, give the real numbers and dates, and say what's left for the user and what you didn't do.",
-      "When the work is done, finish with todo_update complete (your own task needs no todoId) and a headline saying what's ready: it waits as Ready for review until the user clears it. A chore with nothing for them to see completes with review: false and leaves their list.",
+      "When the work is done, finish with todo_update complete (your own task needs no todoId) and a headline saying what's ready; a chore with nothing for them to see completes with review: false.",
       "If they must sign off on something that can't be undone, such as a draft to send or a purchase, also post a review card with inbox_post: approving it marks the task done.",
+      "Reply with the result itself, as you would to someone reading on a phone: lead with it, give the real numbers and dates, and say what you didn't do and any step left for them, such as sending a draft.",
+      "Never describe the Tasks list, the task's state (Working, Ready for review, Done) or clearing it.",
     ].join(' '),
-  ].join('\n\n'), 'a task a chat runs ends saying how the chat finishes it: its line, Ready for review with a result, closed for a chore')
+  ].join('\n\n'), 'a task a chat runs ends saying how the chat finishes it, and that its replies give the result, not the list')
+  assert.doesNotMatch(TASK_BRIEF_LIFECYCLE, /waits as|until the user clears|leaves their list|what's left for the user/u, 'nothing about what the list shows next, which replies echo')
   assert.match(todoChatMessage(suggestedTask), new RegExp(`- \\[chat\\]\\(#/thread/${REVIEW_CHAT}\\)`, 'u'), 'an unknown chat is still a link')
   const untitled = todoChatMessage(suggestedTask, () => `I'm going to Madarao from 23 to 30 Jan, and my notes are in trip-plan.md here`)
   assert.match(untitled, new RegExp(`- \\[I'm going to Madarao from 23 to 30 Jan, and my notes are in…\\]\\(#/thread/${REVIEW_CHAT}\\)`, 'u'), 'a chat named by its whole first message is cut short')

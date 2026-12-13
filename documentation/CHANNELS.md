@@ -138,7 +138,9 @@ chat's newest open decision card folds into its row), a queued one why it waits.
 ## Finishing a task
 
 A task a chat suggested or started ends its brief by asking that chat to finish
-it with `todo_update complete` (its own task needs no `todoId`). From the chat
+it with `todo_update complete` (its own task needs no `todoId`), and to reply
+with the result itself, never the list's bookkeeping; `complete` answers
+"Finished …" and says nothing of the list. From the chat
 working on the task, that leaves it Ready for review, with a line saying what's
 ready, until the user clears it with ✓ or a swipe; `review: false` closes a
 chore with nothing to look at at once, as `complete` from any other chat does.

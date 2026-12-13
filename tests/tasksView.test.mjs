@@ -842,4 +842,11 @@ test("each channel's dot in the drawer: needs you over news, and Everything mark
   assert.deepEqual(channelDots(input(), channels, new Set(['work-chat', 'trip-chat'])), { [TRIP]: 'attention', [WORK]: 'unread' }, "a chat with news marks its channel, unless something there needs Jo")
   assert.deepEqual(channelDots(input({ cards: [card('rain', { kind: 'fyi', threadId: 'main-chat', title: 'Rain on Saturday' })], openedCardIds: new Set() }), channels, new Set()), { everything: 'unread' }, "an unread note of Everything's own marks Everything")
   assert.deepEqual(channelDots(input({ cards: [], todos: [] }), channels, new Set()), {})
+
+  // A task whose own chat waits on Jo marks its channel alone, not Everything as well.
+  const asking = chatStatusFor({
+    threads: [thread('car-chat', { title: 'Book the car', inProgress: true })],
+    pendingRequests: [{ id: 7, method: 'item/tool/requestUserInput', threadId: 'car-chat', receivedAtIso: minutesAgo(1), params: { threadId: 'car-chat', questions: [{ id: 'q', question: 'JR Fit or Toyota?' }] } }],
+  })
+  assert.deepEqual(channelDots(input({ cards: [], chatStatus: asking }), channels, new Set()), { [TRIP]: 'attention' })
 })

@@ -76,3 +76,11 @@ test('every task page has the ⋯: a started task’s conversation and the brief
     assert.match(template(host), /<TaskMenu\b/u, `${host} shows the task's ⋯`)
   }
 })
+
+test("the page runs in Duet's order: title, note, Noticed, then its due date and repeat once set; steps, the wave, decisions, resources; then what it made and, folded, what Claude was asked", () => {
+  const brief = template('src/components/content/tasks/TaskBrief.vue')
+  const marks = ['data-task-title', 'class="task-note', 'data-task-meta', "suggested ? 'Noticed'", 'data-task-due', 'data-task-repeat', 'data-task-by-chat', 'data-task-steps', 'class="task-wave"', 'aria-label="Decisions and updates"', 'aria-label="Resources"', '<TaskMadeSection', 'data-task-asked']
+  const at = marks.map((mark) => brief.indexOf(mark))
+  assert.deepEqual(marks.filter((_, index) => at[index] < 0), [], 'every part is on the page')
+  assert.deepEqual([...at].sort((left, right) => left - right), at, `in this order: ${marks.join(' > ')}`)
+})

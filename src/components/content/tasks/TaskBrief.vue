@@ -29,16 +29,9 @@
       />
       <p v-else class="task-note-text">{{ todo.note }}</p>
     </div>
-    <div class="task-meta">
+    <!-- Duet's order, a line each: when it was noticed, then its due date and repeat once set, then a chat Resources leave out. -->
+    <div class="task-meta" data-task-meta>
       <span v-if="noticed">{{ suggested ? 'Noticed' : 'Added' }} {{ noticed }}</span>
-      <span v-if="byChat" class="task-followed" data-task-by-chat>
-        {{ byChat.words }}
-        <button type="button" class="task-followed-chat" :title="`Open ${byChat.title}`" @click="emit('openThread', byChat.threadId)">{{ byChat.title }}</button>
-      </span>
-      <span v-if="followedBy" class="task-followed">
-        Followed by
-        <button type="button" class="task-followed-chat" :title="`Open ${followedBy.title}`" @click="emit('openThread', followedBy.threadId)">{{ followedBy.title }}</button>
-      </span>
       <!-- Once set, and never on a done task: a tap changes it, as the ⋯ does. -->
       <button
         v-if="due"
@@ -54,6 +47,14 @@
       <button v-if="repeatLine" type="button" class="task-meta-line" title="Change the repeat" data-task-repeat @click="openTaskSheet('repeat', todo.id)">
         {{ repeatLine }}
       </button>
+      <span v-if="byChat" class="task-followed" data-task-by-chat>
+        {{ byChat.words }}
+        <button type="button" class="task-followed-chat" :title="`Open ${byChat.title}`" @click="emit('openThread', byChat.threadId)">{{ byChat.title }}</button>
+      </span>
+      <span v-if="followedBy" class="task-followed">
+        Followed by
+        <button type="button" class="task-followed-chat" :title="`Open ${followedBy.title}`" @click="emit('openThread', followedBy.threadId)">{{ followedBy.title }}</button>
+      </span>
     </div>
 
     <section v-if="shownSteps.length > 0" class="task-section" :aria-label="stepsTitle" data-task-steps :data-steps-phase="phase">
@@ -397,7 +398,7 @@ defineExpose({ saveText, reset, editNote })
 }
 
 .task-note {
-  margin-top: 6px;
+  margin-top: 4px;
 }
 
 .task-note :deep([data-dictation-target]) {
@@ -435,15 +436,20 @@ defineExpose({ saveText, reset, editNote })
   height: 20px;
 }
 
+/* A line each, as Duet's "Noticed 8:24 AM" sits on its own under the note. */
 .task-meta {
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 12px;
-  margin-top: 8px;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  margin-top: 4px;
   color: var(--text-tertiary);
   font-size: 14px;
   line-height: 20px;
+}
+
+.task-meta:empty {
+  display: none;
 }
 
 .task-followed {
@@ -512,12 +518,13 @@ defineExpose({ saveText, reset, editNote })
   color: var(--status-attention);
 }
 
+/* Duet's rhythm, measured on its screenshots: about 33 px from the line above a heading to its capitals, 21 px from a heading to its first row. */
 .task-section {
-  margin-top: 28px;
+  margin-top: 24px;
 }
 
 .task-section-title {
-  margin: 0 0 8px;
+  margin: 0 0 10px;
   color: var(--text-primary);
   font-size: 14px;
   font-weight: 600;
@@ -644,10 +651,10 @@ defineExpose({ saveText, reset, editNote })
   overflow-wrap: anywhere;
 }
 
-/* Duet's wavy rule between what Claude will do and what it knows. */
+/* Duet's wavy rule between what Claude will do and what it knows: 26 px under the last step to its middle, 24 px on to the next heading's capitals. */
 .task-wave {
   height: 8px;
-  margin: 28px 0 0;
+  margin: 17px 0 0;
   background: var(--text-faint);
   opacity: 0.7;
   -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='15' height='8'%3E%3Cpath d='M0 4.6 Q3.75 1.4 7.5 4 T15 4' fill='none' stroke='black' stroke-width='1.2'/%3E%3C/svg%3E") repeat-x 0 50% / 15px 8px;
@@ -655,7 +662,7 @@ defineExpose({ saveText, reset, editNote })
 }
 
 .task-wave + .task-section {
-  margin-top: 24px;
+  margin-top: 15px;
 }
 
 .task-updates {

@@ -3,12 +3,8 @@ import { chatPageHref } from './taskLinks'
 
 /**
  * The rules behind the inbox's task features, kept free of Vue so the tests can load them:
- * when a chat counts as done, how long a finished chat waits for review, and how to-dos
- * are dated and ordered.
+ * when a chat counts as done, and how to-dos are dated and ordered.
  */
-
-/** A finished chat Jo has not marked done stays under "Ready for review" this long; then it is Earlier. */
-export const REVIEW_WINDOW_MS = 48 * 60 * 60 * 1000
 
 /** Whole seconds: Claude chats keep their activity times to the second. */
 function wholeSeconds(iso: string | undefined): number {
@@ -22,16 +18,6 @@ export function isMarkedDone(doneAtIso: string | undefined, activityAtIso: strin
   if (!Number.isFinite(doneAt)) return false
   const activityAt = wholeSeconds(activityAtIso)
   return !Number.isFinite(activityAt) || activityAt <= doneAt
-}
-
-/** Where a finished chat belongs: done, waiting for review, or older than the review window. */
-export type FinishedChatState = 'done' | 'ready' | 'finished'
-
-export function finishedChatState(input: { unread: boolean; activityAt: string; doneAt?: string; now: number }): FinishedChatState {
-  if (isMarkedDone(input.doneAt, input.activityAt)) return 'done'
-  if (input.unread) return 'ready'
-  const activityAt = Date.parse(input.activityAt)
-  return Number.isFinite(activityAt) && input.now - activityAt <= REVIEW_WINDOW_MS ? 'ready' : 'finished'
 }
 
 // --- Due dates -----------------------------------------------------------------

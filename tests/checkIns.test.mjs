@@ -516,7 +516,7 @@ test("\"Nothing needs you right now.\" sends nothing; quiet hours hold a check-i
   assert.equal(turnAlerts(nothing, 'completed'), false)
   await delay(40)
   assert.deepEqual(router.pushes(), [])
-  assert.deepEqual(await router.history(), [], 'not in the bell either')
+  assert.deepEqual(await router.history(), [], 'not in the push history either')
 
   // Overnight quiet hours hold it, as any finished reply.
   router.quiet.on = true

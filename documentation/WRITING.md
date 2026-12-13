@@ -77,7 +77,7 @@ never in new tasks.
 | task, for anything on the Tasks list | item, todo |
 | to-do, only for something you do yourself | task, when only you can do it |
 | card, for a question or result a chat posts for you | inbox item |
-| Notifications, for the bell | inbox, activity |
+| Notifications, for alerts and their settings | inbox, activity, the bell |
 | folder | cwd, workspace root, project path |
 | helper | subagent |
 | this computer, this Mac | host, server, bridge |

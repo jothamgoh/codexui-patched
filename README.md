@@ -53,13 +53,15 @@ of your computer to this repository.
   to run it again every day, weekday, week or hour, in its own chat or a new
   one each time; a channel can check in on its tasks too. See the
   [Schedules guide](documentation/SCHEDULES.md).
-- **Get notified.** Use Notifications (the bell), browser push notifications, or
-  optional Telegram alerts when work finishes. Quiet hours hold alerts
-  overnight for one summary while questions and approvals still come through.
+- **Get notified.** Browser push notifications, or optional Telegram alerts,
+  when work finishes or needs you, set in Settings → Notifications. Quiet hours
+  hold alerts overnight for one summary while questions and approvals still
+  come through, and a morning brief says what needs you when they end.
 - **Answer chats from Tasks.** Chats post decisions, reviews with proof and
   FYIs as cards, listed in Tasks with your to-dos and the tasks chats suggest,
-  started or running; your answer goes back to the chat that asked. The bell
-  keeps your chats' activity. See the [Inbox guide](documentation/INBOX.md).
+  started or running; your answer goes back to the chat that asked. Chats
+  lists your chats, those that need you first. See the
+  [Inbox guide](documentation/INBOX.md).
 - **Let a chat follow the tasks it suggests.** Once you start one, the chat
   that suggested it hears when the task's chat finishes, checks the result and
   reports back, without a second alert. See

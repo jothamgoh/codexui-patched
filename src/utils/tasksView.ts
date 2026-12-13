@@ -88,7 +88,7 @@ export type TaskRow = {
   unread: boolean
   todo?: TaskTodo
   card?: TaskCard
-  /** A started task's chat whose last reply is unknown: the screen looks it up, as the bell does. */
+  /** A started task's chat whose last reply is unknown: the screen looks it up. */
   lookupThreadId?: string
   /** When it was resolved: ticked off, its chat marked done, or its card answered. */
   resolvedAt?: string

@@ -15,7 +15,8 @@ async function loadModule(path) {
   return import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].contents).toString('base64')}`)
 }
 
-const { backAction, chatRoute, channelForThread, coldTaskLanding, landingRoute, legacyCardFromQuery, phoneTabFor, returnOverlayFrom, taskRoute } = await loadModule('../src/utils/appRoutes.ts')
+const { activityLinkLanding, backAction, chatRoute, channelForThread, coldTaskLanding, landingRoute, legacyCardFromQuery, phoneTabFor, taskRoute } = await loadModule('../src/utils/appRoutes.ts')
+const { activityLinkFromQuery } = await loadModule('../src/utils/voiceLanding.ts')
 const { inboxCardLink } = await loadModule('../src/utils/inbox.ts')
 const { parseAppHref } = await loadModule('../src/utils/taskLinks.ts')
 const { todoPageHref } = await loadModule('../src/api/chatTasks.ts')
@@ -54,11 +55,11 @@ test('a chat link opens the chat full screen, or the channel when it is a channe
   assert.equal(channelForThread('', CHANNELS), null, 'a channel without a chat yet owns no chat')
 })
 
-test('the app opens on the channel Jo was in; voice, the to-do list and the bell keep their links', () => {
+test('the app opens on the channel Jo was in; voice, the to-do list and old ?activity= links keep their links', () => {
   assert.deepEqual(land({}), { name: 'channel', params: { channelId: 'ch_000000a1b2c3' }, query: {} })
   assert.deepEqual(land({ voice: 'v123' }), { name: 'new-chat', query: { voice: 'v123' } }, 'a voice command’s new chat is typed in on the new-chat screen')
   assert.deepEqual(land({ activity: 'todos' }), { name: 'tasks', query: {} }, 'a chat’s link to the to-do list opens Tasks')
-  assert.deepEqual(land({ activity: 'needs_you', voice: 'v9' }), { name: 'channel', params: { channelId: 'ch_000000a1b2c3' }, query: { activity: 'needs_you', voice: 'v9' } }, 'the bell opens over the channel')
+  assert.deepEqual(land({ activity: 'needs_you', voice: 'v9' }), { name: 'channel', params: { channelId: 'ch_000000a1b2c3' }, query: { activity: 'needs_you', voice: 'v9' } }, 'the channel keeps the link, and App opens Chats from there')
 })
 
 test('the tab bar shows on the three tabs; a chat, a task and the new-chat screen are full screen', () => {
@@ -66,12 +67,26 @@ test('the tab bar shows on the three tabs; a chat, a task and the new-chat scree
   assert.deepEqual(['thread', 'task', 'new-chat', 'skills', 'voice', undefined].map(phoneTabFor), [null, null, null, null, null, null])
 })
 
-test('back goes where Jo came from, to the bell when he opened the chat there, else to Chats', () => {
+test('back goes where Jo came from, else to Chats', () => {
   assert.equal(backAction({ back: '/chats', current: '/thread/x' }), 'history')
   assert.equal(backAction({ back: null, current: '/thread/x' }), 'chats', 'a push opened the chat: nothing to go back to')
   assert.equal(backAction(null), 'chats')
-  assert.equal(returnOverlayFrom({ back: '/channel/everything', returnTo: 'bell' }), 'bell')
-  assert.equal(returnOverlayFrom({ back: '/chats' }), null)
+  assert.equal(backAction({ back: '/channel/everything', returnTo: 'bell' }), 'history', 'an entry from when the bell existed goes back as any other')
+})
+
+test('old ?activity= links land in Chats on their section, or in Tasks for cards and to-dos, never an error', () => {
+  const landing = (query, phone = true) => {
+    const link = activityLinkFromQuery(query)
+    return activityLinkLanding(link, query, phone)
+  }
+  for (const focus of ['needs_you', 'running', 'unread', 'recent', 'all']) {
+    assert.deepEqual(landing({ activity: focus }), { kind: 'chats', focus, route: { name: 'chats' } }, focus)
+  }
+  assert.deepEqual(landing({ activity: 'everything' }), { kind: 'chats', focus: 'all', route: { name: 'chats' } }, 'an unknown section is the top of Chats')
+  assert.deepEqual(landing({ activity: 'needs_you', voice: 'v9', other: 'kept' }, false), { kind: 'chats', focus: 'needs_you', route: { query: { other: 'kept' } } }, 'a wide screen stays on its channel, the chats in its sidebar, and the link leaves the address')
+  assert.deepEqual(landing({ activity: 'todos' }), { kind: 'tasks', route: { name: 'tasks', query: {} } })
+  assert.deepEqual(landing({ activity: 'all', card: 'ibx_4f2a' }), { kind: 'tasks', route: { name: 'tasks', query: { card: 'ibx_4f2a' } } }, "a card's old push opens its sheet in Tasks")
+  assert.deepEqual(landing({ activity: 'needs_you', card: 'ibx_4f2a' }, false), { kind: 'tasks', route: { name: 'tasks', query: { card: 'ibx_4f2a' } } })
 })
 
 test('a phone sent straight to a task lands on Tasks with the task asked for, so it opens over Tasks', () => {

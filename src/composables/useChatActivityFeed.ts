@@ -8,7 +8,7 @@ import { readLiveStep } from '../utils/notificationActivity'
  * What the app knows about chat activity beyond the chat list, one copy for the page: the push
  * history (each chat's notifications and newest reply), what Jo dismissed, the read and unread
  * marks he just set (shown before the server agrees), and what each running reply is doing now.
- * The bell lists chats from it; the Tasks screen and the chats that follow tasks read how a
+ * Chats reads which chats have news from it; the Tasks screen and the chats that follow tasks read how a
  * started task's chat is doing from it.
  */
 

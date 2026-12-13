@@ -1,19 +1,20 @@
 import type { UiServerRequest, UiThread } from '../types/codex'
 import type { InboxItem, OpenInboxItem, ResolvedInboxItem } from '../types/inbox'
 import { waitingInboxItems } from './inbox'
-import { finishedChatState, isMarkedDone, matchesSearch, REVIEW_WINDOW_MS, searchText } from './inboxTasks'
+import { isMarkedDone } from './inboxTasks'
 import { inputRequestSummary, readInputRequestDetail } from './inputRequestNotifications'
 import { compactNotificationText, REPLY_FAILED_TEXT, REPLY_FINISHED_TEXT } from './notificationText'
 import { plainErrorText } from './plainErrors'
 import { collectThreadHelpers, type ThreadSourceMap } from './threadHelpers'
 
 /**
- * Which chats the notification panel shows, and in which section. The panel and
- * the voice command route both call this, so a spoken "what's unread" lists
- * exactly the chats the panel lists.
+ * How Jo's chats are doing, worked out once: which wait on him, which are at work, which have news,
+ * and each chat's latest line. Chats, a started task's row and the floating ask card read it, and
+ * the voice command route calls the same selection, so a spoken "what's unread" lists what the app
+ * does.
  */
 
-export const MAX_RECENT_ACTIVITY_ITEMS = 30
+const MAX_RECENT_ACTIVITY_ITEMS = 30
 
 /** A push history entry (api/webPush ActivityHistoryItem, webPushTurnNotifier history). */
 export type ActivityHistoryItem = {
@@ -34,9 +35,9 @@ export type NotificationActivityInput = {
   history: ActivityHistoryItem[]
   /** Thread id -> the activity time the user dismissed. */
   dismissedActivityByThreadId: Record<string, string>
-  /** Pinned chats have their own panel section, so Recent leaves them out. */
+  /** Pinned chats have their own section, so Recent leaves them out. */
   pinnedThreadIds?: string[]
-  /** Defaults to `thread.unread`; the panel layers its manual overrides on top. */
+  /** Defaults to `thread.unread`; the page layers Jo's manual marks on top. */
   isThreadUnread?: (thread: UiThread) => boolean
   /**
    * When each chat was last read. A notification whose reply finished by then
@@ -77,7 +78,7 @@ export type RecentActivityItem = {
 
 export type NotificationActivity = {
   threadHelpers: ReturnType<typeof collectThreadHelpers>
-  /** Chats the panel may list: no helper sub-chats. */
+  /** Chats that may be listed: no helper sub-chats. */
   activityThreads: UiThread[]
   requestAttention: RequestAttentionItem[]
   waitingThreadIds: Set<string>
@@ -278,11 +279,6 @@ export function selectNotificationActivity(input: NotificationActivityInput): No
   }
 }
 
-/** A notification that still asks something of the user: a failed reply. */
-export function isAttentionStatus(status: string): boolean {
-  return status === 'failed'
-}
-
 /** Each chat's newest notification; on a tie the first listed wins. */
 function newestHistoryByThread(history: ActivityHistoryItem[]): Map<string, ActivityHistoryItem> {
   const newest = new Map<string, ActivityHistoryItem>()
@@ -293,41 +289,9 @@ function newestHistoryByThread(history: ActivityHistoryItem[]): Map<string, Acti
   return newest
 }
 
-/** What a pinned chat is doing, in the order the checks run: the first that holds wins. */
-export type PinnedActivityKind = 'waiting' | 'running' | 'background' | 'attention' | 'unread' | 'idle'
+// --- States -----------------------------------------------------------------------
 
-export type PinnedActivity = {
-  thread: UiThread
-  kind: PinnedActivityKind
-  isUnread: boolean
-  /** The chat's last activity, or for `attention` the notification that needs it. */
-  activityAt: string
-  latest?: ActivityHistoryItem
-}
-
-/** The Pinned section's rows, shared by the desktop panel and the phone inbox. */
-export function selectPinnedActivity(
-  activity: NotificationActivity,
-  pinnedThreads: UiThread[],
-  isThreadUnread: (thread: UiThread) => boolean = (thread) => thread.unread,
-): PinnedActivity[] {
-  const unreadIds = new Set(activity.unreadActivity.map((item) => item.threadId))
-  const latestByThread = newestHistoryByThread(activity.visibleHistory)
-  return pinnedThreads.map((thread): PinnedActivity => {
-    const latest = latestByThread.get(thread.id)
-    const row = { thread, latest, isUnread: unreadIds.has(thread.id) || isThreadUnread(thread), activityAt: thread.updatedAtIso || thread.createdAtIso }
-    if (activity.waitingThreadIds.has(thread.id)) return { ...row, kind: 'waiting' }
-    if (isThreadRunning(thread) || activity.hasWorkingHelpers(thread.id)) {
-      return { ...row, kind: isThreadInBackground(thread) && !activity.hasWorkingHelpers(thread.id) ? 'background' : 'running' }
-    }
-    if (latest && isAttentionStatus(latest.status)) return { ...row, kind: 'attention', activityAt: latest.completedAt }
-    return { ...row, kind: row.isUnread ? 'unread' : 'idle' }
-  })
-}
-
-// --- Inbox -----------------------------------------------------------------------
-
-/** The coloured word on an inbox or task row; it also picks the row's leading glyph. */
+/** The coloured word on a task or card row; it also picks the row's leading glyph. */
 export type InboxState =
   | 'needs_ok'
   | 'needs_answer'
@@ -369,51 +333,10 @@ export const INBOX_STATE_TONES: Record<InboxState, InboxTone> = {
   started: 'quiet',
 }
 
-/** The bell's groups, top to bottom: chat activity only. To-dos and cards live in Tasks. */
-export type InboxSectionId = 'needs_you' | 'working' | 'ready' | 'pinned' | 'earlier' | 'done'
-
-export type InboxRowTarget =
-  | { kind: 'thread'; threadId: string }
-  | { kind: 'recent'; item: RecentActivityItem }
-
-export type InboxRow = {
-  key: string
-  title: string
-  state: InboxState
-  stateLabel: string
-  /** One line of what happened last; see inboxLatestUpdate. */
-  update: string
-  /** When it happened, for the relative time on the right. */
-  at: string
-  unread: boolean
-  target: InboxRowTarget
-  /** The chat whose helpers are listed under the row. */
-  ownerThreadId: string
-  /** What the row's actions (Mark unread, Pin, Dismiss, Delete) act on. Live rows have none. */
-  item?: RecentActivityItem
-  /**
-   * A finished chat whose line has no outcome of its own (no notification or latest reply): the
-   * inbox looks its last reply up and passes it back as `lookedUpOutcomes`.
-   */
-  lookupThreadId?: string
-  pinned: boolean
-  /** A finished chat can be marked done; a done one can be brought back. */
-  doneAction?: 'mark_done' | 'mark_not_done'
-  /** The waiting request a Needs-you row may answer in place. */
-  requestId?: number
-}
-
-export type InboxSection = {
-  id: InboxSectionId
-  rows: InboxRow[]
-  /** Rows in the group before Earlier's limit; more than `rows.length` when some are hidden. */
-  total: number
-}
-
 /** A chat's newest reply as the server summarises it (`latestByThreadId` in the push history). */
 export type LatestReply = { body: string; completedAt: string }
 
-/** What tells how each chat is doing, shared by the bell and the Tasks screen. */
+/** What tells how each chat is doing, shared by Chats and the Tasks screen. */
 export type ChatActivityInput = {
   activity: NotificationActivity
   threads: UiThread[]
@@ -425,15 +348,6 @@ export type ChatActivityInput = {
   latestByThreadId?: Record<string, LatestReply>
   /** The last reply of finished chats with no outcome of their own, looked up for rows' `lookupThreadId`. */
   lookedUpOutcomes?: Record<string, LatestReply>
-}
-
-export type InboxInput = ChatActivityInput & {
-  filter: 'all' | 'unread'
-  pinned: PinnedActivity[]
-  /** How many Earlier rows to show. */
-  earlierLimit: number
-  /** The time now, in ms: what counts as finished lately. */
-  now: number
 }
 
 /** Open cards on show now (not snoozed, not being answered), most pressing first. */
@@ -579,9 +493,23 @@ export function runningStepFor(activity: Pick<NotificationActivity, 'threadHelpe
 }
 
 /** What one chat is doing, as a row about it says: its state, its line and when. */
-export type ChatStatus = Pick<InboxRow, 'state' | 'update' | 'lookupThreadId' | 'unread' | 'at' | 'requestId'>
+export type ChatStatus = {
+  state: InboxState
+  /** One line of what happened last; see inboxLatestUpdate. */
+  update: string
+  /**
+   * A finished chat whose line has no outcome of its own (no notification or latest reply): the
+   * page looks its last reply up and passes it back as `lookedUpOutcomes`.
+   */
+  lookupThreadId?: string
+  unread: boolean
+  /** When it happened. */
+  at: string
+  /** The waiting request a row may answer in place. */
+  requestId?: number
+}
 
-/** The facts about chats both the bell and the Tasks screen read, worked out once. */
+/** The facts about chats that Chats and the Tasks screen read, worked out once. */
 function chatFacts(input: ChatActivityInput) {
   const { activity } = input
   const steps = input.liveSteps ?? {}
@@ -602,7 +530,7 @@ function chatFacts(input: ChatActivityInput) {
    * A finished chat's line: its own outcome, else its last reply as looked up. A row with no
    * outcome of its own (or only the server's no-text stand-in) asks for that lookup.
    */
-  const finishedLine = (threadId: string, title: string, known = outcome(threadId)): Pick<InboxRow, 'update' | 'lookupThreadId'> => ({
+  const finishedLine = (threadId: string, title: string, known = outcome(threadId)): Pick<ChatStatus, 'update' | 'lookupThreadId'> => ({
     update: inboxLatestUpdate({ outcome: known, lookup: outcomeLine(input.lookedUpOutcomes?.[threadId]?.body ?? ''), title }),
     ...(inboxLatestUpdate({ outcome: known, title }) ? {} : { lookupThreadId: threadId }),
   })
@@ -630,196 +558,10 @@ function chatFacts(input: ChatActivityInput) {
     return { state, ...finishedLine(threadId, title), unread: state !== 'done' && unreadIds.has(threadId), at: thread.updatedAtIso }
   }
 
-  return { threadById, newestHistory, unreadIds, outcome, outcomeByThread, finishedLine, activityAt, isDone, workingHelpers, runningStep, requestByThread, requestState, chatStatus }
+  return { chatStatus }
 }
 
 /** How each chat is doing, by its id: what a started task shows of its chat. */
 export function chatStatusReader(input: ChatActivityInput): (threadId: string, title: string) => ChatStatus {
   return chatFacts(input).chatStatus
-}
-
-/** The state a finished chat's row says in each group it can land in. */
-const FINISHED_STATES = { needs_you: 'failed', ready: 'ready', earlier: 'finished', done: 'done' } as const satisfies Record<string, InboxState>
-
-/**
- * The bell: Needs you, Working, Ready for review, Pinned, Earlier and Done, chat activity only.
- * Membership comes from selectNotificationActivity, as in the voice route.
- *
- * - Needs you holds chats waiting on an approval or an answer, then chats whose newest reply
- *   failed, newest first, under either filter. A failed chat stays there until it is marked done,
- *   as Tasks keeps a failed task under Needs you, by the same test (chatFacts' chatStatus).
- * - A finished chat stays in Ready for review until it is marked done, even once read, for
- *   REVIEW_WINDOW_MS; after that it is Earlier. Unread news is ready for review at any age.
- * - Done holds chats marked done with no activity since, newest first.
- * - A chat shows in one group, except a pinned chat that needs you, which also stays in Pinned.
- */
-export function buildInbox(input: InboxInput): InboxSection[] {
-  const { activity, filter, now } = input
-  const facts = chatFacts(input)
-  const { threadById, newestHistory, outcome, finishedLine, activityAt, isDone, runningStep, requestByThread, requestState } = facts
-  const doneAtByThreadId = input.doneAtByThreadId ?? {}
-  const pinnedIds = new Set(input.pinned.map((row) => row.thread.id))
-  const preview = (threadId: string) => threadById.get(threadId)?.preview ?? ''
-  const row = (fields: Omit<InboxRow, 'stateLabel' | 'pinned' | 'unread' | 'ownerThreadId'> & Partial<Pick<InboxRow, 'stateLabel' | 'unread' | 'ownerThreadId'>>, threadId: string): InboxRow => ({
-    stateLabel: INBOX_STATE_LABELS[fields.state],
-    unread: false,
-    ownerThreadId: threadId,
-    pinned: pinnedIds.has(threadId),
-    ...fields,
-  })
-
-  const requests: InboxRow[] = activity.requestAttention.map((item) => row({
-    key: `request:${item.threadId}`,
-    title: item.title,
-    state: requestState(item),
-    update: inboxLatestUpdate({ live: item.detail, outcome: outcome(item.threadId), preview: preview(item.threadId), title: item.title }),
-    at: item.receivedAtIso,
-    target: { kind: 'thread', threadId: item.threadId },
-    requestId: item.requestId,
-  }, item.threadId))
-
-  /** A finished chat's row in Needs you (its reply failed), Ready for review, Earlier or Done. */
-  const recentRow = (item: RecentActivityItem, unread: boolean, group: keyof typeof FINISHED_STATES): InboxRow => row({
-    key: `${group}:${item.id}`,
-    title: item.title,
-    state: FINISHED_STATES[group],
-    // A chat says its newest reply, else the notification's text, else its last reply looked up.
-    // Its first prompt is not news: a chat that finished where CodexUI did not see it (another
-    // app's session) shows no line until a reply is known.
-    ...finishedLine(item.threadId, item.title, outcome(item.threadId) || (item.source === 'history' ? item.body : '')),
-    at: item.completedAt,
-    unread,
-    target: { kind: 'recent', item },
-    item,
-    doneAction: group === 'done' ? 'mark_not_done' : 'mark_done',
-  }, item.threadId)
-
-  const pinned = input.pinned.map(({ thread, kind, isUnread, activityAt: pinnedAt, latest }) => {
-    const request = requestByThread.get(thread.id)
-    const done = kind !== 'waiting' && kind !== 'running' && kind !== 'background' && isDone(thread.id, pinnedAt)
-    const state: InboxState = kind === 'waiting' && request ? requestState(request)
-      : kind === 'running' || kind === 'background' ? 'working'
-        : done ? 'done'
-          : kind === 'attention' ? 'failed'
-            : finishedChatState({ unread: isUnread, activityAt: activityAt(thread.id, pinnedAt), now })
-    const title = activityThreadTitle(thread)
-    const live = kind === 'waiting' || kind === 'running' || kind === 'background'
-    const finishedRow = state === 'ready' || state === 'failed' || state === 'finished' || state === 'done'
-    // As in Ready for review: once a chat has finished, its first prompt is not news.
-    const line = finishedRow && !live ? finishedLine(thread.id, title) : {
-      update: inboxLatestUpdate({
-        live: kind === 'waiting' ? request?.detail : live ? runningStep(thread) : '',
-        outcome: outcome(thread.id),
-        preview: live ? thread.preview : '',
-        title,
-      }),
-    }
-    return row({
-      key: `pinned:${thread.id}`,
-      title,
-      state,
-      ...line,
-      at: pinnedAt,
-      unread: isUnread,
-      target: { kind: 'thread', threadId: thread.id },
-      item: { id: `pinned:${thread.id}`, threadId: thread.id, source: 'thread', status: latest?.status ?? 'completed', title, body: line.update, completedAt: pinnedAt, isUnread },
-      requestId: kind === 'waiting' ? request?.requestId : undefined,
-      doneAction: !finishedRow ? undefined : state === 'done' ? 'mark_not_done' : 'mark_done',
-    }, thread.id)
-  })
-
-  // Unread news first, so a chat's unread notification wins over its read one.
-  const unreadReady = activity.unreadActivity.filter((item) => !isDone(item.threadId, item.completedAt))
-  const finished = new Map<string, { item: RecentActivityItem; unread: boolean }>()
-  for (const item of unreadReady) if (!finished.has(item.threadId)) finished.set(item.threadId, { item, unread: true })
-  for (const item of activity.allRecentHistory) if (!finished.has(item.threadId)) finished.set(item.threadId, { item, unread: false })
-  const finishedNewestFirst = [...finished.values()].sort((left, right) => newestFirst(left.item, right.item))
-
-  const failed: InboxRow[] = [
-    ...finishedNewestFirst
-      .filter(({ item }) => !pinnedIds.has(item.threadId) && newestHistory.get(item.threadId)?.status === 'failed' && !isDone(item.threadId, item.completedAt))
-      .map(({ item, unread }) => recentRow(item, unread, 'needs_you')),
-    ...pinned.filter((entry) => entry.state === 'failed').map((entry) => ({ ...entry, key: `needs_you:${entry.key}` })),
-  ].sort((left, right) => timestampOrZero(right.at) - timestampOrZero(left.at))
-  const needsYou = [...requests, ...failed]
-  const needsYouIds = new Set(needsYou.map((entry) => entry.ownerThreadId))
-
-  if (filter === 'unread') {
-    const ready = unreadReady.filter((item) => !needsYouIds.has(item.threadId)).map((item) => recentRow(item, true, 'ready'))
-    return [
-      { id: 'needs_you', rows: needsYou, total: needsYou.length },
-      { id: 'ready', rows: ready, total: ready.length },
-    ]
-  }
-
-  const working: InboxRow[] = activity.runningThreads.filter((thread) => !pinnedIds.has(thread.id)).map((thread) => row({
-    key: `working:${thread.id}`,
-    title: activityThreadTitle(thread),
-    state: 'working',
-    update: inboxLatestUpdate({ live: runningStep(thread), outcome: outcome(thread.id), preview: thread.preview, title: activityThreadTitle(thread) }),
-    at: thread.updatedAtIso,
-    target: { kind: 'thread', threadId: thread.id },
-  }, thread.id))
-
-  const listed = new Set([...needsYouIds, ...working.map((entry) => entry.ownerThreadId)])
-  const ready: InboxRow[] = []
-  const earlierItems: RecentActivityItem[] = []
-  const doneEntries: Array<{ row: InboxRow; doneAt: string }> = []
-  for (const { item, unread } of finishedNewestFirst) {
-    if (pinnedIds.has(item.threadId) || listed.has(item.threadId)) continue
-    if (isDone(item.threadId, item.completedAt)) {
-      doneEntries.push({ row: recentRow(item, false, 'done'), doneAt: doneAtByThreadId[item.threadId] ?? '' })
-      continue
-    }
-    const lately = now - timestampOrZero(activityAt(item.threadId, item.completedAt)) <= REVIEW_WINDOW_MS
-    if (unread || lately) ready.push(recentRow(item, unread, 'ready'))
-    else earlierItems.push(item)
-  }
-
-  const done = doneEntries.sort((left, right) => timestampOrZero(right.doneAt) - timestampOrZero(left.doneAt)).map((entry) => entry.row)
-
-  return [
-    { id: 'needs_you', rows: needsYou, total: needsYou.length },
-    { id: 'working', rows: working, total: working.length },
-    { id: 'ready', rows: ready, total: ready.length },
-    { id: 'pinned', rows: pinned, total: pinned.length },
-    { id: 'earlier', rows: earlierItems.slice(0, input.earlierLimit).map((item) => recentRow(item, false, 'earlier')), total: earlierItems.length },
-    { id: 'done', rows: done, total: done.length },
-  ]
-}
-
-/** The bell's numbers: chats that need Jo (its amber count) and the other unread chats (its dot). */
-export type InboxCounts = { needsYou: number; unread: number }
-
-/**
- * The bell's numbers from its groups before any search, so they count what it lists: each chat
- * under Needs you once, and an unread chat there not again as unread.
- */
-export function inboxCounts(sections: readonly InboxSection[], unreadActivity: readonly Pick<RecentActivityItem, 'threadId'>[]): InboxCounts {
-  const needsYou = new Set(sections.find((section) => section.id === 'needs_you')?.rows.map((entry) => entry.ownerThreadId))
-  const unread = new Set(unreadActivity.map((item) => item.threadId).filter((threadId) => !needsYou.has(threadId)))
-  return { needsYou: needsYou.size, unread: unread.size }
-}
-
-/**
- * The rows that match a search, group by group; every group lists all its matches. A chat's
- * notification text counts too, which for a chat with none is its first prompt.
- */
-export function searchInbox(sections: InboxSection[], query: string): InboxSection[] {
-  if (!searchText(query)) return sections
-  return sections.map((section) => {
-    const rows = section.rows.filter((entry) => matchesSearch(query, [entry.title, entry.update, entry.item?.body]))
-    return { ...section, rows, total: rows.length }
-  })
-}
-
-/**
- * ⌘1–9 targets in display order. "Needs you" rows (chats waiting on a reply) lead, then the
- * visible sections. A chat listed in several places keeps one number.
- */
-export function shortcutTargets(input: { waitingThreadIds: string[]; sections: string[][] }): string[] {
-  return [...new Set([
-    ...input.waitingThreadIds,
-    ...input.sections.flat(),
-  ])].slice(0, 9)
 }

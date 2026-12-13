@@ -149,7 +149,7 @@ test('quiet hours hold pushes and end with one summary of them', async (t) => {
   assert.deepEqual(harness.sent, [{
     title: 'While you were away',
     body: '2 chats finished: Fix the login bug, Chat a',
-    url: '/#/?activity=all',
+    url: '/#/chats',
     tag: 'codexui-away-summary',
   }])
   assert.deepEqual((await harness.saved()).held, [])
@@ -206,7 +206,7 @@ test('the morning brief that comes as quiet hours end tells what they held inste
   assert.deepEqual(await harness.scheduler.takeAwaySummary(), {
     title: 'While you were away',
     body: '1 chat finished: Chat a · 1 chat failed: Fix the login bug',
-    url: '/#/?activity=all',
+    url: '/#/chats',
     tag: 'codexui-away-summary',
   })
   assert.deepEqual((await harness.saved()).held, [], 'taken for good')

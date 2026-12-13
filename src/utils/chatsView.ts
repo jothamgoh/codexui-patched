@@ -79,7 +79,7 @@ export type ChatsOrganize = 'folders' | 'newest'
 export type ChatsFilter = 'all' | 'running' | 'unread'
 
 export type ChatsViewInput = {
-  /** How each chat is doing, as the bell and the Tasks screen read it. */
+  /** How each chat is doing, as the Tasks screen reads it too. */
   chats: ChatActivityInput
   /** The folders and their chats, in the sidebar's order. */
   groups: UiProjectGroup[]

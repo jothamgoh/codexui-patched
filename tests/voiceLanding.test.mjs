@@ -11,29 +11,29 @@ async function loadModule(path) {
   return import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].contents).toString('base64')}`)
 }
 
-const { activityLinkFromQuery, queryWithoutActivityLink, voiceActivityFocus, voiceActivityNote, voiceActivityQuery, planPanelVoiceLanding } = await loadModule('../src/utils/voiceLanding.ts')
+const { activityLinkFromQuery, queryWithoutActivityLink, voiceActivityFocus, voiceActivityNote, voiceActivityQuery, planChatsVoiceLanding } = await loadModule('../src/utils/voiceLanding.ts')
 const { describeMicError, voiceMicStatus, formatElapsed, NOTHING_HEARD } = await loadModule('../src/utils/voiceMic.ts')
 
 const code = 'c'.repeat(24)
 
-test('an ?activity= link names a panel section; anything else opens the top', () => {
+test('an ?activity= link names a Chats section; anything else opens the top', () => {
   assert.equal(activityLinkFromQuery({}), null)
-  assert.equal(activityLinkFromQuery({ voice: code }), null, 'a voice code alone is a composer link, not a panel link')
+  assert.equal(activityLinkFromQuery({ voice: code }), null, 'a voice code alone is a composer link, not a Chats link')
   assert.deepEqual(activityLinkFromQuery({ activity: 'unread', voice: code }), { focus: 'unread', code })
   for (const focus of ['needs_you', 'running', 'unread', 'recent', 'all']) assert.equal(activityLinkFromQuery({ activity: focus }).focus, focus)
-  assert.deepEqual(activityLinkFromQuery({ activity: 'todos' }), { focus: 'todos', code: '' }, "a chat's to-do link opens the To do group")
+  assert.deepEqual(activityLinkFromQuery({ activity: 'todos' }), { focus: 'todos', code: '' }, "a chat's old to-do link, which opens Tasks")
   assert.deepEqual(activityLinkFromQuery({ activity: 'everything' }), { focus: 'all', code: '' })
-  assert.deepEqual(activityLinkFromQuery({ activity: 'all', card: 'ibx_4f2a' }), { focus: 'all', code: '', card: 'ibx_4f2a' }, "a card's push opens its sheet over the inbox")
+  assert.deepEqual(activityLinkFromQuery({ activity: 'all', card: 'ibx_4f2a' }), { focus: 'all', code: '', card: 'ibx_4f2a' }, "an old card push, which opens its sheet in Tasks")
   assert.equal(activityLinkFromQuery({ activity: ['unread', 'running'] }), null)
 })
 
-test('opening the panel drops only the link keys from the URL', () => {
+test('landing in Chats drops only the link keys from the URL', () => {
   assert.deepEqual(queryWithoutActivityLink({ activity: 'unread', voice: code, other: 'kept' }), { other: 'kept' })
   assert.deepEqual(queryWithoutActivityLink({ activity: 'all', card: 'ibx_4f2a' }), {})
   assert.deepEqual(voiceActivityQuery('running', code), { activity: 'running', voice: code })
 })
 
-test('lists and "didn\'t catch that" belong on the panel; choosers and composer results do not', () => {
+test('lists and "didn\'t catch that" belong in Chats; choosers and composer results do not', () => {
   const result = (fields) => ({ heard: 'x', sections: {}, candidates: [], ...fields })
   for (const listType of ['needs_you', 'running', 'unread', 'recent']) {
     assert.equal(voiceActivityFocus(result({ action: 'list_chats', outcome: 'picker', listType })), listType)
@@ -49,7 +49,7 @@ test('lists and "didn\'t catch that" belong on the panel; choosers and composer 
   assert.equal(voiceActivityFocus(result({ action: 'new_chat', outcome: 'new_chat' })), null)
 })
 
-test('the panel note repeats what was heard, and says when the list was empty', () => {
+test('the note in Chats repeats what was heard, and says when the list was empty', () => {
   assert.deepEqual(voiceActivityNote({ heard: 'show unread', outcome: 'picker', listType: 'unread' }), { lead: '', heard: 'show unread', note: '' })
   assert.deepEqual(voiceActivityNote({ heard: 'anything unread', outcome: 'empty', listType: 'unread' }), { lead: '', heard: 'anything unread', note: 'Nothing unread ✓' })
   assert.equal(voiceActivityNote({ heard: 'what needs me', outcome: 'empty', listType: 'needs_you' }).note, 'Nothing needs you ✓')
@@ -57,13 +57,13 @@ test('the panel note repeats what was heard, and says when the list was empty', 
   assert.deepEqual(voiceActivityNote({ heard: 'uh the thing', outcome: 'not_understood' }), { lead: "Didn't catch that", heard: 'uh the thing', note: '' })
 })
 
-test('a command said into the panel: lists and "didn\'t catch that" stay in the panel, the rest open their page', () => {
+test('a command said into Chats\' mic: lists and "didn\'t catch that" stay in Chats, the rest open their page', () => {
   const url = '/#/voice/x'
-  const list = planPanelVoiceLanding({ action: 'list_chats', outcome: 'picker', listType: 'running', heard: "what's running" }, url)
-  assert.deepEqual(list, { kind: 'panel', landing: { focus: 'running', voice: { lead: '', heard: "what's running", note: '' }, inPanel: true } })
-  const empty = planPanelVoiceLanding({ action: 'list_chats', outcome: 'empty', listType: 'unread', heard: 'unread' }, url)
+  const list = planChatsVoiceLanding({ action: 'list_chats', outcome: 'picker', listType: 'running', heard: "what's running" }, url)
+  assert.deepEqual(list, { kind: 'chats', landing: { focus: 'running', voice: { lead: '', heard: "what's running", note: '' } } })
+  const empty = planChatsVoiceLanding({ action: 'list_chats', outcome: 'empty', listType: 'unread', heard: 'unread' }, url)
   assert.equal(empty.landing.voice.note, 'Nothing unread ✓')
-  const missed = planPanelVoiceLanding({ action: 'other', outcome: 'not_understood', heard: 'mm' }, url)
+  const missed = planChatsVoiceLanding({ action: 'other', outcome: 'not_understood', heard: 'mm' }, url)
   assert.equal(missed.landing.focus, 'all')
   assert.equal(missed.landing.voice.lead, "Didn't catch that")
   assert.equal(missed.landing.voice.note, 'Tap the mic to say it again.')
@@ -74,10 +74,10 @@ test('a command said into the panel: lists and "didn\'t catch that" stay in the 
     { action: 'send_to_chat', outcome: 'picker', heard: 'tell the stripe one' },
     { action: 'new_chat', outcome: 'new_chat', heard: 'new chat' },
     { action: 'list_chats', outcome: 'steps', heard: 'show unread and running' },
-  ]) assert.deepEqual(planPanelVoiceLanding(result, url), { kind: 'page', url }, `${result.action} ${result.outcome}`)
+  ]) assert.deepEqual(planChatsVoiceLanding(result, url), { kind: 'page', url }, `${result.action} ${result.outcome}`)
 })
 
-test('steps never land on the panel, even when the first step is a list', () => {
+test('steps never land in Chats, even when the first step is a list', () => {
   assert.equal(voiceActivityFocus({ action: 'list_chats', outcome: 'steps', listType: 'unread' }), null)
 })
 

@@ -1,5 +1,14 @@
 <template>
   <section ref="treeRootRef" class="thread-tree-root" :class="{ 'is-phone': isMobile }">
+    <p v-if="micStatus && micStatus.phase !== 'idle'" class="chats-mic-status" :class="`is-${micStatus.phase}`" role="status">{{ micStatus.text }}</p>
+    <VoiceNote
+      v-if="landing?.voice"
+      class="chats-landing-note"
+      :lead="landing.voice.lead"
+      :heard="landing.voice.heard"
+      :note="landingNoteShown ? landing.voice.note : ''"
+      @result="emit('voice-result', $event)"
+    />
     <div v-if="threadStatusFilter !== 'all'" class="chats-filter" role="status">
       <span class="chats-filter-label">{{ filterLabel }}</span>
       <button class="chats-filter-clear" type="button" @click="setThreadStatusFilter('all')">Show all</button>
@@ -203,6 +212,10 @@
           <IconTablerArchive class="thread-row-menu-icon" />
           <span>{{ rowMenuArchiveConfirm ? 'Tap again to archive' : 'Archive' }}</span>
         </button>
+        <button type="button" class="thread-row-menu-item" data-danger="true" @click="onRowMenuDelete">
+          <Trash2 class="thread-row-menu-icon" />
+          <span>{{ rowMenuDeleteConfirm ? 'Tap again to delete for good' : 'Delete chat' }}</span>
+        </button>
       </div>
     </BottomSheet>
     <!-- Phones: a chat archived here can come back for a few seconds. -->
@@ -213,6 +226,11 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { ComponentPublicInstance } from 'vue'
+import { Trash2 } from '@lucide/vue'
+import type { VoiceCommandResponse } from '../../api/voice'
+import type { ChatsLanding } from '../../utils/voiceLanding'
+import type { VoiceMicStatus } from '../../utils/voiceMic'
+import VoiceNote from '../content/VoiceNote.vue'
 import { useMobile } from '../../composables/useMobile'
 import { useRelativeTimeClock } from '../../composables/useRelativeTimeClock'
 import { readThreadSummaryOnce } from '../../api/threadSummaryCache'
@@ -265,6 +283,13 @@ const props = defineProps<{
   selectedThreadId: string
   isLoading: boolean
   showShortcutHints: boolean
+  /**
+   * A link or a voice command opened Chats on a section (`?activity=`): brought into view, with what
+   * the voice command heard. `key` changes each time, so the same section can land twice.
+   */
+  landing?: (ChatsLanding & { key: number }) | null
+  /** What Chats' voice command mic is doing, said at the top while it records or works. */
+  micStatus?: VoiceMicStatus | null
 }>()
 
 const { isMobile } = useMobile()
@@ -284,6 +309,10 @@ const emit = defineEmits<{
   'remove-project': [projectName: string]
   'reorder-project': [payload: { projectName: string; toIndex: number }]
   'reorder-thread': [payload: { threadId: string; toIndex: number; projectName?: string; threadIds?: string[] }]
+  /** Delete a chat for good, from a phone's row menu after a second tap. */
+  delete: [threadId: string]
+  /** A command said into the landing note's mic. */
+  'voice-result': [response: VoiceCommandResponse]
 }>()
 
 type PendingProjectDrag = {
@@ -816,19 +845,63 @@ function onArchiveClick(row: ChatRow): void {
   archiveThread(row)
 }
 
-/** Phones: a row's ⋯ (or a long press) opens Rename, Pin and Archive in a sheet; archiving takes a second tap there. */
+/**
+ * Phones: a row's ⋯ (or a long press) opens Rename, Pin, Archive and Delete in a sheet; archiving
+ * and deleting take a second tap there.
+ */
 const rowMenuRow = ref<ChatRow | null>(null)
 const rowMenuArchiveConfirm = ref(false)
+const rowMenuDeleteConfirm = ref(false)
 
 function openRowMenu(row: ChatRow): void {
   rowMenuArchiveConfirm.value = false
+  rowMenuDeleteConfirm.value = false
   rowMenuRow.value = row
 }
 
 function closeRowMenu(): void {
   rowMenuRow.value = null
   rowMenuArchiveConfirm.value = false
+  rowMenuDeleteConfirm.value = false
 }
+
+function onRowMenuDelete(): void {
+  const row = rowMenuRow.value
+  if (!row) return
+  if (!rowMenuDeleteConfirm.value) {
+    rowMenuDeleteConfirm.value = true
+    return
+  }
+  closeRowMenu()
+  if (isPinned(row.threadId)) emit('set-thread-pinned', { threadId: row.threadId, pinned: false })
+  emit('delete', row.threadId)
+}
+
+// ── Landing ─────────────────────────────────────────────────────────────
+
+/** The section a landing brings into view; unread chats show as the Unread filter's list instead. */
+const LANDING_SECTIONS = { needs_you: 'needs_you', running: 'running', recent: 'recent' } as const
+
+/** Whether the landing's section is empty, so a voice command's "Nothing needs you ✓" shows. */
+const landingNoteShown = computed(() => {
+  const focus = props.landing?.focus
+  if (focus === 'needs_you') return view.value.needsYou.length === 0
+  if (focus === 'running') return view.value.running.length === 0
+  if (focus === 'recent') return view.value.recent.length === 0
+  if (focus === 'unread') return filterChatRows(view.value, 'unread').length === 0
+  return true
+})
+
+watch(() => props.landing?.key, async () => {
+  const landing = props.landing
+  if (!landing) return
+  setThreadStatusFilter(landing.focus === 'unread' ? 'unread' : 'all')
+  await nextTick()
+  const section = landing.focus in LANDING_SECTIONS ? LANDING_SECTIONS[landing.focus as keyof typeof LANDING_SECTIONS] : null
+  const target = section ? treeRootRef.value?.querySelector<HTMLElement>(`[data-section="${section}"]`) : null
+  ;(target ?? treeRootRef.value)?.scrollIntoView({ block: 'start', behavior: 'smooth' })
+  target?.animate?.([{ boxShadow: '0 0 0 2px var(--accent)' }, { boxShadow: '0 0 0 2px transparent' }], { duration: 1800, easing: 'ease-out', delay: 250 })
+}, { immediate: true })
 
 function onRowMenuRename(): void {
   const row = rowMenuRow.value
@@ -1478,7 +1551,7 @@ function canShowFewer(folder: ChatsFolder): boolean {
   return visibleLimit(folder.projectName) > THREAD_PAGE_SIZE && folder.rows.length > THREAD_PAGE_SIZE
 }
 
-// A chat opened elsewhere (search, the bell, a link) shows in the list: its folder opens to the
+// A chat opened elsewhere (search, a push, a link) shows in the list: its folder opens to the
 // page that holds it, and a filter that hides it turns off. Its folder stays as Jo leaves it later.
 watch(
   () => props.selectedThreadId,
@@ -1586,6 +1659,24 @@ onBeforeUnmount(() => {
 .chats-section-title {
   @apply m-0 select-none text-[13px] font-medium leading-5;
   color: var(--text-tertiary);
+}
+
+.chats-mic-status,
+.chats-landing-note {
+  margin: 4px 6px 8px;
+}
+
+.chats-mic-status {
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: var(--surface-card);
+  color: var(--text-secondary);
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.chats-mic-status.is-error {
+  color: var(--status-danger);
 }
 
 .chats-filter {
@@ -1873,6 +1964,12 @@ onBeforeUnmount(() => {
  */
 .thread-tree-root.is-phone .chats-section-header {
   padding: 22px 14px 8px;
+}
+
+/* A section a link lands on stops below the floating header. */
+.thread-tree-root.is-phone,
+.thread-tree-root.is-phone .chats-section {
+  scroll-margin-top: 64px;
 }
 
 .thread-tree-root.is-phone .chats-section-title {

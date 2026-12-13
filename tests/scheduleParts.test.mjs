@@ -101,7 +101,7 @@ test('a chat a run started is previewed by its run, not by the head CodexUI sent
     assert.equal(chatPreviewText(typed), typed, 'what the user typed stays as typed')
   }
 
-  // As the sidebar, the Chats tab and the bell get it: the chat list's preview, and its name when it has none.
+  // As the sidebar and the Chats tab get it: the chat list's preview, and its name when it has none.
   const thread = (fields) => normalizeThreadV2({ id: 'claude-run-3', preview: first, createdAt: 0, updatedAt: 0, cwd: '/work', ...fields })
   assert.deepEqual([thread({ name: 'Check the job boards' }).preview, thread({ name: 'Check the job boards' }).title], ['Repeat run 3 · Check the job boards', 'Check the job boards'])
   assert.equal(thread({ name: null }).title, 'Repeat run 3 · Check the job boards', 'a run chat with no name yet')

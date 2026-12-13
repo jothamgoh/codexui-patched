@@ -308,13 +308,12 @@ const listSections = computed<ListSection[]>(() => {
 })
 const shownRows = computed(() => [...shown.value.sections.flatMap((section) => section.rows), ...shown.value.resolved])
 
-// Started tasks whose chat has no known reply get it looked up, as the bell does for chats.
+// Started tasks whose chat has no known reply get it looked up.
 watch(() => shownRows.value.flatMap((row) => row.lookupThreadId ? [{ threadId: row.lookupThreadId, activityAt: row.at }] : []), wantOutcomes, { immediate: true })
 
 /**
- * A started task's line is its chat's newest reply, from the push history, which the bell reads
- * again only while it is open. Tasks reads it as it shows, as the app comes back to the front,
- * and when a task's chat starts or finishes a reply.
+ * A started task's line is its chat's newest reply, from the push history. Tasks reads it as it
+ * shows, as the app comes back to the front, and when a task's chat starts or finishes a reply.
  */
 const feed = useChatActivityFeed()
 let repliesTimer: ReturnType<typeof setTimeout> | null = null

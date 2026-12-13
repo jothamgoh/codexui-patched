@@ -27,8 +27,8 @@ import { describeMicError, IDLE_MIC_STATUS, NOTHING_HEARD, voiceMicStatus, type 
 /**
  * Say a voice command from inside the app: tap to record, tap to stop. The
  * recording goes to the same router as the iPhone Shortcut, and the host
- * decides where the result lands. Used by the notifications panel and the
- * voice notes on the panel and the choosers.
+ * decides where the result lands. Used in Chats, its header on phones, and
+ * the choosers' voice notes.
  */
 withDefaults(defineProps<{ size?: 'regular' | 'compact' }>(), { size: 'regular' })
 const emit = defineEmits<{ (event: 'result', response: VoiceCommandResponse): void }>()

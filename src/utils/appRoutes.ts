@@ -1,5 +1,6 @@
 import type { LocationQuery, RouteLocationRaw } from 'vue-router'
 import type { Channel } from '../types/channels'
+import { queryWithoutActivityLink, type ActivityLink, type ChatsLanding } from './voiceLanding'
 
 /**
  * Where the app's addresses lead, kept free of Vue so the tests can load it. The phone has three
@@ -28,8 +29,8 @@ export function legacyCardFromQuery(query: LocationQuery): string {
  * - `?activity=todos`, a chat's link to the to-do list, opens Tasks;
  * - a voice command's new chat (`?voice=<code>`) opens the new-chat screen with it typed in;
  * - anything else opens the current channel's chat, where `?todo=<id>` opens a task page over it
- *   and `?activity=<section>` the bell; a phone the link opens cold lands on Tasks instead
- *   (coldTaskLanding).
+ *   and `?activity=<section>` (old pushes, Telegram, voice) opens Chats on that section; a phone
+ *   the link opens cold lands on Tasks instead (coldTaskLanding).
  */
 export function landingRoute(query: LocationQuery, channelId: string): RouteLocationRaw {
   const card = legacyCardFromQuery(query)
@@ -37,6 +38,22 @@ export function landingRoute(query: LocationQuery, channelId: string): RouteLoca
   if (query.activity === 'todos') return { name: 'tasks', query: {} }
   if (typeof query.voice === 'string' && query.activity === undefined) return { name: 'new-chat', query }
   return { name: 'channel', params: { channelId }, query }
+}
+
+export type ActivityLinkLanding =
+  | { kind: 'tasks'; route: RouteLocationRaw }
+  | { kind: 'chats'; focus: ChatsLanding['focus']; route: RouteLocationRaw }
+
+/**
+ * Where an `?activity=` link lands, now that Chats lists what the bell did: a card's old push opens
+ * the card's sheet in Tasks, the old to-do list opens Tasks, and every chats section opens Chats,
+ * brought into view there: a phone's Chats tab, or on a wide screen the channel it was on, with the
+ * chats beside it in the sidebar. Never an error: an unknown section is the top of Chats.
+ */
+export function activityLinkLanding(link: ActivityLink, query: LocationQuery, phone: boolean): ActivityLinkLanding {
+  if (link.card) return { kind: 'tasks', route: { name: 'tasks', query: { card: link.card } } }
+  if (link.focus === 'todos') return { kind: 'tasks', route: { name: 'tasks', query: {} } }
+  return { kind: 'chats', focus: link.focus, route: phone ? { name: 'chats' } : { query: queryWithoutActivityLink(query) } }
 }
 
 /**
@@ -76,12 +93,4 @@ export function taskRoute(todoId: string): RouteLocationRaw {
 export function backAction(historyState: unknown): 'history' | 'chats' {
   const back = historyState && typeof historyState === 'object' ? (historyState as { back?: unknown }).back : null
   return typeof back === 'string' && back !== '' ? 'history' : 'chats'
-}
-
-/** An overlay that a full-screen page reopens when Jo goes back to it: the bell he opened the chat from. */
-export type ReturnOverlay = 'bell'
-
-export function returnOverlayFrom(historyState: unknown): ReturnOverlay | null {
-  const value = historyState && typeof historyState === 'object' ? (historyState as { returnTo?: unknown }).returnTo : null
-  return value === 'bell' ? 'bell' : null
 }

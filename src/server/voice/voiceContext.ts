@@ -1,7 +1,7 @@
 /**
  * Builds the voice router's view of the chats from server-side sources, using
- * the notification panel's own selection (src/utils/notificationActivity.ts),
- * so a spoken "what's unread" lists what the panel lists.
+ * the app's own selection (src/utils/notificationActivity.ts), so a spoken
+ * "what's unread" lists what the app does.
  *
  * The browser derives a few flags itself (unread, running, helper chats); this
  * module mirrors those rules: useDesktopState's applyThreadFlags for unread,

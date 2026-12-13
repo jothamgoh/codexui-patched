@@ -16,13 +16,11 @@ async function loadModule(path) {
 }
 
 const {
-  REVIEW_WINDOW_MS,
   arrivedTodoIds,
   dateInputValue,
   dueChoiceFor,
   dueFromChoice,
   dueFromDateInput,
-  finishedChatState,
   isMarkedDone,
   matchesSearch,
   chatResourceDetail,
@@ -36,7 +34,6 @@ const {
   todoResources,
   weekendChoiceLabel,
 } = await loadModule('../src/utils/inboxTasks.ts')
-const { approvalReply, choiceReply, inboxAnswerFor } = await loadModule('../src/utils/inboxAnswers.ts')
 
 // Saturday 12 December 2026, 10:00 on this machine's clock: due dates are local calendar days.
 const NOW = new Date(2026, 11, 12, 10, 0, 0).getTime()
@@ -66,15 +63,6 @@ test('a chat is done while nothing happened after it was marked done, to the sec
   assert.equal(isMarkedDone(minutesAgo(5), minutesAgo(1)), false, 'newer activity makes it live again')
   assert.equal(isMarkedDone('not a time', minutesAgo(5)), false)
   assert.equal(isMarkedDone(minutesAgo(5), ''), true, 'a chat without an activity time keeps its mark')
-})
-
-test('a finished chat is ready for review for two days unless marked done, then it is Earlier', () => {
-  const state = (overrides) => finishedChatState({ unread: false, activityAt: minutesAgo(30), now: NOW, ...overrides })
-  assert.equal(state({}), 'ready')
-  assert.equal(state({ activityAt: new Date(NOW - REVIEW_WINDOW_MS - 60_000).toISOString() }), 'finished')
-  assert.equal(state({ activityAt: minutesAgo(5 * 24 * 60), unread: true }), 'ready', 'unread news is ready at any age')
-  assert.equal(state({ doneAt: minutesAgo(10) }), 'done')
-  assert.equal(state({ doneAt: minutesAgo(10), unread: true }), 'done', 'done wins over unread')
 })
 
 test('a due date reads Today, Tomorrow, a short date, or Overdue', () => {
@@ -208,38 +196,6 @@ test('to-dos that appear in a live update are the arrivals', () => {
 })
 
 // --- Outcome lines and search ----------------------------------------------------
-
-test('a command approval can be answered in place with the replies the chat sends', () => {
-  const answer = inboxAnswerFor({
-    id: 41,
-    method: 'item/commandExecution/requestApproval',
-    threadId: 'thread-1',
-    params: { command: 'npm run build', reason: 'Build the app to check the change.', cwd: '/work/demo-app/', availableDecisions: ['accept', 'acceptForSession', 'decline'] },
-  })
-  assert.deepEqual(answer, { kind: 'approval', requestId: 41, agent: 'Codex', command: 'npm run build', reason: 'Build the app to check the change.', folder: 'demo-app', refusal: 'decline' })
-  assert.deepEqual(approvalReply(answer, 'accept'), { id: 41, result: { decision: 'accept' } })
-  assert.deepEqual(approvalReply(answer, 'decline'), { id: 41, result: { decision: 'decline' } })
-  assert.equal(inboxAnswerFor({ id: 2, method: 'item/commandExecution/requestApproval', threadId: 'c', params: { command: 'rm -rf build', availableDecisions: ['cancel', 'accept'] } }).refusal, 'cancel')
-  assert.equal(inboxAnswerFor({ id: 3, method: 'item/commandExecution/requestApproval', threadId: 'claude-x', params: { command: 'ls' } }).agent, 'Claude')
-})
-
-test('only short single questions become chips; everything else opens the chat', () => {
-  const question = (questions) => inboxAnswerFor({ id: 5, method: 'item/tool/requestUserInput', threadId: 't', params: { questions } })
-  const chips = question([{ id: 'q1', header: 'Plan', question: 'Which plan first?', options: [{ label: 'Team (Recommended)', description: '' }, { label: 'Enterprise', description: '' }] }])
-  assert.deepEqual(chips, {
-    kind: 'choice',
-    requestId: 5,
-    questionId: 'q1',
-    question: 'Which plan first?',
-    options: [{ label: 'Team', value: 'Team (Recommended)', detail: '' }, { label: 'Enterprise', value: 'Enterprise', detail: '' }],
-  })
-  assert.deepEqual(choiceReply(chips, 'Enterprise'), { id: 5, result: { answers: { q1: { answers: ['Enterprise'] } } } })
-  assert.equal(question([{ id: 'q1', question: 'Why?', options: [] }]), null, 'a free-text question')
-  assert.equal(question([{ id: 'a', question: 'One?', options: [{ label: 'Yes' }] }, { id: 'b', question: 'Two?', options: [{ label: 'No' }] }]), null, 'several questions')
-  assert.equal(inboxAnswerFor({ id: 6, method: 'item/fileChange/requestApproval', threadId: 't', params: {} }), null, 'a file change opens the chat')
-  assert.equal(inboxAnswerFor({ id: 7, method: 'item/commandExecution/requestApproval', threadId: 't', params: { command: '' } }), null, 'nothing to show')
-  assert.equal(inboxAnswerFor({ id: 8, method: 'item/commandExecution/requestApproval', threadId: 't', params: { command: 'ls', availableDecisions: ['decline'] } }), null, 'no Allow once to offer')
-})
 
 test('dated to-dos come first, soonest due (so overdue) first, then the newest undated', () => {
   const todos = [

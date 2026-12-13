@@ -367,15 +367,15 @@ export function checkInMessage(digest: CheckInDigest): string {
     '- Make any tool calls first, then write your reply.',
     '- Start with one line of at most 80 characters on what needs the user, such as "Two things need you: the hotel choice and the visa form."',
     grouped
-      ? "- Then at most 5 bullets in all, one task each, with the task's link as written above, grouped by channel: each group under its channel's name, linked as written above, this channel's first. Leave out a channel with nothing for the user."
-      : "- Then at most 5 bullets, one task each, with the task's link as written above.",
+      ? "- Then at most 5 bullets in all, one task each, with the task's link as written above, grouped by channel: each group under its channel's name, linked as written above, this channel's first, and the most pressing first in each. Leave out a channel with nothing for the user."
+      : "- Then at most 5 bullets, the most pressing first, one task each, with the task's link as written above.",
     ...(grouped && digest.subChannels.some((part) => part.checksIn) ? ['- Unless nothing needs the user, end with one line naming each channel that checks in by itself, and when, as written above.'] : []),
-    '- Say what each has ready or needs in plain words ("Your heat pump note is ready to read"), never its state on the list ("Ready for review") or how to clear it.',
+    '- Say what each has ready or needs in plain words ("Your heat pump note is ready to read"), never its state on the list ("Ready for review") or how to clear it. Where one needs a decision, say what you suggest and why.',
     ...(digest.away ? ['- Mention what happened while they were away only where it needs them.'] : []),
     `- ${FINDINGS_RULE} Never add your own steps or checks; you can't start tasks during a check-in.`,
     `- ${LEGWORK_RULE} Do quick legwork, such as a draft, now; suggest longer legwork as a task whose note says what you'll do once they start it, such as "Once you start, I'll compare winter cars and leave the booking to you."`,
     "- When something they said they'd do comes due, remind them, with a draft ready when one helps.",
-    '- Post a decision card with inbox_post only for a choice only the user can make.',
+    '- Post a decision card with inbox_post only for a choice only the user can make, with your recommendation.',
     ...(everything ? [] : ['- If you have mail or calendar tools, use them to find what needs the user today.']),
     `- If nothing needs the user${everything ? ' and every search worked' : ''}, reply exactly: ${CHECK_IN_NOTHING_REPLY}`,
   ].join('\n')

@@ -400,7 +400,7 @@ test("a channel's instructions name it, carry its purpose, and say how it coordi
     '- Keep replies short and easy to read on a phone, in plain everyday words. Lead with the outcome in one sentence ("Your list for today is ready, led by the insurance deal that ends Monday."), then give one item per line as "Topic: plain sentence" with the real numbers, dates and deadlines.',
     '- In replies, name a file by its name alone, such as "heat-pump.md", and leave out its folder unless the user asks where it is: the files you make show as cards they can open.',
     '- Say who does what ("buying it is yours to do") and what you didn\'t do or couldn\'t see ("I didn\'t send anything." "Your calendar isn\'t connected, so it\'s not in here."). Suggest as "I suggest X, since Y", and offer more as "I can check whether…".',
-    '- When you ask the user to choose, end the reply with the question, then the choices as a short numbered list: each shows as a button the user taps to answer.',
+    '- When you ask the user to choose, say which you suggest and why, then end the reply with the question and the choices as a short numbered list: each shows as a button the user taps to answer.',
   ].join('\n'))
   const main = channelInstructions({ id: 'everything', name: 'Everything', purpose: '' })
   assert.match(main, /^You are Claude in the user's CodexUI channel “Everything”, their main channel\./u)
@@ -507,6 +507,12 @@ test("channel chats draft a reply the user owes, in its thread and the account i
   assert.match(DRAFT_RULE, /add their to-do to send it, such as "Send the reply to Isabel \(draft ready\)"\./u)
   assert.match(DRAFT_RULE, /Never send, archive or delete anything without their explicit OK\.$/u)
   assert.doesNotMatch(DRAFT_RULE, /@|gmail\.com|gws/iu, 'no account or machine tool is named: the repo is public, and each folder says how it reaches mail')
+})
+
+test('channel chats ask with a recommendation: a question in a reply says which choice they suggest and why', () => {
+  for (const channel of [{ id: 'everything', name: 'Everything', purpose: '' }, { id: 'ch_0123456789ab', name: 'Japan trip', purpose: '' }]) {
+    assert.match(channelInstructions(channel), /\n- When you ask the user to choose, say which you suggest and why, then end the reply with the question and the choices as a short numbered list/u, channel.name)
+  }
 })
 
 test("channel chats note what the user says they'll do by a time as their own to-do due then, which brings it up when it's due", () => {

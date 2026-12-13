@@ -14,6 +14,8 @@ const MAX_RECOMMENDATION_LENGTH = 1_000
 const MAX_LABEL_LENGTH = 200
 const MAX_OPTIONS = 6
 const MAX_EVIDENCE = 12
+/** Why a decision card without a recommendation is refused, and what to add. */
+const DECISION_NEEDS_RECOMMENDATION = 'A decision needs a recommendation: add recommendation, saying what you suggest and why in a sentence, such as "I suggest the JR Fit, since its counter is inside the station."'
 
 export const INBOX_DYNAMIC_TOOL_SPEC = {
   name: INBOX_TOOL_NAME,
@@ -26,14 +28,14 @@ export const INBOX_DYNAMIC_TOOL_SPEC = {
       kind: {
         type: 'string',
         enum: [...INBOX_KINDS],
-        description: 'decision: a choice only the user can make. review: finished work that needs sign-off, with proof. fyi: news, no answer needed. Required to post a card.',
+        description: 'decision: a choice only the user can make, with your recommendation. review: finished work that needs sign-off, with proof. fyi: news, no answer needed. Required to post a card.',
       },
       title: { type: 'string', description: 'The question or the outcome in plain words, under 80 characters: "Which car should I book for 23 to 30 Jan?", "Release notes for 2.4 are ready to publish". Required to post a card.' },
       summary: {
         type: 'string',
         description: 'Markdown the user can decide from on a phone, without opening this chat. Lead with the outcome in one sentence, then one item per line as "Topic: plain sentence" with the real numbers and dates: what you ask or what changed, how you checked it, the trade-offs, and what you didn\'t do or couldn\'t check. Required to post a card.',
       },
-      recommendation: { type: 'string', description: 'What you suggest and why, in a sentence: "I suggest the JR Fit, since its counter is inside the station."' },
+      recommendation: { type: 'string', description: 'What you suggest and why, in a sentence: "I suggest the JR Fit, since its counter is inside the station." Required for a decision.' },
       options: { type: 'array', items: { type: 'string' }, description: 'For a decision: 2 to 6 short choices. Leave it out to ask for a typed answer.' },
       evidence: {
         type: 'array',
@@ -137,6 +139,9 @@ export function parseInboxPostArguments(value: unknown, shortened: Shortening[] 
     : []
   if (options.length === 1) throw new Error('Give a decision at least two options, or none to ask for a typed answer.')
   if (options.length > MAX_OPTIONS) throw new Error(`Give a decision at most ${String(MAX_OPTIONS)} options.`)
+  // Every decision includes a recommendation, as Duet's do: the user decides from the card alone.
+  const recommendation = readText(args.recommendation)
+  if (args.kind === 'decision' && !recommendation) throw new Error(DECISION_NEEDS_RECOMMENDATION)
   const evidence = Array.isArray(args.evidence) ? args.evidence : []
   if (evidence.length > MAX_EVIDENCE) throw new Error(`Attach at most ${String(MAX_EVIDENCE)} pieces of evidence.`)
   return {
@@ -144,7 +149,7 @@ export function parseInboxPostArguments(value: unknown, shortened: Shortening[] 
     priority: isOneOf(INBOX_PRIORITIES, args.priority) ? args.priority : 'normal',
     title: fit(title, 'title', MAX_TITLE_LENGTH, shortened),
     summary: fit(summary, 'summary', MAX_SUMMARY_LENGTH, shortened),
-    recommendation: fit(readText(args.recommendation), 'recommendation', MAX_RECOMMENDATION_LENGTH, shortened),
+    recommendation: fit(recommendation, 'recommendation', MAX_RECOMMENDATION_LENGTH, shortened),
     options,
     evidence: evidence.map((entry, index) => readEvidence(entry, index, shortened)),
     replacesItemId: readText(args.replacesItemId),

@@ -135,7 +135,7 @@ export function channelInstructions(channel: Pick<Channel, 'id' | 'name' | 'purp
     '- Keep replies short and easy to read on a phone, in plain everyday words. Lead with the outcome in one sentence ("Your list for today is ready, led by the insurance deal that ends Monday."), then give one item per line as "Topic: plain sentence" with the real numbers, dates and deadlines.',
     `- ${FILE_NAMES_RULE}`,
     '- Say who does what ("buying it is yours to do") and what you didn\'t do or couldn\'t see ("I didn\'t send anything." "Your calendar isn\'t connected, so it\'s not in here."). Suggest as "I suggest X, since Y", and offer more as "I can check whether…".',
-    '- When you ask the user to choose, end the reply with the question, then the choices as a short numbered list: each shows as a button the user taps to answer.',
+    '- When you ask the user to choose, say which you suggest and why, then end the reply with the question and the choices as a short numbered list: each shows as a button the user taps to answer.',
   ].join('\n')
 }
 

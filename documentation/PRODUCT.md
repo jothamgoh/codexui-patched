@@ -8,7 +8,7 @@ Every change to tasks, cards, channels and chats meets these. When a principle g
    - Clearly needed and time-bound (a deadline, a payment, a booking at risk, a reply owed): add it as the user's own to-do.
    - Several serving one goal: group them into one task with a checklist.
    - Optional, or unclear whether the user wants it: suggest it.
-   - A real choice between options, or anything that spends, sends or can't be undone: ask first.
+   - A real choice between options, or anything that spends, sends or can't be undone: ask first, always with a recommendation ("I suggest X, since Y"). `inbox_post` refuses a decision card without one (`src/server/inboxTool.ts`, `tests/inbox.test.mjs`).
    - Always: curate (what matters now first), say in one line what was added, make it easy to undo, and never repeat what's already on the list.
 2. **One row per outcome.** A goal with several steps is one task with a checklist, not a row per step. On the user's own to-do the steps are their checklist, ticked on its page, each item with its date (`stepsAreChecklist` in `src/utils/inboxTasks.ts`, `tests/tasksView.test.mjs`).
 3. **Show what matters now.** The Tasks list leads with what needs the user and what's due soon. Suggestions wait in their own group under it. The rest is folded, findable, and comes back when it's due: a checklist when its next item is (`src/utils/tasksView.ts`, `tests/tasksView.test.mjs`).

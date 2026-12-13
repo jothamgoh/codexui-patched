@@ -64,9 +64,10 @@ days, and what it should cover.
   the channel when it has a chat), each grouped by what it needs from Jo with
   the tasks linked. A channel whose own check-in is on gets one line instead
   ("“holiday plans” checks in by itself daily at 9:00 AM"), and the channels
-  with nothing open share one more. The reply groups its bullets the same way
-  and ends with that one line. Still one push: channels' own check-ins ship
-  off.
+  with nothing open share one more. The reply groups its bullets the same way,
+  the most pressing first in each group, and ends with that one line. Each
+  bullet that needs a decision says what Claude suggests and why. Still one
+  push: channels' own check-ins ship off.
 - **Mail and calendar: a first look, then what's new.** The brief has its
   chat read Jo's mail and calendar in every account it can reach. The first
   brief, before any has finished, takes a first look: 6 months of mail for

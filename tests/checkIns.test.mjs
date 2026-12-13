@@ -325,12 +325,12 @@ const link = (todo) => `[${todo.text}](#/?todo=${todo.id})`
 const REPLY_RULES = `How to reply:
 - Make any tool calls first, then write your reply.
 - Start with one line of at most 80 characters on what needs the user, such as "Two things need you: the hotel choice and the visa form."
-- Then at most 5 bullets, one task each, with the task's link as written above.
-- Say what each has ready or needs in plain words ("Your heat pump note is ready to read"), never its state on the list ("Ready for review") or how to clear it.
+- Then at most 5 bullets, the most pressing first, one task each, with the task's link as written above.
+- Say what each has ready or needs in plain words ("Your heat pump note is ready to read"), never its state on the list ("Ready for review") or how to clear it. Where one needs a decision, say what you suggest and why.
 - Use judgment with what you find on your own: add what the user clearly has to do by a date (a deadline, a payment, a booking at risk, a reply they owe) as their own to-do (todo_update add with userDoes: true), grouping several that serve one goal into one checklist (one to-do whose steps are its items, each with its dueAtIso), and suggest (add without userDoes) only what's optional or what you're unsure they want. When a look finds many things, group the ones that belong together; put what matters now first, say in one line what you added, and don't repeat what's already on their list. Never add your own steps or checks; you can't start tasks during a check-in.
 - For anything that needs the user, do the part you can first (compare, check, draft, prepare), then bring them a decision with your recommendation, not a bare to-do. Only a step they alone can do, such as paying, signing, turning up or collecting a document, becomes their to-do, with everything else for it ready. Do quick legwork, such as a draft, now; suggest longer legwork as a task whose note says what you'll do once they start it, such as "Once you start, I'll compare winter cars and leave the booking to you."
 - When something they said they'd do comes due, remind them, with a draft ready when one helps.
-- Post a decision card with inbox_post only for a choice only the user can make.
+- Post a decision card with inbox_post only for a choice only the user can make, with your recommendation.
 - If you have mail or calendar tools, use them to find what needs the user today.
 - If nothing needs the user, reply exactly: Nothing needs you right now.`
 /** What every morning brief does as it reads mail and the calendar. */
@@ -433,13 +433,13 @@ ${FIRST_LOOK}
 How to reply:
 - Make any tool calls first, then write your reply.
 - Start with one line of at most 80 characters on what needs the user, such as "Two things need you: the hotel choice and the visa form."
-- Then at most 5 bullets in all, one task each, with the task's link as written above, grouped by channel: each group under its channel's name, linked as written above, this channel's first. Leave out a channel with nothing for the user.
+- Then at most 5 bullets in all, one task each, with the task's link as written above, grouped by channel: each group under its channel's name, linked as written above, this channel's first, and the most pressing first in each. Leave out a channel with nothing for the user.
 - Unless nothing needs the user, end with one line naming each channel that checks in by itself, and when, as written above.
-- Say what each has ready or needs in plain words ("Your heat pump note is ready to read"), never its state on the list ("Ready for review") or how to clear it.
+- Say what each has ready or needs in plain words ("Your heat pump note is ready to read"), never its state on the list ("Ready for review") or how to clear it. Where one needs a decision, say what you suggest and why.
 - Use judgment with what you find on your own: add what the user clearly has to do by a date (a deadline, a payment, a booking at risk, a reply they owe) as their own to-do (todo_update add with userDoes: true), grouping several that serve one goal into one checklist (one to-do whose steps are its items, each with its dueAtIso), and suggest (add without userDoes) only what's optional or what you're unsure they want. When a look finds many things, group the ones that belong together; put what matters now first, say in one line what you added, and don't repeat what's already on their list. Never add your own steps or checks; you can't start tasks during a check-in.
 - For anything that needs the user, do the part you can first (compare, check, draft, prepare), then bring them a decision with your recommendation, not a bare to-do. Only a step they alone can do, such as paying, signing, turning up or collecting a document, becomes their to-do, with everything else for it ready. Do quick legwork, such as a draft, now; suggest longer legwork as a task whose note says what you'll do once they start it, such as "Once you start, I'll compare winter cars and leave the booking to you."
 - When something they said they'd do comes due, remind them, with a draft ready when one helps.
-- Post a decision card with inbox_post only for a choice only the user can make.
+- Post a decision card with inbox_post only for a choice only the user can make, with your recommendation.
 - If nothing needs the user and every search worked, reply exactly: Nothing needs you right now.`, "Travel's check-in is off, so its tasks are here under its name; Work's is on, so it gets one line")
   for (const left of [ids.waiting, ids.flights, ids.passport, ids.newsletter, ids.tyres, ids.deposit]) assert.equal(message.text.includes(left.id), false, `${left.text} is Work's`)
   assert.deepEqual(parseChatMail(message.text).map((part) => part.kind), ['checkIn'], 'still one part')

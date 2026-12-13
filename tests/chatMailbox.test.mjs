@@ -259,3 +259,71 @@ test('the mailbox knows when the user last wrote to each chat, for a check-in th
   mailbox.userWrote('chat-c')
   assert.deepEqual([mailbox.lastUserWrite('chat-c'), mailbox.lastUserWrite('chat-other')], [Date.parse(NOW) + 5 * 60_000, Date.parse(NOW) + 4 * 60_000], 'the latest write counts')
 })
+
+/**
+ * Chats that keep the effort a message brings, as Claude chats do: `thread/resume` answers the
+ * effort each has, and `turn/start` with an effort changes it for good. Starts each at `efforts`.
+ */
+function effortChats(efforts) {
+  const own = new Map(Object.entries(efforts))
+  const starts = []
+  return {
+    own,
+    starts,
+    rpc: async (method, params) => {
+      if (method === 'thread/resume') return { thread: { id: params.threadId }, reasoningEffort: own.get(params.threadId) ?? null }
+      starts.push(params)
+      if (params.effort) own.set(params.threadId, params.effort)
+      return { turn: { id: `turn-${String(starts.length)}` } }
+    },
+  }
+}
+
+test("a part that asks for more effort runs its reply at it, and the chat's next message brings its own effort back", async () => {
+  const chats = effortChats({ 'chat-c': 'medium', 'chat-max': 'max', 'chat-unknown': undefined })
+  const mailbox = new ChatMailbox({ rpc: chats.rpc, isReplying: () => false, settleDelayMs: 0, retryIntervalMs: 60_000 })
+  const source = memorySource()
+  mailbox.addSource(source.mail)
+  const send = async (part) => {
+    source.add({ atIso: NOW, ...part })
+    mailbox.wake(part.threadId)
+    await eventually(() => assert.equal(source.state(part.id).state, 'delivered'))
+    return chats.starts.at(-1)
+  }
+  // The memory source hands parts out without their effort; this one keeps it.
+  source.mail.waiting = async () => source.parts.filter((part) => part.delivery.state === 'waiting').map(({ id, threadId, text, atIso, effort }) => ({ id, threadId, text, atIso, ...(effort ? { effort } : {}) }))
+
+  assert.equal((await send({ id: 'brief', threadId: 'chat-c', text: '[Check-in] Mon 14 Dec, 8:00 AM', effort: 'high' })).effort, 'high', 'the check-in runs at high')
+  assert.equal(chats.own.get('chat-c'), 'high')
+  assert.equal((await send({ id: 'brief-2', threadId: 'chat-c', text: '[Check-in] Tue 15 Dec, 8:00 AM', effort: 'high' })).effort, undefined, 'still high: nothing to bring')
+  const note = await send({ id: 'note', threadId: 'chat-c', text: '[Task] Done' })
+  assert.deepEqual([note.effort, chats.own.get('chat-c')], ['medium', 'medium'], 'the next message brings its own effort back')
+  assert.equal((await send({ id: 'note-2', threadId: 'chat-c', text: '[Task] Again' })).effort, undefined, 'and then nothing more')
+
+  // The user chose another effort after a raised reply: theirs stays.
+  await send({ id: 'brief-3', threadId: 'chat-c', text: '[Check-in] Wed 16 Dec, 8:00 AM', effort: 'high' })
+  chats.own.set('chat-c', 'low')
+  assert.equal((await send({ id: 'note-3', threadId: 'chat-c', text: '[Task] Later' })).effort, undefined)
+  assert.equal(chats.own.get('chat-c'), 'low')
+
+  // A chat at more than the part asks for, or whose effort can't be read, keeps its own.
+  assert.equal((await send({ id: 'brief-max', threadId: 'chat-max', text: '[Check-in] Mon 14 Dec, 8:00 AM', effort: 'high' })).effort, undefined)
+  assert.equal(chats.own.get('chat-max'), 'max')
+  const unknown = await send({ id: 'brief-unknown', threadId: 'chat-unknown', text: '[Check-in] Mon 14 Dec, 8:00 AM', effort: 'high' })
+  assert.deepEqual(Object.keys(unknown).sort(), ['input', 'threadId'])
+})
+
+test('one message carries the most effort any of its parts asks for', async () => {
+  const chats = effortChats({ 'chat-c': 'low' })
+  const mailbox = new ChatMailbox({ rpc: chats.rpc, isReplying: () => false, settleDelayMs: 0, retryIntervalMs: 60_000 })
+  const parts = [
+    { id: 'n1', threadId: 'chat-c', text: '[Task] One', atIso: '2026-12-12T08:01:00.000Z' },
+    { id: 'c1', threadId: 'chat-c', text: '[Check-in] Two', atIso: '2026-12-12T08:02:00.000Z', effort: 'high' },
+    { id: 'c2', threadId: 'chat-c', text: '[Check-in] Three', atIso: '2026-12-12T08:03:00.000Z', effort: 'medium' },
+  ]
+  const recorded = []
+  mailbox.addSource({ waiting: async () => (recorded.length > 0 ? [] : parts), record: async (sent, error) => { recorded.push({ ids: sent.map((part) => part.id), error }) } })
+  mailbox.wake('chat-c')
+  await eventually(() => assert.equal(recorded.length, 1))
+  assert.deepEqual([chats.starts.length, chats.starts[0].effort], [1, 'high'])
+})

@@ -24,11 +24,13 @@ A chat posts a card with the `inbox_post` tool. A card has one of three kinds.
 | `review` | Finished work that needs sign-off, with proof attached | Approve, request changes (with a comment), or reject |
 | `fyi` | News that needs no answer | Got it, with an optional reply |
 
-A card also has a one-line title, a markdown summary, an optional
-recommendation, a priority (`urgent`, `high`, `normal` or `low`), and evidence:
-absolute paths of files on the CodexUI computer, and http(s) links. The tool
-rejects evidence files that do not exist. `kind`, `title` and `summary` are
-needed to post; a call that closes a card leaves them out.
+A card also has a one-line title, a markdown summary, a recommendation, a
+priority (`urgent`, `high`, `normal` or `low`), and evidence: absolute paths of
+files on the CodexUI computer, and http(s) links. The tool rejects evidence
+files that do not exist. `kind`, `title` and `summary` are needed to post, and
+a decision also needs its recommendation, as every one of Duet's does: the tool
+refuses a decision without one and says what to add. A call that closes a card
+leaves them out.
 
 One chat can have at most 20 open cards. To change a card, the chat posts a new
 one with `replacesItemId`; the old card is marked as replaced.

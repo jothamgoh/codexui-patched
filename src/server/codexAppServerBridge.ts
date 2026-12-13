@@ -89,6 +89,8 @@ import { ruleWords } from '../utils/scheduleParts'
 import type { CustomNotification } from './webPushTurnNotifier'
 import { migrateAutomations } from './automationMigration'
 import { createCheckInRoutes } from './checkInRoutes'
+import { createStandingRulesRoutes } from './standingRulesRoutes'
+import { StandingRulesStore } from './standingRulesStore'
 import { createScheduleRoutes } from './scheduleRoutes'
 
 type JsonRpcCall = {
@@ -599,6 +601,8 @@ const TODOS_STATE_FILENAME = 'codexui-todos.json'
 const INBOX_STATE_FILENAME = 'codexui-inbox.json'
 const TASK_NOTES_STATE_FILENAME = 'codexui-task-notes.json'
 const CHANNELS_STATE_FILENAME = 'codexui-channels.json'
+/** What the user tells Claude once it may do without asking, which every channel's chat follows. */
+const STANDING_RULES_STATE_FILENAME = 'codexui-standing-rules.json'
 const TASK_MESSAGES_STATE_FILENAME = 'codexui-task-messages.json'
 /** Names the pid of the one CodexUI process that runs schedules on this CODEX_HOME. */
 const SCHEDULER_LEASE_FILENAME = 'codexui-scheduler.lock'
@@ -702,6 +706,8 @@ const channelStore = new ChannelStore({
   defaultCwd: defaultChatFolder,
   checkFolder: checkChannelFolder,
 })
+
+const standingRulesStore = new StandingRulesStore({ stateFilePath: join(getCodexHomeDir(), STANDING_RULES_STATE_FILENAME) })
 
 async function readPinnedThreadIds(): Promise<string[]> {
   return (await pinnedThreadsStore.read()).threadIds
@@ -1809,6 +1815,8 @@ function getSharedBridgeState(): SharedBridgeState {
     checkFolder: checkChannelFolder,
     publish: (method, params) => appServer.publishLocalNotification(method, params),
     removed: (channelId) => checkIns.channelRemoved(channelId),
+    // Read at each reply's start: a saved change reaches every channel's chat at its next reply.
+    standingRules: async () => (await standingRulesStore.read()).rules,
   })
   /** A chat's name as pages show it: CodexUI's saved title, else the chat's own. */
   const readChatTitle = async (threadId: string): Promise<string> => {
@@ -2042,6 +2050,7 @@ export function createCodexBridgeMiddleware(): CodexBridgeMiddleware {
   })
   const handleChannelRoute = createChannelRoutes(shared.channels)
   const handleCheckInRoute = createCheckInRoutes(shared.checkIns)
+  const handleStandingRulesRoute = createStandingRulesRoutes(standingRulesStore)
   const handleScheduleRoute = createScheduleRoutes({ scheduler: shared.scheduler, repeats: shared.taskRepeats })
   const handleInboxRoute = createInboxRoutes(shared.inbox)
   const handleThreadOutcomeRoute = createThreadOutcomeRoute(shared.threadOutcomes)
@@ -2778,6 +2787,7 @@ export function createCodexBridgeMiddleware(): CodexBridgeMiddleware {
       if (await handleChatTaskRoute(req, res, url)) return
       if (await handleChannelRoute(req, res, url)) return
       if (await handleCheckInRoute(req, res, url)) return
+      if (await handleStandingRulesRoute(req, res, url)) return
       if (await handleScheduleRoute(req, res, url)) return
       if (await handleInboxRoute(req, res, url)) return
       if (await handleThreadOutcomeRoute(req, res, url)) return

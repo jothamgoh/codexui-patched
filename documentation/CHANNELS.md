@@ -107,9 +107,18 @@ recorded in its session (`snapshot: false`), so the change applies to a resumed
 chat too. Ordinary chats get no system prompt, as before.
 
 When the user asks a channel's chat to check their mail or what they have to
-do, its instructions say to check their calendar too, retry a failed search
-with a simpler query, start the reply with anything it still couldn't check,
-and never send, reply to, archive or delete anything. Everything's chat reads
+do, its instructions say to check their calendar too, reading it with the mail
+(`CALENDAR_RULE`): flag a clash ahead of time, such as a meeting during a
+flight, and for a trip or event in the coming weeks check what's still
+unbooked or undone. They also say to retry a failed search
+with a simpler query, and start the reply with anything it still couldn't
+check. A reply the user owes becomes a draft, never a sent message
+(`DRAFT_RULE`): the chat drafts it in its thread, in the account the mail came
+to, with a create-draft call, since mail tools' reply commands send at once,
+and adds the user's to-do to send it ("Send the reply to Isabel (draft
+ready)"). It never sends, archives or deletes anything without the user's
+explicit OK, and names no account: the channel's folder says how it reaches
+the user's mail. Everything's chat reads
 mail since it last looked, such as at the last `[Check-in]`, or takes the
 morning brief's first look when it never has (see [Schedules](SCHEDULES.md#the-morning-brief)).
 What a chat finds on its own gets the brief's judgment, word for word
@@ -119,6 +128,30 @@ for one goal as one to-do with steps; only what's optional or uncertain is a
 suggestion. The chat asks only for a real choice, or before anything that
 spends, sends or can't be undone, leads with what matters now, says in one
 line what it added, and doesn't repeat what's already on the list.
+Before it brings the user anything, it does the part it can (`LEGWORK_RULE`):
+it compares, checks, drafts and prepares, then comes back with a decision and
+its recommendation instead of a bare to-do. Only a step the user alone can do
+(pay, sign, turn up, collect a document) becomes their to-do, with the rest
+ready. Real legwork, such as comparing rental cars, runs as a task whose chat
+ends with a decision card, so the channel's chat stays free. What the user
+says they'll do by a time ("I'll send it tomorrow") becomes their own to-do
+due then (`COMMITMENTS_RULE`), and every check-in reminds them when it comes
+due, with a draft ready when one helps.
+
+### Standing rules
+
+As in Duet, the user tells Claude once what it can do without asking, or what
+to leave alone, under Settings › What Claude can do without asking: a list of
+plain sentences, each written or dictated with its mic ("Add bills as to-dos
+without asking", "Never touch my personal Gmail"), saved with Save. Every
+channel's chat gets them at the end of its instructions, in the user's words,
+headed by `STANDING_RULES_INTRO`: they win over the lines before them, but no
+rule lets a chat spend, send or delete anything without the user's explicit
+OK (product principle 10), and the chat passes on the ones that apply to a
+task it starts, in that task's instructions. They are read at the start of
+each reply, so a change reaches every channel's chat at its next reply, which
+starts a new Claude Code process because its instructions changed. Rules that
+can't be read leave the chat its other instructions.
 
 ## Everything and the channels under it
 
@@ -306,8 +339,9 @@ Channels live in `$CODEX_HOME/codexui-channels.json` (mode 600, written
 atomically). Everything is not saved until it changes; until then it runs in
 the folder new chats default to as far as the server knows: the active
 project, else the first saved one, else the home folder. Messages on their way
-to task chats wait in `$CODEX_HOME/codexui-task-messages.json`. A damaged file
-is reported and never overwritten.
+to task chats wait in `$CODEX_HOME/codexui-task-messages.json`, and the
+standing rules in `$CODEX_HOME/codexui-standing-rules.json`, never in the
+repository. A damaged file is reported and never overwritten.
 
 | Request | Answer |
 |---|---|
@@ -316,6 +350,12 @@ is reported and never overwritten.
 | `PATCH /codex-api/channels/<id>` with any of those fields | `{ data: snapshot }` |
 | `DELETE /codex-api/channels/<id>` | `{ data: snapshot }` |
 | `POST /codex-api/channels/<id>/chat` | `{ data: { threadId, snapshot } }` |
+| `GET /codex-api/standing-rules` | `{ data: { rules, updatedAtIso } }` |
+| `PUT /codex-api/standing-rules` `{ rules }` | `{ data: { rules, updatedAtIso } }` |
+
+A save of the standing rules keeps each as one line, in the order given,
+leaving out empty ones and repeats in any case; it takes at most 20 rules of
+at most 300 characters (`src/types/standingRules.ts`).
 
 A name is required, at most 40 characters, and unique ignoring case. The icon
 and colour come from the lists in `src/types/channels.ts`. A purpose is at

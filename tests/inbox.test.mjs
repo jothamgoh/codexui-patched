@@ -307,11 +307,13 @@ test('tool arguments get defaults, one-line titles and choices, and errors that 
     title: 'x'.repeat(200),
     summary: 's',
     options: ['Use\nA', 'B', 'Use A'],
+    recommendation: ' Use A, since it is faster. ',
     evidence: [{ path: '/tmp/shot.png' }, { label: 'PR', url: 'https://github.com/o/r/pull/1' }],
     priority: 'urgent',
   })
   assert.equal(parsed.title.length, 120)
   assert.deepEqual(parsed.options, ['Use A', 'B'])
+  assert.equal(parsed.recommendation, 'Use A, since it is faster.')
   assert.deepEqual(parsed.evidence, [{ label: 'shot.png', path: '/tmp/shot.png' }, { label: 'PR', url: 'https://github.com/o/r/pull/1' }])
   const fails = (args, pattern) => assert.throws(() => parseInboxPostArguments({ kind: 'review', title: 't', summary: 's', ...args }), pattern)
   fails({ kind: 'memo' }, /kind must be one of decision, review, fyi/u)
@@ -324,6 +326,23 @@ test('tool arguments get defaults, one-line titles and choices, and errors that 
   fails({ evidence: [{ label: 'x', url: 'ftp://host/file' }] }, /http\(s\) link/u)
   fails({ evidence: [{ label: 'x', path: '/a.png', url: 'https://a.b' }] }, /exactly one of path or url/u)
   fails({ priority: 'asap' }, /priority must be one of/u)
+})
+
+test('a decision card needs a recommendation: the tool refuses one without and says what to add; a review or fyi needs none', async (t) => {
+  const refusal = 'A decision needs a recommendation: add recommendation, saying what you suggest and why in a sentence, such as "I suggest the JR Fit, since its counter is inside the station."'
+  for (const recommendation of [undefined, '', '   ']) {
+    assert.throws(() => parseInboxPostArguments({ kind: 'decision', title: 'Which car?', summary: 'Three fit.', options: ['JR Fit', 'Nippon'], recommendation }), { message: refusal })
+  }
+  assert.throws(() => parseInboxPostArguments({ kind: 'decision', title: 'Which day?', summary: 'Pick one.' }), { message: refusal }, 'a typed answer too')
+  for (const kind of ['review', 'fyi']) assert.equal(parseInboxPostArguments({ kind, title: 'Done', summary: 's' }).recommendation, '')
+
+  const { store } = await setUpStore(t)
+  const tool = createInboxTool(setUpService(store).service)
+  await assert.rejects(tool.run('thread-a', { kind: 'decision', title: 'Which car?', summary: 'Three fit.', options: ['JR Fit', 'Nippon'] }), { message: refusal })
+  assert.deepEqual((await store.read()).items, [], 'nothing is posted')
+  const { kind, recommendation } = INBOX_DYNAMIC_TOOL_SPEC.inputSchema.properties
+  assert.match(kind.description, /^decision: a choice only the user can make, with your recommendation\./u)
+  assert.match(recommendation.description, /Required for a decision\.$/u)
 })
 
 test('the tool posts a card from its chat, names the chat, and tells open pages', async (t) => {
@@ -360,7 +379,7 @@ test("a card's text past its limits is cut at a word, never refused, and the ans
   const title = 'Which rental car should I get ready to book for the whole family trip to Madarao, from 23 to 30 January, with snow tyres and chains'
   assert.ok(title.length > 120)
 
-  const answer = await tool.run('thread-a', { kind: 'decision', title, summary: 'Three cars fit.', options: ['JR Fit', `Nippon Fit ${'with a long note '.repeat(15)}`] })
+  const answer = await tool.run('thread-a', { kind: 'decision', title, summary: 'Three cars fit.', recommendation: 'I suggest the JR Fit, since its counter is inside the station.', options: ['JR Fit', `Nippon Fit ${'with a long note '.repeat(15)}`] })
   const [item] = (await store.read()).items
   assert.equal(item.title, 'Which rental car should I get ready to book for the whole family trip to Madarao, from 23 to 30 January, with snow…')
   assert.ok(item.options[1].length <= 200 && item.options[1].endsWith('note…'), item.options[1])
@@ -370,7 +389,7 @@ test("a card's text past its limits is cut at a word, never refused, and the ans
 test('a chat whose details cannot be read still posts its card', async (t) => {
   const { store } = await setUpStore(t)
   const service = new InboxService({ store, rpc: async () => { throw new Error('thread not found') }, publish() {}, mailbox: idleMailbox() })
-  await createInboxTool(service).run('thread-x', { kind: 'decision', title: 'Pick one', summary: 's' })
+  await createInboxTool(service).run('thread-x', { kind: 'decision', title: 'Pick one', summary: 's', recommendation: 'The first, since it is cheaper.' })
   const [item] = (await store.read()).items
   assert.deepEqual({ threadId: item.threadId, threadTitle: item.threadTitle, cwd: item.cwd }, { threadId: 'thread-x', threadTitle: '', cwd: '' })
 })
@@ -424,7 +443,7 @@ test('Claude chats get the same tool, with the instructions in its description',
   assert.equal(claudeTool.shape.evidence.safeParse([{ url: 'https://example.com' }]).success, true)
   assert.equal(claudeTool.shape.priority.safeParse(undefined).success, true)
 
-  const reply = await claudeTool.handler({ threadId: 'claude-session-1', turnId: 'turn-1', model: 'claude-opus-5-5' }, { kind: 'decision', title: 'Pick a cache', summary: 's', options: ['Redis', 'Memory'] })
+  const reply = await claudeTool.handler({ threadId: 'claude-session-1', turnId: 'turn-1', model: 'claude-opus-5-5' }, { kind: 'decision', title: 'Pick a cache', summary: 's', recommendation: 'Redis, since it survives a restart.', options: ['Redis', 'Memory'] })
   const [item] = (await store.read()).items
   assert.match(reply, new RegExp(`^Posted the card as ${item.id}\\.`, 'u'))
   assert.equal(item.threadId, 'claude-session-1')
@@ -666,7 +685,7 @@ test('a chat closes its card through the tool, as Codex and Claude call it: noth
 test("a decision its chat closes stops floating, leaves the Tasks tab's dot and the queue, and shows under Resolved", async (t) => {
   const { store } = await setUpStore(t)
   const tool = createInboxTool(setUpService(store).service)
-  await tool.run('claude-everything', { kind: 'decision', title: 'Which change next?', summary: 'Two ideas.', options: ['Calm task page', 'Not yet'] })
+  await tool.run('claude-everything', { kind: 'decision', title: 'Which change next?', summary: 'Two ideas.', recommendation: 'The calm task page, since it is half done.', options: ['Calm task page', 'Not yet'] })
   const [card] = (await store.read()).items
   const nowMs = T0 + 60_000
   // As App feeds the floating card and the Tasks tab: the open decisions, and the Tasks list's rows.

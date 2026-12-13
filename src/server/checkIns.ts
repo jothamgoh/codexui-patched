@@ -1,4 +1,5 @@
 import type { TodoItem } from '../api/chatTasks'
+import type { ReasoningEffort } from '../types/codex'
 import { EVERYTHING_CHANNEL_ID, type Channel } from '../types/channels'
 import type { ChannelCheckIn } from '../types/checkIns'
 import type { OpenInboxItem } from '../types/inbox'
@@ -12,7 +13,7 @@ import { cardHome, homesByChat, isRootChannel, subChannels, taskHome } from '../
 import { chatPageHref, todoMarkdownLink } from '../utils/taskLinks'
 import { taskNoteTitle } from '../utils/taskNotes'
 import type { RunTurnTag } from '../utils/turnAlerts'
-import { FINDINGS_RULE, type ChannelService } from './channelService'
+import { CALENDAR_RULE, DRAFT_RULE, FINDINGS_RULE, LEGWORK_RULE, type ChannelService } from './channelService'
 import { ChannelRequestError } from './channelStore'
 import type { InboxService } from './inboxService'
 import { CHECK_IN_GRACE_MS } from './scheduleRules'
@@ -39,6 +40,12 @@ import type { CustomNotification } from './webPushTurnNotifier'
 
 /** A check-in never set is off, every day at 8:00 AM. */
 export const DEFAULT_CHECK_IN_RULE: ScheduleRule = { kind: 'repeat', rrule: 'FREQ=DAILY;BYHOUR=8;BYMINUTE=0' }
+/**
+ * Every check-in's reply, the morning brief's among them, runs at least at this effort, as Duet puts
+ * more effort into its brief and check-ins so they come out clearer and shorter. The channel's chat
+ * gets its own effort back with its next message (chatMailbox.ts).
+ */
+export const CHECK_IN_EFFORT: ReasoningEffort = 'high'
 /** What the morning brief's alerts are titled when they aren't its greeting, such as when it failed. */
 export const MORNING_BRIEF_TITLE = 'Morning brief'
 /** The brief stands in for quiet hours' summary when it sends its message within this long. */
@@ -61,9 +68,12 @@ const FIRST_LOOK = [
   '- the next 3 months of the calendar.',
 ].join('\n')
 /** Every later brief's look: only what's new since the last, then what's coming up. */
-const LATER_LOOK = 'Mail and calendar: with your mail and calendar tools, in every account you can reach, read only what\'s new since the last check-in. Then remind the user of what\'s coming up, from their calendar, the tasks due later and their notes, such as "Japan trip in 40 days; the rental car isn\'t booked yet".'
-/** What every brief does as it reads mail and the calendar. */
-const MAIL_RULES = "If a search fails, try a simpler query; if it still fails, your reply's first line says what you couldn't check. Write down facts worth keeping, such as flight times, in the user's notes: add to an existing note on the topic; don't start a new one. Never send, reply to, archive or delete anything."
+const LATER_LOOK = 'Mail and calendar: with your mail and calendar tools, in every account you can reach, read only what\'s new since the last check-in. Then remind the user of what\'s coming up, from their calendar, the tasks due later and their notes.'
+/**
+ * What every brief does as it reads mail and the calendar: clashes and what a coming trip still needs
+ * (CALENDAR_RULE), and replies the user owes become drafts (DRAFT_RULE).
+ */
+const MAIL_RULES = `${CALENDAR_RULE} If a search fails, try a simpler query; if it still fails, your reply's first line says what you couldn't check. Write down facts worth keeping, such as flight times, in the user's notes: add to an existing note on the topic; don't start a new one. ${DRAFT_RULE}`
 
 export type CheckInsOptions = {
   scheduler: Pick<Scheduler, 'read' | 'create' | 'update' | 'runNow' | 'deleteOwnedBy' | 'addDefaultOnce' | 'runsSoon'>
@@ -207,8 +217,8 @@ function bySortKeys(left: Row, right: Row): number {
  * its own first, then each channel under it, one line for a channel that checks in by itself.
  * It also has the chat read mail and the calendar, a first look when no check-in has run before
  * and only what's new after that. Every check-in uses judgment with what it finds (FINDINGS_RULE),
- * with no number capping what it adds. Kept free of blank lines followed by a mail head, so it stays
- * one part.
+ * with no number capping what it adds, and does the part it can before it brings the user anything
+ * (LEGWORK_RULE). Kept free of blank lines followed by a mail head, so it stays one part.
  */
 export function checkInMessage(digest: CheckInDigest): string {
   const { timeZone, nowMs } = digest
@@ -364,13 +374,15 @@ export function checkInMessage(digest: CheckInDigest): string {
     '- Make any tool calls first, then write your reply.',
     '- Start with one line of at most 80 characters on what needs the user, such as "Two things need you: the hotel choice and the visa form."',
     grouped
-      ? "- Then at most 5 bullets in all, one task each, with the task's link as written above, grouped by channel: each group under its channel's name, linked as written above, this channel's first. Leave out a channel with nothing for the user."
-      : "- Then at most 5 bullets, one task each, with the task's link as written above.",
+      ? "- Then at most 5 bullets in all, one task each, with the task's link as written above, grouped by channel: each group under its channel's name, linked as written above, this channel's first, and the most pressing first in each. Leave out a channel with nothing for the user."
+      : "- Then at most 5 bullets, the most pressing first, one task each, with the task's link as written above.",
     ...(grouped && digest.subChannels.some((part) => part.checksIn) ? ['- Unless nothing needs the user, end with one line naming each channel that checks in by itself, and when, as written above.'] : []),
-    '- Say what each has ready or needs in plain words ("Your heat pump note is ready to read"), never its state on the list ("Ready for review") or how to clear it.',
+    '- Say what each has ready or needs in plain words ("Your heat pump note is ready to read"), never its state on the list ("Ready for review") or how to clear it. Where one needs a decision, say what you suggest and why.',
     ...(digest.away ? ['- Mention what happened while they were away only where it needs them.'] : []),
     `- ${FINDINGS_RULE} Never add your own steps or checks; you can't start tasks during a check-in.`,
-    '- Post a decision card with inbox_post only for a choice only the user can make.',
+    `- ${LEGWORK_RULE} Do quick legwork, such as a draft, now; suggest longer legwork as a task whose note says what you'll do once they start it, such as "Once you start, I'll compare winter cars and leave the booking to you."`,
+    "- When something they said they'd do comes due, remind them, with a draft ready when one helps.",
+    '- Post a decision card with inbox_post only for a choice only the user can make, with your recommendation.',
     ...(everything ? [] : ['- If you have mail or calendar tools, use them to find what needs the user today.']),
     `- If nothing needs the user${everything ? ' and every search worked' : ''}, reply exactly: ${CHECK_IN_NOTHING_REPLY}`,
   ].join('\n')
@@ -547,6 +559,7 @@ export function createCheckIns(options: CheckInsOptions) {
   const owner: ScheduleOwnerAdapter = {
     kind: 'checkIn',
     graceMs: CHECK_IN_GRACE_MS,
+    effort: CHECK_IN_EFFORT,
     describe: async (schedule) => {
       const channelId = channelIdOf(schedule)
       const url = `/#/channel/${encodeURIComponent(channelId)}`

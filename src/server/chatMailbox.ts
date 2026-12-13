@@ -1,3 +1,4 @@
+import type { ReasoningEffort } from '../types/codex'
 import type { MailDelivery, WaitingMailDelivery } from '../types/mailbox'
 import { CHAT_MAIL_SEPARATOR } from '../utils/chatMail'
 import { FOLLOW_UP_TURN_FLAG } from '../utils/turnAlerts'
@@ -12,7 +13,27 @@ export type MailPart = {
   text: string
   /** Parts for one chat go out in this order. */
   atIso: string
+  /**
+   * At least this effort for the reply the message starts, such as a check-in's high; the chat's own
+   * effort comes back with its next message. Left out, the reply runs on the chat's own effort.
+   */
+  effort?: ReasoningEffort
 }
+
+/** Reasoning efforts from least to most. */
+const EFFORTS: readonly ReasoningEffort[] = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra']
+
+function effortRank(effort: ReasoningEffort): number {
+  return EFFORTS.indexOf(effort)
+}
+
+/** The most effort any of the parts asks for; null when none asks. */
+function strongestEffort(parts: MailPart[]): ReasoningEffort | null {
+  return parts.reduce<ReasoningEffort | null>((best, part) => (part.effort && (!best || effortRank(part.effort) > effortRank(best)) ? part.effort : best), null)
+}
+
+/** A chat's own effort while mail runs its replies at a higher one, and that higher one. */
+type RaisedEffort = { own: ReasoningEffort; raised: ReasoningEffort }
 
 /** The reply one send started, so a source can tell that reply's `turn/completed` from any other. */
 export type MailTurn = {
@@ -90,11 +111,18 @@ function readTurnId(params: unknown): string {
   return typeof value === 'string' ? value : ''
 }
 
+/** The chat's effort as `thread/resume` answers it; null when it names none. */
+function readEffort(resumed: unknown): ReasoningEffort | null {
+  const value = asRecord(resumed)?.reasoningEffort
+  return EFFORTS.find((effort) => effort === value) ?? null
+}
+
 /**
  * Sends chats the messages CodexUI writes for the user. Whatever is waiting for one chat goes out
  * as one message, its parts separated by a blank line, once that chat is not mid-reply: after its
  * reply ends, when a source has something new, and every 30 seconds for what a failure or a
- * restart left waiting.
+ * restart left waiting. A part may ask for more effort than the chat has, as a check-in does: that
+ * reply runs at it, and the chat's next message from here brings its own effort back.
  */
 export class ChatMailbox {
   private readonly rpc: Rpc
@@ -113,6 +141,8 @@ export class ChatMailbox {
    * and when they last did.
    */
   private readonly userWrites = new Map<string, { count: number; atMs: number }>()
+  /** Chats whose last reply mail started ran at more effort than their own (effortFor), by chat. */
+  private readonly raisedEfforts = new Map<string, RaisedEffort>()
   private readonly now: () => number
   private retryTimer: ReturnType<typeof setInterval> | null = null
 
@@ -224,7 +254,7 @@ export class ChatMailbox {
         return
       }
       const sending = batches.filter((batch) => batch.parts.length > 0)
-      const { error, turnId } = await this.deliver(threadId, parts.map((part) => part.text).join(CHAT_MAIL_SEPARATOR))
+      const { error, turnId } = await this.deliver(threadId, parts.map((part) => part.text).join(CHAT_MAIL_SEPARATOR), strongestEffort(parts))
       // The user wrote since this send began: a running reply took their message and this one.
       const userJoined = (this.userWrites.get(threadId)?.count ?? 0) !== writesBefore
       if (!error && turnId && !userJoined && sending.every((batch) => batch.source.quiet)) this.quietTurnIds.set(threadId, turnId)
@@ -237,12 +267,31 @@ export class ChatMailbox {
     }
   }
 
+  /**
+   * The effort a message brings, given the most its parts ask for (`wanted`) and the chat's effort
+   * now (`current`, as `thread/resume` answers it), and what to remember once the chat takes it. A
+   * chat keeps the effort a message brings, so a reply raised to `wanted` is followed by a message
+   * that brings the chat's own effort back. An effort the user chose in between is the chat's own
+   * from then on. A chat at more than `wanted`, or whose effort can't be read, keeps its own.
+   */
+  private effortFor(threadId: string, wanted: ReasoningEffort | null, current: ReasoningEffort | null): { effort: ReasoningEffort | null; raised: RaisedEffort | null } {
+    const earlier = this.raisedEfforts.get(threadId) ?? null
+    if (!current) return { effort: null, raised: earlier }
+    const own = earlier?.raised === current ? earlier.own : current
+    if (wanted && effortRank(wanted) > effortRank(own)) return { effort: wanted === current ? null : wanted, raised: { own, raised: wanted } }
+    return { effort: own === current ? null : own, raised: null }
+  }
+
   /** error is '' when the chat took the message, else why it did not; turnId is the reply it started. */
-  private async deliver(threadId: string, text: string): Promise<{ error: string; turnId: string }> {
+  private async deliver(threadId: string, text: string, wanted: ReasoningEffort | null): Promise<{ error: string; turnId: string }> {
     try {
-      // A saved chat may not be loaded yet; native clients resume before starting a turn.
-      await this.rpc('thread/resume', { threadId }).catch(() => undefined)
-      return { error: '', turnId: readTurnId(await this.rpc('turn/start', { threadId, input: [{ type: 'text', text }] })) }
+      // A saved chat may not be loaded yet; native clients resume before starting a turn. The answer names its effort.
+      const resumed = await this.rpc('thread/resume', { threadId }).catch(() => undefined)
+      const { effort, raised } = this.effortFor(threadId, wanted, readEffort(resumed))
+      const turnId = readTurnId(await this.rpc('turn/start', { threadId, input: [{ type: 'text', text }], ...(effort ? { effort } : {}) }))
+      if (raised) this.raisedEfforts.set(threadId, raised)
+      else this.raisedEfforts.delete(threadId)
+      return { error: '', turnId }
     } catch (caught) {
       return { error: errorMessage(caught) || 'The chat did not take the message.', turnId: '' }
     }

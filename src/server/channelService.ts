@@ -19,6 +19,8 @@ type ChannelServiceOptions = {
   publish: (method: string, params: unknown) => void
   /** Hears that a channel was removed, once it is gone, so what it owned goes too, such as its check-in. */
   removed?: (channelId: string) => Promise<void>
+  /** The user's standing rules (standingRulesStore.ts), which every channel's chat follows; none when left out. */
+  standingRules?: () => Promise<string[]>
 }
 
 type ChannelChat = { threadId: string; snapshot: ChannelsSnapshot }
@@ -37,8 +39,43 @@ function warn(error: unknown): void {
 export const FINDINGS_RULE =
   "Use judgment with what you find on your own: add what the user clearly has to do by a date (a deadline, a payment, a booking at risk, a reply they owe) as their own to-do (todo_update add with userDoes: true), grouping several that serve one goal into one checklist (one to-do whose steps are its items, each with its dueAtIso), and suggest (add without userDoes) only what's optional or what you're unsure they want. When a look finds many things, group the ones that belong together; put what matters now first, say in one line what you added, and don't repeat what's already on their list."
 
+/**
+ * Duet's "complete more of the steps itself": before a chat brings the user anything, it does the
+ * part it can, so they get a decision with a recommendation rather than a bare to-do, and only what
+ * they alone can do becomes their to-do. A channel's chat runs long legwork as a task; a check-in,
+ * which can't start tasks, does the quick part and suggests the rest. Both say this, word for word.
+ */
+export const LEGWORK_RULE =
+  'For anything that needs the user, do the part you can first (compare, check, draft, prepare), then bring them a decision with your recommendation, not a bare to-do. Only a step they alone can do, such as paying, signing, turning up or collecting a document, becomes their to-do, with everything else for it ready.'
+
+/**
+ * Duet: "If you said you'd send an update and didn't get to it, it reminds you and drafts it." What
+ * the user says in a channel's chat they'll do by a time becomes their own to-do due then, which
+ * every check-in brings up when it comes due (checkIns.ts).
+ */
+export const COMMITMENTS_RULE =
+  'When the user says they\'ll do something by a time, such as "I\'ll send it tomorrow", add it as their own to-do due then (userDoes: true with dueAtIso) and say so in one line, so they\'re reminded when it\'s due.'
+
 /** How a channel's chat searches the user's mail when asked, as the morning brief does. */
-const MAIL_SEARCH_RULE = "Retry a failed search with a simpler query, start your reply with anything you still couldn't check, and never send, reply to, archive or delete anything."
+const MAIL_SEARCH_RULE = "Retry a failed search with a simpler query, and start your reply with anything you still couldn't check."
+
+/**
+ * Duet reads the calendar with the mail: it flags a clash ahead of time (a meeting over a trip to the
+ * airport) and prepares for what's coming. In a channel's instructions and every morning brief's
+ * look at mail and the calendar, word for word.
+ */
+export const CALENDAR_RULE =
+  'Read the calendar with the mail: flag a clash ahead of time, such as a meeting during a flight or a trip, and for a trip or event in the coming weeks, check what\'s still unbooked or undone, such as "Japan trip in 40 days; the rental car isn\'t booked yet".'
+
+/**
+ * Duet's "draft, don't send": a reply the user owes becomes a draft in its thread, in the account the
+ * mail came to, and their to-do says it's ready; sending stays their tap. Mail tools' reply commands
+ * send at once, so it says to use a create-draft call. No account is named here: each chat's folder
+ * says how it reaches the user's mail. In a channel's instructions and every morning brief's mail
+ * rules, word for word.
+ */
+export const DRAFT_RULE =
+  'Draft, don\'t send: for a reply the user owes, create a draft reply in its thread, in the mail account it came to, with a create-draft call (send, reply and forward commands send at once), and add their to-do to send it, such as "Send the reply to Isabel (draft ready)". Never send, archive or delete anything without their explicit OK.'
 
 /**
  * What a channel's chat does when the user asks it to check their mail or what they have to do.
@@ -51,6 +88,15 @@ function mailLine(root: boolean): string {
     : ''
   return `- When the user asks you to check their mail or what they have to do, check their calendar too${look}. ${MAIL_SEARCH_RULE}`
 }
+
+/**
+ * What heads the user's standing rules (types/standingRules.ts) in a channel's instructions: they win
+ * over the lines before them, except that no rule loosens product principle 10, never to spend, send
+ * or delete without the user's explicit OK. A task's chat gets no channel instructions, so the
+ * channel passes on the rules that apply to a task it starts.
+ */
+export const STANDING_RULES_INTRO =
+  "The user's standing rules, in their own words: what you may do without asking, and what to leave alone. Follow them over the lines above where the two differ, but no rule lets you spend, send or delete anything for the user without their explicit OK. Pass on the ones that apply to a task you start, in its instructions."
 
 /**
  * What Everything's chat is told beyond any channel's: every other channel sits under it, it reads
@@ -66,10 +112,11 @@ const EVERYTHING_LINES = [
  * What a channel's chat is told, as its system prompt, at the start of every reply: who it is, the
  * channel's purpose, how it coordinates the channel's work, and how it checks the user's mail when
  * asked. Everything's chat is told it is the main channel over the others; every other channel's,
- * that it is part of Everything (named `rootName`), which reads it and may hand it work. Kept short
- * and in line with the tools' descriptions, which carry the details.
+ * that it is part of Everything (named `rootName`), which reads it and may hand it work. The user's
+ * standing rules come last, in their words. Kept short and in line with the tools' descriptions,
+ * which carry the details.
  */
-export function channelInstructions(channel: Pick<Channel, 'id' | 'name' | 'purpose'>, rootName = 'Everything'): string {
+export function channelInstructions(channel: Pick<Channel, 'id' | 'name' | 'purpose'>, rootName = 'Everything', standingRules: string[] = []): string {
   const root = isRootChannel(channel)
   return [
     `You are Claude in the user's CodexUI channel “${channel.name}”${root ? ', their main channel' : ''}. A channel is one topic's place for messages and tasks, and you coordinate this topic's work.`,
@@ -84,8 +131,12 @@ export function channelInstructions(channel: Pick<Channel, 'id' | 'name' | 'purp
     "- Route the user's follow-ups about a started task to its chat with todo_update message, instead of doing that work here.",
     "- Add an idea with todo_update add only for work nobody asked for that the user would want. When something needs the user's explicit permission (spending money, sending messages for them, anything that can't be undone), suggest it and say why in its note, or post a decision card.",
     mailLine(root),
+    `- ${CALENDAR_RULE}`,
+    `- ${DRAFT_RULE}`,
     `- ${FINDINGS_RULE}`,
     `- ${CURATE_RULE}`,
+    `- ${LEGWORK_RULE} Run real legwork, such as comparing rental cars, as a task with todo_update start, whose instructions say to end with a decision card and a recommendation; don't do long work in this chat.`,
+    `- ${COMMITMENTS_RULE}`,
     root
       ? "- todo_update list shows each task's channel; tasks you add or start here stay in this channel unless you hand them to another."
       : "- todo_update list shows each task's channel; tasks you add or start here belong to this channel.",
@@ -96,7 +147,8 @@ export function channelInstructions(channel: Pick<Channel, 'id' | 'name' | 'purp
     '- Keep replies short and easy to read on a phone, in plain everyday words. Lead with the outcome in one sentence ("Your list for today is ready, led by the insurance deal that ends Monday."), then give one item per line as "Topic: plain sentence" with the real numbers, dates and deadlines.',
     `- ${FILE_NAMES_RULE}`,
     '- Say who does what ("buying it is yours to do") and what you didn\'t do or couldn\'t see ("I didn\'t send anything." "Your calendar isn\'t connected, so it\'s not in here."). Suggest as "I suggest X, since Y", and offer more as "I can check whether…".',
-    '- When you ask the user to choose, end the reply with the question, then the choices as a short numbered list: each shows as a button the user taps to answer.',
+    '- When you ask the user to choose, say which you suggest and why, then end the reply with the question and the choices as a short numbered list: each shows as a button the user taps to answer.',
+    ...(standingRules.length > 0 ? [`- ${STANDING_RULES_INTRO}`, ...standingRules.map((rule) => `  - ${rule}`)] : []),
   ].join('\n')
 }
 
@@ -111,6 +163,7 @@ export class ChannelService {
   private readonly checkFolder: (path: string) => Promise<string>
   private readonly publish: (method: string, params: unknown) => void
   private readonly removed: ChannelServiceOptions['removed']
+  private readonly standingRules: () => Promise<string[]>
   /** Chats being made, by channel, so two opens at once make one chat. */
   private readonly ensuring = new Map<string, Promise<ChannelChat>>()
 
@@ -121,6 +174,7 @@ export class ChannelService {
     this.checkFolder = options.checkFolder
     this.publish = options.publish
     this.removed = options.removed
+    this.standingRules = options.standingRules ?? (async () => [])
   }
 
   read(): Promise<ChannelsSnapshot> {
@@ -132,12 +186,20 @@ export class ChannelService {
     return this.store.forChat(threadId)
   }
 
-  /** A channel chat's instructions (channelInstructions), or null for any other chat. */
+  /**
+   * A channel chat's instructions (channelInstructions), with the user's standing rules as they are
+   * now, or null for any other chat. Rules that can't be read leave the chat its other instructions.
+   */
   async instructionsFor(threadId: string): Promise<string | null> {
     if (!threadId) return null
     const { channels } = await this.store.read()
     const channel = channels.find((entry) => entry.threadId === threadId)
-    return channel ? channelInstructions(channel, channels.find(isRootChannel)?.name) : null
+    if (!channel) return null
+    const rules = await this.standingRules().catch((error: unknown) => {
+      warn(error)
+      return []
+    })
+    return channelInstructions(channel, channels.find(isRootChannel)?.name, rules)
   }
 
   async create(body: unknown): Promise<{ snapshot: ChannelsSnapshot; channel: Channel }> {

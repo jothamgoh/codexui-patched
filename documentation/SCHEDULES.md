@@ -49,7 +49,14 @@ with the open ones due after today ("Due later"), soonest first. It ships
 off; Run now works either way. A check-in that finds nothing sends no push.
 Jo's own words on what it should cover ("Include my calendar; skip job
 radar") are its prompt, and its digest passes them on as his wishes, which
-win where they differ from its own steps.
+win where they differ from its own steps. When something Jo said he'd do comes due,
+the check-in reminds him, with a draft ready when one helps.
+
+A check-in's reply runs at high effort (`CHECK_IN_EFFORT`), or at the chat's
+own when that is more, as Duet spends more on its brief and check-ins so they
+come out clearer and shorter. A Claude chat keeps the effort a message brings,
+so the chat mailbox brings the chat's own effort back with the next message it
+sends there, unless Jo picked another effort in between, which stays.
 
 ## The morning brief
 
@@ -63,9 +70,10 @@ days, and what it should cover.
   the channel when it has a chat), each grouped by what it needs from Jo with
   the tasks linked. A channel whose own check-in is on gets one line instead
   ("“holiday plans” checks in by itself daily at 9:00 AM"), and the channels
-  with nothing open share one more. The reply groups its bullets the same way
-  and ends with that one line. Still one push: channels' own check-ins ship
-  off.
+  with nothing open share one more. The reply groups its bullets the same way,
+  the most pressing first in each group, and ends with that one line. Each
+  bullet that needs a decision says what Claude suggests and why. Still one
+  push: channels' own check-ins ship off.
 - **Mail and calendar: a first look, then what's new.** The brief has its
   chat read Jo's mail and calendar in every account it can reach. The first
   brief, before any has finished, takes a first look: 6 months of mail for
@@ -74,7 +82,10 @@ days, and what it should cover.
   4 weeks of mail from people still waiting on his reply; and the next 3
   months of the calendar. Later briefs read only what's new since the last
   one that finished, then remind him of what's coming up from the calendar,
-  the tasks due later and his notes. No new store keeps what it learned: its
+  the tasks due later and his notes. Every look reads the calendar with the
+  mail, in the channel instructions' words (`CALENDAR_RULE`): it flags a
+  clash ahead of time, such as a meeting during a flight, and for a trip or
+  event in the coming weeks checks what's still unbooked or undone. No new store keeps what it learned: its
   record is his tasks, his notes in Everything's folder, and when the last
   brief ran.
 - **What every brief does with what it reads.** A failed search is retried
@@ -85,9 +96,14 @@ days, and what it should cover.
   payment, a booking at risk, a reply he owes) becomes his own to-do,
   several for one goal as one to-do with steps; only what's optional or
   uncertain is a suggestion; it asks only for a real choice, or before
-  anything that spends, sends or can't be undone. It adds facts worth
+  anything that spends, sends or can't be undone. It does the legwork it can
+  first, in the same words (`LEGWORK_RULE`): quick legwork, such as a draft,
+  at once, and longer legwork suggested as a task whose note says what Claude
+  will do once Jo starts it, since a check-in can't start tasks. It adds facts worth
   keeping, such as flight times, to an existing note on the topic, never a
-  new one, and never sends, replies to, archives or deletes anything.
+  new one. A reply Jo owes becomes a draft in its thread, with his to-do to
+  send it, in the channel instructions' words (`DRAFT_RULE`); the brief never
+  sends, archives or deletes anything.
 
 - **On by default, once.** The first start of this version switches it on,
   daily when quiet hours end, unless Everything's check-in was set before.

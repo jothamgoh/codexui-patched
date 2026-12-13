@@ -37,7 +37,7 @@ const {
   ChannelService, channelInstructions, createChannelRoutes,
   CLAUDE_SIGNED_OUT_MESSAGE, ClaudeUnavailableError, checkHostFolder, TodoStore,
   FILE_NAMES_RULE, TASK_BRIEF_LIFECYCLE, CLOSE_CARD_RULE, INBOX_TOOL_INSTRUCTIONS, FINDINGS_RULE,
-  CURATE_RULE, TODO_TOOL_INSTRUCTIONS,
+  CURATE_RULE, TODO_TOOL_INSTRUCTIONS, LEGWORK_RULE, DRAFT_RULE, COMMITMENTS_RULE, CALENDAR_RULE,
 } = await loadModules(
   '../src/server/channelStore.ts',
   '../src/server/channelService.ts',
@@ -385,9 +385,13 @@ test("a channel's instructions name it, carry its purpose, and say how it coordi
     "- The user reads a task's title and note as written: title it as their outcome in plain words, with no file names or paths, and write the note to them (\"your …\"). Put how its chat should do the work in instructions, which only that chat reads.",
     "- Route the user's follow-ups about a started task to its chat with todo_update message, instead of doing that work here.",
     "- Add an idea with todo_update add only for work nobody asked for that the user would want. When something needs the user's explicit permission (spending money, sending messages for them, anything that can't be undone), suggest it and say why in its note, or post a decision card.",
-    "- When the user asks you to check their mail or what they have to do, check their calendar too. Retry a failed search with a simpler query, start your reply with anything you still couldn't check, and never send, reply to, archive or delete anything.",
+    "- When the user asks you to check their mail or what they have to do, check their calendar too. Retry a failed search with a simpler query, and start your reply with anything you still couldn't check.",
+    '- Read the calendar with the mail: flag a clash ahead of time, such as a meeting during a flight or a trip, and for a trip or event in the coming weeks, check what\'s still unbooked or undone, such as "Japan trip in 40 days; the rental car isn\'t booked yet".',
+    '- Draft, don\'t send: for a reply the user owes, create a draft reply in its thread, in the mail account it came to, with a create-draft call (send, reply and forward commands send at once), and add their to-do to send it, such as "Send the reply to Isabel (draft ready)". Never send, archive or delete anything without their explicit OK.',
     "- Use judgment with what you find on your own: add what the user clearly has to do by a date (a deadline, a payment, a booking at risk, a reply they owe) as their own to-do (todo_update add with userDoes: true), grouping several that serve one goal into one checklist (one to-do whose steps are its items, each with its dueAtIso), and suggest (add without userDoes) only what's optional or what you're unsure they want. When a look finds many things, group the ones that belong together; put what matters now first, say in one line what you added, and don't repeat what's already on their list.",
     "- Act on your judgment, then tell: add what the user clearly needs, and ask first only for a real choice between options, for anything that spends, sends or can't be undone, or when you're unsure they want it at all. Lead your reply with what matters now and say in one line what you added, such as \"I added the 3 things due this week and a Japan checklist for the rest\"; never add what's already on their list. When the user lists items, add them, as one checklist if they serve one goal, and confirm in one line. Things weeks away go in a checklist with their dates, which brings each one up as it comes due.",
+    "- For anything that needs the user, do the part you can first (compare, check, draft, prepare), then bring them a decision with your recommendation, not a bare to-do. Only a step they alone can do, such as paying, signing, turning up or collecting a document, becomes their to-do, with everything else for it ready. Run real legwork, such as comparing rental cars, as a task with todo_update start, whose instructions say to end with a decision card and a recommendation; don't do long work in this chat.",
+    '- When the user says they\'ll do something by a time, such as "I\'ll send it tomorrow", add it as their own to-do due then (userDoes: true with dueAtIso) and say so in one line, so they\'re reminded when it\'s due.',
     "- todo_update list shows each task's channel; tasks you add or start here belong to this channel.",
     "- Post decisions and reviews with inbox_post. When the user answers a card's question in chat, or it no longer applies, close the card with a few words why instead of leaving it open. Never close a card the user still has to decide, and never answer a card for them.",
     "- A [Task] note shows the user the task's reply as a card in this chat, so never restate it, re-check the task's work, or say that you checked it. Write only to add what the card doesn't give, such as a decision, a review card or a next step; otherwise reply with only NO_REPLY, which the user never sees.",
@@ -396,7 +400,7 @@ test("a channel's instructions name it, carry its purpose, and say how it coordi
     '- Keep replies short and easy to read on a phone, in plain everyday words. Lead with the outcome in one sentence ("Your list for today is ready, led by the insurance deal that ends Monday."), then give one item per line as "Topic: plain sentence" with the real numbers, dates and deadlines.',
     '- In replies, name a file by its name alone, such as "heat-pump.md", and leave out its folder unless the user asks where it is: the files you make show as cards they can open.',
     '- Say who does what ("buying it is yours to do") and what you didn\'t do or couldn\'t see ("I didn\'t send anything." "Your calendar isn\'t connected, so it\'s not in here."). Suggest as "I suggest X, since Y", and offer more as "I can check whether…".',
-    '- When you ask the user to choose, end the reply with the question, then the choices as a short numbered list: each shows as a button the user taps to answer.',
+    '- When you ask the user to choose, say which you suggest and why, then end the reply with the question and the choices as a short numbered list: each shows as a button the user taps to answer.',
   ].join('\n'))
   const main = channelInstructions({ id: 'everything', name: 'Everything', purpose: '' })
   assert.match(main, /^You are Claude in the user's CodexUI channel “Everything”, their main channel\./u)
@@ -408,7 +412,7 @@ test("a channel's instructions name it, carry its purpose, and say how it coordi
   assert.doesNotMatch(main, /You're part of/u)
   assert.match(main, /\n- A \[Task\] note shows the user the task's reply as a card in this chat, so never restate it/u, "Everything's chat hears its tasks' notes the same way")
   assert.match(main, /which the user never sees\.\n- Every message from the user gets an answer: NO_REPLY is only for \[Task\] notes\. When a message looks meant for another chat, say so and offer to pass it on\.\n/u, 'and answers every message from the user, offering to pass on one meant for another chat')
-  assert.ok(main.includes("\n- When the user asks you to check their mail or what they have to do, check their calendar too and read mail since you last looked here, such as at the last [Check-in]; if you never have, take a first look: 6 months back for anything still ahead, 4 weeks back for mail awaiting their reply, and the calendar 3 months ahead. Retry a failed search with a simpler query, start your reply with anything you still couldn't check, and never send, reply to, archive or delete anything.\n"), 'Everything, whose check-in is the morning brief, looks back as far as its last look, or takes the first look')
+  assert.ok(main.includes("\n- When the user asks you to check their mail or what they have to do, check their calendar too and read mail since you last looked here, such as at the last [Check-in]; if you never have, take a first look: 6 months back for anything still ahead, 4 weeks back for mail awaiting their reply, and the calendar 3 months ahead. Retry a failed search with a simpler query, and start your reply with anything you still couldn't check.\n"), 'Everything, whose check-in is the morning brief, looks back as far as its last look, or takes the first look')
   assert.match(channelInstructions({ id: 'ch_0123456789ab', name: 'Japan trip', purpose: '' }, 'Main'), /- You're part of Main, the user's main channel\. Main can read your tasks and recent replies, and may hand you work: .+\[From channel “Main”\]/u, 'Everything by the name it has')
   assert.doesNotMatch(channelInstructions({ id: 'ch_0123456789ab', name: 'Japan trip', purpose: '' }), /channels tool/u, 'a channel under Everything reads only itself')
 })
@@ -481,4 +485,49 @@ test("channel chats and every chat with the to-do tool are told one rule for add
   assert.match(CURATE_RULE, / Things weeks away go in a checklist with their dates, which brings each one up as it comes due\.$/u)
   for (const rule of [CURATE_RULE, FINDINGS_RULE]) assert.doesNotMatch(rule, /\b(?:at most|no more than|up to|only) \d/u, 'no number caps what a chat adds')
   assert.doesNotMatch(FINDINGS_RULE, /\bask\b/u, 'when to ask is said once, in the rule for adding')
+})
+
+test('channel chats read the calendar with the mail: a clash flagged ahead of time, and what a coming trip still needs', () => {
+  for (const channel of [{ id: 'everything', name: 'Everything', purpose: '' }, { id: 'ch_0123456789ab', name: 'Japan trip', purpose: '' }]) {
+    assert.match(channelInstructions(channel), /anything you still couldn't check\.\n- Read the calendar with the mail: /u, `${channel.name}: right after how it reads mail`)
+    assert.ok(channelInstructions(channel).includes(`\n- ${CALENDAR_RULE}\n`), channel.name)
+  }
+  assert.match(CALENDAR_RULE, /flag a clash ahead of time, such as a meeting during a flight or a trip,/u)
+  assert.match(CALENDAR_RULE, /for a trip or event in the coming weeks, check what's still unbooked or undone/u)
+})
+
+test("channel chats draft a reply the user owes, in its thread and the account it came to, with a to-do to send it, and never send it themselves", () => {
+  for (const channel of [{ id: 'everything', name: 'Everything', purpose: '' }, { id: 'ch_0123456789ab', name: 'Japan trip', purpose: '' }]) {
+    const text = channelInstructions(channel)
+    assert.ok(text.includes(`\n- ${CALENDAR_RULE}\n- Draft, don't send: `), `${channel.name}: with how it reads mail and the calendar`)
+    assert.ok(text.includes(`\n- ${DRAFT_RULE}\n`), channel.name)
+    assert.doesNotMatch(text, /never send, reply to/u, 'drafting a reply is wanted now; sending it is not')
+  }
+  assert.match(DRAFT_RULE, /create a draft reply in its thread, in the mail account it came to, with a create-draft call \(send, reply and forward commands send at once\)/u)
+  assert.match(DRAFT_RULE, /add their to-do to send it, such as "Send the reply to Isabel \(draft ready\)"\./u)
+  assert.match(DRAFT_RULE, /Never send, archive or delete anything without their explicit OK\.$/u)
+  assert.doesNotMatch(DRAFT_RULE, /@|gmail\.com|gws/iu, 'no account or machine tool is named: the repo is public, and each folder says how it reaches mail')
+})
+
+test('channel chats ask with a recommendation: a question in a reply says which choice they suggest and why', () => {
+  for (const channel of [{ id: 'everything', name: 'Everything', purpose: '' }, { id: 'ch_0123456789ab', name: 'Japan trip', purpose: '' }]) {
+    assert.match(channelInstructions(channel), /\n- When you ask the user to choose, say which you suggest and why, then end the reply with the question and the choices as a short numbered list/u, channel.name)
+  }
+})
+
+test("channel chats note what the user says they'll do by a time as their own to-do due then, which brings it up when it's due", () => {
+  for (const channel of [{ id: 'everything', name: 'Everything', purpose: '' }, { id: 'ch_0123456789ab', name: 'Japan trip', purpose: '' }]) {
+    assert.match(channelInstructions(channel), /don't do long work in this chat\.\n- When the user says they'll do something by a time, /u, `${channel.name}: after the legwork`)
+    assert.ok(channelInstructions(channel).includes(`\n- ${COMMITMENTS_RULE}\n`), channel.name)
+  }
+  assert.match(COMMITMENTS_RULE, /^When the user says they'll do something by a time, such as "I'll send it tomorrow", add it as their own to-do due then \(userDoes: true with dueAtIso\) and say so in one line/u)
+})
+
+test('channel chats do the legwork before they bring the user anything, and run real legwork as a task that ends in a decision card', () => {
+  for (const channel of [{ id: 'everything', name: 'Everything', purpose: '' }, { id: 'ch_0123456789ab', name: 'Japan trip', purpose: '' }]) {
+    assert.ok(channelInstructions(channel).includes(`\n- ${CURATE_RULE}\n- ${LEGWORK_RULE} Run real legwork, such as comparing rental cars, as a task with todo_update start, whose instructions say to end with a decision card and a recommendation; don't do long work in this chat.\n`), `${channel.name}: next to the rules for what it finds and adds`)
+  }
+  assert.match(LEGWORK_RULE, /^For anything that needs the user, do the part you can first \(compare, check, draft, prepare\), then bring them a decision with your recommendation, not a bare to-do\. /u)
+  assert.match(LEGWORK_RULE, / Only a step they alone can do, such as paying, signing, turning up or collecting a document, becomes their to-do, with everything else for it ready\.$/u)
+  assert.doesNotMatch(LEGWORK_RULE, /todo_update start/u, 'how to run legwork differs between a channel and a check-in, which cannot start tasks')
 })

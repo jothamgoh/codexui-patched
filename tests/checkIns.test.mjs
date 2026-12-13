@@ -53,7 +53,7 @@ const {
   Scheduler, ScheduleStore, createProcessLease, ChatMailbox, TodoStore, createTodoTool,
   InboxService, InboxStore, INBOX_ALERT_METHOD, ChannelStore, ChannelService, createChannelRoutes,
   createTurnNotificationRouter, createWebPushTurnNotifier, RUN_TURN_TAG, turnAlerts, SCHEDULES_UPDATED_METHOD,
-  CHECK_IN_GRACE_MS, taskNoteText, inboxReplyText, FINDINGS_RULE, checkInMessage,
+  CHECK_IN_GRACE_MS, taskNoteText, inboxReplyText, FINDINGS_RULE, LEGWORK_RULE, DRAFT_RULE, CALENDAR_RULE, checkInMessage, CHECK_IN_EFFORT,
 } = await loadModules(
   '../src/server/checkIns.ts',
   '../src/server/checkInRoutes.ts',
@@ -146,9 +146,13 @@ async function setUp(t, { retryIntervalMs = 60_000 } = {}) {
   const calls = []
   const replying = new Set()
   let turns = 0
+  /** Each chat's effort, as Claude chats keep it: medium until a message brings another. */
+  const efforts = new Map()
   const rpc = async (method, params) => {
     calls.push({ method, params })
+    if (method === 'thread/resume') return { reasoningEffort: efforts.get(params.threadId) ?? 'medium' }
     if (method !== 'turn/start') return {}
+    if (params.effort) efforts.set(params.threadId, params.effort)
     turns += 1
     return { turn: { id: `turn-${String(turns)}` } }
   }
@@ -260,7 +264,7 @@ async function setUp(t, { retryIntervalMs = 60_000 } = {}) {
     return params
   }
   const alerts = () => published.filter((entry) => entry.method === INBOX_ALERT_METHOD).map((entry) => entry.params.item.title)
-  return { directory, files, clock, todos, channels, channelStore, mailbox, scheduler, inbox, inboxStore, cards, checkIns, follower, quiet, away, listeners, published, calls, replying, logs, cleanups, emit, tickAt, runs, sent, channel, finish, alerts }
+  return { directory, files, clock, todos, channels, channelStore, mailbox, scheduler, inbox, inboxStore, cards, checkIns, follower, quiet, away, listeners, published, calls, replying, efforts, logs, cleanups, emit, tickAt, runs, sent, channel, finish, alerts }
 }
 
 /**
@@ -325,14 +329,16 @@ const link = (todo) => `[${todo.text}](#/?todo=${todo.id})`
 const REPLY_RULES = `How to reply:
 - Make any tool calls first, then write your reply.
 - Start with one line of at most 80 characters on what needs the user, such as "Two things need you: the hotel choice and the visa form."
-- Then at most 5 bullets, one task each, with the task's link as written above.
-- Say what each has ready or needs in plain words ("Your heat pump note is ready to read"), never its state on the list ("Ready for review") or how to clear it.
+- Then at most 5 bullets, the most pressing first, one task each, with the task's link as written above.
+- Say what each has ready or needs in plain words ("Your heat pump note is ready to read"), never its state on the list ("Ready for review") or how to clear it. Where one needs a decision, say what you suggest and why.
 - Use judgment with what you find on your own: add what the user clearly has to do by a date (a deadline, a payment, a booking at risk, a reply they owe) as their own to-do (todo_update add with userDoes: true), grouping several that serve one goal into one checklist (one to-do whose steps are its items, each with its dueAtIso), and suggest (add without userDoes) only what's optional or what you're unsure they want. When a look finds many things, group the ones that belong together; put what matters now first, say in one line what you added, and don't repeat what's already on their list. Never add your own steps or checks; you can't start tasks during a check-in.
-- Post a decision card with inbox_post only for a choice only the user can make.
+- For anything that needs the user, do the part you can first (compare, check, draft, prepare), then bring them a decision with your recommendation, not a bare to-do. Only a step they alone can do, such as paying, signing, turning up or collecting a document, becomes their to-do, with everything else for it ready. Do quick legwork, such as a draft, now; suggest longer legwork as a task whose note says what you'll do once they start it, such as "Once you start, I'll compare winter cars and leave the booking to you."
+- When something they said they'd do comes due, remind them, with a draft ready when one helps.
+- Post a decision card with inbox_post only for a choice only the user can make, with your recommendation.
 - If you have mail or calendar tools, use them to find what needs the user today.
 - If nothing needs the user, reply exactly: Nothing needs you right now.`
 /** What every morning brief does as it reads mail and the calendar. */
-const MAIL_RULES = `If a search fails, try a simpler query; if it still fails, your reply's first line says what you couldn't check. Write down facts worth keeping, such as flight times, in the user's notes: add to an existing note on the topic; don't start a new one. Never send, reply to, archive or delete anything.`
+const MAIL_RULES = `Read the calendar with the mail: flag a clash ahead of time, such as a meeting during a flight or a trip, and for a trip or event in the coming weeks, check what's still unbooked or undone, such as "Japan trip in 40 days; the rental car isn't booked yet". If a search fails, try a simpler query; if it still fails, your reply's first line says what you couldn't check. Write down facts worth keeping, such as flight times, in the user's notes: add to an existing note on the topic; don't start a new one. Draft, don't send: for a reply the user owes, create a draft reply in its thread, in the mail account it came to, with a create-draft call (send, reply and forward commands send at once), and add their to-do to send it, such as "Send the reply to Isabel (draft ready)". Never send, archive or delete anything without their explicit OK.`
 /** The morning brief's mail and calendar part before any brief ran: the first look. */
 const FIRST_LOOK = `Mail and calendar: take a first look with your mail and calendar tools, in every account you can reach:
 - the last 6 months of mail, for anything still ahead: bookings, itineraries, tickets, reservations, renewals, bills, deadlines and appointments. Search by kind of mail, such as "booking confirmation" or "itinerary", not only by date;
@@ -340,7 +346,7 @@ const FIRST_LOOK = `Mail and calendar: take a first look with your mail and cale
 - the next 3 months of the calendar.
 ${MAIL_RULES}`
 /** The morning brief's mail and calendar part after that: only what's new, then what's coming up. */
-const LATER_LOOK = `Mail and calendar: with your mail and calendar tools, in every account you can reach, read only what's new since the last check-in. Then remind the user of what's coming up, from their calendar, the tasks due later and their notes, such as "Japan trip in 40 days; the rental car isn't booked yet".
+const LATER_LOOK = `Mail and calendar: with your mail and calendar tools, in every account you can reach, read only what's new since the last check-in. Then remind the user of what's coming up, from their calendar, the tasks due later and their notes.
 ${MAIL_RULES}`
 
 // ── The digest ──────────────────────────────────────────────────────────────
@@ -358,7 +364,8 @@ test("a check-in sends its channel's chat what the channel has now: its tasks by
   await env.tickAt('2026-12-14T08:00:00.050')
   await eventually(() => assert.equal(env.sent().length, 2))
   const message = env.sent()[1]
-  assert.deepEqual([message.threadId, message.effort, message.model], [work.threadId, undefined, undefined], "the channel's own chat, on its own model and effort")
+  assert.deepEqual([message.threadId, message.model], [work.threadId, undefined], "the channel's own chat, on its own model")
+  assert.deepEqual([env.sent()[0].effort, message.effort, env.efforts.get(work.threadId)], ['high', undefined, 'high'], 'at high effort: Sunday\'s check-in raised it, and nothing since brought its own back')
   assert.equal(message.text, `[Check-in] Mon 14 Dec, 8:00 AM
 This is the scheduled check-in for “Work”, sent by CodexUI, not typed by the user. Their phone shows the first line of your reply as the alert. The last check-in ran on Sun 13 Dec at 6:00 PM.
 
@@ -431,11 +438,13 @@ ${FIRST_LOOK}
 How to reply:
 - Make any tool calls first, then write your reply.
 - Start with one line of at most 80 characters on what needs the user, such as "Two things need you: the hotel choice and the visa form."
-- Then at most 5 bullets in all, one task each, with the task's link as written above, grouped by channel: each group under its channel's name, linked as written above, this channel's first. Leave out a channel with nothing for the user.
+- Then at most 5 bullets in all, one task each, with the task's link as written above, grouped by channel: each group under its channel's name, linked as written above, this channel's first, and the most pressing first in each. Leave out a channel with nothing for the user.
 - Unless nothing needs the user, end with one line naming each channel that checks in by itself, and when, as written above.
-- Say what each has ready or needs in plain words ("Your heat pump note is ready to read"), never its state on the list ("Ready for review") or how to clear it.
+- Say what each has ready or needs in plain words ("Your heat pump note is ready to read"), never its state on the list ("Ready for review") or how to clear it. Where one needs a decision, say what you suggest and why.
 - Use judgment with what you find on your own: add what the user clearly has to do by a date (a deadline, a payment, a booking at risk, a reply they owe) as their own to-do (todo_update add with userDoes: true), grouping several that serve one goal into one checklist (one to-do whose steps are its items, each with its dueAtIso), and suggest (add without userDoes) only what's optional or what you're unsure they want. When a look finds many things, group the ones that belong together; put what matters now first, say in one line what you added, and don't repeat what's already on their list. Never add your own steps or checks; you can't start tasks during a check-in.
-- Post a decision card with inbox_post only for a choice only the user can make.
+- For anything that needs the user, do the part you can first (compare, check, draft, prepare), then bring them a decision with your recommendation, not a bare to-do. Only a step they alone can do, such as paying, signing, turning up or collecting a document, becomes their to-do, with everything else for it ready. Do quick legwork, such as a draft, now; suggest longer legwork as a task whose note says what you'll do once they start it, such as "Once you start, I'll compare winter cars and leave the booking to you."
+- When something they said they'd do comes due, remind them, with a draft ready when one helps.
+- Post a decision card with inbox_post only for a choice only the user can make, with your recommendation.
 - If nothing needs the user and every search worked, reply exactly: Nothing needs you right now.`, "Travel's check-in is off, so its tasks are here under its name; Work's is on, so it gets one line")
   for (const left of [ids.waiting, ids.flights, ids.passport, ids.newsletter, ids.tyres, ids.deposit]) assert.equal(message.text.includes(left.id), false, `${left.text} is Work's`)
   assert.deepEqual(parseChatMail(message.text).map((part) => part.kind), ['checkIn'], 'still one part')
@@ -563,6 +572,28 @@ async function openRouter(env, t) {
   const history = async () => (await webPush.readHistory()).items.map((item) => [item.title, item.body])
   return { quiet, held, pushes, history }
 }
+
+test("every check-in's reply runs at high effort, or the chat's own when that is more; the chat's next message brings its own effort back", async (t) => {
+  const env = await setUp(t)
+  await env.channel('Everything')
+  const work = await env.channel('Work')
+  assert.equal(CHECK_IN_EFFORT, 'high')
+  await env.checkIns.runNow('everything')
+  await eventually(() => assert.equal(env.sent().length, 1))
+  assert.equal(env.sent()[0].effort, 'high', 'the morning brief')
+  await env.finish(BRIEF_CHAT)
+
+  // A card's answer, the next message to Everything's chat, brings its medium back.
+  const { item } = await env.inboxStore.post(card({ title: 'Lift passes', threadId: BRIEF_CHAT, threadTitle: 'Everything' }))
+  await env.inbox.answer(item.id, { verdict: 'approve' })
+  await eventually(() => assert.equal(env.sent().length, 2))
+  assert.deepEqual([env.sent()[1].effort, env.efforts.get(BRIEF_CHAT)], ['medium', 'medium'])
+
+  env.efforts.set(work.threadId, 'max')
+  await env.checkIns.runNow(work.id)
+  await eventually(() => assert.equal(env.sent().length, 3))
+  assert.deepEqual([env.sent()[2].threadId, env.sent()[2].effort], [work.threadId, undefined], 'a chat at max keeps it')
+})
 
 test("a check-in's reply alerts once, as \"Check-in · <channel>\" with its first line; a card it posts doesn't alert unless urgent", async (t) => {
   const env = await setUp(t)
@@ -949,6 +980,7 @@ test("the morning brief takes a first look at mail and the calendar, then reads 
   assert.ok(first.includes(`\n\n${FIRST_LOOK}\n\nHow to reply:\n`), 'the first look comes before how to reply, so its searches come first')
   assert.ok(first.includes(`\n- ${FINDINGS_RULE} Never add your own steps or checks; you can't start tasks during a check-in.\n`), "the judgment a channel's instructions give, word for word")
   assert.equal(first.includes('the last 24 hours'), false, 'mail and the calendar get the first look, not the last day')
+  assert.ok(first.includes(` don't start a new one. ${DRAFT_RULE}\n`), "a reply the user owes becomes a draft, in the words a channel's instructions use")
   await env.finish(BRIEF_CHAT)
 
   env.clock.now = sgt('2026-12-15T08:00:00')
@@ -957,6 +989,7 @@ test("the morning brief takes a first look at mail and the calendar, then reads 
   const later = env.sent()[1].text
   assert.ok(later.includes(' The last check-in ran on Mon 14 Dec at 8:00 AM. '), later)
   assert.ok(later.includes(`\n\n${LATER_LOOK}\n\nHow to reply:\n`), later)
+  for (const look of [first, later]) assert.ok(look.includes(`\n${CALENDAR_RULE} If a search fails, `), "the first look and every later one read the calendar with the mail, in a channel's words")
   assert.equal(later.includes('first look'), false)
   assert.ok(later.endsWith('\n- If nothing needs the user and every search worked, reply exactly: Nothing needs you right now.'), 'a search that failed is never hidden behind "nothing"')
   assert.deepEqual(parseChatMail(later).map((part) => part.kind), ['checkIn'], 'still one part')
@@ -1090,4 +1123,30 @@ test('every check-in, not only the morning brief, uses the judgment rule for wha
   const [message] = env.sent()
   assert.ok(message.text.includes(`\n- ${FINDINGS_RULE} Never add your own steps or checks; you can't start tasks during a check-in.\n`))
   assert.doesNotMatch(message.text, /at most \d+ new ideas/u)
+})
+
+test("every check-in reminds the user of what they said they'd do when it comes due, with a draft when one helps", async (t) => {
+  const env = await setUp(t)
+  await env.channel('Everything')
+  const work = await env.channel('Work')
+  await env.checkIns.runNow('everything')
+  await env.checkIns.runNow(work.id)
+  await eventually(() => assert.equal(env.sent().length, 2))
+  for (const message of env.sent()) {
+    assert.ok(message.text.includes("leave the booking to you.\"\n- When something they said they'd do comes due, remind them, with a draft ready when one helps.\n"), message.threadId)
+  }
+})
+
+test("every check-in does the legwork a channel's chat does before it brings the user anything; what it can't start, it suggests with what it will do", async (t) => {
+  const env = await setUp(t)
+  await env.channel('Everything')
+  const work = await env.channel('Work')
+  const legwork = `\n- ${LEGWORK_RULE} Do quick legwork, such as a draft, now; suggest longer legwork as a task whose note says what you'll do once they start it, such as "Once you start, I'll compare winter cars and leave the booking to you."\n`
+  for (const channelId of ['everything', work.id]) {
+    await env.checkIns.runNow(channelId)
+    await eventually(() => assert.ok(env.sent().some((message) => message.threadId === (channelId === 'everything' ? BRIEF_CHAT : work.threadId))))
+  }
+  for (const message of env.sent()) {
+    assert.ok(message.text.includes(`you can't start tasks during a check-in.${legwork}`), `${message.threadId}: the words a channel's instructions use, right after the judgment for what it finds`)
+  }
 })

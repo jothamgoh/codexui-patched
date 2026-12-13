@@ -134,8 +134,18 @@ html[data-theme='dark'] {
   --shadow-popover: 0 0 0 1px var(--border-soft), 0 16px 40px rgba(0, 0, 0, 0.55);
 }
 
+/*
+ * One face on every surface, as in Claude Duet: Inter at 430, a touch above regular so it holds up
+ * on the dark theme, for the conversation and for the headers, rows, sheets and tabs around it.
+ */
+@theme {
+  --font-sans: "Inter Variable", ui-sans-serif, system-ui, sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji";
+}
+
 body {
+  font-weight: 430;
   -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
 }
 
 html,

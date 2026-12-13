@@ -4,6 +4,8 @@ import App from './App.vue'
 import router from './router'
 import { initializeTheme } from './composables/useTheme'
 import { initializeUiFontSize } from './composables/useUiFontSize'
+// The app's one face (see --font-sans in style.css).
+import '@fontsource-variable/inter'
 import './style.css'
 
 initializeTheme()

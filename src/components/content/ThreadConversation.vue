@@ -874,7 +874,6 @@
 </template>
 
 <script setup lang="ts">
-import '@fontsource-variable/inter'
 import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, toRef, watch } from 'vue'
 import { useMediaQuery } from '@vueuse/core'
 import ConversationItem from './ConversationItem.vue'
@@ -2984,10 +2983,6 @@ onBeforeUnmount(() => {
   @apply relative h-full min-h-0 p-0 flex flex-col overflow-y-hidden overflow-x-hidden bg-transparent border-none rounded-none;
   /* Duet's column: about 760 px of conversation, centred. */
   --conversation-readable-width: var(--chat-column-width, 760px);
-  font-family: "Inter Variable", ui-sans-serif, system-ui, sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji";
-  font-weight: 430;
-  -webkit-font-smoothing: antialiased;
-  text-rendering: optimizeLegibility;
 }
 
 @media (max-width: 639px) {
@@ -3766,7 +3761,7 @@ html[data-theme='dark'] .pinned-question {
   width: 100%;
   height: 100%;
   color: white;
-  font-family: ui-sans-serif, system-ui, sans-serif;
+  font-family: var(--font-sans);
   font-size: 10px;
   font-weight: 700;
   line-height: 1;
@@ -4201,11 +4196,12 @@ html[data-theme='dark'] .tool-call-row--warning .tool-call-status {
   color: inherit;
 }
 
+/* Duet's reply pitch: 16 px type on about 23 px lines, the same as Jo's bubbles. */
 .message-card[data-role='assistant'] .message-markdown-content,
 .message-card[data-role='system'] .message-markdown-content {
   color: var(--text-primary);
   font-size: 1rem;
-  line-height: 1.55;
+  line-height: 1.45;
 }
 
 .message-card .message-markdown-content :deep(p) {

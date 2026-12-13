@@ -4,11 +4,11 @@
       v-if="isPhone && (modelChoiceOptions.length > 0 || effortChoiceOptions.length > 0 || contextUsageChip)"
       :model-options="modelChoiceOptions"
       :selected-model="selectedModel"
-      :model-disabled="disabled || !activeThreadId || models.length === 0 || isTurnInProgress"
+      :model-disabled="modelPickerDisabled"
       :effort-options="effortChoiceOptions"
       :selected-effort="selectedReasoningEffort"
       :effort-title="reasoningPlaceholder"
-      :effort-disabled="disabled || !activeThreadId || isTurnInProgress"
+      :effort-disabled="effortPickerDisabled"
       :context="contextUsageChip"
       @update:model="onModelSelect"
       @update:effort="onReasoningEffortSelect"
@@ -407,7 +407,7 @@
             :trigger-label="selectedModelChipLabel"
             placeholder="Model"
             open-direction="up"
-            :disabled="disabled || !activeThreadId || models.length === 0 || isTurnInProgress"
+            :disabled="modelPickerDisabled"
             @update:model-value="onModelSelect"
           />
 
@@ -430,7 +430,7 @@
             :options="effortChoiceOptions"
             :placeholder="reasoningPlaceholder"
             open-direction="up"
-            :disabled="disabled || !activeThreadId || isTurnInProgress"
+            :disabled="effortPickerDisabled"
             @update:model-value="onReasoningEffortSelect"
           />
         </div>
@@ -814,6 +814,9 @@ const effortChoiceOptions = computed(() => reasoningOptions.value.map((option) =
   ...option,
   description: REASONING_DESCRIPTIONS[option.value],
 })))
+// The model and effort stay put while Claude replies, wherever they are offered.
+const modelPickerDisabled = computed(() => Boolean(props.disabled || !props.activeThreadId || props.models.length === 0 || props.isTurnInProgress))
+const effortPickerDisabled = computed(() => Boolean(props.disabled || !props.activeThreadId || props.isTurnInProgress))
 
 const goalSlashCommand = computed<SkillItem>(() => ({
   name: 'Goal',

@@ -15,7 +15,7 @@ async function loadModule(path) {
   return import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].contents).toString('base64')}`)
 }
 
-const { activityLinkLanding, backAction, chatRoute, channelForThread, coldTaskLanding, landingRoute, legacyCardFromQuery, phoneTabFor, taskOpensAs, taskRoute, tasksColumnShows, tasksPanelFits } = await loadModule('../src/utils/appRoutes.ts')
+const { activityLinkLanding, backAction, chatRoute, channelForThread, coldTaskLanding, landingRoute, legacyCardFromQuery, phoneTabFor, taskOpensAs, taskRoute, TASKS_SPLIT_MIN_WIDTH, tasksColumnShows, tasksListFillsPage, tasksPanelFits } = await loadModule('../src/utils/appRoutes.ts')
 const { activityLinkFromQuery } = await loadModule('../src/utils/voiceLanding.ts')
 const { inboxCardLink } = await loadModule('../src/utils/inbox.ts')
 const { parseAppHref } = await loadModule('../src/utils/taskLinks.ts')
@@ -125,3 +125,17 @@ test('a wide screen opens every task beside the Tasks list; a phone opens a star
   assert.equal(taskOpensAs(null, true), 'sheet', 'a task the list has not loaded opens as its page, which says it is gone')
 })
 
+
+test("below about 1,100 px a desktop's Tasks page shows the list alone, and a picked task opens full width with a back arrow to it", async () => {
+  assert.equal(TASKS_SPLIT_MIN_WIDTH, 1100)
+  assert.deepEqual(['tasks', 'task'].map((name) => tasksColumnShows(name, false, true)), [false, false], 'no list beside a task when narrow')
+  assert.deepEqual(['tasks', 'task'].map((name) => tasksColumnShows(name, false, false)), [true, true], 'wide: the list beside the task it opens')
+  assert.equal(tasksListFillsPage('tasks', false, true), true, 'narrow: the list fills the page')
+  assert.equal(tasksListFillsPage('task', false, true), false, 'and a task fills it in its place')
+  assert.equal(tasksListFillsPage('tasks', false, false), false, 'wide: the page beside the list stays empty until a task is picked')
+  assert.equal(tasksListFillsPage('tasks', true, false), true, "a phone's Tasks tab")
+  const { readFileSync } = await import('node:fs')
+  const app = readFileSync(fileURLToPath(new URL('../src/App.vue', import.meta.url)), 'utf8')
+  assert.match(app, /useMediaQuery\(`\(max-width: \$\{\(TASKS_SPLIT_MIN_WIDTH - 1\)\.toString\(\)\}px\)`\)/u)
+  assert.match(app, /v-if="isTaskRoute && narrowDesk"[^>]*aria-label="Back to Tasks"/u, 'a back arrow to the list')
+})

@@ -205,8 +205,11 @@
                 @toggle-sidebar="setSidebarCollapsed(!isSidebarCollapsed)"
                 @start-new-thread="onStartNewThreadFromToolbar"
               />
-              <!-- A task opens beside the Tasks list: ✕ closes it, and the list stays. -->
-              <button v-if="isTaskRoute" type="button" class="desktop-back" aria-label="Close the task" title="Close" @click="void closeDesktopTask()">
+              <!-- A task opens beside the Tasks list: ✕ closes it, and the list stays. Narrow, it fills the page: ← goes back to the list. -->
+              <button v-if="isTaskRoute && narrowDesk" type="button" class="desktop-back" aria-label="Back to Tasks" title="Back to Tasks" data-task-back @click="void closeDesktopTask()">
+                <ArrowLeft aria-hidden="true" />
+              </button>
+              <button v-else-if="isTaskRoute" type="button" class="desktop-back" aria-label="Close the task" title="Close" @click="void closeDesktopTask()">
                 <X aria-hidden="true" />
               </button>
             </template>
@@ -365,8 +368,8 @@
             </div>
           </template>
           <template v-else-if="isTasksRoute">
-            <!-- Wide screens list the tasks beside this pane, which stays empty until one is picked, as in Duet. -->
-            <TasksScreen v-if="isMobile" :now="clockNow" :chat-title="chatTitleFor" />
+            <!-- Wide screens list the tasks beside this pane, which stays empty until one is picked, as in Duet; a narrow desktop shows the list alone. -->
+            <TasksScreen v-if="tasksListFills" :mode="isMobile ? 'page' : 'column'" :now="clockNow" :chat-title="chatTitleFor" />
           </template>
           <template v-else-if="deskTaskPane">
             <TaskDeskPane
@@ -595,6 +598,7 @@
 </template>
 
 <script setup lang="ts">
+import { useMediaQuery } from '@vueuse/core'
 import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch, watchEffect } from 'vue'
 import { Archive, ArrowLeft, Blocks, ChevronDown, Ellipsis, FileDiff, GitFork, ListChecks, ListTree, Menu, Pencil, Pin, PinOff, Plus, Search, Square, TextAlignStart, Trash2, X } from '@lucide/vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -627,7 +631,7 @@ import { provideTaskStates } from './composables/useTaskStates'
 import { useTodos } from './composables/useTodos'
 import { useTaskSeen } from './composables/useTaskSeen'
 import { EVERYTHING_CHANNEL_ID, type Channel } from './types/channels'
-import { activityLinkLanding, backAction, chatRoute, phoneTabFor, taskLandingForChat, tasksColumnShows, tasksPanelFits as tasksPanelFitsOn, type PhoneTab } from './utils/appRoutes'
+import { activityLinkLanding, backAction, chatRoute, phoneTabFor, taskLandingForChat, TASKS_SPLIT_MIN_WIDTH, tasksColumnShows, tasksListFillsPage, tasksPanelFits as tasksPanelFitsOn, type PhoneTab } from './utils/appRoutes'
 import { headName, type TaskMessageSender } from './utils/taskMessages'
 import { buildTasks, channelDots as channelDotsFor, EVERYTHING_SCOPE, restingRepeatLine, taskDoneByLabel, tasksDot, tasksNeedingYou, type ChannelDot } from './utils/tasksView'
 import { TASK_STATE_TONES } from './utils/taskStates'
@@ -1053,8 +1057,12 @@ watch([routeTodoId, todosLoaded, taskThreadId, isMobile], ([todoId, loaded, thre
   void router.replace({ name: 'home', query: { todo: todoId } })
 })
 
+/** Below about 1,100 px a desktop shows the Tasks list alone, and a task full width with a back arrow. */
+const narrowDesk = useMediaQuery(`(max-width: ${(TASKS_SPLIT_MIN_WIDTH - 1).toString()}px)`)
 /** Wide screens: the Tasks page lists its tasks beside the one open. */
-const showTasksColumn = computed(() => tasksColumnShows(route.name, isMobile.value))
+const showTasksColumn = computed(() => tasksColumnShows(route.name, isMobile.value, narrowDesk.value))
+/** The Tasks page's list fills the content: a phone's Tasks tab, or a narrow desktop's Tasks page. */
+const tasksListFills = computed(() => tasksListFillsPage(route.name, isMobile.value, narrowDesk.value))
 /** Wide screens: a task with no conversation of its own shows its brief and its wide button beside the list. */
 const deskTaskPane = computed(() => !isMobile.value && isTaskRoute.value && !taskThreadId.value)
 const taskDeskRef = ref<InstanceType<typeof TaskDeskPane> | null>(null)

@@ -115,9 +115,24 @@ export function tasksPanelFits(routeName: unknown, phone: boolean): boolean {
   return !phone && typeof routeName === 'string' && TASKS_PANEL_ROUTES.has(routeName)
 }
 
-/** On a wide screen the Tasks page lists its tasks in a column, beside the task it opens. */
-export function tasksColumnShows(routeName: unknown, phone: boolean): boolean {
-  return !phone && (routeName === 'tasks' || routeName === 'task')
+/**
+ * The narrowest window the desktop Tasks page shows its list beside a task in: below about 1,100 px,
+ * list plus detail is cramped, so the list fills the page and a picked task opens full width.
+ */
+export const TASKS_SPLIT_MIN_WIDTH = 1100
+
+/**
+ * On a wide screen the Tasks page lists its tasks in a column, beside the task it opens; on a
+ * narrow one (`narrow`, below TASKS_SPLIT_MIN_WIDTH) there is no column: the list fills the page
+ * (tasksListFillsPage) and a task opens full width, with a back arrow to the list.
+ */
+export function tasksColumnShows(routeName: unknown, phone: boolean, narrow = false): boolean {
+  return !phone && !narrow && (routeName === 'tasks' || routeName === 'task')
+}
+
+/** A narrow desktop's Tasks page: the list alone, full width, as a phone's Tasks tab shows it. */
+export function tasksListFillsPage(routeName: unknown, phone: boolean, narrow: boolean): boolean {
+  return routeName === 'tasks' && (phone || narrow)
 }
 
 /**

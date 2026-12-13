@@ -112,7 +112,8 @@ export function siteOfUrl(value: string): string {
 }
 
 /** The MCP call a message records: its server, tool and arguments, from the item it came from. */
-function mcpCall(message: UiMessage): { server: string; tool: string; args: Record<string, unknown> } | null {
+/** An MCP tool call as the message carries it: its server (as a slug), its tool and its arguments; null for anything else. */
+export function mcpCall(message: UiMessage): { server: string; tool: string; args: Record<string, unknown> } | null {
   if (message.toolCall?.kind !== 'mcp' || !message.rawPayload) return null
   let item: Record<string, unknown> | null
   try {

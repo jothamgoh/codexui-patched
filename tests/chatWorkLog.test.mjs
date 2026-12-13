@@ -140,6 +140,18 @@ test('other tools keep their names, and a call without timing gives no duration'
   assert.equal(stepGroupTitle('browser', steps.slice(1)), 'Used the browser')
 })
 
+test("Everything's channels tool reads as what it did, never by its name", () => {
+  const messages = historyOf([
+    mcpItem('c1', 'codexui', 'channels', { action: 'list' }, 0),
+    mcpItem('c2', 'codexui', 'channels', { action: 'read', channel: 'holiday plans', limit: 3 }, 1),
+    mcpItem('c3', 'codexui', 'channels', { action: 'message', channel: 'holiday plans', message: 'Check the ryokan.' }, 2),
+  ])
+  const steps = messages.map(workStepFor).filter(Boolean)
+  assert.deepEqual(steps.map((step) => step.label), ['Checked your channels', 'Read holiday plans', 'Messaged holiday plans'])
+  const running = historyOf([mcpItem('c1', 'codexui', 'channels', { action: 'read', channel: 'work' }, 0, { status: 'inProgress' })], 'inProgress')
+  assert.equal(workStepFor(running[1]).label, 'Reading work')
+})
+
 test('keeps the Bash description on commands read from history', () => {
   const [message] = normalizeThreadMessagesV2({ thread: { cwd: '/w', turns: [{ id: 't1', status: 'completed', items: [
     { type: 'commandExecution', id: 'c1', command: 'ls', description: 'List files', cwd: '/w', status: 'completed', aggregatedOutput: '', exitCode: 0 },

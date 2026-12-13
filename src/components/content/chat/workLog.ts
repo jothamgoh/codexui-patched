@@ -1,6 +1,6 @@
 import type { ReviewChangesData, ToolCallData, UiMessage, UiTodoToolCall } from '../../../types/codex'
 import { describeFinishedCommand, summarizeShellCommand } from '../../../api/toolCallPresentation'
-import { browserStep, spanLabel } from './browserSteps'
+import { browserStep, mcpCall, spanLabel } from './browserSteps'
 
 /**
  * The conversation, modelled on Claude Duet's session view: user messages
@@ -180,8 +180,21 @@ function toolLabel(message: UiMessage, category: WorkStepCategory, running: bool
       return detail ? `${toolCall.label} · ${detail}` : toolCall.label
     }
     default:
-      return detail ? `${toolCall.label} · ${detail}` : toolCall.label
+      return channelsCallLabel(message, running) || (detail ? `${toolCall.label} · ${detail}` : toolCall.label)
   }
+}
+
+/**
+ * Everything's channels tool by what it did, never by its name: "Read holiday plans", "Messaged
+ * holiday plans", "Checked your channels"; '' for any other call.
+ */
+function channelsCallLabel(message: UiMessage, running: boolean): string {
+  const call = mcpCall(message)
+  if (!call || call.server !== 'codexui' || call.tool !== 'channels') return ''
+  const channel = typeof call.args.channel === 'string' ? call.args.channel.replace(/\s+/gu, ' ').trim() : ''
+  if (call.args.action === 'read') return `${running ? 'Reading' : 'Read'} ${channel || 'a channel'}`
+  if (call.args.action === 'message') return `${running ? 'Messaging' : 'Messaged'} ${channel || 'a channel'}`
+  return running ? 'Checking your channels' : 'Checked your channels'
 }
 
 /**

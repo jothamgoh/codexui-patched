@@ -118,8 +118,8 @@ Booked a 4WD at Iiyama station. Pickup 23 Jan, 10:00.
   an approval, a question, or an open decision or review card: the user is
   alerted directly, and T's next reply brings the news.
 - Marking the task done or deleting it sends a last note and ends the
-  following, unless C did it itself through `todo_update`; reopening the task
-  follows it again. When T marks its own task done mid-reply, the note waits
+  following, unless C did it itself through `todo_update` or the user did it
+  (see the next point); reopening the task follows it again. When T marks its own task done mid-reply, the note waits
   for that reply's note and both go out as one message; should that reply
   fail, the task opens again and C hears only of the failure. When another
   chat ends the task, the note goes at once, with the note for a reply T had

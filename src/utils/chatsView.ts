@@ -16,6 +16,8 @@ import { formatTimeAgo } from './relativeTime'
  * The Chats list, in the order Claude Duet's Sessions screen uses: the chats that need Jo, the
  * ones replying now, his pinned chats, the latest chats across folders, then the rest in their
  * folders. Each chat is listed once. The phone's Chats tab and the desktop sidebar both show it.
+ * Like Duet's Sessions, it holds only Jo's own chats: a channel's chat is never listed, even while
+ * it replies or needs him, since its channel shows that.
  */
 
 /** How many chats Recent lists before the rest go into their folders. */
@@ -41,8 +43,8 @@ export type ChatRowState =
   | 'failed'
   | 'finished'
 
-/** What a chat is beyond one of Jo's own: a started task's chat, a channel's, or another chat's helper. */
-export type ChatRowKind = 'chat' | 'task' | 'channel' | 'helper'
+/** What a chat is beyond one of Jo's own: a started task's chat, or another chat's helper. */
+export type ChatRowKind = 'chat' | 'task' | 'helper'
 
 export type ChatRow = {
   threadId: string
@@ -56,7 +58,7 @@ export type ChatRow = {
   at: string
   unread: boolean
   pinned: boolean
-  /** Its folder; '' for a channel's chat and for a chat the list does not know. */
+  /** Its folder; '' for a chat the list does not know. */
   projectName: string
   kind: ChatRowKind
   /** A helper's parent chat, by its title. */
@@ -106,7 +108,7 @@ export type ChatsViewInput = {
   pinnedThreads?: Record<string, UiThread>
   /** Each chat's open decision card. */
   decisions?: Record<string, { title: string; at: string }>
-  /** Channels' chats, by the channel's name. They show only while they need Jo or reply. */
+  /** Channels' chats, by the channel's name: never listed, but a helper's parent may be one. */
   channelNames?: Record<string, string>
   /** Started tasks' chats. */
   taskThreadIds?: Iterable<string>
@@ -139,13 +141,14 @@ export function buildChatsView(input: ChatsViewInput): ChatsView {
   for (const thread of chats.threads) threadById.set(thread.id, thread)
   for (const [threadId, thread] of Object.entries(input.pinnedThreads ?? {})) if (!threadById.has(threadId)) threadById.set(threadId, thread)
 
+  // A channel's chat is never listed, whatever it is doing: its channel shows that.
   const isChannel = (threadId: string) => channelNames[threadId] !== undefined
   const titleOf = (threadId: string, fallback: string) => {
     const thread = threadById.get(threadId)
     return channelNames[threadId] || (thread ? activityThreadTitle(thread) : fallback)
   }
   const kindOf = (threadId: string): ChatRowKind =>
-    childIds.has(threadId) ? 'helper' : isChannel(threadId) ? 'channel' : taskIds.has(threadId) ? 'task' : 'chat'
+    childIds.has(threadId) ? 'helper' : taskIds.has(threadId) ? 'task' : 'chat'
   const row = (threadId: string, fields: Pick<ChatRow, 'state' | 'detail' | 'at'> & { unread?: boolean; fallbackTitle?: string }): ChatRow => {
     const thread = threadById.get(threadId) ?? null
     const parentId = ownerByChildId[threadId]
@@ -158,7 +161,7 @@ export function buildChatsView(input: ChatsViewInput): ChatsView {
       at: fields.at,
       unread: fields.unread ?? false,
       pinned: pinnedIds.has(threadId),
-      projectName: isChannel(threadId) ? '' : thread?.projectName ?? '',
+      projectName: thread?.projectName ?? '',
       kind: kindOf(threadId),
       parentTitle: parentId ? titleOf(parentId, '') : '',
       helpers: helpersByOwnerId[threadId] ?? [],
@@ -177,7 +180,7 @@ export function buildChatsView(input: ChatsViewInput): ChatsView {
   }
 
   // Needs you: a request (approval or question), else an open decision from a chat that has finished replying.
-  const needsYou: ChatRow[] = activity.requestAttention.map((item) => row(item.threadId, {
+  const needsYou: ChatRow[] = activity.requestAttention.filter((item) => !isChannel(item.threadId)).map((item) => row(item.threadId, {
     state: item.label === 'Approval needed' ? 'needs_ok' : 'needs_answer',
     detail: item.detail,
     at: item.receivedAtIso,
@@ -185,14 +188,14 @@ export function buildChatsView(input: ChatsViewInput): ChatsView {
   }))
   const waitingIds = new Set(needsYou.map((entry) => entry.threadId))
   for (const [threadId, card] of Object.entries(input.decisions ?? {})) {
-    if (waitingIds.has(threadId) || threadById.get(threadId)?.inProgress) continue
+    if (isChannel(threadId) || waitingIds.has(threadId) || threadById.get(threadId)?.inProgress) continue
     needsYou.push(row(threadId, { state: 'decision', detail: card.title, at: card.at }))
     waitingIds.add(threadId)
   }
   needsYou.sort(newestFirst)
 
   const running = activity.runningThreads
-    .filter((thread) => !waitingIds.has(thread.id))
+    .filter((thread) => !isChannel(thread.id) && !waitingIds.has(thread.id))
     .map((thread) => row(thread.id, {
       state: isThreadInBackground(thread) && !activity.hasWorkingHelpers(thread.id) ? 'background' : 'working',
       detail: runningStepFor(activity, chats.liveSteps ?? {}, thread),
@@ -205,12 +208,12 @@ export function buildChatsView(input: ChatsViewInput): ChatsView {
   const pinned: ChatRow[] = []
   for (const threadId of input.pinnedThreadIds) {
     const thread = threadById.get(threadId)
-    if (!thread || listed.has(threadId) || childIds.has(threadId)) continue
+    if (!thread || isChannel(threadId) || listed.has(threadId) || childIds.has(threadId)) continue
     pinned.push(restingRow(thread))
     listed.add(threadId)
   }
 
-  // Helpers show under their parent, and a channel's chat lives in its channel, so neither is listed below.
+  // Helpers show under their parent, so they are not listed below either.
   const listable = (thread: UiThread) => !childIds.has(thread.id) && !isChannel(thread.id)
   const seen = new Set<string>()
   const rest = input.groups.flatMap((group) => group.threads).filter((thread) => {
@@ -254,14 +257,13 @@ export function filterChatRows(view: ChatsView, filter: Exclude<ChatsFilter, 'al
     .sort(newestFirst)
 }
 
-/** The small glyph after a chat's title for what sets it apart: a started task's chat, a channel's, another chat's helper. */
+/** The small glyph after a chat's title for what sets it apart: a started task's chat, another chat's helper. */
 export type ChatRowGlyph = Exclude<ChatRowKind, 'chat'>
 
 /**
  * What a Chats row says of the kind of chat it is. Only what sets a chat apart is marked, as Duet's
- * rows carry no tags: a started task's chat, a channel's chat and a helper each have a small glyph
- * (`glyph`), and a Codex chat says Codex in a word (`codex`), since chats are Claude's unless they
- * say otherwise.
+ * rows carry no tags: a started task's chat and a helper each have a small glyph (`glyph`), and a
+ * Codex chat says Codex in a word (`codex`), since chats are Claude's unless they say otherwise.
  */
 export function chatRowMarks(row: Pick<ChatRow, 'threadId' | 'kind'>): { glyph: ChatRowGlyph | null; codex: boolean } {
   return { glyph: row.kind === 'chat' ? null : row.kind, codex: !isClaudeThreadId(row.threadId) }
@@ -313,8 +315,9 @@ export function mergeSubsetOrder(full: readonly string[], subset: readonly strin
 export type ChatsTabDot = 'attention' | 'unread'
 
 /**
- * The Chats tab's dot, Duet's way: amber while a chat waits on Jo or the Mac can't run chats, orange
- * while one of his chats has news; none otherwise. A channel's chat with news shows on the Chat tab.
+ * The Chats tab's dot, Duet's way: amber while one of Jo's chats waits on him or the Mac can't run
+ * chats, orange while one of his chats has news; none otherwise. A channel's chat is not one of the
+ * chats Chats lists, so it never marks this tab.
  */
 export function chatsTabDot(input: {
   /** Chats waiting on Jo's OK, answer or decision. */
@@ -325,6 +328,7 @@ export function chatsTabDot(input: {
   /** What stops Codex or Claude from running chats on the Mac. */
   healthProblems: number
 }): ChatsTabDot | null {
-  if (input.needsYou.length > 0 || input.healthProblems > 0) return 'attention'
-  return input.unread.some((threadId) => !input.channelThreadIds.has(threadId)) ? 'unread' : null
+  const listed = (threadId: string) => !input.channelThreadIds.has(threadId)
+  if (input.needsYou.some(listed) || input.healthProblems > 0) return 'attention'
+  return input.unread.some(listed) ? 'unread' : null
 }

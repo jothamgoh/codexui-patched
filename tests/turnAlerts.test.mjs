@@ -18,7 +18,7 @@ async function loadModule(path) {
   return import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].contents).toString('base64')}`)
 }
 
-const { turnAlerts, isFollowUpTurn, FOLLOW_UP_TURN_FLAG, RUN_TURN_TAG, readRunTag, runAlertTitle, runAlertBody } = await loadModule('../src/utils/turnAlerts.ts')
+const { turnAlerts, isFollowUpTurn, FOLLOW_UP_TURN_FLAG, RUN_TURN_TAG, readRunTag, runAlertTitle, runAlertBody, TASK_LINE_TAG, taskAlertLine } = await loadModule('../src/utils/turnAlerts.ts')
 const { createTelegramTurnNotifier } = await loadModule('../src/server/telegramTurnNotifier.ts')
 
 test('a reply to [Task] notes alerts only when it fails; others always alert', () => {
@@ -134,5 +134,21 @@ test("a run's tag may carry its own alert text, such as a check-in's first line;
   assert.deepEqual(sent.sort(), [
     'Check-in · Work · Two things need you: the hotel and the visa form.\nhttps://agents.example.test/#/thread/chat-work',
     'Failed · Check-in · Home\nhttps://agents.example.test/#/thread/chat-home',
+  ])
+})
+
+test("a task's chat that wrote the task's line alerts with it; Telegram puts it after the chat's name, never on a failure", async (t) => {
+  assert.equal(taskAlertLine({ [TASK_LINE_TAG]: '  Your list for Saturday is ready ' }), 'Your list for Saturday is ready')
+  assert.equal(taskAlertLine({ [TASK_LINE_TAG]: 7 }), '')
+  assert.equal(taskAlertLine({}), '')
+
+  const { telegram, sent } = await setUpTelegram(t)
+  const completed = (threadId, status, threadTitle) => ({ method: 'turn/completed', params: { threadId, threadTitle, turn: { id: 'turn-1', status }, [TASK_LINE_TAG]: 'Your unsubscribe reply to Citibank is ready to send' }, atIso: '2026-12-12T09:00:00.000Z' })
+  telegram.handleNotification(completed('chat-news', 'completed', 'Find newsletters you no longer read'))
+  telegram.handleNotification(completed('chat-broken', 'failed', 'Fix the missed runs'))
+  await settle(sent, 2)
+  assert.deepEqual(sent.sort(), [
+    'Failed · Fix the missed runs\nhttps://agents.example.test/#/thread/chat-broken',
+    'Ready for review · Find newsletters you no longer read · Your unsubscribe reply to Citibank is ready to send\nhttps://agents.example.test/#/thread/chat-news',
   ])
 })

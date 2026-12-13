@@ -180,6 +180,17 @@ function splitSentences(text: string): string[] {
 }
 
 /**
+ * A reply's first plain sentence, as a task's line falls back to it: headings, labels such as
+ * "**What changed**", code and tables are skipped and list markers dropped, and a lead-in such as
+ * "Here's the list:" takes the sentence after it. '' for a reply with no prose.
+ */
+export function firstPlainSentence(value: string, maxLength = 160): string {
+  const sentences = proseLines(value).filter((line) => !line.label).flatMap((line) => splitSentences(line.text))
+  const [first = '', second = ''] = sentences
+  return clipAtWord(first.endsWith(':') && second ? `${first} ${second}` : first, maxLength)
+}
+
+/**
  * What a reply says happened, for an inbox row: its first sentence or two as plain text, at most
  * `maxLength` characters. A lead-in such as "Here's what changed:" takes the sentence after it.
  * Headings, labels, code and tables are skipped while there is other text; a reply with no

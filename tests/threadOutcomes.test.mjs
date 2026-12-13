@@ -19,7 +19,7 @@ async function loadModule(path) {
   return import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].contents).toString('base64')}`)
 }
 
-const { replySummary } = await loadModule('../src/utils/notificationText.ts')
+const { firstPlainSentence, replySummary } = await loadModule('../src/utils/notificationText.ts')
 const {
   codexTurnOutcome,
   createThreadOutcomeReader,
@@ -386,4 +386,13 @@ test('GET /codex-api/thread-outcomes answers { data: { outcomes } } and refuses 
   }
   assert.equal(asked.length, 1, 'a refused list reads nothing')
   assert.equal((await fetch(`${base}/codex-api/thread-outcomes?ids=a`, { method: 'POST' })).status, 404, 'only GET')
+})
+
+test("a task's line from its reply is the first plain sentence: headings, labels and code skipped, list markers dropped", () => {
+  assert.equal(firstPlainSentence('## Job radar, Mon 14 Dec\n\n**New today**\n\n- Six new roles came in overnight. Two fit your brief.\n- One closes Friday.'), 'Six new roles came in overnight.')
+  assert.equal(firstPlainSentence('# Daily todo\n\nYour list for the rest of Saturday is ready. It starts with the travel insurance deal.'), 'Your list for the rest of Saturday is ready.')
+  assert.equal(firstPlainSentence("Here's what's ready:\n\n1. Your unsubscribe reply to Citibank is ready to send."), "Here's what's ready: Your unsubscribe reply to Citibank is ready to send.", 'a lead-in takes the sentence after it')
+  assert.equal(firstPlainSentence('```\nnpm test\n```\n\nAll 1,300 tests pass, e.g. the task ones. Nothing else changed.'), 'All 1,300 tests pass, e.g. the task ones.')
+  assert.equal(firstPlainSentence('| a | b |\n|---|---|\n| 1 | 2 |'), '', 'a table is no sentence')
+  assert.equal(firstPlainSentence(`The ${'very '.repeat(60)}long sentence.`).length <= 160, true)
 })

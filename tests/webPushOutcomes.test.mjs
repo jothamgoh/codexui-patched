@@ -128,6 +128,19 @@ test("a completion without text takes the chat's last reply, and only then", asy
   assert.deepEqual(globalThis.__recordedPushes.map((push) => push.body).sort(), data.items.map((item) => item.body).sort(), 'the device alert says the same')
 })
 
+test("a task's chat that wrote the task's line alerts with it in place of its reply", async (t) => {
+  const { open } = await setUp(t)
+  const { notifier, settle } = open()
+
+  notifier.handleNotification(completed('task-chat', 1, reply('## Job radar\n\nSix new roles came in overnight.'), { codexuiTaskLine: 'Your job list for Mon 14 Dec: 2 roles worth applying to' }))
+  notifier.handleNotification(completed('plain-chat', 2, reply('Fixed the login bug.')))
+  const data = await settle((current) => Object.keys(current.latestByThreadId ?? {}).length === 2)
+  assert.equal(data.latestByThreadId['task-chat'].body, 'Your job list for Mon 14 Dec: 2 roles worth applying to')
+  assert.equal(data.latestByThreadId['plain-chat'].body, 'Fixed the login bug.')
+  await waitFor(() => globalThis.__recordedPushes.length === 2)
+  assert.deepEqual(globalThis.__recordedPushes.map((push) => push.body).sort(), ['Fixed the login bug.', 'Your job list for Mon 14 Dec: 2 roles worth applying to'])
+})
+
 test('interrupted turns and older completions leave the outcomes alone', async (t) => {
   const { open } = await setUp(t)
   const { notifier, settle } = open()

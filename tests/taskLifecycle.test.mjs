@@ -245,3 +245,79 @@ test("a task a chat works on here is that chat's to close: the user's messages a
   assert.notEqual((await find(finished)).completedAtIso, null, 'writing to the main chat does not reopen what it finished')
   assert.equal((await find(ongoing)).completedAtIso, null, 'approving its card does not close what it works on')
 })
+
+/** A lifecycle on its own store, started, with turn events to feed it. */
+async function lineSetUp(t) {
+  const directory = await mkdtemp(join(tmpdir(), 'codexui-lines-'))
+  const todos = new TodoStore({ stateFilePath: join(directory, 'todos.json') })
+  const lifecycle = new TaskLifecycle({ todos, publishTodos: () => undefined })
+  t.after(async () => {
+    lifecycle.stop()
+    await todos.list()
+    await rm(directory, { recursive: true, force: true })
+  })
+  const task = async (text, fields = {}) => {
+    const { todo } = await todos.create({ text, note: null, cwd: null, dueAtIso: null, suggestedByThreadId: 'chat-c' })
+    return (await todos.update(todo.id, { threadId: 'chat-t', ...fields })).todo
+  }
+  const find = async (id) => (await todos.list()).find((todo) => todo.id === id)
+  const started = (threadId = 'chat-t') => lifecycle.handleNotification({ method: 'turn/started', params: { threadId, turn: { id: 'turn-2' } } })
+  const replied = (text, threadId = 'chat-t') => lifecycle.handleNotification({ method: 'item/completed', params: { threadId, item: { type: 'agentMessage', text } } })
+  const completed = (extra = {}, threadId = 'chat-t', status = 'completed') => {
+    const params = { threadId, turn: { id: 'turn-2', status }, ...extra }
+    lifecycle.handleNotification({ method: 'turn/completed', params })
+    return params
+  }
+  return { todos, lifecycle, task, find, started, replied, completed }
+}
+
+test("a new reply in a task's chat puts it back to work: its line and its wait for review give way", async (t) => {
+  const { todos, lifecycle, task, find, started } = await lineSetUp(t)
+  const job = await task('Job radar daily summary')
+  await todos.update(job.id, { ready: true, headline: 'Your job list for Sat 12 Dec: 6 new roles' })
+  const here = await task('Tidy the Downloads folder', { runHere: true })
+  await todos.update(here.id, { headline: 'Sorting 212 files by type' })
+  await lifecycle.start()
+
+  started()
+  await eventually(async () => assert.deepEqual([(await find(job.id)).readyAtIso, (await find(job.id)).headline], [undefined, undefined]))
+  assert.equal((await find(here.id)).headline.text, 'Sorting 212 files by type', "a task worked on here is its chat's business among others")
+
+  // A line the reply writes stays.
+  await todos.update(job.id, { headline: 'Reading new postings' })
+  started('another-chat')
+  await delay(20)
+  assert.equal((await find(job.id)).headline.text, 'Reading new postings')
+})
+
+test('a reply that wrote the line alerts with it; one that wrote none leaves its first plain sentence, skipping headings and list markers', async (t) => {
+  const { todos, lifecycle, task, find, started, replied, completed } = await lineSetUp(t)
+  const job = await task('Job radar daily summary')
+  await lifecycle.start()
+
+  started()
+  await todos.update(job.id, { ready: true, headline: 'Your job list for Sun 13 Dec: 2 roles worth applying to' })
+  const tagged = completed()
+  assert.equal(tagged.codexuiTaskLine, 'Your job list for Sun 13 Dec: 2 roles worth applying to', 'the alert says the line the chat wrote')
+
+  started()
+  await eventually(async () => assert.equal((await find(job.id)).headline, undefined))
+  replied('## Job radar, Mon 14 Dec\n\n**New today**\n\n- Six new roles came in overnight. Two fit your brief.\n- One closes on Friday.')
+  const untagged = completed()
+  assert.equal(untagged.codexuiTaskLine, undefined, 'a line taken from the reply is no news for the alert')
+  await eventually(async () => assert.equal((await find(job.id)).headline?.text, 'Six new roles came in overnight.'))
+
+  // A failed or interrupted reply, or one that only answered [Task] notes, leaves no line.
+  for (const [extra, status] of [[{}, 'failed'], [{}, 'interrupted'], [{ codexuiFollowUp: true }, 'completed']]) {
+    started()
+    await eventually(async () => assert.equal((await find(job.id)).headline, undefined))
+    replied('Something else happened.')
+    completed(extra, 'chat-t', status)
+    await delay(20)
+    assert.equal((await find(job.id)).headline, undefined, JSON.stringify([extra, status]))
+  }
+
+  // A chat with no open task of its own is left alone.
+  replied('Hello there. All good.', 'chat-x')
+  assert.equal(completed({}, 'chat-x').codexuiTaskLine, undefined)
+})

@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { inputRequestNotificationCopy, type InputRequestNotification } from '../utils/inputRequestNotifications'
 import { failedReplyTitle } from '../utils/notificationText'
-import { runAlertBody, runAlertTitle, turnAlerts } from '../utils/turnAlerts'
+import { runAlertBody, runAlertTitle, taskAlertLine, turnAlerts } from '../utils/turnAlerts'
 
 type BridgeNotification = {
   method: string
@@ -183,9 +183,13 @@ function readTurnCompletedNotification(notification: BridgeNotification, publicB
 
   if (!threadId || !turnId) return null
   // A scheduled run's reply alerts under the run's title, such as "Check-in · Work", followed by
-  // its own text when it has some, such as a check-in's first line.
+  // its own text when it has some, such as a check-in's first line. A task's chat that wrote the
+  // task's line for the user alerts with it: "Ready for review · Daily todo · Your list is ready".
   const runTitle = runAlertTitle(params)
-  const message = runTitle && (status === 'failed' ? failedReplyTitle(runTitle) : [runTitle, runAlertBody(params)].filter(Boolean).join(' · '))
+  const taskLine = status === 'failed' ? '' : taskAlertLine(params)
+  const message = runTitle
+    ? (status === 'failed' ? failedReplyTitle(runTitle) : [runTitle, runAlertBody(params) || taskLine].filter(Boolean).join(' · '))
+    : taskLine && ['Ready for review', threadTitle.trim(), taskLine].filter(Boolean).join(' · ')
   return { threadId, turnId, status, threadTitle, threadUrl, errorMessage, durationMs, ...(message ? { message } : {}) }
 }
 

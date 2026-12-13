@@ -16,6 +16,18 @@ export const FOLLOW_UP_TURN_FLAG = 'codexuiFollowUp'
  */
 export const RUN_TURN_TAG = 'codexuiRun'
 
+/**
+ * Set on the `turn/completed` of a reply in a task's chat that wrote the task's line for the user
+ * (TodoItem.headline): its alert says that line in place of the reply's start (taskLifecycle.ts).
+ */
+export const TASK_LINE_TAG = 'codexuiTaskLine'
+
+/** The task line a finished reply alerts with; '' when it has none. */
+export function taskAlertLine(params: unknown): string {
+  const line = asRecord(params)?.[TASK_LINE_TAG]
+  return typeof line === 'string' ? line.trim() : ''
+}
+
 export const RUN_NOTIFY_SETTINGS = ['always', 'failure', 'never'] as const
 export type RunNotify = (typeof RUN_NOTIFY_SETTINGS)[number]
 export type RunTurnTag = { notify: RunNotify; title: string; body?: string }

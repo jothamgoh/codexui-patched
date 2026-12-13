@@ -1750,7 +1750,8 @@ function getSharedBridgeState(): SharedBridgeState {
     locateClaudeTranscript: (threadId) => claude.locateTranscript(threadId),
     codexRpc: (method, params) => appServer.rpc(method, params),
   })
-  // Approving a task chat's review closes the task; the user writing into a done task's chat opens it.
+  // Approving a task chat's review closes the task; the user writing into a done task's chat opens it;
+  // a new reply there starts the task's line afresh.
   const taskLifecycle = new TaskLifecycle({
     todos: todoStore,
     publishTodos: (todos) => appServer.publishLocalNotification(TODOS_UPDATED_METHOD, { todos }),
@@ -1879,6 +1880,12 @@ function getSharedBridgeState(): SharedBridgeState {
   // First of all listeners: a scheduled run's reply gets its tag (codexuiRun) before anyone reads it.
   claude.onNotification((notification) => scheduler.handleNotification(notification))
   appServer.onNotification((notification) => scheduler.handleNotification(notification))
+  // Before the alerts too: a task chat's reply that wrote the task's line alerts with it (codexuiTaskLine).
+  claude.onNotification((notification) => taskLifecycle.handleNotification(notification))
+  appServer.onNotification((notification) => taskLifecycle.handleNotification(notification))
+  void taskLifecycle.start().catch((error) => {
+    console.warn('[task-lifecycle] Failed to start:', getErrorMessage(error, 'Unknown task lifecycle error'))
+  })
   // The old Scheduled tasks screen's jobs move onto tasks first, once, so the scheduler starts with them.
   void migrateAutomations({
     codexHome: getCodexHomeDir(),

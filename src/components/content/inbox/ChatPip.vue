@@ -58,7 +58,12 @@ const cardRef = ref<HTMLElement | null>(null)
 /** Phones dock the card above the reply bar wherever the screen keeps a place for it. */
 const docked = computed(() => isMobile.value && pipPlace.value !== null)
 
-const announcement = computed(() => props.pip ? `${props.pip.lead} in ${props.pip.title}: ${props.pip.detail.toLowerCase()}.` : '')
+/** A chat's request: who needs Jo in which chat. A card: its question, then the chat that posted it. */
+const announcement = computed(() => {
+  const pip = props.pip
+  if (!pip) return ''
+  return pip.cardId ? `${pip.detail}: ${pip.title} (${pip.lead})` : `${pip.lead} in ${pip.title}: ${pip.detail.toLowerCase()}.`
+})
 const openLabel = computed(() => props.pip ? `${announcement.value} Open the ${props.pip.cardId ? 'card' : 'chat'}.` : '')
 
 // --- Placement --------------------------------------------------------------------

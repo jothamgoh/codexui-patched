@@ -1,11 +1,14 @@
 import { isClaudeThreadId } from './chatProvider'
+import type { InboxPriority } from '../types/inbox'
 import type { RequestAttentionItem } from './notificationActivity'
 
 /**
  * Claude Duet's floating card, shown only while a chat waits on Jo: for an approval, an answer or
  * a decision on its inbox card, whichever chat it is. While Jo is on the home screen or in another
  * chat, the newest request or card has it, and the open chat never does. A decision's floating
- * card opens the inbox card, not the chat. A chat at work, or one that just finished, gets none.
+ * card opens the inbox card, not the chat, and names the chat that posted it, since it may float
+ * over another chat. A low-priority card waits on Tasks without floating, as it alerts nowhere
+ * else. A chat at work, or one that just finished, gets none.
  *
  * ✕ quiets the card until there is news: the chat it showed, and any queued behind it, stay hidden
  * until what they ask changes. useChatPip feeds this the inbox's live state; ChatPip.vue draws it.
@@ -14,8 +17,8 @@ import type { RequestAttentionItem } from './notificationActivity'
 export type ChatPipInput = {
   /** Every chat waiting on Jo's approval or answer, as the inbox's Needs you lists them. */
   waiting: readonly Pick<RequestAttentionItem, 'threadId' | 'requestId' | 'label' | 'title' | 'receivedAtIso'>[]
-  /** Open decision cards in the inbox: chats waiting on Jo's choice. */
-  decisions?: readonly { id: string; threadId: string; title: string; createdAtIso: string }[]
+  /** Open decision cards in the inbox: chats waiting on Jo's choice, with the chat that posted each. */
+  decisions?: readonly { id: string; threadId: string; title: string; createdAtIso: string; priority?: InboxPriority; threadTitle?: string }[]
 }
 
 export type ChatPip = {
@@ -23,7 +26,10 @@ export type ChatPip = {
   /** Changes whenever the chat's ask does: a dismissal holds while the key stays the same. */
   key: string
   title: string
-  /** "Claude needs you" or "Codex needs you". */
+  /**
+   * "Claude needs you" or "Codex needs you" for a chat's request, whose title names the chat; for a
+   * decision card, the chat that posted it ("Everything"), since the card's title is its question.
+   */
   lead: string
   /** What Jo is to do: "Give your OK" or "Answer a question". */
   detail: string
@@ -51,12 +57,12 @@ export function chatPipCandidates(input: ChatPipInput): ChatPip[] {
       }
       return { pip, at: item.receivedAtIso }
     }),
-    ...(input.decisions ?? []).map((card) => {
+    ...(input.decisions ?? []).filter((card) => card.priority !== 'low').map((card) => {
       const pip: ChatPip = {
         threadId: card.threadId,
         key: `card:${card.id}`,
         title: card.title,
-        lead: needsYou(card.threadId),
+        lead: card.threadTitle?.trim() || needsYou(card.threadId),
         detail: 'Answer a question',
         cardId: card.id,
       }

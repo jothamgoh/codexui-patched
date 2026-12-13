@@ -41,8 +41,8 @@ function waiting(threadId, overrides = {}) {
   return { threadId, requestId: 1, label: 'Approval needed', title: `Chat ${threadId}`, receivedAtIso: minutesAgo(5), ...overrides }
 }
 
-function decision(id, threadId, minutes) {
-  return { id, threadId, title: `Card ${id}`, createdAtIso: minutesAgo(minutes) }
+function decision(id, threadId, minutes, overrides = {}) {
+  return { id, threadId, title: `Card ${id}`, createdAtIso: minutesAgo(minutes), ...overrides }
 }
 
 /** Every chat that may have the card in this state of the world, newest ask first. */
@@ -170,6 +170,22 @@ test('an open decision card needs Jo as a request does, and opens the card', () 
     detail: 'Answer a question',
     cardId: 'ibx_new',
   })
+})
+
+test('a card names the chat that posted it, since it may float over another chat', () => {
+  const shown = card({ decisions: [decision('ibx_q', 'claude-x', 2, { title: 'Which change should I build next?', threadTitle: 'Explore Claude Duet mobile UX', priority: 'normal' })] }, { activeThreadId: 'claude-gp' })
+  assert.equal(shown.title, 'Which change should I build next?')
+  assert.equal(shown.lead, 'Explore Claude Duet mobile UX', 'not "Claude needs you", which reads as the open chat')
+  assert.equal(shown.detail, 'Answer a question')
+})
+
+test('a low-priority card waits on Tasks without floating, as it alerts nowhere else; normal and higher float', () => {
+  assert.equal(card({ decisions: [decision('ibx_low', 'claude-x', 2, { priority: 'low' })] }), null)
+  for (const priority of ['normal', 'high', 'urgent']) {
+    assert.equal(card({ decisions: [decision('ibx_p', 'claude-x', 2, { priority })] })?.cardId, 'ibx_p', priority)
+  }
+  const both = { waiting: [waiting('claude-a', { receivedAtIso: minutesAgo(9) })], decisions: [decision('ibx_low', 'claude-b', 1, { priority: 'low' })] }
+  assert.equal(card(both).threadId, 'claude-a', 'an older approval still floats past a newer low card')
 })
 
 test('of several chats waiting, the newest request or card comes first, and each chat once', () => {

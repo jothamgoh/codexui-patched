@@ -11,7 +11,7 @@ export function useChatPip(options: {
   activity: Readonly<Ref<NotificationActivity>>
   activeThreadId: Readonly<Ref<string>>
   /** Open decision cards in the inbox, which need Jo as a waiting request does. */
-  decisionCards?: Readonly<Ref<readonly Pick<OpenInboxItem, 'id' | 'threadId' | 'title' | 'createdAtIso'>[]>>
+  decisionCards?: Readonly<Ref<readonly Pick<OpenInboxItem, 'id' | 'threadId' | 'title' | 'createdAtIso' | 'priority' | 'threadTitle'>[]>>
 }) {
   /** Thread id -> the ask Jo hid with ✕. */
   const dismissed = ref<Record<string, string>>({})

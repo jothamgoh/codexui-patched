@@ -102,7 +102,7 @@ const CLAUDE_TRANSCRIPT = [
   assistant('a13', 'u9', 722, 'm13', { type: 'tool_use', id: 't13', name: 'Bash', input: { command: 'npm run slow' } }),
   said('int', 'a13', 730, '[Request interrupted by user for tool use]'),
   said('u10', 'int', 800, 'Deploy it to staging'),
-  assistant('a14', 'u10', 802, 'm14', { type: 'tool_use', id: 't14', name: 'Bash', input: { command: 'cd /work/claude-app && npm run deploy:staging' } }),
+  assistant('a14', 'u10', 802, 'm14', { type: 'tool_use', id: 't14', name: 'Bash', input: { command: 'cd /work/claude-app && npm run deploy:staging', description: 'Deploy to staging' } }),
 ]
 
 /** thread/read as the Claude backend serves it; Claude Code's session registry says the last reply is still running. */
@@ -481,29 +481,32 @@ test('steps count what the turn did, never what it output', () => {
   ]), 'Worked · 2 searches, 1 helper, 1 tool call')
 })
 
-test('the working line says the current step in plain words', () => {
+test('the working line says the current step in the plain words the phone uses, never a command or a tool name', () => {
   const line = (...items) => mapping.workingLine({ id: 't', status: 'inProgress', items })
   assert.equal(line(), 'Thinking')
   assert.equal(line(userMessage('u', 'go')), 'Thinking')
-  assert.equal(line(command('c', 'npm run test:e2e', undefined, 'inProgress')), 'Running npm run test:e2e')
-  assert.equal(line({ type: 'commandExecution', id: 'c', command: 'cd /x && FOO=1 node --test tests/watchApi.test.mjs | tail -5', commandActions: [] }), 'Running node --test watchApi.test.mjs')
-  const running = (command) => line({ type: 'commandExecution', id: 'c', command, commandActions: [] })
-  assert.equal(running('TOKEN=$(security find-generic-password -s "Application cloudflare-api-token" -w) && curl -s x'), 'Running security find-generic-password -s', 'a command inside $( ) shows, without its quotes or parentheses')
-  assert.equal(running(`git commit -m "Fix the feed; keep 'quoted' words" --no-verify`), 'Running git commit -m', 'quoted text stays one word and never leaks its quotes')
-  assert.equal(running(`/bin/zsh -lc 'echo "hello world"'`), 'Running echo hello world')
+  assert.equal(line(command('c', 'npm run test:e2e', undefined, 'inProgress')), 'Running a command')
+  const running = (command, extra = {}) => line({ type: 'commandExecution', id: 'c', command, commandActions: [], ...extra })
+  assert.equal(running(`git commit -m "Fix the feed; keep 'quoted' words" --no-verify`), 'Running a command', 'never the command itself')
+  assert.equal(running('TOKEN=$(security find-generic-password -s "Application cloudflare-api-token" -w) && curl -s x'), 'Running a command')
+  assert.equal(running('cd /x && FOO=1 node --test tests/watchApi.test.mjs | tail -5', { description: 'Run the watch tests' }), 'Running the watch tests', "as Claude described it, as the phone's rows say it")
+  assert.equal(running('git commit -m "x"', { description: 'Commit the fix' }), 'Committing the fix')
   assert.equal(line(codexTurns[0].items[4]), 'Reading upload.test.ts')
-  assert.equal(line(codexTurns[0].items[5]), 'Searching for “sleep”')
+  assert.equal(line(codexTurns[0].items[5]), 'Searching files')
   assert.equal(line(fileChange('f', '/work/hr-ai/src/upload.ts')), 'Editing upload.ts')
   assert.equal(line({ type: 'fileChange', id: 'f', status: 'inProgress', changes: [] }), 'Editing files')
   assert.equal(line({ type: 'mcpToolCall', id: 'm', server: 'src/server/watch/watchRoutes.ts', tool: 'Read file', status: 'inProgress' }), 'Reading watchRoutes.ts')
   assert.equal(line({ type: 'mcpToolCall', id: 'm', server: 'TODO in src', tool: 'Search files', status: 'inProgress' }), 'Searching files')
-  assert.equal(line({ type: 'mcpToolCall', id: 'm', server: '2 of 5 done', tool: 'Update plan', status: 'inProgress' }), 'Updating plan')
-  assert.equal(line({ type: 'mcpToolCall', id: 'm', server: 'cua repl', tool: 'js', status: 'inProgress' }), 'Using cua repl')
-  assert.equal(line({ type: 'webSearch', id: 'w', query: 'swift charts', action: { type: 'search', query: 'swift charts' } }), 'Searching the web for “swift charts”')
-  assert.equal(line({ type: 'webSearch', id: 'w', query: '', action: { type: 'openPage', url: 'https://www.example.com/a' } }), 'Reading example.com')
+  assert.equal(line({ type: 'mcpToolCall', id: 'm', server: '2 of 5 done', tool: 'Update plan', status: 'inProgress' }), 'Updating the plan')
+  assert.equal(line({ type: 'mcpToolCall', id: 'm', server: 'cua repl', tool: 'js', status: 'inProgress' }), 'Using the computer')
+  assert.equal(line({ type: 'mcpToolCall', id: 'm', server: 'codexui', tool: 'todo_update', status: 'inProgress' }), 'Updating your tasks')
+  assert.equal(line({ type: 'dynamicToolCall', id: 'd', tool: 'inbox_post', status: 'inProgress' }), 'Posting a card')
+  assert.equal(line({ type: 'mcpToolCall', id: 'm', server: 'Claude tool', tool: 'SendMessage', status: 'inProgress' }), 'Messaging a helper')
+  assert.equal(line({ type: 'webSearch', id: 'w', query: 'swift charts', action: { type: 'search', query: 'swift charts' } }), 'Searching the web')
+  assert.equal(line({ type: 'webSearch', id: 'w', query: '', action: { type: 'openPage', url: 'https://www.example.com/a' } }), 'Reading a page')
   assert.equal(line({ type: 'agentMessage', id: 'a', text: 'I found the bug. Now fixing it.', phase: 'commentary' }), 'I found the bug.')
   assert.equal(line({ type: 'reasoning', id: 'r', summary: ['secret plan'], content: [] }), 'Thinking', 'never the reasoning text')
-  assert.equal(line({ type: 'subAgentActivity', id: 's', kind: 'started' }), 'Working with a helper')
+  assert.equal(line({ type: 'subAgentActivity', id: 's', kind: 'started' }), 'Working with helpers')
 })
 
 // --- Feed and chat list ---------------------------------------------------------------
@@ -521,7 +524,7 @@ test('GET feed: the panel sections, what to act on first, each chat once, with s
   }])
   assert.deepEqual(running.chats, [{
     id: CLAUDE_ID, title: 'Export job', project: 'claude-app', agent: 'claude', state: 'running', unread: false, pinned: false,
-    line: 'Running npm run deploy:staging', updatedAt: iso(2),
+    line: 'Deploying to staging', updatedAt: iso(2),
   }])
   assert.deepEqual(unread.chats.map((row) => [row.id, row.state, row.unread, row.line]), [['chat-unread', 'done', true, 'Added the retry. All tests pass.']])
   assert.equal(recent.chats.length, 10, 'Recent holds at most 10 chats')
@@ -561,16 +564,16 @@ test('GET feed never waits long for a slow running chat, and shows its working l
   const workingLine = (json) => json.sections.find((section) => section.id === 'running').chats[0].line
 
   const first = await call('feed')
-  assert.notEqual(workingLine(first.json), 'Running npm run deploy:staging', 'a slow first read does not hold the list')
+  assert.notEqual(workingLine(first.json), 'Deploying to staging', 'a slow first read does not hold the list')
   release()
   await new Promise((resolve) => setTimeout(resolve, 20))
   const second = await call('feed')
-  assert.equal(workingLine(second.json), 'Running npm run deploy:staging', 'the line read in the background shows on the next request')
+  assert.equal(workingLine(second.json), 'Deploying to staging', 'the line read in the background shows on the next request')
 
   const readsBefore = reads
   clock += 5_000
   const third = await call('feed')
-  assert.equal(workingLine(third.json), 'Running npm run deploy:staging', 'a stale line still shows at once')
+  assert.equal(workingLine(third.json), 'Deploying to staging', 'a stale line still shows at once')
   await new Promise((resolve) => setTimeout(resolve, 20))
   assert.equal(reads, readsBefore + 1, 'and is refreshed in the background')
 })
@@ -678,7 +681,7 @@ test('GET chats: pinned first, then projects newest first, at most 25 chats each
   assert.deepEqual(hrAi.chats.map((row) => row.id), ['chat-question', 'chat-unread', 'chat-worktree'], 'newest first; a worktree chat sits with its project')
   assert.equal(json.projects[3].chats.some((row) => row.id === 'chat-pinned'), false, 'pinned chats show only under Pinned')
   assert.equal(json.projects.at(-1).chats.length, 25)
-  assert.equal(json.projects[0].chats[0].line, 'Running npm run deploy:staging')
+  assert.equal(json.projects[0].chats[0].line, 'Deploying to staging')
 })
 
 // --- One chat ---------------------------------------------------------------------
@@ -694,9 +697,9 @@ test('GET chat: a Claude chat read through the Claude backend, with notes, steps
   assert.equal(latest.hasEarlier, true)
   assert.deepEqual(latest.chat, {
     id: CLAUDE_ID, title: 'Export job', project: 'claude-app', agent: 'claude', state: 'running', unread: false, pinned: false,
-    line: 'Running npm run deploy:staging', updatedAt: iso(2),
+    line: 'Deploying to staging', updatedAt: iso(2),
   })
-  assert.deepEqual(latest.working, { line: 'Running npm run deploy:staging', since: at(800) })
+  assert.deepEqual(latest.working, { line: 'Deploying to staging', since: at(800) })
   assert.equal(latest.backgroundTasks, 0)
   assert.equal(latest.question, null)
   assert.deepEqual(latest.turns[0], {
@@ -777,7 +780,7 @@ test('GET chat: a Codex chat keeps the final answer, counts steps and drops reas
     ['turn-3', 'failed', 'Try the docs again', 0, null, '45s', 'stream disconnected before completion: rate limit reached'],
     ['turn-4', 'inProgress', 'Run the e2e suite', 0, 'Working · 1 command', null, null],
   ])
-  assert.deepEqual(json.working, { line: 'Running npm run test:e2e', since: iso(2) })
+  assert.deepEqual(json.working, { line: 'Running a command', since: iso(2) })
   assert.equal(json.chat.state, 'running')
   const text = JSON.stringify(json)
   for (const secret of ['private chain of thought', 'Reading the test', 'output the watch never sees', '@@ -1 +1 @@']) {

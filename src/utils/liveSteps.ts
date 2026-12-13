@@ -142,6 +142,9 @@ export function itemStep(item: Record<string, unknown> | null): string | null {
       if (/^[A-Z][A-Za-z]*$/u.test(tool)) return WORKING_STEP
       return server ? mcpStep(server, tool) : WORKING_STEP
     }
+    case 'dynamicToolCall':
+      // CodexUI's own tools, as a Codex chat calls them.
+      return CODEXUI_TOOL_STEPS[readString(item?.tool)] ?? WORKING_STEP
     case 'subAgentActivity':
     case 'collabAgentToolCall':
       return 'Working with helpers'

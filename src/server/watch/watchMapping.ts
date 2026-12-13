@@ -19,6 +19,7 @@ import { VOICE_LIST_LABELS, VOICE_LIST_TYPES, type VoiceChatRow, type VoiceListT
 import { isClaudeThreadId } from '../../utils/chatProvider'
 import { formatDuration } from '../../utils/conversationMessages'
 import { inputRequestSummary, readInputRequestDetail } from '../../utils/inputRequestNotifications'
+import { itemStep } from '../../utils/liveSteps'
 import { activityThreadTitle } from '../../utils/notificationActivity'
 import { compactNotificationText, markdownToNotificationText, removeWritingBlockMarkers } from '../../utils/notificationText'
 import { GOAL_CONTINUATION_TAG } from '../claudeTranscript'
@@ -143,10 +144,6 @@ function clip(value: string, max: number): string {
 
 function plural(count: number, one: string, many = `${one}s`): string {
   return `${String(count)} ${count === 1 ? one : many}`
-}
-
-function basename(path: string): string {
-  return path.replace(/\/+$/u, '').split('/').at(-1) || path
 }
 
 function timeOf(iso: string): number {
@@ -472,151 +469,24 @@ export function toWatchTurns(turns: RawRecord[], start = 0, end = turns.length):
 
 // ── The plain-words working line ─────────────────────────────────────────
 
-function quoted(text: string, max = 40): string {
-  return `“${clip(oneLine(text), max)}”`
-}
-
-function gerund(verb: string): string {
-  const word = verb.toLowerCase()
-  const stem = /[^aeiou]e$/u.test(word)
-    ? word.slice(0, -1)
-    : /^(?:run|stop|plan|get|set|put|scan|drop|ship|tag|log)$/u.test(word) ? `${word}${word.at(-1) ?? ''}` : word
-  return `${stem.charAt(0).toUpperCase()}${stem.slice(1)}ing`
-}
-
-function looksLikePath(value: string): boolean {
-  return /^\S+$/u.test(value) && (value.includes('/') || /\.[A-Za-z0-9]{1,8}$/u.test(value))
-}
-
-/** Shell words with their quotes removed: `a "b c" 'd'` gives a, b c, d. An unclosed quote runs to the end. */
-function shellWords(text: string): string[] {
-  const words: string[] = []
-  let word = ''
-  let inWord = false
-  let quote: string | null = null
-  for (let index = 0; index < text.length; index += 1) {
-    const char = text[index] ?? ''
-    if (quote) {
-      if (char === quote) quote = null
-      else if (char === '\\' && quote === '"' && index + 1 < text.length) word += text[++index]
-      else word += char
-    } else if (char === '"' || char === "'") {
-      quote = char
-      inWord = true
-    } else if (char === '\\' && index + 1 < text.length) {
-      word += text[++index]
-      inWord = true
-    } else if (/\s/u.test(char)) {
-      if (inWord) words.push(word)
-      word = ''
-      inWord = false
-    } else {
-      word += char
-      inWord = true
-    }
-  }
-  if (inWord) words.push(word)
-  return words
-}
-
-/** A shell command as a few words: the program and its first arguments, never the whole line. */
-function commandWords(command: string): string {
-  let text = command.trim()
-  const wrapped = text.match(/^(?:\S*\/)?(?:ba|z|da)?sh\s+-l?c\s+(['"])([\s\S]*)\1$/u)
-  if (wrapped) text = wrapped[2] ?? ''
-  const segments = text.split(/\s*(?:&&|\|\||;|\n)\s*/u).map((segment) => segment.trim()).filter(Boolean)
-  const main = segments.find((segment) => !/^(?:cd|export|set|source|\.)\s/u.test(segment)) ?? segments[0] ?? ''
-  const words = shellWords((main.split('|')[0] ?? '').trim())
-  while (words.length > 1 && /^[A-Za-z_]\w*=/u.test(words[0] ?? '')) {
-    // `NAME=$(cmd args)` runs cmd: show it rather than dropping it with the assignment.
-    const inner = (words[0] ?? '').match(/^[A-Za-z_]\w*=\$\((.+)$/u)?.[1]
-    if (inner) words[0] = inner
-    else words.shift()
-  }
-  if (words[0]?.startsWith('$(')) words[0] = words[0].slice(2)
-  const shown = words.slice(0, 3).map((word) => {
-    const bare = word.replace(/\)+$/u, '')
-    return bare.includes('/') ? basename(bare) : bare
-  }).filter(Boolean)
-  return clip(shown.join(' '), 40)
-}
-
-function describeCommand(item: RawRecord): string {
-  const actions = records(item.commandActions)
-  if (actions.length > 0 && actions.every((action) => action.type === 'read')) {
-    const names = [...new Set(actions.map((action) => readString(action.name) || basename(readString(action.path))).filter(Boolean))]
-    if (names.length === 0) return 'Reading files'
-    return names.length === 1 ? `Reading ${names[0]}` : `Reading ${names[0]} and ${plural(names.length - 1, 'more file', 'more files')}`
-  }
-  const first = actions[0]
-  if (first?.type === 'listFiles') return 'Listing files'
-  if (first?.type === 'search') return readString(first.query) ? `Searching for ${quoted(readString(first.query))}` : 'Searching files'
-  const words = commandWords(readString(first?.command) || readString(item.command))
-  return words ? `Running ${words}` : 'Running a command'
-}
-
-function describeFileChange(item: RawRecord): string {
-  const names = [...new Set(records(item.changes).map((change) => basename(readString(change.path))).filter(Boolean))]
-  if (names.length === 0) return 'Editing files'
-  return names.length === 1 ? `Editing ${names[0]}` : `Editing ${plural(names.length, 'file')}`
-}
-
-function describeWebSearch(item: RawRecord): string {
-  const action = asRecord(item.action)
-  if (action?.type === 'openPage') {
-    try {
-      return `Reading ${new URL(readString(action.url)).hostname.replace(/^www\./u, '')}`
-    } catch {
-      return 'Reading a web page'
-    }
-  }
-  const query = readString(item.query) || readString(action?.query)
-  return query ? `Searching the web for ${quoted(query)}` : 'Searching the web'
-}
-
-function describeToolCall(item: RawRecord): string {
-  const tool = readString(item.tool).trim()
-  const server = readString(item.server).trim()
-  // Claude's own tools arrive labelled "Read file", "Search files" and so on, their target as the server.
-  const label = tool.match(/^([A-Z][a-z]+)(?:\s+(.+))?$/u)
-  if (label) {
-    const [, verb = '', object = ''] = label
-    const target = looksLikePath(server) ? basename(server) : object.toLowerCase()
-    return target ? `${gerund(verb)} ${target}` : gerund(verb)
-  }
-  // A Claude tool without a label keeps its own name, such as CronCreate.
-  if (/^(?:[A-Z][a-z]+){2,}$/u.test(tool)) return `Using ${tool.replace(/([a-z])([A-Z])/gu, '$1 $2').toLowerCase()}`
-  const name = (server || tool).replace(/[_-]+/gu, ' ').trim()
-  return name ? `Using ${name}` : 'Using a tool'
-}
-
 function firstSentence(text: string): string {
   const plain = markdownToNotificationText(text)
   const sentence = plain.match(/^(.+?[.!?])(?:\s|$)/u)?.[1] ?? plain
   return clip(sentence, 90)
 }
 
+/**
+ * The step one item stands for, in the plain words the phone's Chats rows and floating card use
+ * (itemStep, liveSteps.ts): a command reads as Claude described it, never as its own text; null
+ * for an item that is no step. The watch adds what only it shows: the start of a commentary
+ * message, an open question, and Codex's own items.
+ */
 function describeStep(item: RawRecord): string | null {
   switch (item.type) {
     case 'userMessage':
-    case 'reasoning':
       return 'Thinking'
-    case 'plan':
-      return 'Planning'
     case 'agentMessage':
       return item.phase === 'final_answer' ? 'Writing the reply' : firstSentence(readString(item.text)) || 'Writing'
-    case 'commandExecution':
-      return describeCommand(item)
-    case 'fileChange':
-      return describeFileChange(item)
-    case 'webSearch':
-      return describeWebSearch(item)
-    case 'mcpToolCall':
-    case 'dynamicToolCall':
-      return describeToolCall(item)
-    case 'subAgentActivity':
-    case 'collabAgentToolCall':
-      return 'Working with a helper'
     case 'askedQuestions':
       return 'Waiting for your answer'
     case 'contextCompaction':
@@ -626,7 +496,7 @@ function describeStep(item: RawRecord): string | null {
     case 'sleep':
       return 'Waiting'
     default:
-      return null
+      return itemStep(item)
   }
 }
 

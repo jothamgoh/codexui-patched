@@ -1758,9 +1758,11 @@ const activityPillLabel = computed(() => {
 
 /**
  * The chip under the header, as Duet's "Reading a page": the working chat's current step, shown
- * once Jo has scrolled up from the pill that says it at the end of the feed.
+ * once Jo has scrolled up from the pill that says it at the end of the feed. Not on a task's page
+ * (briefAbove), as on Duet's: it opens on the brief, whose header says Working and whose current
+ * step turns, and the chip would sit on its title.
  */
-const statusChipLabel = computed(() => (props.liveOverlay && !props.liveOverlay.background && showScrollToBottom.value
+const statusChipLabel = computed(() => (props.liveOverlay && !props.liveOverlay.background && showScrollToBottom.value && !props.briefAbove
   ? activityPillLabel.value
   : ''))
 

@@ -569,7 +569,12 @@ export function buildTasks(input: TasksInput): TasksView {
   // channel is gone belongs to Everything, as it does everywhere else.
   const tagged = scope.channelId === EVERYTHING_CHANNEL_ID
   const otherChannels = new Set((input.channels ?? []).map((channel) => channel.id).filter((id) => id !== EVERYTHING_CHANNEL_ID))
-  const tag = (row: TaskRow, channelId: string): TaskRow => (tagged && otherChannels.has(channelId) ? { ...row, channelId } : row)
+  // A card its channel's own chat posted names that chat as the channel does: the tag says it once.
+  const tag = (row: TaskRow, channelId: string): TaskRow => {
+    if (!tagged || !otherChannels.has(channelId)) return row
+    const fromChannelChat = row.card !== undefined && channelOfChat.get(row.card.item.threadId) === channelId
+    return { ...row, channelId, ...(fromChannelChat ? { context: '' } : {}) }
+  }
   const rowChannel = (row: TaskRow): string => (row.todo ? todoChannelId(row.todo.item) : row.card ? cardChannel(row.card.item) : EVERYTHING_CHANNEL_ID)
   const rows = ordered.map((entry) => tag(entry.row, entry.channelId))
   const sections = rows.length > 0 ? [{ channelId: scope.channelId, rows }] : []

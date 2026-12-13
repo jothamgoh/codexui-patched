@@ -463,6 +463,7 @@ test("Everything shows one list in attention order, as Duet's All channels: each
     'Compare ski passes': TRIP,
     'Ship the cache': WORK,
   }, "Everything's own rows, and a gone channel's, carry no tag; a card is tagged with the channel of the chat, or the task's chat, that posted it")
+  assert.deepEqual([rowFor(view, 'Which lodge?').context, rowFor(view, 'Car booked: sign off').context], ['', 'Chat rental-chat'], "a card from the channel's own chat leaves the channel to its tag; one from a task's chat still names it")
   const inTrip = tasksFor({ threads: [thread('rental-chat', { inProgress: true })], todos: [todo('rental', { text: 'Book the rental car', channelId: TRIP, threadId: 'rental-chat' })], channels: CHANNELS }, { scope: { channelId: TRIP, channelThreadId: 'trip-chat' } })
   assert.equal(rowFor(inTrip, 'Book the rental car').channelId, undefined, "a channel's own list tags nothing")
   const resolved = tasksFor({ todos: [todo('done', { text: 'Packed the skis', channelId: TRIP, completedAtIso: minutesAgo(5) })], channels: CHANNELS })

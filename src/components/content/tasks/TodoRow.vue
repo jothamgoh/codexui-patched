@@ -66,7 +66,7 @@
         <!-- One line under the title, as Duet's: its state and line, then its channel at the right end. An idea's why comes first. -->
         <span v-if="idea && why" class="todo-row-why">{{ why }}</span>
         <span v-if="lineParts.length > 0 || channel" class="todo-row-line">
-          <span class="todo-row-line-text">
+          <span v-if="lineParts.length > 0" class="todo-row-line-text">
             <template v-for="(part, index) in lineParts" :key="index">
               <span v-if="index > 0" class="todo-row-sep" aria-hidden="true"> · </span>
               <span :class="part.tone ? `is-${part.tone}` : undefined">{{ part.text }}</span>

@@ -17,13 +17,13 @@ defineProps<{ channel: Pick<Channel, 'name' | 'icon' | 'color'> }>()
 <style scoped>
 .task-channel-tag {
   display: inline-flex;
-  max-width: 46%;
+  max-width: 40%;
   flex: none;
   align-items: center;
   gap: 4px;
   overflow: hidden;
   color: var(--text-tertiary);
-  font-size: var(--inbox-meta-size, 13px);
+  font-size: 13px;
   line-height: 18px;
   white-space: nowrap;
 }
@@ -34,7 +34,7 @@ defineProps<{ channel: Pick<Channel, 'name' | 'icon' | 'color'> }>()
 }
 
 .task-channel-tag :deep(.channel-icon) {
-  width: 14px;
-  height: 14px;
+  width: 13px;
+  height: 13px;
 }
 </style>

@@ -18,24 +18,49 @@
         <button class="tasks-search-cancel" type="button" @click="endSearch">Cancel</button>
       </form>
       <template v-else>
-        <div class="tasks-tabs" role="group" aria-label="Which tasks">
-          <button
-            v-for="option in FILTERS"
-            :key="option.id"
-            class="tasks-tab"
-            :class="{ 'is-active': filter === option.id }"
-            type="button"
-            :aria-pressed="filter === option.id"
-            @click="filter = option.id"
-          >
-            <span class="tasks-tab-label">{{ option.label }}</span>
-          </button>
-        </div>
-        <button class="tasks-search-open" type="button" aria-label="Search tasks" title="Search" @click="startSearch">
+        <!-- Duet's "All channels ▾": the list's title is its channel filter. -->
+        <button class="tasks-scope" type="button" aria-haspopup="dialog" :aria-label="`Tasks in ${scopeName}. Change channel`" data-tasks-scope @click="channelsOpen = true">
+          <ChannelIcon v-if="!allChannels" class="tasks-scope-icon" :icon="channel.icon" :color="channel.color" size="medium" />
+          <span class="tasks-scope-name">{{ scopeName }}</span>
+          <ChevronDown class="tasks-scope-chevron" aria-hidden="true" />
+        </button>
+        <button class="tasks-tool" type="button" aria-label="Search tasks" title="Search" @click="startSearch">
           <Search />
+        </button>
+        <button
+          class="tasks-tool"
+          :class="{ 'is-active': filter === 'all' }"
+          type="button"
+          :aria-label="`Show: ${filter === 'all' ? 'All' : 'Today'}. Change`"
+          :title="filter === 'all' ? 'Showing all' : 'Showing today'"
+          data-tasks-filter
+          @click="filterOpen = true"
+        >
+          <ListFilter />
         </button>
       </template>
     </div>
+    <OptionSheet v-model:open="filterOpen" title="Show" :model-value="filter" :options="FILTER_OPTIONS" @update:model-value="filter = $event as TasksFilter" />
+    <BottomSheet v-model:open="channelsOpen" title="Channels">
+      <div class="tasks-channels" role="listbox" aria-label="Channels">
+        <button
+          v-for="option in channelOptions"
+          :key="option.id"
+          type="button"
+          role="option"
+          class="tasks-channel"
+          :aria-selected="option.id === channel.id"
+          @click="chooseChannel(option.id)"
+        >
+          <ChannelIcon :icon="option.icon" :color="option.color" size="medium" tile />
+          <span class="tasks-channel-text">
+            <span class="tasks-channel-name">{{ option.label }}</span>
+            <span class="tasks-channel-note">{{ option.note }}</span>
+          </span>
+          <Check v-if="option.id === channel.id" class="tasks-channel-check" aria-hidden="true" />
+        </button>
+      </div>
+    </BottomSheet>
 
     <div ref="listRef" class="tasks-list" :class="{ 'is-searching': searching }">
       <p v-if="error" class="tasks-status is-error" role="alert">
@@ -138,7 +163,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ChevronDown, ChevronRight, LoaderCircle, Search, X } from '@lucide/vue'
+import { Check, ChevronDown, ChevronRight, ListFilter, LoaderCircle, Search, X } from '@lucide/vue'
+import BottomSheet from '@/components/ui/sheet/BottomSheet.vue'
 import { useChannels } from '../../../composables/useChannels'
 import { useChatActivityFeed } from '../../../composables/useChatActivityFeed'
 import { useInboxCards } from '../../../composables/useInboxCards'
@@ -163,7 +189,9 @@ import {
   type TaskRow,
   type TasksFilter,
 } from '../../../utils/tasksView'
+import ChannelIcon from '../channels/ChannelIcon.vue'
 import FilePreviewSheet, { type FilePreview } from '../chat/FilePreviewSheet.vue'
+import OptionSheet, { type SheetOption } from '../chrome/OptionSheet.vue'
 import { latestMadeByTask } from '../chat/madeFiles'
 import { useMadeList } from '../chat/useMadeList'
 import InboxCardOptions from '../inbox/InboxCardOptions.vue'
@@ -174,8 +202,9 @@ import AddTodoField from './AddTodoField.vue'
 import TodoRow from './TodoRow.vue'
 
 /**
- * Duet's Tasks screen for the channel Jo is in: Today and All, search, the rows buildTasks orders
- * in one list (on Everything's screen every channel's, each from another channel tagged with it),
+ * Duet's Tasks screen for the channel Jo is in: its title is the channel filter ("All channels ▾"
+ * for Everything's, which holds every channel's tasks), then search and a filter icon that holds
+ * Today and All. Then the rows buildTasks orders in one list (on Everything's screen every channel's, each from another channel tagged with it),
  * tasks that repeat waiting between runs with when they run next, Resolved folded at the end, and
  * "Add a task…" at the foot. Each row says its own state, and a task's newest page, document or
  * picture shows as a small card under it, which opens its preview. Rows open the task (its
@@ -190,9 +219,13 @@ const props = defineProps<{
   chatTitle: (threadId: string) => string
 }>()
 
-const FILTERS: Array<{ id: TasksFilter; label: string }> = [
-  { id: 'today', label: 'Today' },
-  { id: 'all', label: 'All' },
+/**
+ * Today and All, behind the filter icon as in Duet's newest Tasks: Today, the default, keeps what
+ * matters today and says how many more All holds at the end of the list.
+ */
+const FILTER_OPTIONS: SheetOption[] = [
+  { value: 'today', label: 'Today', description: 'What needs you, what’s at work, and what moved today' },
+  { value: 'all', label: 'All', description: 'Every open task, and Resolved by day' },
 ]
 
 const route = useRoute()
@@ -207,6 +240,8 @@ const schedules = useSchedules()
 const { outcomes: lookedUpOutcomes, want: wantOutcomes } = useThreadOutcomes()
 
 const filter = ref<TasksFilter>('today')
+const filterOpen = ref(false)
+const channelsOpen = ref(false)
 /** The search text while the search field shows, else null. */
 const search = ref<string | null>(null)
 const resolvedOpen = ref(false)
@@ -222,6 +257,19 @@ const query = computed({
 const loaded = computed(() => todosLoaded.value && inboxCards.loaded.value)
 const channel = computed(() => channels.current.value)
 const scope = computed(() => ({ channelId: channel.value.id, channelThreadId: channel.value.threadId }))
+/** Everything's Tasks hold every channel's: Duet's "All channels". */
+const allChannels = computed(() => channel.value.id === EVERYTHING_CHANNEL_ID)
+const scopeName = computed(() => allChannels.value ? 'All channels' : channel.value.name)
+/** The title's choices: every channel's tasks, then each channel's own. */
+const channelOptions = computed(() => channels.channels.value.map((option) => (option.id === EVERYTHING_CHANNEL_ID
+  ? { id: option.id, label: 'All channels', note: 'Every channel’s tasks', icon: option.icon, color: option.color }
+  : { id: option.id, label: option.name, note: option.purpose.replace(/\s+/gu, ' ').trim() || 'This channel’s tasks', icon: option.icon, color: option.color })))
+
+function chooseChannel(id: string): void {
+  channelsOpen.value = false
+  channels.setCurrent(id)
+}
+
 /** A task added here belongs to this channel; in Everything it belongs to Everything alone. */
 const addChannelId = computed(() => channel.value.id === EVERYTHING_CHANNEL_ID ? null : channel.value.id)
 
@@ -515,64 +563,114 @@ void inboxCards.refresh()
   padding: 0 16px 6px;
 }
 
-.tasks-tabs {
-  display: flex;
-  align-items: center;
-  gap: 18px;
-}
-
-.tasks-tab {
+.tasks-scope {
   display: inline-flex;
+  min-width: 0;
   min-height: 44px;
   align-items: center;
+  gap: 8px;
+  margin-right: auto;
   padding: 0 2px;
-  color: var(--text-tertiary);
-  font-size: 22px;
-  font-weight: 400;
-  line-height: 28px;
-  letter-spacing: -0.01em;
+  color: var(--text-primary);
+  font-size: 24px;
+  font-weight: 600;
+  line-height: 30px;
+  letter-spacing: -0.015em;
   -webkit-tap-highlight-color: transparent;
 }
 
-.tasks-tab.is-active {
-  color: var(--text-primary);
-  font-weight: 600;
+.tasks-scope-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-.tasks-tab-label {
-  position: relative;
-  z-index: 0;
+.tasks-scope-chevron {
+  width: 20px;
+  height: 20px;
+  flex: none;
+  margin-top: 2px;
+  color: var(--text-tertiary);
+  stroke-width: 2.2;
 }
 
-/* Duet marks the open tab with a soft bar behind the lower half of its word. */
-.tasks-tab.is-active .tasks-tab-label::after {
-  content: '';
-  position: absolute;
-  z-index: -1;
-  right: -6px;
-  bottom: 3px;
-  left: -6px;
-  height: 10px;
-  border-radius: 6px;
-  background: var(--surface-active);
-}
-
-.tasks-search-open {
+.tasks-tool {
   display: inline-flex;
   width: 44px;
   height: 44px;
   flex: none;
   align-items: center;
   justify-content: center;
-  margin: 0 -10px 0 auto;
   border-radius: var(--radius-pill);
   color: var(--text-secondary);
   -webkit-tap-highlight-color: transparent;
 }
 
-.tasks-search-open svg {
+.tasks-tool:last-child {
+  margin-right: -10px;
+}
+
+.tasks-tool svg {
   width: 21px;
   height: 21px;
+}
+
+/* All is on: the filter shows it, as a chosen chip does. */
+.tasks-tool.is-active {
+  background: var(--surface-active);
+  color: var(--text-primary);
+}
+
+.tasks-channels {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.tasks-channel {
+  display: flex;
+  min-height: 56px;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 8px;
+  border-radius: 14px;
+  color: var(--text-primary);
+  text-align: left;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.tasks-channel:active {
+  background: var(--surface-hover);
+}
+
+.tasks-channel-text {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+}
+
+.tasks-channel-name {
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 21px;
+}
+
+.tasks-channel-note {
+  overflow: hidden;
+  color: var(--text-tertiary);
+  font-size: 13.5px;
+  line-height: 18px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tasks-channel-check {
+  width: 20px;
+  height: 20px;
+  flex: none;
+  color: var(--text-primary);
 }
 
 .tasks-search {
@@ -719,11 +817,6 @@ void inboxCards.refresh()
   height: 17px;
 }
 
-/* A channel's header on Everything's screen, as Duet's "Everything · 6 ⌄". */
-.tasks-group-toggle .tasks-group-icon {
-  margin-right: 6px;
-}
-
 .tasks-group-name {
   min-width: 0;
   overflow: hidden;
@@ -825,8 +918,9 @@ void inboxCards.refresh()
   --add-todo-shadow: var(--shadow-float);
 }
 
-.tasks-tab:focus-visible,
-.tasks-search-open:focus-visible,
+.tasks-scope:focus-visible,
+.tasks-tool:focus-visible,
+.tasks-channel:focus-visible,
 .tasks-search-cancel:focus-visible,
 .tasks-group-toggle:focus-visible,
 .tasks-more:focus-visible,
@@ -836,7 +930,8 @@ void inboxCards.refresh()
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .tasks-search-open:hover {
+  .tasks-tool:hover,
+  .tasks-channel:hover {
     background: var(--surface-hover);
     color: var(--text-primary);
   }
@@ -852,9 +947,9 @@ void inboxCards.refresh()
     padding-top: 4px;
   }
 
-  .tasks-tab {
+  .tasks-scope {
     min-height: 40px;
-    font-size: 20px;
+    font-size: 21px;
   }
 
   .tasks-group-title {

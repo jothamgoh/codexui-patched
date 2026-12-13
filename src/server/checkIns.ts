@@ -365,6 +365,17 @@ function channelIdOf(schedule: Schedule): string {
   return schedule.owner.kind === 'checkIn' ? schedule.owner.channelId : ''
 }
 
+/**
+ * Each channel under Everything whose own check-in is on, by id, and when it comes on the home
+ * clock ("daily at 9:00 AM"): Everything names these in a line instead of telling what they have.
+ */
+function ownCheckIns(snapshot: SchedulesSnapshot, timeZone: string): Map<string, string> {
+  return new Map(snapshot.schedules.flatMap((schedule) => {
+    const channelId = channelIdOf(schedule)
+    return schedule.enabled && channelId && channelId !== EVERYTHING_CHANNEL_ID ? [[channelId, ruleWords(schedule.rule, timeZone)] as const] : []
+  }))
+}
+
 /** When the last check-in that finished ran: when its message went out. */
 function lastCheckInMs(snapshot: SchedulesSnapshot, scheduleId: string, exceptRunId: string): number | null {
   let latest: number | null = null
@@ -457,10 +468,7 @@ export function createCheckIns(options: CheckInsOptions) {
       cards: waiting.filter((card) => cardHome(card, homes) === id),
     })
     // A channel that checks in by itself is named in Everything's, with when, in place of what it has.
-    const own = root ? new Map(subChannels(all).flatMap((entry) => {
-      const checkIn = checkInOf(snapshot, entry.id)
-      return checkIn?.enabled ? [[entry.id, ruleWords(checkIn.rule, options.timeZone())] as const] : []
-    })) : new Map<string, string>()
+    const own = root ? ownCheckIns(snapshot, options.timeZone()) : new Map<string, string>()
     const away = root ? await awayFor(run) : ''
     return checkInMessage({
       channel,
@@ -603,16 +611,9 @@ export function createCheckIns(options: CheckInsOptions) {
       return { run: await scheduler.runNow(schedule.id), checkIn: view(channelId, schedule) }
     },
 
-    /**
-     * Each sub-channel whose own check-in is on, by id, and when it comes on the home clock ("daily
-     * at 9:00 AM"): Everything names these in a line instead of listing what they have.
-     */
+    /** Each channel under Everything whose own check-in is on, and when it comes, for the channels tool's list. */
     async ownCheckIns(): Promise<Map<string, string>> {
-      const zone = options.timeZone()
-      return new Map((await scheduler.read()).schedules.flatMap((schedule) => {
-        const channelId = channelIdOf(schedule)
-        return schedule.enabled && channelId && channelId !== EVERYTHING_CHANNEL_ID ? [[channelId, ruleWords(schedule.rule, zone)] as const] : []
-      }))
+      return ownCheckIns(await scheduler.read(), options.timeZone())
     },
 
     /** A deleted channel's check-in goes with it, and its runs. */

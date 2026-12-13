@@ -284,25 +284,39 @@ test('To do leads with overdue, then the soonest due, then the newest undated', 
   assert.deepEqual(rowFor(view, 'Task overdue').todo.due, { label: 'Overdue', overdue: true, inDays: -2 })
 })
 
-test('Today leaves out to-dos due after today and what was resolved before today; All shows them', () => {
+test('Today leaves out to-dos due more than a week out that were added before today, and what was resolved before today; All shows them', () => {
   const input = {
     todos: [
       todo('today', { dueAtIso: dayAt(0) }),
       todo('overdue', { dueAtIso: dayAt(-1) }),
       todo('undated'),
-      todo('later', { dueAtIso: dayAt(3) }),
+      todo('this-week', { dueAtIso: dayAt(5), createdAtIso: new Date(NOW - 3 * 24 * 3600_000).toISOString() }),
+      todo('later', { dueAtIso: dayAt(10), createdAtIso: new Date(NOW - 3 * 24 * 3600_000).toISOString() }),
       todo('ticked-now', { completedAtIso: new Date(NOW - 60_000).toISOString() }),
       todo('ticked-long-ago', { completedAtIso: new Date(NOW - 3 * 24 * 3600_000).toISOString() }),
     ],
   }
   const today = tasksFor(input, { filter: 'today' })
-  assert.deepEqual(openTitles(today), ['Task overdue', 'Task today', 'Task undated'])
+  assert.deepEqual(openTitles(today), ['Task overdue', 'Task today', 'Task this-week', 'Task undated'], 'due this week stays in sight before its day')
   assert.deepEqual(resolvedTitles(today), ['Task ticked-now'])
   assert.equal(today.hiddenToday, 2, '"2 more in All"')
   const all = tasksFor(input, { filter: 'all' })
-  assert.deepEqual(openTitles(all), ['Task overdue', 'Task today', 'Task later', 'Task undated'])
+  assert.deepEqual(openTitles(all), ['Task overdue', 'Task today', 'Task this-week', 'Task later', 'Task undated'])
   assert.deepEqual(resolvedTitles(all), ['Task ticked-now', 'Task ticked-long-ago'])
   assert.equal(all.hiddenToday, 0)
+})
+
+test("a to-do a chat added today shows in Today even when it's due later, so Jo sees what was just added", () => {
+  const input = {
+    todos: [
+      todo('rental', { text: 'Book the Nagano rental car', dueAtIso: dayAt(8), createdAtIso: minutesAgo(5) }),
+      todo('hotel', { text: 'Keep or cancel DDD Hotel Tokyo', dueAtIso: dayAt(46), createdAtIso: minutesAgo(5) }),
+      todo('older', { text: 'Renew the passport', dueAtIso: dayAt(8), createdAtIso: new Date(NOW - 2 * 24 * 3600_000).toISOString() }),
+    ],
+  }
+  const today = tasksFor(input, { filter: 'today' })
+  assert.deepEqual(openTitles(today), ['Book the Nagano rental car', 'Keep or cancel DDD Hotel Tokyo'], 'added today, so shown; the older one due later waits in All')
+  assert.equal(today.hiddenToday, 1)
 })
 
 test('Everything shows every task; a channel shows its own tasks and the cards its chat and its tasks posted', () => {

@@ -223,7 +223,7 @@ const props = defineProps<{
  * matters today and says how many more All holds at the end of the list.
  */
 const FILTER_OPTIONS: SheetOption[] = [
-  { value: 'today', label: 'Today', description: 'What needs you, what’s at work, and what moved today' },
+  { value: 'today', label: 'Today', description: 'What needs you, what’s at work, what’s due this week, and what’s new today' },
   { value: 'all', label: 'All', description: 'Every open task, and Resolved by day' },
 ]
 

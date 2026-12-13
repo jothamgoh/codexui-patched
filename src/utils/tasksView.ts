@@ -36,6 +36,8 @@ import type { RepeatTiming } from './schedulesView'
  */
 
 export type TasksFilter = 'today' | 'all'
+/** Today shows Jo's own to-dos due within this many days, so a deadline is in sight before its day. */
+export const DUE_SOON_DAYS = 7
 
 /**
  * A task row's state: its chat's, as the bell names it, or Idle, Duet's dotted grey ring: started,
@@ -417,7 +419,9 @@ export function restingRepeatLine(todo: TodoItem, row: TaskRow, timing: RepeatTi
 }
 
 /** An open row and where it goes; a repeating one sorts by its next run (`nextAt`) and shows in Today when it runs or ran today. */
-type Ranked = { rank: TaskRank; channelId: string; row: TaskRow; updatedAt: number; nextAt?: number; today?: boolean }
+type Ranked = { rank: TaskRank; channelId: string; row: TaskRow; updatedAt: number; nextAt?: number; today?: boolean
+  /** When a to-do was added, in ms: one added today shows in Today, whenever it's due. */
+  addedAt?: number }
 
 /**
  * Within a rank, most recent first; pressing (urgent and high) cards lead what needs Jo and what is
@@ -445,9 +449,9 @@ function sameRankOrder(left: Ranked, right: Ranked): number {
  * - Idle: started tasks whose chat is at rest with nothing new for Jo, last of all.
  * Within each, most recently updated first. Everything's screen shows every channel's rows in this
  * one order, as Duet's list does, each from another channel tagged with it; a card belongs to the
- * channel whose chat, or whose task's chat, posted it. Resolved rows come apart, newest first. Today leaves out to-dos due after
- * today, repeats that neither run nor ran today, Idle tasks that last moved before today, and what
- * was resolved before today; All shows them.
+ * channel whose chat, or whose task's chat, posted it. Resolved rows come apart, newest first. Today leaves out to-dos due more
+ * than a week out that were added before today, repeats that neither run nor ran today, Idle tasks
+ * that last moved before today, and what was resolved before today; All shows them.
  */
 export function buildTasks(input: TasksInput): TasksView {
   const { scope, now } = input
@@ -536,7 +540,7 @@ export function buildTasks(input: TasksInput): TasksView {
     const timing = input.repeats?.get(item.id)
     if (timing && restsBetweenRuns(item, row)) ranked.push(resting(item, row, timing))
     else if (row.state === 'done') resolved.push(row)
-    else ranked.push({ rank: todoRank(item, row), channelId: todoChannelId(item), row: timing ? { ...row, todo: { ...row.todo, repeat: repeatWords(timing, now, zone, false) } } : row, updatedAt: timeOrZero(item.updatedAtIso) })
+    else ranked.push({ rank: todoRank(item, row), channelId: todoChannelId(item), row: timing ? { ...row, todo: { ...row.todo, repeat: repeatWords(timing, now, zone, false) } } : row, updatedAt: timeOrZero(item.updatedAtIso), addedAt: timeOrZero(item.createdAtIso) })
   }
   for (const item of scopedTodos) {
     if (!item.completedAtIso) continue
@@ -564,9 +568,11 @@ export function buildTasks(input: TasksInput): TasksView {
     hiddenToday += rows.length - kept.length
     return kept
   }
-  // Today keeps what's due by today, repeats that run or ran today, and Idle tasks that moved today.
+  // Today keeps to-dos due this week or added today (a chat's new to-dos show where Jo looks, and
+  // "Book the car by Sun 20 Dec" stays in sight before its day, as Duet's "Due 17 Dec" rows do),
+  // repeats that run or ran today, and Idle tasks that moved today.
   const open = keepToday(ranked, (entry) => {
-    if (entry.rank === 'todo') return (entry.row.todo?.due?.inDays ?? 0) <= 0
+    if (entry.rank === 'todo') return (entry.row.todo?.due?.inDays ?? 0) <= DUE_SOON_DAYS || localDay(entry.addedAt ?? 0) >= today
     if (entry.rank === 'repeating') return entry.today === true
     if (entry.rank === 'idle') return localDay(timeOrZero(entry.row.at)) >= today
     return true

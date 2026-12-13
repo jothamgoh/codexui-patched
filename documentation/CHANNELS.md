@@ -156,7 +156,10 @@ ready, until the user clears it with ✓ or a swipe; `review: false` closes a
 chore with nothing to look at at once, as `complete` from any other chat does.
 When the user must sign off on something that can't be undone, the chat also
 posts a review card: approving it marks the task done; asking for changes or
-rejecting leaves it open. A done task records who ticked it off: its Resolved
+rejecting leaves it open. Opening a result leaves it Ready for review, as Duet
+keeps unopened results for days; the user writing into the task's chat puts it
+back to work, and a reply that flags nothing new leaves it Idle, Duet's dotted
+grey ring: open, with its line, and nothing new for the user. A done task records who ticked it off: its Resolved
 row says "Done by you" or "Done", and its page names the chat ("Done by
 Everything"). The user writing into a done task's chat opens it again, so the
 chat finishes it again once that is handled; notes and `[From …]` messages do

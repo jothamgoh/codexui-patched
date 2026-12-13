@@ -36,9 +36,21 @@ import type { RepeatTiming } from './schedulesView'
 
 export type TasksFilter = 'today' | 'all'
 
-/** Where an open row stands, top to bottom. */
-export type TaskRank = 'needs_you' | 'working' | 'queued' | 'ready' | 'repeating' | 'todo' | 'suggested'
-export const TASK_RANKS: readonly TaskRank[] = ['needs_you', 'working', 'queued', 'ready', 'repeating', 'todo', 'suggested']
+/**
+ * A task row's state: its chat's, as the bell names it, or Idle, Duet's dotted grey ring: started,
+ * its chat at rest, and nothing new flagged for Jo. Ready for review is a result he hasn't cleared;
+ * once he replies and the chat answers without flagging a new one, the task is Idle.
+ */
+export type TaskState = InboxState | 'idle'
+export const TASK_STATE_LABELS: Readonly<Record<TaskState, string>> = { ...INBOX_STATE_LABELS, idle: 'Idle' }
+export const TASK_STATE_TONES: Readonly<Record<TaskState, InboxTone>> = { ...INBOX_STATE_TONES, idle: 'quiet' }
+
+/** Where an open row stands, top to bottom: what needs Jo first, what needs nothing (Idle) last. */
+export type TaskRank = 'needs_you' | 'working' | 'queued' | 'ready' | 'repeating' | 'todo' | 'suggested' | 'idle'
+export const TASK_RANKS: readonly TaskRank[] = ['needs_you', 'working', 'queued', 'ready', 'repeating', 'todo', 'suggested', 'idle']
+
+/** How long a started task whose chat the page doesn't know yet reads as "Working · Just started". */
+const JUST_STARTED_MS = 2 * 60 * 1000
 
 /**
  * Where a to-do is, so nobody wonders whether it ran: Jo's own to do; a chat's idea waiting for
@@ -73,7 +85,7 @@ export type TaskCard = { item: InboxItem; options: InboxOptionView[]; thumbnail:
 export type TaskRow = {
   key: string
   title: string
-  state: InboxState
+  state: TaskState
   /** The state word before the line, such as "Ready for review"; '' for an idea, whose lightbulb says it. */
   stateLabel: string
   /**
@@ -219,6 +231,14 @@ export type TaskQuestion = { title: string; at: string; unread: boolean }
 type TodoRowFacts = Pick<TaskRow, 'state' | 'stateLabel' | 'update' | 'at' | 'unread'> & Partial<Pick<TaskRow, 'lookupThreadId' | 'resolvedAt'>>
 
 /**
+ * A task started a moment ago whose chat the page doesn't list yet, nor has written a word: Duet's
+ * "Working · Just started", rather than Idle until the chat list catches up.
+ */
+function justStarted(todo: TodoItem, line: string, now: number | undefined): boolean {
+  return now !== undefined && !line && todo.updates.length === 0 && now - (Date.parse(todo.updatedAtIso) || 0) < JUST_STARTED_MS
+}
+
+/**
  * What a to-do's row says, by its stage. Every line speaks to the user about what matters now, and
  * names no chat and no tool; the line its chat wrote (headline) leads wherever it fits:
  * - an idea: its line, else why it matters: its note's first sentence, which leaves what the chat
@@ -229,9 +249,13 @@ type TodoRowFacts = Pick<TaskRow, 'state' | 'stateLabel' | 'update' | 'at' | 'un
  * - needs you: the exact question or approval its chat waits on, else its open decision card;
  * - failed: what went wrong;
  * - ready for review: what is ready (its line), else its chat's last reply;
+ * - idle, its chat at rest with nothing new flagged: its line, else its chat's last reply. Opening a
+ *   result leaves it Ready for review, as Duet keeps unopened results for days; Jo replying puts it
+ *   back to work, and an answer that flags nothing new leaves it Idle;
  * - done: "Done by you" or "Done".
+ * `now` lets a task started a moment ago, whose chat isn't listed yet, say "Just started".
  */
-export function todoRowFacts(todo: TodoItem, chat: ChatStatus | null, question: TaskQuestion | null = null): TodoRowFacts {
+export function todoRowFacts(todo: TodoItem, chat: ChatStatus | null, question: TaskQuestion | null = null, now?: number): TodoRowFacts {
   const line = todo.headline?.text ?? ''
   const working = line || todo.updates.at(-1)?.text || ''
   const quiet = { at: '', unread: false }
@@ -269,7 +293,9 @@ export function todoRowFacts(todo: TodoItem, chat: ChatStatus | null, question: 
   if (status.state === 'failed') return { state: 'failed', stateLabel: INBOX_STATE_LABELS.failed, update: status.update, at: status.at, unread: status.unread, ...looked(status.update) }
   const update = line || status.update
   if (todo.readyAtIso) return { state: 'ready', stateLabel: INBOX_STATE_LABELS.ready, update, at: todo.readyAtIso, unread: status.unread, ...looked(update) }
-  return { state: status.state, stateLabel: INBOX_STATE_LABELS[status.state], update, at: status.at, unread: status.unread, ...looked(update) }
+  if (status.state === 'started' && justStarted(todo, line, now)) return { state: 'working', stateLabel: INBOX_STATE_LABELS.working, update: 'Just started', at: todo.updatedAtIso, unread: false }
+  // Its chat finished a reply, or isn't loaded, and flagged nothing new: Idle, with its line.
+  return { state: 'idle', stateLabel: TASK_STATE_LABELS.idle, update, at: status.at || todo.updatedAtIso, unread: status.unread, ...looked(update) }
 }
 
 /** The row of one to-do: its title, its stage, and what todoRowFacts says of it. */
@@ -277,7 +303,7 @@ function taskTodoRow(todo: TodoItem, chatStatus: TasksInput['chatStatus'], now: 
   const title = normalizeActivityLabel(todo.text) || 'Untitled task'
   const stage = taskStage(todo)
   const chat = stage === 'chat' && todo.threadId ? chatStatus(todo.threadId, title) : null
-  const facts = todoRowFacts(todo, chat, question)
+  const facts = todoRowFacts(todo, chat, question, now)
   return {
     key: `todo:${todo.id}`,
     title,
@@ -294,24 +320,25 @@ function todoRank(todo: TodoItem, row: TaskRow): TaskRank {
   const stage = row.todo?.stage ?? taskStage(todo)
   if (stage === 'todo' || stage === 'suggested' || stage === 'queued') return stage
   if (row.state === 'needs_ok' || row.state === 'needs_answer' || row.state === 'failed') return 'needs_you'
+  if (row.state === 'idle') return 'idle'
   return row.state === 'working' ? 'working' : 'ready'
 }
 
-/** A task's state as a chat that follows it names it: "Working", "Ready for review", "Done". */
+/** A task's state as a chat that follows it names it: "Working", "Ready for review", "Idle", "Done". */
 export function taskLiveState(row: Pick<TaskRow, 'state' | 'stateLabel'>): { label: string; tone: InboxTone } {
-  return { label: row.stateLabel, tone: INBOX_STATE_TONES[row.state] }
+  return { label: row.stateLabel, tone: TASK_STATE_TONES[row.state] }
 }
 
 /**
  * Whether a task that repeats rests between runs, quiet in Repeating: done (its last result
- * cleared, or a run with nothing new), or not started. A run at work, waiting on the user or
- * failed, a result waiting for review, or a reply that ended without finishing shows in its
- * state's group instead.
+ * cleared, or a run with nothing new), not started, or Idle, a reply that ended without flagging
+ * anything new. A run at work, waiting on the user or failed, or a result waiting for review shows
+ * in its state's group instead.
  */
 function restsBetweenRuns(todo: TodoItem, row: TaskRow): boolean {
   if (todo.completedAtIso || row.state === 'done') return true
   const rank = todoRank(todo, row)
-  return rank === 'todo' || rank === 'suggested'
+  return rank === 'todo' || rank === 'suggested' || rank === 'idle'
 }
 
 /** A repeating task's repeat as its row and page say it: "daily at 8:45 AM", "next tomorrow", "Next run tomorrow 8:45 AM". */
@@ -361,11 +388,13 @@ function sameRankOrder(left: Ranked, right: Ranked): number {
  * - Repeating: tasks that repeat, between runs, the soonest next run first. A run's task is open
  *   in its chat's group while the run is live, never in both: done, or not started, it is here.
  * - To do: Jo's own to-dos not started, dated first and soonest due first.
- * - Suggested: what chats suggested and Jo has not started, always last.
+ * - Suggested: what chats suggested and Jo has not started.
+ * - Idle: started tasks whose chat is at rest with nothing new for Jo, last of all.
  * Within each, most recently updated first. Everything's screen groups the rows by channel, in the
  * drawer's order with Everything's own first; a card belongs to the channel whose chat, or whose
  * task's chat, posted it. Resolved rows come apart, newest first. Today leaves out to-dos due after
- * today, repeats that neither run nor ran today, and what was resolved before today; All shows them.
+ * today, repeats that neither run nor ran today, Idle tasks that last moved before today, and what
+ * was resolved before today; All shows them.
  */
 export function buildTasks(input: TasksInput): TasksView {
   const { scope, now } = input
@@ -482,9 +511,13 @@ export function buildTasks(input: TasksInput): TasksView {
     hiddenToday += rows.length - kept.length
     return kept
   }
-  const open = keepToday(ranked, (entry) => (
-    entry.rank === 'todo' ? (entry.row.todo?.due?.inDays ?? 0) <= 0 : entry.rank === 'repeating' ? entry.today === true : true
-  ))
+  // Today keeps what's due by today, repeats that run or ran today, and Idle tasks that moved today.
+  const open = keepToday(ranked, (entry) => {
+    if (entry.rank === 'todo') return (entry.row.todo?.due?.inDays ?? 0) <= 0
+    if (entry.rank === 'repeating') return entry.today === true
+    if (entry.rank === 'idle') return localDay(timeOrZero(entry.row.at)) >= today
+    return true
+  })
   const shownResolved = keepToday(resolved, (row) => localDay(timeOrZero(row.resolvedAt)) >= today)
 
   const ordered = TASK_RANKS.flatMap((rank) => {

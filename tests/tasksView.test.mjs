@@ -134,7 +134,7 @@ const resolvedTitles = (view) => view.resolved.map((row) => row.title)
 const sectionTitles = (view) => view.sections.map((section) => [section.channelId, section.rows.map((row) => row.title)])
 const rowFor = (view, title) => [...view.sections.flatMap((section) => section.rows), ...view.resolved].find((row) => row.title === title)
 
-test('Tasks run Needs you, Working, Ready for review, To do, then Suggested, with Resolved apart, and every kind of row says its state', () => {
+test('Tasks run Needs you, Working, Ready for review, To do, Suggested, then Idle, with Resolved apart, and every kind of row says its state', () => {
   const threads = [
     thread('run', { title: 'Run chat', inProgress: true, updatedAtIso: minutesAgo(1) }),
     thread('ask', { title: 'Ask chat', inProgress: true, updatedAtIso: minutesAgo(2) }),
@@ -165,10 +165,11 @@ test('Tasks run Needs you, Working, Ready for review, To do, then Suggested, wit
   assert.deepEqual(openTitles(view), [
     'Pick a plan', 'Which day?',
     'Run the tests',
-    'Unsubscribe list', 'Write the report', 'Rain on Saturday',
+    'Unsubscribe list', 'Rain on Saturday',
     'Renew the domain',
     'Clean up the Mac mini',
-  ], 'needs Jo (a task waiting on him, a decision), working, ready (reviews, FYIs and finished tasks), his own to-dos, suggestions last; newest first within each')
+    'Write the report',
+  ], 'needs Jo (a task waiting on him, a decision), working, ready (reviews and FYIs), his own to-dos, suggestions, then a task whose chat finished with nothing new; newest first within each')
   assert.deepEqual(resolvedTitles(view), ['Draft the plan', 'Which room?'], 'ticked-off tasks and answered cards, newest first')
   assert.deepEqual(view.sections.map((section) => section.channelId), ['everything'], 'without channels, all of it is Everything’s')
   assert.equal(tasksNeedingYou(view), 2)
@@ -176,7 +177,7 @@ test('Tasks run Needs you, Working, Ready for review, To do, then Suggested, wit
   const line = (title) => { const row = rowFor(view, title); return [row.state, row.stateLabel, row.update] }
   assert.deepEqual(line('Run the tests'), ['working', 'Working', ''], "a working task never says its chat's tool step")
   assert.deepEqual(line('Pick a plan'), ['needs_answer', 'Needs your answer', 'Team or Enterprise?'])
-  assert.deepEqual(line('Write the report'), ['ready', 'Ready for review', 'Report written.'])
+  assert.deepEqual(line('Write the report'), ['idle', 'Idle', 'Report written.'], 'its chat finished without flagging a result: Idle, with its last reply')
   assert.deepEqual(line('Clean up the Mac mini'), ['todo', '', 'Friday’s review left steps you can do.'], 'an idea says why it matters, with no state word')
   assert.deepEqual(line('Draft the plan'), ['done', 'Done', 'Done'], 'a to-do done before who did it was kept names nobody')
   assert.deepEqual(line('Which day?'), ['needs_answer', 'Needs your answer', 'Monday, so the week starts with it.'])
@@ -187,6 +188,48 @@ test('Tasks run Needs you, Working, Ready for review, To do, then Suggested, wit
   assert.deepEqual(rowFor(view, 'Which day?').card.options.map((option) => option.label), ['Monday', 'Friday'], 'a decision is answered from its row')
   assert.equal(rowFor(view, 'Renew the domain').todo.due.label, 'Tomorrow')
   assert.equal(rowFor(view, 'Run the tests').todo.started, true)
+})
+
+test("Idle: opening a result leaves it Ready for review; Jo's reply puts it to work, and an answer that flags nothing new leaves it Idle, last in the list", () => {
+  const result = { text: 'The JR Fit at Iiyama is cheapest, S$419 for the week', atIso: minutesAgo(30) }
+  const base = todo('rental', { text: 'Book the Nagano rental car', threadId: 'rental-chat', suggestedByThreadId: 'c' })
+  const others = [todo('own', { text: 'Renew the domain' }), todo('idea', { text: 'Compare ski passes', suggestedByThreadId: 'c' })]
+  const stateOf = (todos, chat, filter = 'all') => {
+    const view = tasksFor({ threads: [thread('rental-chat', chat)], todos: [...todos, ...others] }, { filter })
+    const row = rowFor(view, 'Book the Nagano rental car')
+    return { line: row ? [row.state, row.stateLabel, row.update, row.unread] : null, order: openTitles(view), hidden: view.hiddenToday }
+  }
+
+  // A result Jo hasn't looked at, then has: Ready for review either way, only its dot goes.
+  const ready = { ...base, readyAtIso: minutesAgo(30), headline: result }
+  assert.deepEqual(stateOf([ready], { updatedAtIso: minutesAgo(30), unread: true }).line, ['ready', 'Ready for review', result.text, true])
+  assert.deepEqual(stateOf([ready], { updatedAtIso: minutesAgo(30), unread: false }).line, ['ready', 'Ready for review', result.text, false], 'opening it is not reviewing it: Duet keeps unopened and opened results Ready')
+
+  // Jo replies: the lifecycle clears the line and the wait for review, and the chat works.
+  assert.deepEqual(stateOf([base], { updatedAtIso: minutesAgo(1), inProgress: true }).line, ['working', 'Working', '', false])
+
+  // The chat answers without flagging a new result: its reply's first sentence is the line.
+  const answered = { ...base, headline: { text: 'The Toyota is S$29 more, with the same snow tyres.', atIso: minutesAgo(1) } }
+  const idle = stateOf([answered], { updatedAtIso: minutesAgo(1), unread: true })
+  assert.deepEqual(idle.line, ['idle', 'Idle', 'The Toyota is S$29 more, with the same snow tyres.', true], 'not Working, not blank: Idle with its line, and a dot until Jo reads the answer')
+  assert.deepEqual(idle.order, ['Renew the domain', 'Compare ski passes', 'Book the Nagano rental car'], 'it needs nothing from Jo, so it comes after his own to-dos and ideas')
+
+  // Today keeps an Idle task that moved today; one that rested since yesterday waits in All.
+  assert.deepEqual(stateOf([answered], { updatedAtIso: minutesAgo(1) }, 'today').order.at(-1), 'Book the Nagano rental car')
+  const yesterday = stateOf([answered], { updatedAtIso: minutesAgo(60 * 30) }, 'today')
+  assert.deepEqual([yesterday.order.includes('Book the Nagano rental car'), yesterday.hidden], [false, 1], '"1 more in All"')
+
+  // A new result flagged again: Ready for review.
+  assert.equal(stateOf([{ ...answered, readyAtIso: minutesAgo(0) }], { updatedAtIso: minutesAgo(0) }).line[0], 'ready')
+})
+
+test('a task started a moment ago, whose chat the page does not list yet, says "Working · Just started"; later, Idle', () => {
+  const started = todo('t', { text: 'Research Nagano', threadId: 'claude-new', updatedAtIso: minutesAgo(1) })
+  const row = (fields, threads = []) => rowFor(tasksFor({ threads, todos: [{ ...started, ...fields }] }), 'Research Nagano')
+  assert.deepEqual([row({}).state, row({}).stateLabel, row({}).update], ['working', 'Working', 'Just started'])
+  assert.deepEqual([row({ updatedAtIso: minutesAgo(5) }).state, row({ updatedAtIso: minutesAgo(5) }).stateLabel], ['idle', 'Idle'], 'a chat still unknown minutes later runs nothing')
+  assert.equal(row({ headline: { text: 'Reading Nagano ski guides', atIso: minutesAgo(1) } }).state, 'idle', 'a chat that wrote a line is not just starting')
+  assert.deepEqual([row({}, [thread('claude-new', { inProgress: true })]).state, row({}, [thread('claude-new', { inProgress: true })]).update], ['working', ''], 'once the page knows the chat, its own state')
 })
 
 test('a started task whose chat was marked done is resolved until it is ticked off', () => {
@@ -332,7 +375,7 @@ test('a chat that follows tasks ends its feed with the ones at work, and names t
     'followed and at work; a finished one or one nobody follows is not live here')
   assert.deepEqual(runningTasksFor('work-chat', WORK, todos, rows).map((row) => row.title), ['Ship the cache'], 'a channel holds its own tasks')
   assert.deepEqual(runningTasksFor('rental-chat', null, todos, rows), [], 'a task never follows itself')
-  assert.deepEqual(taskLiveState(rows.get('quiet')), { label: 'Ready for review', tone: 'ready' })
+  assert.deepEqual(taskLiveState(rows.get('quiet')), { label: 'Idle', tone: 'quiet' })
   assert.deepEqual(taskLiveState(rows.get('rental')), { label: 'Working', tone: 'working' })
 })
 
@@ -342,7 +385,7 @@ const CHANNELS = [
   { id: TRIP, threadId: 'trip-chat' },
 ]
 
-test('in every channel, suggestions come last; within each place the most recently updated comes first', () => {
+test('in every channel, suggestions come after Jo\'s own and Idle last; within each place the most recently updated comes first', () => {
   const threads = [thread('busy', { inProgress: true, updatedAtIso: minutesAgo(9) }), thread('fresh', { updatedAtIso: minutesAgo(50) })]
   const view = tasksFor({
     threads,
@@ -356,9 +399,9 @@ test('in every channel, suggestions come last; within each place the most recent
     cards: [card('which', { title: 'Which lodge?', threadId: 'trip-chat', createdAtIso: minutesAgo(70) })],
     channels: CHANNELS,
   }, { scope: { channelId: TRIP, channelThreadId: 'trip-chat' } })
-  assert.deepEqual(sectionTitles(view), [[TRIP, ['Which lodge?', 'Book the car', 'Compare passes', 'Buy snow chains', 'Old idea, just updated', 'New idea']]],
-    "one list, no channel header: needs you, working, ready, Jo's own, then the suggestions, the one updated last first")
-  assert.deepEqual(view.sections[0].rows.slice(-2).map((row) => row.todo.started), [false, false])
+  assert.deepEqual(sectionTitles(view), [[TRIP, ['Which lodge?', 'Book the car', 'Buy snow chains', 'Old idea, just updated', 'New idea', 'Compare passes']]],
+    "one list, no channel header: needs you, working, Jo's own, the suggestions (the one updated last first), then Idle")
+  assert.deepEqual(view.sections[0].rows.slice(-3).map((row) => [row.todo.started, row.state]), [[false, 'todo'], [false, 'todo'], [true, 'idle']])
 })
 
 test("Everything groups the rows by channel: its own first, then the drawer's order; cards go with the channel of the chat that posted them", () => {
@@ -514,11 +557,10 @@ test('a repeating task rests in Repeating between runs, after Ready for review a
 
   assert.deepEqual(openTitles(view), [
     'Job radar',
-    'Water the plants',
-    'Tidy the inbox', 'Weekly report',
+    'Tidy the inbox', 'Water the plants', 'Weekly report',
     'Renew the domain',
     'Clean up the Mac mini',
-  ], 'working, ready for review, then what repeats, soonest next run first, then to-dos and suggestions')
+  ], 'working, then what repeats, soonest next run first, then to-dos and suggestions')
   assert.deepEqual(resolvedTitles(view), ['Draft the plan'], 'a done task that repeats waits for its next run instead of resolving')
   const all = [...view.sections.flatMap((section) => section.rows), ...view.resolved].map((row) => row.key)
   assert.equal(new Set(all).size, all.length, 'no task has two rows')
@@ -527,7 +569,7 @@ test('a repeating task rests in Repeating between runs, after Ready for review a
   assert.deepEqual(line('Tidy the inbox'), ['', '', { when: 'daily at 8:45 AM', next: 'tomorrow', nextRun: 'Next run tomorrow 8:45 AM', resting: true, failed: null }], 'never ran with a line: only when it runs next, once, not its schedule as well')
   assert.deepEqual(line('Weekly report'), ['', '', { when: 'every Monday at 9:00 AM', next: 'Mon', nextRun: 'Next run Mon 9:00 AM', resting: true, failed: null }], 'an idea that repeats is started by its first run')
   assert.deepEqual(line('Job radar'), ['Working', 'Reading 3 job boards', { when: 'daily at 8:45 AM', next: 'tomorrow', nextRun: 'Next run tomorrow 8:45 AM', resting: false, failed: null }], 'a live run is its chat\'s row, marked as a repeat')
-  assert.deepEqual(line('Water the plants').slice(0, 2), ['Ready for review', 'Watered all six; the fern needs a bigger pot.'])
+  assert.deepEqual([rowFor(view, 'Water the plants').stateLabel, rowFor(view, 'Water the plants').todo.repeat.resting], ['', true], 'a run that ended flagging nothing new is Idle: it rests in Repeating, not in Ready for review')
   const inbox = rowFor(view, 'Tidy the inbox')
   assert.deepEqual([inbox.at, inbox.resolvedAt, inbox.todo.startable, inbox.todo.due], [sgtIso('2026-12-12T08:45:00'), undefined, false, null], 'its time is its last run')
   assert.equal(rowFor(view, 'Weekly report').todo.startable, false, 'its runs start it')
@@ -651,8 +693,9 @@ test("every state's row says one line for the user: its chat's line where it fit
   assert.deepEqual(facts({ threadId: 'x', headline: headline('Booking the car') }, chat('failed', { update: 'Claude was too busy to answer (error 529).' })), ['failed', 'Failed', 'Claude was too busy to answer (error 529).'], 'failed: what went wrong')
   assert.deepEqual(facts({ threadId: 'x', readyAtIso: minutesAgo(4), headline: headline('Your unsubscribe reply to Citibank is ready to send') }, chat('ready', { update: '## Newsletters' })), ['ready', 'Ready for review', 'Your unsubscribe reply to Citibank is ready to send'], "ready for review: what's ready")
   assert.deepEqual(facts({ threadId: 'x', readyAtIso: minutesAgo(4) }, chat('ready', { update: 'Your list for Saturday is ready.' })), ['ready', 'Ready for review', 'Your list for Saturday is ready.'], "ready for review with no line: its chat's last reply")
-  assert.deepEqual(facts({ threadId: 'x', headline: headline('Six new roles came in overnight.') }, chat('ready', { update: 'Job radar Mon 14 Dec Six new roles came in overnight.' })), ['ready', 'Ready for review', 'Six new roles came in overnight.'], "a reply's first plain sentence, kept as its line, over the flattened reply with its heading")
-  assert.deepEqual(facts({ threadId: 'x', headline: headline('Still here') }, null), ['started', 'Started', 'Still here'], 'a chat not loaded yet')
+  assert.deepEqual(facts({ threadId: 'x', headline: headline('Six new roles came in overnight.') }, chat('ready', { update: 'Job radar Mon 14 Dec Six new roles came in overnight.' })), ['idle', 'Idle', 'Six new roles came in overnight.'], "idle: a reply's first plain sentence, kept as its line, over the flattened reply with its heading")
+  assert.deepEqual(facts({ threadId: 'x' }, chat('ready', { update: 'The dentist opens at 9 AM.' })), ['idle', 'Idle', 'The dentist opens at 9 AM.'], "idle with no line: its chat's last reply")
+  assert.deepEqual(facts({ threadId: 'x', headline: headline('Still here') }, null), ['idle', 'Idle', 'Still here'], 'a chat not loaded yet, which runs nothing')
 
   // Worked on in a chat that took it on itself.
   assert.deepEqual(facts({ threadId: 'main', runHere: true, headline: headline('Drafting day one') }, chat('ready')), ['working', 'Working', 'Drafting day one'])

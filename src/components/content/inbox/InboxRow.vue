@@ -74,7 +74,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { Check, MoreHorizontal, RotateCcw, X } from '@lucide/vue'
-import { INBOX_STATE_TONES, type InboxState } from '../../../utils/notificationActivity'
+import { TASK_STATE_TONES, type TaskState } from '../../../utils/tasksView'
 import InboxGlyph from './InboxGlyph.vue'
 import { useRowGestures } from './useRowGestures'
 
@@ -85,7 +85,7 @@ import { useRowGestures } from './useRowGestures'
  * done; with a mouse the same show as buttons on hover, and the … button is always there.
  */
 const props = withDefaults(defineProps<{
-  state: InboxState
+  state: TaskState
   stateLabel: string
   title: string
   update?: string
@@ -112,7 +112,7 @@ const emit = defineEmits<{
   (event: 'toggleDone'): void
 }>()
 
-const tone = computed(() => INBOX_STATE_TONES[props.state])
+const tone = computed(() => TASK_STATE_TONES[props.state])
 
 const gestures = useRowGestures({
   canLongPress: () => props.hasActions,

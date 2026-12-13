@@ -619,12 +619,12 @@ import { useTodos } from './composables/useTodos'
 import { EVERYTHING_CHANNEL_ID, type Channel } from './types/channels'
 import { backAction, chatRoute, phoneTabFor, returnOverlayFrom, type PhoneTab } from './utils/appRoutes'
 import { headName, type TaskMessageSender } from './utils/taskMessages'
-import { buildTasks, EVERYTHING_SCOPE, restingRepeatLine, taskDoneByLabel, tasksNeedingYou } from './utils/tasksView'
+import { buildTasks, EVERYTHING_SCOPE, restingRepeatLine, TASK_STATE_TONES, taskDoneByLabel, tasksNeedingYou } from './utils/tasksView'
 import { useSchedules } from './composables/useSchedules'
 import { useThreadDone } from './composables/useThreadDone'
 import { useInboxCards } from './composables/useInboxCards'
 import { useRelativeTimeClock } from './composables/useRelativeTimeClock'
-import { chatStatusReader, INBOX_STATE_TONES, shownInboxCards } from './utils/notificationActivity'
+import { chatStatusReader, shownInboxCards } from './utils/notificationActivity'
 import { refreshProviderHealth } from './composables/useProviderHealth'
 import BottomSheet from './components/ui/sheet/BottomSheet.vue'
 import { useChatDetailsSheet } from './composables/useChatDetailsSheet'
@@ -1114,7 +1114,7 @@ const taskHeaderState = computed(() => {
   if (routeTaskResting.value) return { label: routeTaskResting.value.label, tone: 'quiet' as const }
   if (todo.completedAtIso) return { label: taskDoneByLabel(todo, chatTitleFor), tone: 'quiet' as const }
   const row = taskStates.rowsById.value.get(todo.id)
-  return row ? { label: row.stateLabel, tone: INBOX_STATE_TONES[row.state] } : null
+  return row ? { label: row.stateLabel, tone: TASK_STATE_TONES[row.state] } : null
 })
 /** The task's line for Jo, as its row says it; else "3 updates" once it has some. */
 const taskHeaderDetail = computed(() => {

@@ -26,8 +26,8 @@ cards). Most of it is read on a phone, in passing.
 ## Group by what it needs from you
 
 Lists run by what each thing needs from you, not by what kind of thing it is: Needs you first, then
-Working, then Ready for review, then the rest (your own to-dos, suggestions, Earlier, Resolved).
-Each row says its own state.
+Working, then Ready for review, then the rest (your own to-dos, suggestions, Idle tasks, Earlier,
+Resolved). Each row says its own state.
 
 | Status word | Means |
 |---|---|
@@ -37,6 +37,7 @@ Each row says its own state.
 | Working | Replying now, or working on a task |
 | Queued | A chat starts it once it can |
 | Ready for review | Finished; look it over or sign it off |
+| Idle | A started task at rest, with nothing new for you; it comes after the rest |
 | No reply needed | A note from a chat; read it, nothing to answer |
 | Failed | Stopped with an error |
 | Finished 2 h ago, Done | Over: the reply ended, or you marked it done |

@@ -90,8 +90,8 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { Check, Hourglass, Lightbulb, Repeat, RotateCcw, Trash2, X } from '@lucide/vue'
-import { INBOX_STATE_TONES, type InboxTone } from '../../../utils/notificationActivity'
-import type { TaskRow, TaskTodo } from '../../../utils/tasksView'
+import type { InboxTone } from '../../../utils/notificationActivity'
+import { TASK_STATE_TONES, type TaskRow, type TaskTodo } from '../../../utils/tasksView'
 import InboxGlyph from '../inbox/InboxGlyph.vue'
 import { useRowGestures } from '../inbox/useRowGestures'
 
@@ -156,7 +156,7 @@ const lineParts = computed<LinePart[]>(() => {
   if (idea.value) return dueParts
   // "Working · Comparing winter cars for 23 to 30 Jan", "Queued · Starts once the current work is done".
   if (todo.value.stage !== 'todo') {
-    const tone = INBOX_STATE_TONES[props.row.state]
+    const tone = TASK_STATE_TONES[props.row.state]
     const state: LinePart[] = props.row.stateLabel ? [{ text: props.row.stateLabel, tone: tone === 'quiet' ? undefined : tone }] : []
     return [...state, ...(props.row.update ? [{ text: props.row.update }] : []), ...(todo.value.started ? [] : dueParts)]
   }

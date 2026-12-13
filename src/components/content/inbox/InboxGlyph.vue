@@ -2,6 +2,7 @@
   <span class="inbox-glyph" :class="`is-${tone}`" aria-hidden="true">
     <svg viewBox="0 0 20 20" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
       <circle v-if="shape === 'ring'" class="inbox-glyph-spin" cx="10" cy="10" r="7.5" stroke-dasharray="3.2 2.7" />
+      <circle v-else-if="shape === 'dotted'" cx="10" cy="10" r="7.5" stroke-width="1.8" stroke-dasharray="0.1 3.8" />
       <template v-else-if="shape === 'filled-check'">
         <circle cx="10" cy="10" r="8.5" fill="currentColor" stroke="none" />
         <path class="inbox-glyph-knock" d="M6.6 10.3l2.3 2.3 4.5-4.8" />
@@ -22,22 +23,23 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
-import { INBOX_STATE_TONES, type InboxState } from '../../../utils/notificationActivity'
+import { TASK_STATE_TONES, type TaskState } from '../../../utils/tasksView'
 
 /**
- * The 20 px status mark that leads an inbox row, as Claude Duet draws it: a turning blue
+ * The 20 px status mark that leads an inbox or task row, as Claude Duet draws it: a turning blue
  * dashed ring while working, an amber ring with a dot when it needs you, a green ring when
- * it is ready for review, a grey filled check once done, and red when it failed. A grey
- * ring is a chat finished long ago and never marked done, or a to-do's chat the inbox
- * knows nothing more about.
+ * it is ready for review, a dotted grey ring for an idle task (nothing new for you), a grey filled
+ * check once done, and red when it failed. A grey ring is a chat finished long ago and never
+ * marked done, or a to-do's chat the inbox knows nothing more about.
  */
-const props = defineProps<{ state: InboxState }>()
+const props = defineProps<{ state: TaskState }>()
 
 const shape = computed(() => ({
   working: 'ring',
   needs_ok: 'dot',
   needs_answer: 'dot',
   ready: 'circle',
+  idle: 'dotted',
   done: 'filled-check',
   finished: 'circle',
   failed: 'alert',
@@ -46,7 +48,7 @@ const shape = computed(() => ({
   started: 'circle',
 } as const)[props.state])
 
-const tone = computed(() => INBOX_STATE_TONES[props.state])
+const tone = computed(() => TASK_STATE_TONES[props.state])
 </script>
 
 <style scoped>

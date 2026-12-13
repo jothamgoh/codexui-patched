@@ -6,10 +6,10 @@ import { useTaskStates } from '../../../composables/useTaskStates'
 import { useTodos } from '../../../composables/useTodos'
 import type { UiThread } from '../../../types/codex'
 import { chatResourceDetail, todoResources } from '../../../utils/inboxTasks'
-import { INBOX_STATE_TONES, type InboxTone } from '../../../utils/notificationActivity'
+import type { InboxTone } from '../../../utils/notificationActivity'
 import { displayFolderPath } from '../../../utils/phoneChrome'
 import { linkFallbackLabel } from '../../../utils/taskLinks'
-import { restingRepeatLine, taskDoneByLabel, taskStage } from '../../../utils/tasksView'
+import { restingRepeatLine, TASK_STATE_TONES, taskDoneByLabel, taskStage } from '../../../utils/tasksView'
 import type { TaskChatState, TaskResourceView } from './TaskBrief.vue'
 import { useTaskChatPlan } from './useTaskChatPlan'
 
@@ -47,7 +47,7 @@ export function useTaskView(todoId: Readonly<Ref<string | null>>, options: { thr
     const item = todo.value
     if (!item?.threadId) return null
     const row = taskStates?.rowsById.value.get(item.id)
-    const state = row ? { label: row.stateLabel, tone: INBOX_STATE_TONES[row.state], update: row.update } : { label: 'Started', tone: 'quiet' as const, update: '' }
+    const state = row ? { label: row.stateLabel, tone: TASK_STATE_TONES[row.state], update: row.update } : { label: 'Started', tone: 'quiet' as const, update: '' }
     return { ...state, agent: item.threadId.startsWith('claude-') ? 'Claude' : 'Codex' }
   })
 
@@ -65,7 +65,7 @@ export function useTaskView(todoId: Readonly<Ref<string | null>>, options: { thr
     if (resting) return { label: resting.label, tone: 'quiet', detail: resting.update }
     if (row.state === 'done' && item.completedAtIso) return { label: taskDoneByLabel(item, chatTitle), tone: 'quiet', detail: '' }
     if (taskStage(item) === 'suggested') return { label: 'Not started', tone: 'quiet', detail: '' }
-    return { label: row.stateLabel, tone: INBOX_STATE_TONES[row.state], detail: row.update }
+    return { label: row.stateLabel, tone: TASK_STATE_TONES[row.state], detail: row.update }
   })
 
   /**

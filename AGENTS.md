@@ -4,7 +4,7 @@
 
 ## Finishing a change
 
-Words people see in the app, and the instructions that shape what chats write, follow `documentation/WRITING.md`.
+Words in the app and in chats' instructions follow `documentation/WRITING.md`; tasks, cards and channels follow `documentation/PRODUCT.md`.
 
 This repository is public. Unless the user asks for a local-only experiment, take each finished change all the way:
 

@@ -1,5 +1,12 @@
 <template>
-  <section class="tasks-screen" aria-label="Tasks">
+  <section class="tasks-screen" :class="`is-${mode}`" aria-label="Tasks">
+    <!-- Wide screens: Duet's "Tasks" heading over the list, with ✕ when it is a panel beside a chat. -->
+    <header v-if="mode !== 'page'" class="tasks-head">
+      <h2 class="tasks-head-title">Tasks</h2>
+      <button v-if="mode === 'panel'" class="tasks-tool tasks-head-close" type="button" aria-label="Close Tasks" title="Close Tasks" @click="emit('close')">
+        <X aria-hidden="true" />
+      </button>
+    </header>
     <div class="tasks-toolbar">
       <form v-if="searching" class="tasks-search" role="search" @submit.prevent>
         <label class="tasks-search-field">
@@ -50,6 +57,11 @@
       </div>
     </BottomSheet>
 
+    <!-- Wide screens: the composer heads the list, as in Duet's panel. -->
+    <div v-if="mode !== 'page' && !searching" class="tasks-top-add">
+      <AddTodoField placement="top" :now="now" :channel-id="addChannelId" @added="onAdded" />
+    </div>
+
     <div ref="listRef" class="tasks-list" :class="{ 'is-searching': searching }">
       <p v-if="error" class="tasks-status is-error" role="alert">
         <span>{{ error }}</span>
@@ -76,6 +88,7 @@
             <h3 v-if="entry.kind === 'day'" class="tasks-day">{{ entry.label }}</h3>
             <TodoRow
               v-else-if="entry.row.todo"
+              :class="{ 'is-selected': entry.row.todo.item.id === selectedTodoId }"
               :row="entry.row"
               :todo="entry.row.todo"
               :time="relativeTime(entry.row.at)"
@@ -139,7 +152,7 @@
 
     <div class="tasks-bottom">
       <InboxUndoToast class="tasks-bottom-undo" :offer="undoOffer" @undo="undo" @expire="inboxCards.sendWaitingAnswer()" />
-      <div v-if="!searching" class="tasks-bottom-add">
+      <div v-if="!searching && mode === 'page'" class="tasks-bottom-add">
         <AddTodoField placement="bottom" :now="now" :channel-id="addChannelId" @added="onAdded" />
       </div>
     </div>
@@ -198,11 +211,23 @@ import TodoRow from './TodoRow.vue'
  * `/#/tasks?card=<id>`, a card's push, opens that card's sheet here, and `?channel=<id>` that
  * channel's tasks.
  */
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   /** The time now, in ms. */
   now: number
   /** A chat's title by id, for the chat a card came from. */
   chatTitle: (threadId: string) => string
+  /**
+   * `page`: the phone's Tasks tab. On a wide screen, `panel` is Duet's Tasks panel beside a chat and
+   * `column` the list beside the task it opens; both head the list with "Tasks" and the composer.
+   */
+  mode?: 'page' | 'panel' | 'column'
+  /** The task open beside the list, marked in it. */
+  selectedTodoId?: string | null
+}>(), { mode: 'page', selectedTodoId: null })
+
+const emit = defineEmits<{
+  /** The panel's ✕. */
+  (event: 'close'): void
 }>()
 
 /** Where this device keeps which groups Jo left open: one setting for every channel's list. */
@@ -918,6 +943,182 @@ void inboxCards.refresh()
   button.tasks-group-toggle:hover {
     color: var(--text-primary);
   }
+}
+
+/*
+ * Wide screens, after Duet's Tasks panel and page: "Tasks" on a hairline, the channel filter and
+ * search in a small row, the composer, then the list, all in a column about 400 px wide.
+ */
+.tasks-screen:not(.is-page) {
+  --inbox-title-size: 15px;
+  --inbox-line-size: 13.5px;
+  max-width: none;
+  margin: 0;
+}
+
+.tasks-head {
+  display: flex;
+  flex: none;
+  min-height: 52px;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px 8px 16px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.tasks-head-title {
+  min-width: 0;
+  flex: 1;
+  margin: 0;
+  color: var(--text-primary);
+  font-size: 14.5px;
+  font-weight: 600;
+  line-height: 20px;
+}
+
+.tasks-head-close.tasks-tool {
+  width: 32px;
+  height: 32px;
+  margin-right: 0;
+  border-radius: 10px;
+}
+
+.tasks-head-close.tasks-tool svg {
+  width: 18px;
+  height: 18px;
+}
+
+.tasks-screen:not(.is-page) .tasks-toolbar {
+  min-height: 46px;
+  gap: 4px;
+  padding: 6px 8px 2px 10px;
+}
+
+.tasks-screen:not(.is-page) .tasks-scope {
+  min-height: 32px;
+  gap: 6px;
+  padding: 0 8px;
+  border-radius: 10px;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 20px;
+  letter-spacing: 0;
+}
+
+.tasks-screen:not(.is-page) .tasks-scope-icon {
+  width: 16px;
+  height: 16px;
+}
+
+.tasks-screen:not(.is-page) .tasks-scope-chevron {
+  width: 15px;
+  height: 15px;
+  margin-top: 0;
+}
+
+.tasks-screen:not(.is-page) .tasks-tool {
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+}
+
+.tasks-screen:not(.is-page) .tasks-tool:last-child {
+  margin-right: 0;
+}
+
+.tasks-screen:not(.is-page) .tasks-tool svg {
+  width: 17px;
+  height: 17px;
+}
+
+.tasks-screen:not(.is-page) .tasks-search {
+  gap: 6px;
+}
+
+.tasks-screen:not(.is-page) .tasks-search-field {
+  height: 36px;
+  padding: 0 12px;
+  border-radius: 10px;
+}
+
+.tasks-screen:not(.is-page) .tasks-search-field input {
+  font-size: 14px;
+}
+
+.tasks-screen:not(.is-page) .tasks-search-cancel {
+  min-height: 36px;
+  padding: 0 12px;
+  border-radius: 10px;
+  font-size: 13.5px;
+}
+
+/* Duet's composer at the head of the panel: a 40 px box with square-ish corners, the mic kept. */
+.tasks-top-add {
+  flex: none;
+  padding: 6px 10px 8px;
+}
+
+.tasks-top-add :deep(.add-todo-field .dictation-field-input),
+.tasks-top-add :deep(.add-todo-field [data-dictation-target]) {
+  border-radius: 10px;
+}
+
+.tasks-top-add :deep(.add-todo-field [data-dictation-target]) {
+  height: 42px;
+  padding-left: 14px;
+  font-size: 14px;
+}
+
+.tasks-top-add :deep(.add-todo-field .dictation-field-mic),
+.tasks-top-add :deep(.add-todo-send) {
+  top: 5px;
+  right: 5px;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+}
+
+.tasks-top-add :deep(.add-todo.has-text .add-todo-field .dictation-field-mic:not(.is-recording)) {
+  right: 40px;
+}
+
+.tasks-top-add :deep(.add-todo-field .dictation-field-mic svg),
+.tasks-top-add :deep(.add-todo-send svg) {
+  width: 16px;
+  height: 16px;
+}
+
+.tasks-top-add :deep(.add-todo-button) {
+  min-height: 34px;
+  border-radius: 10px;
+  font-size: 13.5px;
+}
+
+.tasks-top-add :deep(.add-todo-hint) {
+  font-size: 12.5px;
+}
+
+.tasks-screen:not(.is-page) .tasks-list {
+  padding-bottom: 24px;
+}
+
+.tasks-screen:not(.is-page) .tasks-group-title {
+  padding: 14px 16px 2px;
+  font-size: 13px;
+}
+
+.tasks-screen:not(.is-page) .tasks-group:first-of-type .tasks-group-title {
+  padding-top: 4px;
+}
+
+.tasks-screen:not(.is-page) .tasks-calm {
+  padding: 24px 24px 18px;
+  font-size: 18px;
+}
+
+/* The task open beside the list. */
+.tasks-list :deep(.todo-row.is-selected) {
+  --inbox-bg: var(--surface-hover);
 }
 
 @media (min-width: 768px) {

@@ -15,7 +15,7 @@ async function loadModule(path) {
   return import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].contents).toString('base64')}`)
 }
 
-const { activityLinkLanding, backAction, chatRoute, channelForThread, coldTaskLanding, landingRoute, legacyCardFromQuery, phoneTabFor, taskRoute } = await loadModule('../src/utils/appRoutes.ts')
+const { activityLinkLanding, backAction, chatRoute, channelForThread, coldTaskLanding, landingRoute, legacyCardFromQuery, phoneTabFor, taskRoute, tasksPanelFits } = await loadModule('../src/utils/appRoutes.ts')
 const { activityLinkFromQuery } = await loadModule('../src/utils/voiceLanding.ts')
 const { inboxCardLink } = await loadModule('../src/utils/inbox.ts')
 const { parseAppHref } = await loadModule('../src/utils/taskLinks.ts')
@@ -99,3 +99,10 @@ test('a phone sent straight to a task lands on Tasks with the task asked for, so
   assert.equal(coldTaskLanding({ name: 'task', params: { todoId: '  ' }, query: {} }), null)
   assert.equal(coldTaskLanding({ name: 'thread', params: { threadId: 'claude-a' }, query: { todo: ['a', 'b'] } }), null, 'a repeated query names no one task')
 })
+
+test('on a wide screen, the Tasks panel opens beside a chat, never on the Tasks page or a task, and never on a phone', () => {
+  for (const name of ['channel', 'thread', 'new-chat']) assert.equal(tasksPanelFits(name, false), true, name)
+  for (const name of ['tasks', 'task', 'chats', 'skills', 'mcps', 'plugins', 'voice', undefined]) assert.equal(tasksPanelFits(name, false), false, String(name))
+  for (const name of ['channel', 'thread', 'new-chat', 'tasks']) assert.equal(tasksPanelFits(name, true), false, `phone ${name}`)
+})
+

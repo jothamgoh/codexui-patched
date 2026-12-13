@@ -1,5 +1,9 @@
 <template>
-  <DesktopLayout :class="{ 'has-task-sheet': taskSheet }" :is-sidebar-collapsed="isSidebarCollapsed" :mobile-sidebar-page="isChatsRoute" @close-sidebar="setSidebarCollapsed(true)">
+  <DesktopLayout :class="{ 'has-task-sheet': taskSheet }" :is-sidebar-collapsed="isSidebarCollapsed" :mobile-sidebar-page="isChatsRoute" :aside-open="showTasksPanel" @close-sidebar="setSidebarCollapsed(true)">
+    <!-- Wide screens: Duet's Tasks panel beside a chat, the same list as the Tasks page. -->
+    <template #aside>
+      <TasksScreen mode="panel" :now="clockNow" :chat-title="chatTitleFor" @close="setTasksPanelOpen(false)" />
+    </template>
     <template #drawer>
       <section class="channels-drawer" aria-label="Channels">
         <p class="channels-drawer-title">Channels</p>
@@ -252,6 +256,17 @@
             />
             </div>
             <VoiceCommandMic v-if="isMobile && isChatsRoute" ref="chatsMicRef" v-model:status="chatsMicStatus" class="phone-header-mic" @result="onChatsVoiceResult" />
+            <button
+              v-if="tasksPanelFits && !tasksPanelOpen"
+              type="button"
+              class="desktop-tasks-toggle"
+              aria-label="Show Tasks beside the chat"
+              title="Tasks"
+              :aria-expanded="false"
+              @click="setTasksPanelOpen(true)"
+            >
+              <ListChecks aria-hidden="true" />
+            </button>
             <!-- Wide screens keep the account at the sidebar's foot; with the sidebar hidden, it comes back here. -->
             <AccountButton v-if="isMobile ? !isTaskRoute : isSidebarCollapsed" @click="openSettings()" />
           </template>
@@ -554,7 +569,7 @@
 
 <script setup lang="ts">
 import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch, watchEffect } from 'vue'
-import { Archive, ArrowLeft, Blocks, ChevronDown, Ellipsis, FileDiff, GitFork, ListTree, Menu, MessageCircle, Pencil, Pin, PinOff, Plus, Search, Square, TextAlignStart, Trash2 } from '@lucide/vue'
+import { Archive, ArrowLeft, Blocks, ChevronDown, Ellipsis, FileDiff, GitFork, ListChecks, ListTree, Menu, MessageCircle, Pencil, Pin, PinOff, Plus, Search, Square, TextAlignStart, Trash2 } from '@lucide/vue'
 import { useRoute, useRouter } from 'vue-router'
 import DesktopLayout from './components/layout/DesktopLayout.vue'
 import SidebarThreadTree from './components/sidebar/SidebarThreadTree.vue'
@@ -583,7 +598,7 @@ import { useTaskPage } from './composables/useTaskPage'
 import { provideTaskStates } from './composables/useTaskStates'
 import { useTodos } from './composables/useTodos'
 import { EVERYTHING_CHANNEL_ID, type Channel } from './types/channels'
-import { activityLinkLanding, backAction, chatRoute, phoneTabFor, type PhoneTab } from './utils/appRoutes'
+import { activityLinkLanding, backAction, chatRoute, phoneTabFor, tasksPanelFits as tasksPanelFitsOn, type PhoneTab } from './utils/appRoutes'
 import { headName, type TaskMessageSender } from './utils/taskMessages'
 import { buildTasks, channelDots as channelDotsFor, EVERYTHING_SCOPE, restingRepeatLine, TASK_STATE_TONES, taskDoneByLabel, tasksDot, tasksNeedingYou, type ChannelDot } from './utils/tasksView'
 import { useSchedules } from './composables/useSchedules'
@@ -679,6 +694,7 @@ const PluginsHub = lazyScreen(() => import('./components/content/PluginsHub.vue'
 const SIDEBAR_COLLAPSED_STORAGE_KEY = 'codex-web-local.sidebar-collapsed.v1'
 const SIDEBAR_TOOLS_OPEN_STORAGE_KEY = 'codex-web-local.sidebar-tools-open.v1'
 const SESSIONS_EXPANDED_STORAGE_KEY = 'codexui.sidebar.sessions-all.v1'
+const TASKS_PANEL_STORAGE_KEY = 'codexui.tasks-panel.v1'
 const NEW_THREAD_CWD_STORAGE_KEY = 'codex-web-local.new-thread-cwd.v1'
 const worktreeName = import.meta.env.VITE_WORKTREE_NAME ?? 'unknown'
 
@@ -871,6 +887,8 @@ const isSidebarCollapsed = ref(loadSidebarCollapsed())
 const isSidebarToolsOpen = ref(loadSidebarToolsOpen())
 /** The desktop sidebar's Show all: every chat in its sections, This Mac, and Accounts and usage. */
 const sessionsExpanded = ref(loadFlag(SESSIONS_EXPANDED_STORAGE_KEY))
+/** Wide screens: Tasks open beside the chats, as Jo last left it. */
+const tasksPanelOpen = ref(loadFlag(TASKS_PANEL_STORAGE_KEY))
 const isChatSearchOpen = ref(false)
 const defaultNewProjectName = ref('New Project (1)')
 const homeDirectory = ref('')
@@ -1194,6 +1212,15 @@ function onSidebarMenu(id: 'search' | 'skills' | 'mcps' | 'plugins' | 'settings'
   else if (id === 'mcps') openMcpHub()
   else if (id === 'plugins') openPluginsHub()
   else openSettings()
+}
+
+/** Wide screens: the screens Tasks opens beside, as Duet's panel opens beside a chat. The Tasks page lists them itself. */
+const tasksPanelFits = computed(() => tasksPanelFitsOn(route.name, isMobile.value))
+const showTasksPanel = computed(() => tasksPanelFits.value && tasksPanelOpen.value)
+
+function setTasksPanelOpen(open: boolean): void {
+  tasksPanelOpen.value = open
+  saveFlag(TASKS_PANEL_STORAGE_KEY, open)
 }
 
 function setSessionsExpanded(expanded: boolean): void {
@@ -3167,6 +3194,34 @@ async function submitFirstMessageForNewThread(
 .task-header-state .is-ready { color: var(--status-ready); }
 .task-header-state .is-attention { color: var(--status-attention); }
 .task-header-state .is-danger { color: var(--status-danger); }
+
+/* The Tasks panel's toggle, at the top right of a chat, as in Duet. */
+.desktop-tasks-toggle {
+  display: inline-flex;
+  width: 36px;
+  height: 36px;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-pill);
+  color: var(--text-secondary);
+}
+
+.desktop-tasks-toggle svg {
+  width: 19px;
+  height: 19px;
+  stroke-width: 1.75;
+}
+
+.desktop-tasks-toggle:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.desktop-tasks-toggle:focus-visible {
+  outline: 2px solid var(--focus-ring, var(--accent));
+  outline-offset: 2px;
+}
 
 .desktop-back {
   display: inline-flex;

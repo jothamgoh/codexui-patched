@@ -94,3 +94,11 @@ export function backAction(historyState: unknown): 'history' | 'chats' {
   const back = historyState && typeof historyState === 'object' ? (historyState as { back?: unknown }).back : null
   return typeof back === 'string' && back !== '' ? 'history' : 'chats'
 }
+
+/** The screens Tasks can open beside, on a wide screen, as Duet's panel opens beside a chat: a channel's chat, a chat, a new chat. */
+const TASKS_PANEL_ROUTES = new Set(['channel', 'thread', 'new-chat'])
+
+/** Whether the Tasks panel (and its toggle) has a place on this screen; the Tasks page and a task list the tasks themselves. */
+export function tasksPanelFits(routeName: unknown, phone: boolean): boolean {
+  return !phone && typeof routeName === 'string' && TASKS_PANEL_ROUTES.has(routeName)
+}

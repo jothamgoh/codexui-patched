@@ -30,6 +30,11 @@
         <slot name="sidebar" />
       </div>
     </section>
+
+    <!-- Wide screens: a panel beside the content, as Duet opens Tasks beside a chat. -->
+    <aside v-if="!isMobile && asideOpen" class="desktop-aside">
+      <slot name="aside" />
+    </aside>
   </div>
 </template>
 
@@ -45,10 +50,13 @@ const props = withDefaults(
     isSidebarCollapsed?: boolean
     /** Phones: show the sidebar as a page over the content, under its header and above its tab bar. */
     mobileSidebarPage?: boolean
+    /** Wide screens: show the aside panel at the right of the content. */
+    asideOpen?: boolean
   }>(),
   {
     isSidebarCollapsed: false,
     mobileSidebarPage: false,
+    asideOpen: false,
   },
 )
 
@@ -190,13 +198,19 @@ const layoutStyle = computed(() => {
   if (viewportOffsetTopPx.value > 0) {
     style['--layout-viewport-top'] = `${viewportOffsetTopPx.value}px`
   }
-  if (isMobile.value || props.isSidebarCollapsed) {
+  if (isMobile.value) {
     style['--sidebar-width'] = '0px'
     style['--layout-columns'] = 'minmax(0, 1fr)'
     return style
   }
+  const aside = props.asideOpen ? ' var(--aside-width)' : ''
+  if (props.isSidebarCollapsed) {
+    style['--sidebar-width'] = '0px'
+    style['--layout-columns'] = `minmax(0, 1fr)${aside}`
+    return style
+  }
   style['--sidebar-width'] = `${sidebarWidth.value}px`
-  style['--layout-columns'] = 'var(--sidebar-width) 1px minmax(0, 1fr)'
+  style['--layout-columns'] = `var(--sidebar-width) 1px minmax(0, 1fr)${aside}`
   return style
 })
 
@@ -275,6 +289,21 @@ function onResizeHandleMouseDown(event: MouseEvent): void {
   position: relative;
   background: var(--content-bg);
   overscroll-behavior: none;
+}
+
+/* Duet's Tasks panel: about 400 px at the right, on a hairline. */
+.desktop-layout {
+  --aside-width: clamp(340px, 30vw, 420px);
+}
+
+.desktop-aside {
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  flex-direction: column;
+  overflow: hidden;
+  border-left: 1px solid var(--border-subtle);
+  background: var(--content-bg);
 }
 
 /* The Chats tab: the sidebar's chats scroll under the floating header and above the tab bar. */

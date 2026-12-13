@@ -551,3 +551,26 @@ test('the offer to repeat work joins the description only while chat offers are 
   assert.doesNotMatch(await claudeTool.describe(), offered)
   assert.match(await env.tool.run(EVERYTHING_CHAT, { action: 'repeat', todoId: jobs.id, repeat: { every: 'day', at: '10:00' } }), /^"Check the job boards" repeats daily at 10:00 AM/u, 'offers off: the repeat the user asks for is set all the same')
 })
+
+test("a run in the task's own chat gets the user's comments written since its last run; one before any run gets them all", async (t) => {
+  const env = await setUp(t)
+  const plants = await env.task('Water the plants', { suggestedByThreadId: EVERYTHING_CHAT })
+  await env.todos.update(plants.id, { threadId: 'claude-plants' })
+  await env.todos.addComment(plants.id, 'Skip the cactus')
+  await env.scheduler.create({ owner: owned(plants), rule: DAILY_0900 })
+
+  await env.tickAt('2026-12-14T09:00:00.050')
+  await eventually(async () => assert.equal(env.sentTo('claude-plants').length, 1))
+  const first = repeatOf(env.sentTo('claude-plants')[0].text).text
+  assert.match(first, /The user's comments since the last run, which win over the brief where they differ:\n- Skip the cactus \(/u, 'no run before: every comment')
+  env.emit(completed('claude-plants', (await env.runs())[0].turnId ?? 'turn-run'))
+
+  await env.tickAt('2026-12-14T12:00:00')
+  await env.todos.addComment(plants.id, 'The fern needs a bigger pot')
+  await env.tickAt('2026-12-15T09:00:00.050')
+  await eventually(async () => assert.equal(env.sentTo('claude-plants').length, 2))
+  const second = repeatOf(env.sentTo('claude-plants')[1].text).text
+  assert.match(second, /- The fern needs a bigger pot \(/u)
+  assert.doesNotMatch(second, /Skip the cactus/u, 'the first run had that one already')
+  assert.ok(second.endsWith(REPEAT_RUN_FINISH), 'how the run finishes stays last')
+})

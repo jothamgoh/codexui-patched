@@ -1,7 +1,9 @@
 import { computed, ref } from 'vue'
 import {
+  addTodoComment,
   createTodo,
   deleteTodo,
+  deleteTodoComment,
   listTodos,
   startTodo as requestStart,
   tickTodoStep,
@@ -328,6 +330,35 @@ async function tickStep(id: string, index: number, done: boolean): Promise<void>
 }
 
 /**
+ * Jo's comment on a task (TodoComment): it shows at once, and is put back if the server refuses
+ * it, with its reason thrown. Comments change nothing else about the task.
+ */
+async function addComment(id: string, words: string): Promise<void> {
+  const previous = todos.value.find((item) => item.id === id)
+  const comment = words.trim()
+  if (!previous || !comment || id.startsWith(LOCAL_ID_PREFIX)) return
+  await change(
+    (list) => list.map((item) => item.id === id ? { ...item, comments: [...item.comments ?? [], { text: comment, atIso: new Date().toISOString() }] } : item),
+    (list) => list.map((item) => item.id === id ? previous : item),
+    () => addTodoComment(id, comment),
+    (result) => settle(result, id),
+  )
+}
+
+/** Deletes one of Jo's comments, by its place and its words, so another is never deleted in its place. */
+async function deleteComment(id: string, index: number): Promise<void> {
+  const previous = todos.value.find((item) => item.id === id)
+  const comment = previous?.comments?.[index]
+  if (!previous || !comment || id.startsWith(LOCAL_ID_PREFIX)) return
+  await change(
+    (list) => list.map((item) => item.id === id ? { ...item, comments: (item.comments ?? []).filter((_entry, at) => at !== index) } : item),
+    (list) => list.map((item) => item.id === id ? previous : item),
+    () => deleteTodoComment(id, index, comment.text),
+    (result) => settle(result, id),
+  )
+}
+
+/**
  * Starts a task now in a new Claude chat: one Jo has, or a new one in his words. Answers the task
  * as started; the list follows from the server's answer, so nothing shows that didn't start.
  */
@@ -373,6 +404,8 @@ export function useTodos() {
     startTask,
     updateTodo: patchTodo,
     tickStep,
+    addComment,
+    deleteComment,
     removeTodo,
     /** A task asked to start whose chat hasn't started yet. */
     isStarting: (id: string) => startingIds.value.includes(id),

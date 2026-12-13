@@ -1671,11 +1671,17 @@ function retryChannelChat(): void {
 }
 
 /**
- * Who sent a relayed message: a channel opens its Chat tab, a chat opens full screen. The message
+ * Who sent a relayed message: a channel opens its Chat tab, a chat opens full screen, and a task Jo
+ * commented on opens its page. The message
  * names its sender as its head does (see headName); a chat is most often the one that follows the
  * task whose chat shows the message, so that one wins over others of the same name.
  */
 function openRelaySender(from: TaskMessageSender): void {
+  if (from.kind === 'task') {
+    const todo = todosForTasks.value.find((entry) => headName(entry.text) === from.name)
+    if (todo) openTask(todo.id)
+    return
+  }
   if (from.kind === 'channel') {
     const channel = channelList.value.find((entry) => headName(entry.name) === from.name)
     if (channel) openChannel(channel.id)

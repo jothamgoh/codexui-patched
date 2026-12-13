@@ -7,13 +7,13 @@
       :title="`Open ${message.from.name}`"
       @click="taskStates?.openSender(message.from)"
     >
-      <component :is="message.from.kind === 'channel' ? Layers : MessageCircle" class="relayed-icon" aria-hidden="true" />
-      <span>From {{ message.from.name }}</span>
+      <component :is="icon" class="relayed-icon" aria-hidden="true" />
+      <span>{{ fromWords }}</span>
       <ChevronRight class="relayed-chevron" aria-hidden="true" />
     </button>
     <p v-else class="relayed-from">
-      <component :is="message.from.kind === 'channel' ? Layers : MessageCircle" class="relayed-icon" aria-hidden="true" />
-      <span>From {{ message.from.name }}</span>
+      <component :is="icon" class="relayed-icon" aria-hidden="true" />
+      <span>{{ fromWords }}</span>
     </p>
     <p v-if="message.text" class="relayed-text">{{ message.text }}</p>
   </div>
@@ -21,16 +21,20 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
-import { ChevronRight, Layers, MessageCircle } from '@lucide/vue'
+import { ChevronRight, Layers, ListChecks, MessageCircle } from '@lucide/vue'
 import { useTaskStates } from '../../../composables/useTaskStates'
 import type { TaskMessage } from '../../../utils/taskMessages'
 
 /**
  * A message another chat sent this one, as a task hears from the channel or chat that follows it:
  * a small bubble that says who it is from ("From Everything", a link to that channel or chat)
- * instead of Jo's own bubble.
+ * instead of Jo's own bubble. Jo's comment on a task this chat works on comes from that task's
+ * page ("Your comment on Show more chats under Recent", a link to the task).
  */
-defineProps<{ message: TaskMessage }>()
+const props = defineProps<{ message: TaskMessage }>()
+
+const icon = computed(() => props.message.from.kind === 'channel' ? Layers : props.message.from.kind === 'task' ? ListChecks : MessageCircle)
+const fromWords = computed(() => props.message.from.kind === 'task' ? `Your comment on ${props.message.from.name}` : `From ${props.message.from.name}`)
 
 const taskStates = useTaskStates()
 const canOpen = computed(() => taskStates !== null)

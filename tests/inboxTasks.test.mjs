@@ -155,6 +155,7 @@ test("a chat started from a suggested task gets its whole brief, its chats as in
     ['Resources:', `- [Mac Mini \\[workspace\\] review](#/thread/${REVIEW_CHAT})`, '- Trip plan: /work/trip/plan.md', '- Tabirai [JP]: https://example.com/cars'].join('\n'),
     [
       "This task is the user's, and you run it. Each time where it stands changes, set its headline with todo_update update: one line in their words on what you're doing, what you need from them, or what's ready.",
+      "Comments are the user's own words from the task's page; where they differ from the note or steps, follow the comments.",
       'Tick its steps with update as each starts and ends, a done one with a short result, and add decisions and updates as you go; your own steps, checks and follow-ups go there, not in new tasks.',
       "When the work is done, finish with todo_update complete (your own task needs no todoId) and a headline saying what's ready; a chore with nothing for them to see completes with review: false.",
       "If they must sign off on something that can't be undone, such as a draft to send or a purchase, also post a review card with inbox_post: approving it marks the task done.",
@@ -286,4 +287,20 @@ test("a to-do's steps are the user's checklist while it is theirs and no chat ru
 test("a started checklist's brief tells its chat each item's date and which the user ticked", () => {
   const { shown } = todoBriefParts(todo('japan', { text: 'Get ready for Japan', steps: [{ text: 'Check the flight time', status: 'done' }, { text: 'Book the car', status: 'todo', dueAtIso: localNoon(11, 20) }, { text: 'Pack', status: 'todo' }] }))
   assert.match(shown, /\nSuggested steps:\n1\. Check the flight time \(done\)\n2\. Book the car \(due Sun 20 Dec\)\n3\. Pack$/u)
+})
+
+test("a brief carries the user's comments in their own block after the decisions and updates, each with its time, and the lifecycle says to follow them", () => {
+  const brief = todoBriefParts({
+    text: 'Compare ski passes for Madarao and Nozawa',
+    note: "Madarao's 3-day pass is S$40 cheaper before 20 Dec.",
+    steps: [{ text: 'Compare 3-day and 5-day passes for each resort', status: 'todo' }],
+    updates: [{ text: 'Early-bird price ends 20 Dec', source: 'Gmail', atIso: '2026-12-14T00:22:00.000Z', link: null }],
+    comments: [{ text: "Only Madarao, I'm not going to Nozawa", atIso: '2026-12-14T01:14:00.000Z' }, { text: 'Weekdays only', atIso: '2026-12-14T01:20:00.000Z' }],
+  })
+  const blocks = brief.shown.split('\n\n')
+  const at = (head) => blocks.findIndex((block) => block.startsWith(head))
+  assert.ok(at('Comments:') > at('Decisions and updates so far:') && at('Decisions and updates so far:') > 0, 'its own block, after the decisions and updates')
+  assert.match(blocks[at('Comments:')], /^Comments:\n- Only Madarao, I'm not going to Nozawa \([A-Z][a-z]{2} \d{1,2} [A-Z][a-z]{2}, \d{1,2}:\d{2} [AP]M\)\n- Weekdays only \(/u)
+  assert.match(TASK_BRIEF_LIFECYCLE, /Comments are the user's own words from the task's page; where they differ from the note or steps, follow the comments\./u)
+  assert.doesNotMatch(todoBriefParts({ text: 'Plain', note: null, comments: [] }).shown, /Comments:/u, 'none, no block')
 })

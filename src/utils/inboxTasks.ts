@@ -1,7 +1,7 @@
-import type { TodoItem, TodoLink, TodoResource, TodoStep } from '../api/chatTasks'
+import type { TodoComment, TodoItem, TodoLink, TodoResource, TodoStep } from '../api/chatTasks'
 import type { Channel } from '../types/channels'
 import type { TaskState } from './taskStates'
-import { daysFromNow, formatDay, formatWhen } from './relativeTime'
+import { daysFromNow, formatDay, formatDayTime, formatWhen } from './relativeTime'
 import { chatPageHref } from './taskLinks'
 
 /**
@@ -217,11 +217,12 @@ function linkMarkdown(link: TodoLink, label: string): string {
   return link.kind === 'chat' ? `[${name || 'chat'}](${chatPageHref(link.target)})` : link.target
 }
 
-type TodoBrief = Pick<TodoItem, 'text' | 'note'> & Partial<Pick<TodoItem, 'suggestedByThreadId' | 'steps' | 'updates' | 'resources' | 'instructions'>>
+type TodoBrief = Pick<TodoItem, 'text' | 'note'> & Partial<Pick<TodoItem, 'suggestedByThreadId' | 'steps' | 'updates' | 'resources' | 'instructions' | 'comments'>>
 
 /**
  * A task's brief in its two parts. `shown` is what the user reads on the task's page, and may edit
- * before starting it from there: its text, note, steps, decisions and updates, and resources.
+ * before starting it from there: its text, note, steps, decisions and updates, the user's own
+ * comments, and resources.
  * `told` is for its chat only: the instructions the chat that wrote the task left, then how a chat
  * runs a task to the end. A task started as a chat of its own is work Claude does for the user,
  * whoever wrote it down, so every brief ends with how its chat finishes it.
@@ -260,6 +261,8 @@ export function todoBriefParts(todo: TodoBrief, chatTitle: (threadId: string) =>
       return `- ${update.text}${source}${link}`
     })].join('\n'))
   }
+  const comments = todo.comments ?? []
+  if (comments.length > 0) parts.push(['Comments:', ...commentLines(comments)].join('\n'))
   if (resources.length > 0) {
     parts.push(['Resources:', ...resources.map((resource) => {
       const label = resource.label ?? (resource.link.kind === 'chat' ? chatTitle(resource.link.target) : '')
@@ -270,6 +273,18 @@ export function todoBriefParts(todo: TodoBrief, chatTitle: (threadId: string) =>
   const instructions = (todo.instructions ?? '').trim()
   const told = [instructions ? `Instructions:\n${instructions}` : '', options.retitle ? TASK_BRIEF_RETITLE : '', TASK_BRIEF_LIFECYCLE].filter(Boolean)
   return { shown: parts.join('\n\n'), told: told.join('\n\n') }
+}
+
+/**
+ * The user's comments as a brief lists them, one line each with when it was written: "- Only
+ * Madarao, I'm not going to Nozawa (Mon 14 Dec, 9:14 AM)". A repeat's run lists those since the
+ * last run the same way.
+ */
+export function commentLines(comments: readonly Pick<TodoComment, 'text' | 'atIso'>[]): string[] {
+  return comments.map((comment) => {
+    const when = formatDayTime(comment.atIso)
+    return `- ${comment.text.replace(/\s+/gu, ' ').trim()}${when ? ` (${when})` : ''}`
+  })
 }
 
 /**
@@ -314,6 +329,7 @@ export const CURATE_RULE = "Act on your judgment, then tell: add what the user c
  */
 export const TASK_BRIEF_LIFECYCLE = [
   "This task is the user's, and you run it. Each time where it stands changes, set its headline with todo_update update: one line in their words on what you're doing, what you need from them, or what's ready.",
+  "Comments are the user's own words from the task's page; where they differ from the note or steps, follow the comments.",
   'Tick its steps with update as each starts and ends, a done one with a short result, and add decisions and updates as you go; your own steps, checks and follow-ups go there, not in new tasks.',
   "When the work is done, finish with todo_update complete (your own task needs no todoId) and a headline saying what's ready; a chore with nothing for them to see completes with review: false.",
   "If they must sign off on something that can't be undone, such as a draft to send or a purchase, also post a review card with inbox_post: approving it marks the task done.",

@@ -109,3 +109,20 @@ test("Not yet comes first in a task's ⋯ while it waits on Jo, says when it com
   assert.match(sheet, /Bring it back now/u)
   assert.match(template('src/components/content/tasks/TaskBrief.vue'), /data-task-not-yet/u, 'the page says when it comes back, under Noticed')
 })
+
+test("a task with no chat yet has \"Add a comment\" with the mic above its buttons, and Start, Start now and Run now save what's in it first", () => {
+  for (const file of ['src/components/content/tasks/TaskPage.vue', 'src/components/content/tasks/TaskDeskPane.vue']) {
+    const source = readFileSync(`${root}${file}`, 'utf8')
+    assert.match(template(file), /<TaskCommentField v-if="commentable"[^>]*:reply="Boolean\(todo\.runHere\)"/u, `${file}: the field, "Add a reply" for a task worked on in another chat`)
+    assert.match(source, /commentable = computed\(\(\) => \{[^}]*!todo\.threadId \|\| todo\.runHere/u, `${file}: only before it has a chat of its own`)
+    for (const action of ['start', 'runNow']) assert.match(source, new RegExp(`await flushComment\\(\\)\\)[^\\n]*${action === 'start' ? "(emit\\('start'\\)|startTask\\(todo\\.id\\))" : 'runNow'}`, 'u'), `${file}: ${action} saves the comment first`)
+  }
+  const field = readFileSync(`${root}src/components/content/tasks/TaskCommentField.vue`, 'utf8')
+  assert.match(field, /<DictationField/u, 'with the mic')
+  assert.match(field, /'Add a comment'/u)
+  assert.match(field, /localStorage\.setItem\(`\$\{DRAFT_KEY\}/u, 'words not sent stay as a draft on this device')
+  const brief = template('src/components/content/tasks/TaskBrief.vue')
+  assert.match(brief, /data-task-comment\b/u, 'comments show among the decisions and updates')
+  assert.match(brief, /· You/u, 'as "You"')
+  assert.match(brief, /data-task-comment-delete/u, 'a long press offers Delete')
+})

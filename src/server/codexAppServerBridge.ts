@@ -51,7 +51,8 @@ import { ClaudeBackend, isClaudeModelId, isClaudeThreadId } from './claudeBacken
 import { createClaudeTodoTool } from './claudeTodoTool'
 import { createTodoTool, type TodoTool } from './todoTool'
 import { createTaskSchedules, type TaskRepeatPage } from './taskSchedules'
-import { TODO_TOOL_NAME, TODOS_UPDATED_METHOD } from '../api/chatTasks'
+import { TODO_TOOL_NAME, TODOS_UPDATED_METHOD, type TodoComment, type TodoItem } from '../api/chatTasks'
+import { taskMessageText } from '../utils/taskMessages'
 import { ChatMailbox } from './chatMailbox'
 import { createUserMessageSender, type SendUserMessage } from './userMessage'
 import { SilentReplyMarker } from './silentReplyMarker'
@@ -1743,6 +1744,8 @@ type SharedBridgeState = {
   startTask: TodoTool['startTask']
   /** Throws why unless Claude can run a task's chat now. */
   claudeReady: () => Promise<void>
+  /** Hands Jo's comment on a task worked on in another chat to that chat, through the chat mailbox. */
+  replyToWorkingChat: (todo: TodoItem, comment: TodoComment) => Promise<void>
 }
 
 /** Chats mid-reply at shutdown, continued once after the next start. */
@@ -2018,6 +2021,11 @@ function getSharedBridgeState(): SharedBridgeState {
     morningBrief,
     startTask: (input) => todoTool.startTask(input),
     claudeReady: () => claudeChats.ready(),
+    replyToWorkingChat: async (todo, comment) => {
+      if (!todo.threadId) return
+      await taskMessages.add({ threadId: todo.threadId, todoId: todo.id, fromThreadId: '', text: taskMessageText({ from: { kind: 'task', name: todo.text }, text: comment.text }) })
+      mailbox.wake(todo.threadId)
+    },
   }
   globalScope[SHARED_BRIDGE_KEY] = created
   return created
@@ -2043,6 +2051,7 @@ export function createCodexBridgeMiddleware(): CodexBridgeMiddleware {
     todos: todoStore,
     emitLocalNotification,
     channelExists: async (channelId) => (await channelStore.read()).channels.some((channel) => channel.id === channelId),
+    replyToWorkingChat: (todo, comment) => shared.replyToWorkingChat(todo, comment),
     starts: {
       ready: () => shared.claudeReady(),
       start: (input) => shared.startTask(input),

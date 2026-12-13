@@ -53,7 +53,7 @@ const NOW = '2026-12-12T09:00:00.000Z'
  * routes leave alone answer 404 `{ unhandled: true }`; thrown errors answer 500, as the bridge's
  * catch-all does with its own status.
  */
-async function startServer(t, { channelIds, starts } = {}) {
+async function startServer(t, { channelIds, starts, replyToWorkingChat } = {}) {
   const directory = await mkdtemp(join(tmpdir(), 'codexui-chat-tasks-'))
   const files = { todos: join(directory, 'codexui-todos.json') }
   const events = []
@@ -63,6 +63,7 @@ async function startServer(t, { channelIds, starts } = {}) {
     emitLocalNotification: (method, params) => events.push({ method, params }),
     ...(channelIds ? { channelExists: async (channelId) => channelIds.includes(channelId) } : {}),
     ...(starts ? { starts: starts(todos) } : {}),
+    ...(replyToWorkingChat ? { replyToWorkingChat } : {}),
   })
   const server = createServer((req, res) => {
     route(req, res, new URL(req.url, 'http://localhost')).then(
@@ -460,4 +461,15 @@ test('PATCH /codex-api/todos takes Not yet (null brings it back) and dismisses a
   const refused = await call('PATCH', `/codex-api/todos/${todo.id}`, { snoozedUntilIso: '2026-12-21T09:00:00+08:00' })
   assert.equal(refused.status, 400)
   assert.match(refused.body.error, /is done, so it can’t be put off/u)
+})
+
+test("a comment on a task worked on in another chat also goes to that chat, naming the task; on any other task it stays on the task", async (t) => {
+  const replies = []
+  const { call, todos } = await startServer(t, { replyToWorkingChat: async (todo, comment) => { replies.push([todo.id, todo.threadId, comment.text]) } })
+  const here = (await todos.create({ text: 'Show more chats under Recent', note: null, cwd: null, dueAtIso: null, suggestedByThreadId: 'claude-jos-chat' })).todo
+  await todos.update(here.id, { threadId: 'claude-jos-chat', runHere: true })
+  const idea = (await todos.create({ text: 'Compare ski passes', note: null, cwd: null, dueAtIso: null, suggestedByThreadId: 'claude-everything' })).todo
+  assert.equal((await call('POST', `/codex-api/todos/${here.id}/comments`, { text: 'Make it 12 a tap' })).status, 200)
+  assert.equal((await call('POST', `/codex-api/todos/${idea.id}/comments`, { text: 'Only Madarao' })).status, 200)
+  assert.deepEqual(replies, [[here.id, 'claude-jos-chat', 'Make it 12 a tap']])
 })

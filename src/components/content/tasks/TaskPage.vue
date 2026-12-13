@@ -44,7 +44,7 @@
         </header>
 
         <div ref="scrollRef" class="task-page-scroll" tabindex="-1">
-          <div v-if="todo" class="task-page-body" :class="{ 'has-next-run': nextRun }">
+          <div v-if="todo" class="task-page-body" :class="{ 'has-next-run': nextRun, 'has-comment': commentable }">
             <TaskBrief
               ref="briefRef"
               :todo="todo"
@@ -69,6 +69,8 @@
 
         <footer v-if="todo" class="task-page-bar">
           <p v-if="error" class="task-error" role="alert">{{ error }}</p>
+          <!-- Before it starts, Jo's comments, which go in its brief; worked on in another chat, a reply to that chat. -->
+          <TaskCommentField v-if="commentable" ref="commentRef" class="task-page-comment" :todo-id="todo.id" :reply="Boolean(todo.runHere)" />
           <div class="task-actions">
             <button
               type="button"
@@ -96,12 +98,12 @@
               <!-- Every item of Jo's checklist ticked: the wide button closes his to-do. -->
               <button v-if="checklistDone" type="button" class="task-primary" :title="`Mark done (${shortcutLabel('Enter', SHORTCUT_PLATFORM)})`" data-task-close-checklist @click="emit('toggleDone')">Mark done</button>
               <button v-else-if="action === 'openChat'" type="button" class="task-primary" :title="`Open chat (${shortcutLabel('Enter', SHORTCUT_PLATFORM)})`" @click="emit('openChat')">Open chat</button>
-              <button v-else-if="action === 'runNow' || action === 'runStarting'" type="button" class="task-primary" :disabled="runBusy" :title="`Run it now, as its repeat does (${shortcutLabel('Enter', SHORTCUT_PLATFORM)})`" data-task-run-now @click="runNow">
+              <button v-else-if="action === 'runNow' || action === 'runStarting'" type="button" class="task-primary" :disabled="runBusy" :title="`Run it now, as its repeat does (${shortcutLabel('Enter', SHORTCUT_PLATFORM)})`" data-task-run-now @click="void runNow()">
                 <Play v-if="!runBusy" aria-hidden="true" />
                 {{ runBusy ? 'Starting…' : 'Run now' }}
               </button>
-              <button v-else-if="action === 'startNow'" type="button" class="task-primary is-secondary" :title="`Start now, before the chat that queued it does (${shortcutLabel('Enter', SHORTCUT_PLATFORM)})`" @click="startTask">Start now</button>
-              <button v-else type="button" class="task-primary" :title="`Start task (${shortcutLabel('Enter', SHORTCUT_PLATFORM)})`" @click="startTask">Start task</button>
+              <button v-else-if="action === 'startNow'" type="button" class="task-primary is-secondary" :title="`Start now, before the chat that queued it does (${shortcutLabel('Enter', SHORTCUT_PLATFORM)})`" @click="void startTask()">Start now</button>
+              <button v-else type="button" class="task-primary" :title="`Start task (${shortcutLabel('Enter', SHORTCUT_PLATFORM)})`" @click="void startTask()">Start task</button>
             </div>
           </div>
         </footer>
@@ -124,6 +126,7 @@ import type { TaskPageAction } from '../../../utils/schedulesView'
 import { SHORTCUT_PLATFORM, shortcutLabel } from '../../../utils/shortcutKeys'
 import type { ChatPlan } from '../chat/plan'
 import TaskBrief, { type TaskChatState, type TaskEdit, type TaskResourceView } from './TaskBrief.vue'
+import TaskCommentField from './TaskCommentField.vue'
 import type { TaskStateLine } from './useTaskView'
 
 
@@ -135,7 +138,9 @@ import type { TaskStateLine } from './useTaskView'
  * queued offers a lesser "Start now", and a task that repeats offers "Run now", with when it runs
  * next above it (`action`, see taskPageAction). Once every item of Jo's checklist is ticked, the ✓
  * stands out and the wide button is "Mark done": ticking the last item never closes it for him. A
- * chat's idea also offers "Add to my list", which makes it his own to-do without starting a chat. A started task opens as its conversation instead
+ * chat's idea also offers "Add to my list", which makes it his own to-do without starting a chat.
+ * Above the bar, "Add a comment" takes Jo's words for the brief before the task starts (a reply to
+ * the chat working on it, for a task worked on in another chat). A started task opens as its conversation instead
  * (the task route); this page still shows one that a link names before its chat is known, and a
  * task a chat works on here, each with "Open chat". Full screen on a phone, a centred panel on a
  * wider screen. TaskPageHost gives it its data and carries out what it asks.
@@ -186,6 +191,20 @@ const { isMobile } = useMobile()
 const confirmingDelete = ref(false)
 const scrollRef = ref<HTMLElement | null>(null)
 const briefRef = ref<InstanceType<typeof TaskBrief> | null>(null)
+const commentRef = ref<InstanceType<typeof TaskCommentField> | null>(null)
+/**
+ * Where Jo's comments go before the task starts: a task with no chat of its own yet, open, or one
+ * that repeats, between runs; worked on in another chat, his reply reaches that chat.
+ */
+const commentable = computed(() => {
+  const todo = props.todo
+  return Boolean(todo && (!todo.threadId || todo.runHere) && (!todo.completedAtIso || props.nextRun))
+})
+
+/** The comment in the field, saved first, so it goes in the brief; false when it couldn't be. */
+async function flushComment(): Promise<boolean> {
+  return (await commentRef.value?.flush()) ?? true
+}
 let confirmTimer: ReturnType<typeof setTimeout> | null = null
 
 const done = computed(() => Boolean(props.todo?.completedAtIso))
@@ -277,15 +296,15 @@ watch(() => props.open && isMobile.value, (sheet, wasSheet) => {
   }
 })
 
-function startTask(): void {
+async function startTask(): Promise<void> {
   saveText()
-  emit('start')
+  if (await flushComment()) emit('start')
 }
 
-function runNow(): void {
+async function runNow(): Promise<void> {
   if (runBusy.value) return
   saveText()
-  emit('runNow')
+  if (await flushComment()) emit('runNow')
 }
 
 function onDelete(): void {
@@ -305,8 +324,8 @@ function onKeydown(event: KeyboardEvent): void {
   event.preventDefault()
   if (checklistDone.value) emit('toggleDone')
   else if (props.action === 'openChat') emit('openChat')
-  else if (props.action === 'runNow' || props.action === 'runStarting') runNow()
-  else startTask()
+  else if (props.action === 'runNow' || props.action === 'runStarting') void runNow()
+  else void startTask()
 }
 
 /** Nothing is focused on the way in (a phone would open its keyboard); the page itself is, for the keys. */
@@ -588,6 +607,15 @@ onBeforeUnmount(() => {
   padding-bottom: calc(154px + env(safe-area-inset-bottom, 0px));
 }
 
+/* The comment pill above the buttons takes another row. */
+.task-page-body.has-comment {
+  padding-bottom: calc(186px + env(safe-area-inset-bottom, 0px));
+}
+
+.task-page-body.has-comment.has-next-run {
+  padding-bottom: calc(212px + env(safe-area-inset-bottom, 0px));
+}
+
 .task-round:focus-visible,
 .task-tool:focus-visible,
 .task-delete:focus-visible,
@@ -850,6 +878,14 @@ onBeforeUnmount(() => {
 
   .task-page-body.has-next-run {
     padding-bottom: 146px;
+  }
+
+  .task-page-body.has-comment {
+    padding-bottom: 178px;
+  }
+
+  .task-page-body.has-comment.has-next-run {
+    padding-bottom: 204px;
   }
 
   .task-page-bar {

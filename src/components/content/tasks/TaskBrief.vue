@@ -128,30 +128,57 @@
       </ol>
     </section>
 
-    <div v-if="(checklist ? todo.steps.length > 0 : shownSteps.length > 0) && (todo.updates.length > 0 || resources.length > 0)" class="task-wave" aria-hidden="true" />
+    <div v-if="(checklist ? todo.steps.length > 0 : shownSteps.length > 0) && (decisions.length > 0 || resources.length > 0)" class="task-wave" aria-hidden="true" />
 
-    <section v-if="todo.updates.length > 0" class="task-section" aria-label="Decisions and updates">
+    <section v-if="decisions.length > 0" class="task-section" aria-label="Decisions and updates">
       <h2 class="task-section-title">Decisions and updates</h2>
       <ul class="task-updates">
-        <li v-for="(update, index) in todo.updates" :key="index">
+        <li v-for="entry in decisions" :key="entry.key">
+          <!-- Jo's own comment: "You", an accent dot, and a long press (or right-click) to delete it. -->
+          <div
+            v-if="entry.kind === 'comment'"
+            class="task-update is-comment"
+            :class="{ 'is-deleting': deletingComment === entry.index }"
+            tabindex="0"
+            :aria-label="`Your comment: ${entry.comment.text}. Long press to delete it.`"
+            data-task-comment
+            @touchstart.passive="pressStart(entry.index)"
+            @touchend="pressEnd"
+            @touchmove.passive="pressEnd"
+            @touchcancel="pressEnd"
+            @contextmenu.prevent="deletingComment = entry.index"
+            @keydown.delete.prevent="deletingComment = entry.index"
+          >
+            <span class="task-update-glyph" aria-hidden="true"><span class="task-update-dot is-you" /></span>
+            <span class="task-update-body">
+              <span class="task-update-text">{{ entry.comment.text }}<span class="task-update-source"> · You</span></span>
+              <span class="task-update-time">{{ updateTime(entry.comment.atIso) }}</span>
+            </span>
+            <span v-if="deletingComment === entry.index" class="task-comment-actions">
+              <button type="button" class="task-comment-delete" data-task-comment-delete @click="void removeComment(entry.index)">Delete</button>
+              <button type="button" class="task-comment-keep" @click="deletingComment = null">Keep</button>
+            </span>
+          </div>
           <component
-            :is="update.link ? linkTag(update.link) : 'div'"
+            :is="entry.update.link ? linkTag(entry.update.link) : 'div'"
+            v-else
             class="task-update"
-            :class="{ 'is-link': update.link }"
-            v-bind="update.link ? linkAttrs(update.link) : {}"
-            @click="update.link && onLinkClick($event, update.link)"
+            :class="{ 'is-link': entry.update.link }"
+            v-bind="entry.update.link ? linkAttrs(entry.update.link) : {}"
+            @click="entry.update.link && onLinkClick($event, entry.update.link)"
           >
             <span class="task-update-glyph" aria-hidden="true">
-              <ArrowUpRight v-if="update.link" />
+              <ArrowUpRight v-if="entry.update.link" />
               <span v-else class="task-update-dot" />
             </span>
             <span class="task-update-body">
-              <span class="task-update-text">{{ update.text }}<span v-if="update.source" class="task-update-source"> · {{ update.source }}</span></span>
-              <span class="task-update-time">{{ update.link && copiedKey === linkKey(update.link) ? 'Path copied' : updateTime(update.atIso) }}</span>
+              <span class="task-update-text">{{ entry.update.text }}<span v-if="entry.update.source" class="task-update-source"> · {{ entry.update.source }}</span></span>
+              <span class="task-update-time">{{ entry.update.link && copiedKey === linkKey(entry.update.link) ? 'Path copied' : updateTime(entry.update.atIso) }}</span>
             </span>
           </component>
         </li>
       </ul>
+      <p v-if="commentError" class="task-checklist-error" role="alert">{{ commentError }}</p>
     </section>
 
     <section v-if="resources.length > 0" class="task-section" aria-label="Resources">
@@ -203,7 +230,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { ArrowUpRight, Check, ChevronRight, FileText, Globe, MessageCircle, Plus } from '@lucide/vue'
-import type { TodoItem, TodoLink } from '../../../api/chatTasks'
+import type { TodoComment, TodoItem, TodoLink, TodoUpdate } from '../../../api/chatTasks'
 import type { Channel } from '../../../types/channels'
 import { useTaskPage } from '../../../composables/useTaskPage'
 import { useTodos } from '../../../composables/useTodos'
@@ -241,7 +268,8 @@ const STEP_STATE_WORDS: Record<Exclude<StepState, 'todo'>, string> = {
  * sheet, as the ⋯ does; never on a done task), its steps (taskSteps.ts:
  * suggested, then what Claude is doing and did, ticked as its chat goes; on Jo's own to-do, "Your
  * checklist", whose items he ticks and adds to, each with its date), a wavy line, the
- * decisions and updates behind it, the chats, files and links it came from, what it made, and
+ * decisions and updates behind it with Jo's own comments among them ("You", an accent dot, a long
+ * press to delete), the chats, files and links it came from, what it made, and
  * folded last, what its chat was asked: the brief that started it (`asked`), else steps nobody
  * ticked on a task that is over (stepsFolded), which never read as "What Claude did". The task
  * page shows it for a task not started or worked on in another chat; a started task's conversation
@@ -295,7 +323,43 @@ const steps = computed(() => stepViews({ steps: props.todo.steps, plan: started.
 const folded = computed(() => stepsFolded(phase.value, steps.value))
 const shownSteps = computed(() => (folded.value ? [] : steps.value))
 const askedOpen = ref(false)
-const { todos, tickStep, isSaving } = useTodos()
+const { todos, tickStep, isSaving, deleteComment } = useTodos()
+
+/** A line under "Decisions and updates": a chat's update, or one of Jo's own comments, by its place among them. */
+type DecisionEntry = { kind: 'update'; key: string; atIso: string; update: TodoUpdate } | { kind: 'comment'; key: string; atIso: string; comment: TodoComment; index: number }
+/** The chats' updates and Jo's comments, in the order they were made. */
+const decisions = computed<DecisionEntry[]>(() => [
+  ...props.todo.updates.map((update, index): DecisionEntry => ({ kind: 'update', key: `update:${index.toString()}`, atIso: update.atIso, update })),
+  ...(props.todo.comments ?? []).map((comment, index): DecisionEntry => ({ kind: 'comment', key: `comment:${index.toString()}:${comment.atIso}`, atIso: comment.atIso, comment, index })),
+].sort((left, right) => (Date.parse(left.atIso) || 0) - (Date.parse(right.atIso) || 0)))
+
+/** The comment a long press offers to delete. */
+const deletingComment = ref<number | null>(null)
+const commentError = ref('')
+let pressTimer: ReturnType<typeof setTimeout> | null = null
+
+function pressStart(index: number): void {
+  pressEnd()
+  pressTimer = setTimeout(() => {
+    pressTimer = null
+    deletingComment.value = index
+  }, 500)
+}
+
+function pressEnd(): void {
+  if (pressTimer) clearTimeout(pressTimer)
+  pressTimer = null
+}
+
+async function removeComment(index: number): Promise<void> {
+  deletingComment.value = null
+  commentError.value = ''
+  try {
+    await deleteComment(props.todo.id, index)
+  } catch (cause) {
+    commentError.value = cause instanceof Error ? cause.message : 'Couldn’t delete the comment. Try again.'
+  }
+}
 
 /** Jo's own to-do: its steps are his checklist (stepsAreChecklist), which he ticks here. */
 const checklist = computed(() => stepsAreChecklist(props.todo))
@@ -364,6 +428,8 @@ async function reset(): Promise<void> {
   checklistError.value = ''
   newItem.value = ''
   addingItem.value = false
+  deletingComment.value = null
+  commentError.value = ''
 }
 
 watch(() => props.todo.id, () => void reset(), { immediate: true })
@@ -429,6 +495,7 @@ function updateTime(iso: string): string {
 
 onBeforeUnmount(() => {
   if (copiedTimer) clearTimeout(copiedTimer)
+  pressEnd()
 })
 
 defineExpose({ saveText, reset, editNote })
@@ -1024,6 +1091,57 @@ defineExpose({ saveText, reset, editNote })
   height: 6px;
   border-radius: var(--radius-pill);
   background: var(--text-tertiary);
+}
+
+/* Jo's own comment: a dot in the accent colour, where chats' updates have a grey one. */
+.task-update-dot.is-you {
+  background: var(--accent);
+}
+
+.task-update.is-comment {
+  -webkit-touch-callout: none;
+  user-select: none;
+}
+
+.task-update.is-comment:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.task-update.is-deleting {
+  background: var(--surface-hover);
+}
+
+.task-comment-actions {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  align-self: center;
+}
+
+.task-comment-delete,
+.task-comment-keep {
+  min-height: 32px;
+  padding: 0 12px;
+  border-radius: var(--radius-pill);
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.task-comment-delete {
+  background: color-mix(in srgb, var(--status-danger) 16%, transparent);
+  color: var(--status-danger);
+}
+
+.task-comment-keep {
+  color: var(--text-secondary);
+}
+
+.task-comment-delete:focus-visible,
+.task-comment-keep:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 .task-update-body {

@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { TODOS_UPDATED_METHOD, type TodoItem } from '../api/chatTasks'
+import { TODOS_UPDATED_METHOD, type TodoComment, type TodoItem } from '../api/chatTasks'
 import { EVERYTHING_CHANNEL_ID } from '../types/channels'
 import { stepKey, tickedSteps } from '../utils/taskSteps'
 import { duplicateKey, parseNewTodo, parseTodoPatch, TodoInputError, type NewTodo, type TodoStore, type TodoStorePatch } from './todoStore'
@@ -27,6 +27,11 @@ type ChatTaskRouteOptions = {
   channelExists?: (channelId: string) => Promise<boolean>
   /** Starting tasks from a page; without it, POST /codex-api/todos/start is refused. */
   starts?: PageTaskStarts
+  /**
+   * Hands Jo's comment on a task worked on in another chat (runHere) to that chat, through the chat
+   * mailbox, naming the task; without it, the comment stays on the task alone.
+   */
+  replyToWorkingChat?: (todo: TodoItem, comment: TodoComment) => Promise<void>
 }
 
 type RouteAnswer = { status: number; payload: unknown }
@@ -109,7 +114,7 @@ async function readJsonBody(req: IncomingMessage): Promise<unknown> {
  * broadcasts it to open pages. Resolves false for any other request.
  */
 export function createChatTaskRoutes(options: ChatTaskRouteOptions) {
-  const { todos, emitLocalNotification, channelExists, starts } = options
+  const { todos, emitLocalNotification, channelExists, starts, replyToWorkingChat } = options
 
   /**
    * POST /codex-api/todos/start: `{ todoId }` starts a task the user has, or `{ text, note?,
@@ -230,7 +235,14 @@ export function createChatTaskRoutes(options: ChatTaskRouteOptions) {
     const comments = TODO_COMMENTS_PATH.exec(url.pathname)
     if (comments && req.method === 'POST') {
       const text = asRecord(await readJsonBody(req))?.text
-      sendJson(res, ...await changeComment(decodeTodoId(comments[1] ?? ''), () => todos.addComment(decodeTodoId(comments[1] ?? ''), typeof text === 'string' ? text : '')))
+      const id = decodeTodoId(comments[1] ?? '')
+      sendJson(res, ...await changeComment(id, async () => {
+        const done = await todos.addComment(id, typeof text === 'string' ? text : '')
+        // Worked on in another chat: what Jo wrote is a reply to that chat, which goes out once it isn't replying.
+        const comment = done?.todo.comments?.at(-1)
+        if (done && comment && done.todo.runHere && done.todo.threadId && !done.todo.completedAtIso) await replyToWorkingChat?.(done.todo, comment)
+        return done
+      }))
       return true
     }
     const comment = TODO_COMMENT_PATH.exec(url.pathname)

@@ -8,7 +8,8 @@ import { parseTaskNote, withoutTaskNoteReminders, type TaskNote } from './taskNo
 /**
  * Messages CodexUI writes to a chat: the user's inbox answers ([Inbox] parts), notes about the
  * tasks the chat follows ([Task] parts), a task's scheduled runs ([Repeat] parts), for a task's
- * chat, messages other chats send it ([From …] parts), and for a channel's chat, its check-ins
+ * chat, messages other chats send it ([From …] parts; [From task …] for the user's comment on a
+ * task this chat works on here), and for a channel's chat, its check-ins
  * ([Check-in] parts). Whatever waits for one chat goes out as one message, its parts joined by a
  * blank line.
  */
@@ -21,8 +22,8 @@ export type ChatMailPart =
   | { kind: 'repeat'; repeat: RepeatNote }
   | { kind: 'checkIn'; checkIn: CheckInPart }
 
-const MAIL_START = /^(?:\[(?:Inbox|Task|Repeat|Check-in)\] |\[From (?:channel|chat) “)/u
-const PART_START = /\n\n(?=\[(?:Inbox|Task|Repeat|Check-in)\] |\[From (?:channel|chat) “)/u
+const MAIL_START = /^(?:\[(?:Inbox|Task|Repeat|Check-in)\] |\[From (?:channel|chat|task) “)/u
+const PART_START = /\n\n(?=\[(?:Inbox|Task|Repeat|Check-in)\] |\[From (?:channel|chat|task) “)/u
 
 /**
  * Every part of a message the mailbox sent, in order. [] for any other message, and for one with

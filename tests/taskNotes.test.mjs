@@ -163,3 +163,10 @@ test('a message for a task chat that waited with inbox answers and task notes re
   assert.deepEqual(parseChatMail(text)[1], { kind: 'message', message })
   assert.deepEqual(parseChatMail([taskMessageText(message), taskNoteText(finished)].join('\n\n')).map((part) => part.kind), ['message', 'task'])
 })
+
+test("the user's comment on a task worked on in another chat reaches that chat headed with the task, and reads back as from it", () => {
+  const comment = { from: { kind: 'task', name: 'Show more chats under Recent' }, text: 'Make it 12 a tap' }
+  assert.equal(taskMessageText(comment), '[From task “Show more chats under Recent”] Make it 12 a tap')
+  assert.deepEqual(parseTaskMessage(taskMessageText(comment)), comment)
+  assert.deepEqual(parseChatMail(`${taskMessageText(comment)}\n\n[Inbox] Read your note “Done” (card ibx_a1).`).map((part) => part.kind), ['message', 'inbox'], 'one part among others in a message')
+})

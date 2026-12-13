@@ -1,4 +1,5 @@
-import { todoPageHref, type TodoItem } from '../api/chatTasks'
+import { todoPageHref, type TodoComment, type TodoItem } from '../api/chatTasks'
+import { commentLines } from '../utils/inboxTasks'
 import { SCHEDULE_CHAT_MODES, type Schedule, type ScheduleChatMode, type ScheduleRun, type SchedulesSnapshot, type TaskRepeat } from '../types/schedules'
 import { dayTimeWords, repeatPartBody, repeatPartText, ruleWords, type RepeatNote } from '../utils/scheduleParts'
 import { taskNoteTitle } from '../utils/taskNotes'
@@ -17,6 +18,8 @@ import type { TodoStore } from './todoStore'
  * task's chat does: a result for the user waits as Ready for review with its line, replacing the
  * last run's, and a run with nothing new for them leaves the task resting with a line saying so. A
  * chat that follows the task hears how it went as [Task] notes; a task nobody follows runs without one.
+ * The user's comments reach every run: a run in a new chat has them all in its brief, and a run in
+ * the task's own chat gets the ones written since its last run in its [Repeat] part.
  */
 
 export const REPEAT_EVERY = ['day', 'weekday', 'week', 'hour'] as const
@@ -267,6 +270,22 @@ export function createTaskSchedules(options: TaskSchedulesOptions): { owner: Sch
     { todoId: todo.id, title: taskNoteTitle(todo.text), when: ruleWords(schedule.rule, timeZone()), run: run.number, text }
   )
 
+  /**
+   * The user's comments written since the schedule's last run that reached its chat, for a run in
+   * the task's own chat, which has the earlier ones already; all of them when no earlier run is known.
+   */
+  const commentsSinceLastRun = async (schedule: Schedule, run: ScheduleRun, todo: TodoItem): Promise<TodoComment[]> => {
+    const comments = todo.comments ?? []
+    if (comments.length === 0) return []
+    const reached = new Set(['started', 'finished', 'failed', 'interrupted'])
+    const earlier = (await scheduler.read()).runs
+      .filter((entry) => entry.scheduleId === schedule.id && entry.id !== run.id && reached.has(entry.status) && entry.createdAtIso < run.createdAtIso)
+      .map((entry) => entry.startedAtIso ?? entry.createdAtIso)
+      .sort()
+    const since = earlier.at(-1)
+    return since ? comments.filter((comment) => comment.atIso > since) : comments
+  }
+
   const owner: ScheduleOwnerAdapter = {
     kind: 'task',
     graceMs: TASK_GRACE_MS,
@@ -298,7 +317,9 @@ export function createTaskSchedules(options: TaskSchedulesOptions): { owner: Sch
       const todo = await findTodo(todoIdOf(schedule))
       // A deleted task's schedule goes with it.
       if (!todo) return null
-      return repeatPartBody(noteFor(schedule, run, todo, `${schedule.prompt ?? AGAIN}\n\n${REPEAT_RUN_FINISH}`))
+      const comments = await commentsSinceLastRun(schedule, run, todo)
+      const said = comments.length > 0 ? `\n\n${["The user's comments since the last run, which win over the brief where they differ:", ...commentLines(comments)].join('\n')}` : ''
+      return repeatPartBody(noteFor(schedule, run, todo, `${schedule.prompt ?? AGAIN}${said}\n\n${REPEAT_RUN_FINISH}`))
     },
     // A run in the task's chat opens the task again once that chat took its message, and its last
     // result gives way to this run's; a run in a new chat did so as the chat started

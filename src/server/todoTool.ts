@@ -242,7 +242,7 @@ export const TODO_TOOL_INSTRUCTIONS =
   "You can manage the user's tasks with todo_update. Tasks are the user's, not yours: add one only for work they asked for that's worth tracking, something only they can do, or an idea they'd want. While this chat works on a task, its steps, checks and follow-ups go in that task's steps and updates; todo_update refuses a new task then unless you pass separate: true for something of the user's beyond it. "
   + "Run work the user asked for yourself, don't suggest it: start it in a chat of its own (at most 3 in one reply), work on it here with start and here: true, or queue it with add, queue: true and a queueReason, and start it once it can go. When something needs the user's explicit permission (spending money, sending messages for them, anything that can't be undone), suggest it and say why in its note, or post a decision card. Before add or start, list the tasks: when an open task already covers the work, update it or message its chat instead of adding a near-duplicate. Send a follow-up that belongs to a started task to its chat with message. "
   + `${CURATE_RULE} `
-  + "When this chat was started as a task, or works on one here, finish it yourself with complete, which needs no todoId for your own task: give a headline saying what's ready, or review: false for a chore with nothing to see. If the user writes to you after it is ready or done, it opens again: complete it again once that is handled. Reply with the result itself in plain words, never with the task's state on their list or how to clear it. "
+  + "When this chat was started as a task, or works on one here, finish it yourself with complete, which needs no todoId for your own task: give a headline saying what's ready, or review: false for a chore with nothing to see. If the user writes to you after it is ready or done, it opens again: complete it again once that is handled. A message headed [From task “…”] is the user's comment on the page of a task you work on here: act on it as their ask about that task. Reply with the result itself in plain words, never with the task's state on their list or how to clear it. "
   + 'Dates are Singapore time (Asia/Singapore, GMT+8); when a date was ambiguous, pick one and tell the user which date you chose.'
 
 /**
@@ -459,6 +459,8 @@ function describeTodos(todos: TodoItem[], progress: Map<string, TaskProgress>, t
         // The user's own checklist, item by item, so a chat ticks the right one by its words.
         ...(todo.steps.length > 0 && stepsAreChecklist(todo) ? { checklist: todo.steps.map(checklistEntry) } : {}),
         updates: todo.updates.length,
+        // The user's own words on its page, newest 3: they win over the note and steps where they differ.
+        ...(todo.comments?.length ? { comments: todo.comments.slice(-3).map((comment) => ({ text: comment.text, when: formatDayTime(comment.atIso, HOME_CLOCK) })) } : {}),
         ...(todo.made ? { made: todo.made.length } : {}),
       }
     }),

@@ -657,3 +657,14 @@ test('update takes notYet when the user asks to put a task off: a time to come, 
   assert.match(await refused({ action: 'complete', todoId, notYet: '2027-01-04T09:00:00+08:00' }), /doesn't take notYet/u)
   assert.match(TODO_DYNAMIC_TOOL_SPEC.inputSchema.properties.notYet.description, /only when the user asks/u)
 })
+
+test("list gives the user's newest 3 comments on a task, with when each was written; no chat writes one", async (t) => {
+  const { store, call } = await setUp(t)
+  const added = await call({ action: 'add', text: 'Compare ski passes' })
+  const todoId = /To-do id: ([^.\s]+)/u.exec(added)[1]
+  for (const words of ['Only Madarao', 'Weekdays only', 'Budget S$300', 'Check the night skiing']) await store.addComment(todoId, words)
+  const [listed] = JSON.parse(await call({ action: 'list' })).todos
+  assert.deepEqual(listed.comments.map((comment) => comment.text), ['Weekdays only', 'Budget S$300', 'Check the night skiing'])
+  assert.match(listed.comments[0].when, /^[A-Z][a-z]{2} \d{1,2} [A-Z][a-z]{2}, \d{1,2}:\d{2} [AP]M$/u)
+  assert.equal(Object.keys(TODO_DYNAMIC_TOOL_SPEC.inputSchema.properties).includes('comments'), false, 'only the user writes comments, on the page')
+})

@@ -20,7 +20,9 @@
         </div>
       </div>
     </div>
-    <footer v-if="todo" class="task-desk-bar">
+    <footer v-if="todo" class="task-desk-bar" :class="{ 'has-comment': commentable }">
+      <!-- Before it starts, Jo's comments, which go in its brief; worked on in another chat, a reply to that chat. -->
+      <TaskCommentField v-if="commentable" ref="commentRef" class="task-desk-comment" :todo-id="todo.id" :reply="Boolean(todo.runHere)" />
       <p v-if="nextRun" class="task-desk-next" data-task-next-run>
         <Repeat aria-hidden="true" />
         <span>{{ nextRun }}</span>
@@ -33,12 +35,12 @@
       <!-- Every item of Jo's checklist ticked: the wide button closes his to-do. -->
       <button v-if="checklistDone" type="button" class="task-desk-primary" :title="`Mark done (${enterLabel})`" data-task-close-checklist @click="emit('toggleDone')">Mark done</button>
       <button v-else-if="action === 'openChat'" type="button" class="task-desk-primary" :title="`Open chat (${enterLabel})`" @click="openChat">Open chat</button>
-      <button v-else-if="action === 'runNow' || action === 'runStarting'" type="button" class="task-desk-primary" :disabled="runBusy" :title="`Run it now, as its repeat does (${enterLabel})`" data-task-run-now @click="void runNow()">
+      <button v-else-if="action === 'runNow' || action === 'runStarting'" type="button" class="task-desk-primary" :disabled="runBusy" :title="`Run it now, as its repeat does (${enterLabel})`" data-task-run-now @click="void runNowWithComment()">
         <Play v-if="!runBusy" aria-hidden="true" />
         {{ runBusy ? 'Starting…' : 'Run now' }}
       </button>
-      <button v-else-if="action === 'startNow'" type="button" class="task-desk-primary is-secondary" :title="`Start now, before the chat that queued it does (${enterLabel})`" @click="start">Start now</button>
-      <button v-else type="button" class="task-desk-primary" :title="`Start task (${enterLabel})`" @click="start">Start task</button>
+      <button v-else-if="action === 'startNow'" type="button" class="task-desk-primary is-secondary" :title="`Start now, before the chat that queued it does (${enterLabel})`" @click="void start()">Start now</button>
+      <button v-else type="button" class="task-desk-primary" :title="`Start task (${enterLabel})`" @click="void start()">Start task</button>
     </footer>
   </section>
 </template>
@@ -52,6 +54,7 @@ import type { UiThread } from '../../../types/codex'
 import { checklistReady, ideaToKeep } from '../../../utils/taskPane'
 import { SHORTCUT_PLATFORM, shortcutLabel } from '../../../utils/shortcutKeys'
 import type { TaskEdit } from './TaskBrief.vue'
+import TaskCommentField from './TaskCommentField.vue'
 import TaskDetails from './TaskDetails.vue'
 import { useTaskPrimaryAction } from './useTaskPrimaryAction'
 
@@ -81,6 +84,7 @@ const emit = defineEmits<{
 const { startTask, openTask } = useTaskPage()
 const error = ref('')
 const detailsRef = ref<InstanceType<typeof TaskDetails> | null>(null)
+const commentRef = ref<InstanceType<typeof TaskCommentField> | null>(null)
 const enterLabel = shortcutLabel('Enter', SHORTCUT_PLATFORM)
 
 const { action, nextRun, running, runNow } = useTaskPrimaryAction(toRef(props, 'todo'), {
@@ -89,6 +93,21 @@ const { action, nextRun, running, runNow } = useTaskPrimaryAction(toRef(props, '
   openRunChat: () => openChat(),
 })
 const runBusy = computed(() => running.value || action.value === 'runStarting')
+/** Where Jo's comments go before it starts, as on the phone's task page (TaskPage.vue). */
+const commentable = computed(() => {
+  const todo = props.todo
+  return Boolean(todo && (!todo.threadId || todo.runHere) && (!todo.completedAtIso || nextRun.value))
+})
+
+/** The comment in the field, saved first, so it goes in the brief; false when it couldn't be. */
+async function flushComment(): Promise<boolean> {
+  return (await commentRef.value?.flush()) ?? true
+}
+
+/** Run now, with the comment in the field saved first. */
+async function runNowWithComment(): Promise<void> {
+  if (await flushComment()) await runNow()
+}
 /** A chat's idea nobody started, which Add to my list makes Jo's own to-do. */
 const idea = computed(() => Boolean(props.todo && ideaToKeep(props.todo)))
 /** Jo's open checklist with every item ticked, for him to close. */
@@ -100,9 +119,10 @@ function addToList(): void {
 
 watch(() => props.todo?.id, () => { error.value = '' })
 
-/** The Start sheet, over the page, as the phone's task page opens it. */
-function start(): void {
-  if (props.todo) startTask(props.todo.id)
+/** The Start sheet, over the page, as the phone's task page opens it; the comment in the field is saved first. */
+async function start(): Promise<void> {
+  const todo = props.todo
+  if (todo && await flushComment()) startTask(todo.id)
 }
 
 /** A task a chat works on here opens that chat; a started task, its own conversation. */
@@ -119,8 +139,8 @@ function onKeydown(event: KeyboardEvent): void {
   event.preventDefault()
   if (checklistDone.value) emit('toggleDone')
   else if (action.value === 'openChat') openChat()
-  else if (action.value === 'runNow' || action.value === 'runStarting') void runNow()
-  else start()
+  else if (action.value === 'runNow' || action.value === 'runStarting') void runNowWithComment()
+  else void start()
 }
 
 /** The ⋯'s note row: the note becomes a field with its mic. */

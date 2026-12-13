@@ -76,6 +76,8 @@ export function fieldRefusal(action: TodoAction, args: Record<string, unknown>):
 
 /** How many tasks one reply may start, so a chat cannot start tasks in a loop. */
 export const MAX_STARTS_PER_TURN = 3
+/** The most tasks one reply may add to the user's list, so a big ask doesn't flood it: the rest are listed for the user to pick. */
+export const MAX_ADDS_PER_TURN = 3
 /** A message to a task's chat is refused past this rather than cut, which could drop an instruction. */
 export const MAX_TASK_MESSAGE_LENGTH = 16_000
 export const MAX_QUEUE_REASON_LENGTH = 120
@@ -234,6 +236,7 @@ export function todoToolDescription(chatOffers: boolean): string {
 
 export const TODO_TOOL_INSTRUCTIONS =
   "You can manage the user's tasks with todo_update. Tasks are the user's, not yours: add one only for work they asked for that's worth tracking, something only they can do, or an idea they'd want. While this chat works on a task, its steps, checks and follow-ups go in that task's steps and updates; todo_update refuses a new task then unless you pass separate: true for something of the user's beyond it. "
+  + "Don't flood their list: add at most 3 tasks in one reply, the ones that matter most now. List the rest in your reply, most urgent first, and ask which to add, with numbered choices; things weeks away can wait in the user's notes and come up nearer the time. "
   + "Run work the user asked for yourself, don't suggest it: start it in a chat of its own (at most 3 in one reply), work on it here with start and here: true, or queue it with add, queue: true and a queueReason, and start it once it can go. When something needs the user's explicit permission (spending money, sending messages for them, anything that can't be undone), suggest it and say why in its note, or post a decision card. Before add or start, list the tasks: when an open task already covers the work, update it or message its chat instead of adding a near-duplicate. Send a follow-up that belongs to a started task to its chat with message. "
   + "When this chat was started as a task, or works on one here, finish it yourself with complete, which needs no todoId for your own task: give a headline saying what's ready, or review: false for a chore with nothing to see. If the user writes to you after it is ready or done, it opens again: complete it again once that is handled. Reply with the result itself in plain words, never with the task's state on their list or how to clear it. "
   + 'Dates are Singapore time (Asia/Singapore, GMT+8); when a date was ambiguous, pick one and tell the user which date you chose.'
@@ -283,6 +286,8 @@ type TodoToolOptions = {
   /** What start and message need; without it they fail. */
   taskChats?: TaskChats
   maxStartsPerTurn?: number
+  /** The most tasks one reply may add (MAX_ADDS_PER_TURN). */
+  maxAddsPerTurn?: number
   /** Whether a check-in reply is running in the chat now: start refuses during one. Without it, none ever is. */
   isCheckInTurn?: (threadId: string) => boolean
 }
@@ -578,9 +583,8 @@ function linkedChatIds(todo: TodoItem): string[] {
 export function createTodoTool(options: TodoToolOptions) {
   const { store, publish, readThreadCwd, readProgress, readChannels, taskChats } = options
   const maxStartsPerTurn = options.maxStartsPerTurn ?? MAX_STARTS_PER_TURN
+  const maxAddsPerTurn = options.maxAddsPerTurn ?? MAX_ADDS_PER_TURN
   const isCheckInTurn = options.isCheckInTurn ?? (() => false)
-  /** Tasks each reply started, by chat and reply. */
-  const startsByTurn = new Map<string, number>()
   /** Task repeats, once useRepeats hands them over: the scheduler is made after this tool, whose startTask it calls. */
   let repeats: TaskRepeats | null = null
 
@@ -660,22 +664,28 @@ export function createTodoTool(options: TodoToolOptions) {
     if (refusal) throw new Error(refusal)
   }
 
-  /** Counts a start against the reply's allowance before it happens; the returned call gives it back. */
-  const reserveStart = (threadId: string, turnId: string): (() => void) => {
-    const key = `${threadId}\n${turnId}`
-    const used = startsByTurn.get(key) ?? 0
-    if (used >= maxStartsPerTurn) {
-      throw new Error(`This reply already started ${String(maxStartsPerTurn)} tasks, the most one reply may start. Suggest any further work with add, or start it in a later reply if the user asks.`)
-    }
-    startsByTurn.delete(key)
-    startsByTurn.set(key, used + 1)
-    const oldest = startsByTurn.keys().next().value
-    if (startsByTurn.size > REMEMBERED_TURNS && oldest !== undefined) startsByTurn.delete(oldest)
-    return () => {
-      const now = startsByTurn.get(key) ?? 0
-      if (now > 0) startsByTurn.set(key, now - 1)
+  /**
+   * A reply's allowance of `max` uses, by chat and reply: each call counts one before it happens and
+   * answers how to give it back, as a start that fails or an add that turns out a duplicate does.
+   */
+  const allowance = (max: number, refusal: string) => {
+    const usedByTurn = new Map<string, number>()
+    return (threadId: string, turnId: string): (() => void) => {
+      const key = `${threadId}\n${turnId}`
+      const used = usedByTurn.get(key) ?? 0
+      if (used >= max) throw new Error(refusal)
+      usedByTurn.delete(key)
+      usedByTurn.set(key, used + 1)
+      const oldest = usedByTurn.keys().next().value
+      if (usedByTurn.size > REMEMBERED_TURNS && oldest !== undefined) usedByTurn.delete(oldest)
+      return () => {
+        const now = usedByTurn.get(key) ?? 0
+        if (now > 0) usedByTurn.set(key, now - 1)
+      }
     }
   }
+  const reserveStart = allowance(maxStartsPerTurn, `This reply already started ${String(maxStartsPerTurn)} tasks, the most one reply may start. Suggest any further work with add, or start it in a later reply if the user asks.`)
+  const reserveAdd = allowance(maxAddsPerTurn, `This reply already added ${String(maxAddsPerTurn)} tasks, the most one reply may add, so the user's list isn't flooded. List the rest in your reply, most urgent first, and ask which to add, with numbered choices.`)
 
   /**
    * Runs a to-do now as a new Claude chat with its brief, created first from `create`. The chat
@@ -891,29 +901,37 @@ export function createTodoTool(options: TodoToolOptions) {
       return describeTodos(todos, await readProgress?.(listedTodos(todos)) ?? new Map(), threadId, channels, await repeatsNow())
     }
     if (action === 'add') {
-      const shortened: Shortening[] = []
-      const input = newTodoFrom(args, shortened)
-      const headline = args.headline === undefined ? null : parseHeadline(args.headline, shortened)
-      await checkNewTask(threadId, args)
-      const made = args.made === undefined ? [] : parseMade(args.made, threadId || null, shortened)
-      const queued = readQueue(args, threadId) ?? undefined
-      const { channelId, handedTo } = await placementFor(threadId, args.channel, null)
-      // Handed to a sub-channel, it runs in that channel's folder and its chat follows it; Everything's chat stays linked.
-      const follower = handedTo ? await chatOfChannel(handedTo) : threadId || null
-      const cwd = input.cwd ?? handedTo?.cwd ?? (threadId ? await readThreadCwd(threadId).catch(() => null) : null)
-      const resources = handedTo && threadId ? withChatLink(input.resources ?? [], threadId) : input.resources
-      const { todo, todos, duplicate } = await store.createUnlessDuplicate({ ...input, ...(resources ? { resources } : {}), cwd, suggestedByThreadId: follower, channelId, made, ...(queued ? { queued } : {}), ...(headline ? { headline } : {}) }, threadId || null)
-      const link = `Its task page is ${todoPageHref(todo.id)}; link it in your reply as ${todoMarkdownLink(todo.text, todo.id)}`
-      if (duplicate) {
-        return `"${todo.text}" is open already (to-do id ${todo.id}), so nothing was added: change that one with update instead of adding another. ${link}`
+      // A duplicate adds nothing, so it gives its place back, as a call that fails does.
+      const giveBack = threadId && turnId ? reserveAdd(threadId, turnId) : () => undefined
+      try {
+        const shortened: Shortening[] = []
+        const input = newTodoFrom(args, shortened)
+        const headline = args.headline === undefined ? null : parseHeadline(args.headline, shortened)
+        await checkNewTask(threadId, args)
+        const made = args.made === undefined ? [] : parseMade(args.made, threadId || null, shortened)
+        const queued = readQueue(args, threadId) ?? undefined
+        const { channelId, handedTo } = await placementFor(threadId, args.channel, null)
+        // Handed to a sub-channel, it runs in that channel's folder and its chat follows it; Everything's chat stays linked.
+        const follower = handedTo ? await chatOfChannel(handedTo) : threadId || null
+        const cwd = input.cwd ?? handedTo?.cwd ?? (threadId ? await readThreadCwd(threadId).catch(() => null) : null)
+        const resources = handedTo && threadId ? withChatLink(input.resources ?? [], threadId) : input.resources
+        const { todo, todos, duplicate } = await store.createUnlessDuplicate({ ...input, ...(resources ? { resources } : {}), cwd, suggestedByThreadId: follower, channelId, made, ...(queued ? { queued } : {}), ...(headline ? { headline } : {}) }, threadId || null)
+        const link = `Its task page is ${todoPageHref(todo.id)}; link it in your reply as ${todoMarkdownLink(todo.text, todo.id)}`
+        if (duplicate) {
+          giveBack()
+          return `"${todo.text}" is open already (to-do id ${todo.id}), so nothing was added: change that one with update instead of adding another. ${link}`
+        }
+        publish(todos)
+        const handed = handedTo ? ` It's in "${handedTo.name}", whose chat follows it, not this one.` : ''
+        if (queued) {
+          return `Queued "${todo.text}" for you to start yourself (to-do id ${todo.id}). Start it with start, or start and here: true to work on it here, once it can go.${handed}${shortenedNote(shortened)} ${link}`
+        }
+        const kind = todo.userDoes ? "the user's own to-do" : 'an idea for the user to start'
+        return `Added "${todo.text}"${dueSuffix(todo)} as ${kind}. To-do id: ${todo.id}.${handed}${shortenedNote(shortened)} ${link}`
+      } catch (error) {
+        giveBack()
+        throw error
       }
-      publish(todos)
-      const handed = handedTo ? ` It's in "${handedTo.name}", whose chat follows it, not this one.` : ''
-      if (queued) {
-        return `Queued "${todo.text}" for you to start yourself (to-do id ${todo.id}). Start it with start, or start and here: true to work on it here, once it can go.${handed}${shortenedNote(shortened)} ${link}`
-      }
-      const kind = todo.userDoes ? "the user's own to-do" : 'an idea for the user to start'
-      return `Added "${todo.text}"${dueSuffix(todo)} as ${kind}. To-do id: ${todo.id}.${handed}${shortenedNote(shortened)} ${link}`
     }
     if (action === 'start') return start(threadId, turnId, args)
     if (action === 'message') return message(threadId, args)

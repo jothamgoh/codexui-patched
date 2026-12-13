@@ -440,8 +440,13 @@ test("a reply that said nothing leaves a Claude chat's time where it was; one th
     const lastEntryMs = Math.max(...fixture.map((value) => Date.parse(value.timestamp ?? '')).filter(Number.isFinite))
     const minutesOn = (minutes) => new Date(lastEntryMs + minutes * 60_000).toISOString()
     const note = '[Task] “Write a birthday toast” finished a reply (task td1, chat claude-t1):\nYour toast is ready.\n(The user sees this note as a card. If you have nothing to add, reply with only NO_REPLY.)'
-    /** One reply: what started it, at `minutes` past the fixture's last entry, then what Claude wrote. */
+    /**
+     * One reply: what started it, at `minutes` past the fixture's last entry, then what Claude wrote.
+     * As in a real transcript, Claude Code first notes the message being queued, a moment before it.
+     */
     const reply = (id, minutes, prompt, words) => [
+      { type: 'queue-operation', operation: 'enqueue', timestamp: minutesOn(minutes - 0.001) },
+      { type: 'queue-operation', operation: 'dequeue', timestamp: minutesOn(minutes - 0.001) },
       entry(`${id}-u`, null, { type: 'user', timestamp: minutesOn(minutes), message: { role: 'user', content: prompt } }),
       ...(words === null ? [] : [entry(`${id}-a`, `${id}-u`, { type: 'assistant', timestamp: minutesOn(minutes + 0.1), message: { id: `msg-${id}`, role: 'assistant', content: [{ type: 'text', text: words }] } })]),
       entry(`${id}-s`, `${id}-a`, { type: 'system', subtype: 'stop_hook_summary', timestamp: minutesOn(minutes + 0.2) }),
@@ -456,7 +461,7 @@ test("a reply that said nothing leaves a Claude chat's time where it was; one th
     }
     const read = async () => (await backend.rpc('thread/read', { threadId: `claude-${sessionId}`, includeTurns: false })).thread.updatedAt
     const expected = Math.floor(lastEntryMs / 1000)
-    assert.deepEqual([await read(), await listed()], [expected, expected], 'NO_REPLY to a note, no words to a note, and NO_REPLY to anything else')
+    assert.deepEqual([await read(), await listed()], [expected, expected], 'NO_REPLY to a note, no words to a note, and NO_REPLY to anything else; queuing a note is no activity of the reply before it')
 
     await appendFile(file, reply('n3', 40, note, 'I suggest sending it tonight, since the party is tomorrow.').map(line).join(''))
     const moved = Math.floor(Date.parse(minutesOn(40.2)) / 1000)

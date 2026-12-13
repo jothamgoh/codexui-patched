@@ -21,6 +21,36 @@ export function composerPlaceholder(provider: ComposerProvider | undefined): str
   return provider === 'anthropic' ? 'Message Claude' : 'Message Codex'
 }
 
+/** How full a channel's context gets before its "+" sheet mentions it. */
+export const CONTEXT_NOTE_PERCENT = 70
+
+export type ComposerSettingsLayout = {
+  /**
+   * The model and effort chips with the context ring, above a phone's pill. Without them, a
+   * "Model and effort" entry in the "+" sheet offers both.
+   */
+  chips: boolean
+  /** Context use as a note under that entry. */
+  contextNote: boolean
+}
+
+/**
+ * Where the composer offers the model, effort and context use. A channel's chat gets Claude
+ * Duet's calm composer, just "+", the field and the mic: the model and effort move into the "+"
+ * sheet, and context use shows there once it passes 70%. Every other chat keeps its chips and ring.
+ */
+export function composerSettingsLayout(chat: { isChannel: boolean; contextPercent: number | null }): ComposerSettingsLayout {
+  if (!chat.isChannel) return { chips: true, contextNote: false }
+  return { chips: false, contextNote: (chat.contextPercent ?? 0) >= CONTEXT_NOTE_PERCENT }
+}
+
+/** The note a channel's "+" sheet shows once its context fills up: how full, and what happens next. */
+export function contextNote(percent: number): string {
+  return percent >= 100
+    ? 'Context full. Claude sums up older messages to make room.'
+    : `Context ${String(Math.round(percent))}% full. Claude sums up older messages when it fills.`
+}
+
 export type ComposerActionState = {
   /** Text, images, files or quoted selections are ready to send. */
   hasContent: boolean

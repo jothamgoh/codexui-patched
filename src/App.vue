@@ -497,6 +497,7 @@
                   :turn-activity-label="composerTurnActivityLabel"
                   :is-turn-in-progress="isSelectedThreadInProgress" :is-interrupting-turn="isInterruptingTurn"
                   :placeholder="isTaskRoute ? 'Add a reply' : isChannelRoute && routeChannel ? `Message ${routeChannel.name}` : undefined"
+                  :channel-chat="Boolean(channelForThread(composerThreadContextId))"
                   new-chat-available
                   @new-chat="onStartNewThreadFromToolbar"
                   @submit="onSubmitThreadMessage" @update:selected-model="onSelectModel"

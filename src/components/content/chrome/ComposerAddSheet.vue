@@ -33,12 +33,44 @@
         <ChevronRight class="add-sheet-row-chevron" aria-hidden="true" />
       </button>
     </div>
+
+    <template v-if="settings">
+      <div class="add-sheet-rows add-sheet-rows--settings">
+        <button
+          type="button"
+          class="add-sheet-row"
+          :disabled="settings.disabled"
+          :aria-label="`Model and effort: ${settings.summary}`"
+          @click="emit('model-and-effort')"
+        >
+          <span class="add-sheet-icon add-sheet-icon--row"><SlidersHorizontal aria-hidden="true" /></span>
+          <span class="add-sheet-row-copy">
+            <span class="add-sheet-row-label">Model and effort</span>
+            <span class="add-sheet-row-detail">{{ settings.summary }}</span>
+          </span>
+          <ChevronRight class="add-sheet-row-chevron" aria-hidden="true" />
+        </button>
+      </div>
+      <p v-if="settings.note" class="add-sheet-note" :class="`is-${settings.tone}`">{{ settings.note }}</p>
+    </template>
   </BottomSheet>
 </template>
 
 <script setup lang="ts">
-import { AtSign, Camera, ChevronRight, FileUp, Image, Puzzle, SquarePen } from '@lucide/vue'
+import { AtSign, Camera, ChevronRight, FileUp, Image, Puzzle, SlidersHorizontal, SquarePen } from '@lucide/vue'
 import BottomSheet from '@/components/ui/sheet/BottomSheet.vue'
+
+/** A channel's "Model and effort" entry, which takes the place of its composer's chips. */
+export type ComposerSettingsEntry = {
+  /** "Opus 5.5 · High" */
+  summary: string
+  /** Off while Claude replies, as the chips are. */
+  disabled: boolean
+  /** Context use once it passes 70% ("Context 74% full. …"); '' before that. */
+  note: string
+  /** The context ring's tone at that use: warning from 80%, critical from 95%. */
+  tone: 'normal' | 'warning' | 'critical'
+}
 
 /** The phone composer's "+": Claude Duet's "Add to chat" sheet of tiles and rows. */
 defineProps<{
@@ -47,6 +79,8 @@ defineProps<{
   selectedSkillCount: number
   /** Offer "New chat", for a composer inside a chat. */
   newChat?: boolean
+  /** A channel's model and effort, below the rows. */
+  settings?: ComposerSettingsEntry | null
 }>()
 
 const emit = defineEmits<{
@@ -57,6 +91,7 @@ const emit = defineEmits<{
   skills: []
   mention: []
   'new-chat': []
+  'model-and-effort': []
 }>()
 </script>
 
@@ -156,5 +191,46 @@ const emit = defineEmits<{
   height: 18px;
   flex: none;
   color: var(--text-tertiary);
+}
+
+/* How Claude replies, apart from what is added to the message. */
+.add-sheet-rows--settings {
+  margin-top: 12px;
+}
+
+.add-sheet-row:disabled {
+  opacity: 0.5;
+}
+
+.add-sheet-row-copy {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.add-sheet-row-detail {
+  overflow: hidden;
+  font-size: 14px;
+  line-height: 19px;
+  color: var(--text-tertiary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.add-sheet-note {
+  margin: 10px 16px 0;
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--text-tertiary);
+}
+
+.add-sheet-note.is-warning {
+  color: var(--status-attention);
+}
+
+.add-sheet-note.is-critical {
+  color: var(--status-danger);
 }
 </style>

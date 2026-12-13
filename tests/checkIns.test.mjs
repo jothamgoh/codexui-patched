@@ -53,7 +53,7 @@ const {
   Scheduler, ScheduleStore, createProcessLease, ChatMailbox, TodoStore, createTodoTool,
   InboxService, InboxStore, INBOX_ALERT_METHOD, ChannelStore, ChannelService, createChannelRoutes,
   createTurnNotificationRouter, createWebPushTurnNotifier, RUN_TURN_TAG, turnAlerts, SCHEDULES_UPDATED_METHOD,
-  CHECK_IN_GRACE_MS, taskNoteText, inboxReplyText, FINDINGS_RULE, LEGWORK_RULE, checkInMessage,
+  CHECK_IN_GRACE_MS, taskNoteText, inboxReplyText, FINDINGS_RULE, LEGWORK_RULE, DRAFT_RULE, checkInMessage,
 } = await loadModules(
   '../src/server/checkIns.ts',
   '../src/server/checkInRoutes.ts',
@@ -333,7 +333,7 @@ const REPLY_RULES = `How to reply:
 - If you have mail or calendar tools, use them to find what needs the user today.
 - If nothing needs the user, reply exactly: Nothing needs you right now.`
 /** What every morning brief does as it reads mail and the calendar. */
-const MAIL_RULES = `If a search fails, try a simpler query; if it still fails, your reply's first line says what you couldn't check. Write down facts worth keeping, such as flight times, in the user's notes: add to an existing note on the topic; don't start a new one. Never send, reply to, archive or delete anything.`
+const MAIL_RULES = `If a search fails, try a simpler query; if it still fails, your reply's first line says what you couldn't check. Write down facts worth keeping, such as flight times, in the user's notes: add to an existing note on the topic; don't start a new one. Draft, don't send: for a reply the user owes, create a draft reply in its thread, in the mail account it came to, with a create-draft call (send, reply and forward commands send at once), and add their to-do to send it, such as "Send the reply to Isabel (draft ready)". Never send, archive or delete anything without their explicit OK.`
 /** The morning brief's mail and calendar part before any brief ran: the first look. */
 const FIRST_LOOK = `Mail and calendar: take a first look with your mail and calendar tools, in every account you can reach:
 - the last 6 months of mail, for anything still ahead: bookings, itineraries, tickets, reservations, renewals, bills, deadlines and appointments. Search by kind of mail, such as "booking confirmation" or "itinerary", not only by date;
@@ -951,6 +951,7 @@ test("the morning brief takes a first look at mail and the calendar, then reads 
   assert.ok(first.includes(`\n\n${FIRST_LOOK}\n\nHow to reply:\n`), 'the first look comes before how to reply, so its searches come first')
   assert.ok(first.includes(`\n- ${FINDINGS_RULE} Never add your own steps or checks; you can't start tasks during a check-in.\n`), "the judgment a channel's instructions give, word for word")
   assert.equal(first.includes('the last 24 hours'), false, 'mail and the calendar get the first look, not the last day')
+  assert.ok(first.includes(` don't start a new one. ${DRAFT_RULE}\n`), "a reply the user owes becomes a draft, in the words a channel's instructions use")
   await env.finish(BRIEF_CHAT)
 
   env.clock.now = sgt('2026-12-15T08:00:00')

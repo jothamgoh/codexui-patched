@@ -12,7 +12,7 @@ import { cardHome, homesByChat, isRootChannel, subChannels, taskHome } from '../
 import { chatPageHref, todoMarkdownLink } from '../utils/taskLinks'
 import { taskNoteTitle } from '../utils/taskNotes'
 import type { RunTurnTag } from '../utils/turnAlerts'
-import { FINDINGS_RULE, LEGWORK_RULE, type ChannelService } from './channelService'
+import { DRAFT_RULE, FINDINGS_RULE, LEGWORK_RULE, type ChannelService } from './channelService'
 import { ChannelRequestError } from './channelStore'
 import type { InboxService } from './inboxService'
 import { CHECK_IN_GRACE_MS } from './scheduleRules'
@@ -62,8 +62,8 @@ const FIRST_LOOK = [
 ].join('\n')
 /** Every later brief's look: only what's new since the last, then what's coming up. */
 const LATER_LOOK = 'Mail and calendar: with your mail and calendar tools, in every account you can reach, read only what\'s new since the last check-in. Then remind the user of what\'s coming up, from their calendar, the tasks due later and their notes, such as "Japan trip in 40 days; the rental car isn\'t booked yet".'
-/** What every brief does as it reads mail and the calendar. */
-const MAIL_RULES = "If a search fails, try a simpler query; if it still fails, your reply's first line says what you couldn't check. Write down facts worth keeping, such as flight times, in the user's notes: add to an existing note on the topic; don't start a new one. Never send, reply to, archive or delete anything."
+/** What every brief does as it reads mail and the calendar: replies the user owes become drafts (DRAFT_RULE). */
+const MAIL_RULES = `If a search fails, try a simpler query; if it still fails, your reply's first line says what you couldn't check. Write down facts worth keeping, such as flight times, in the user's notes: add to an existing note on the topic; don't start a new one. ${DRAFT_RULE}`
 
 export type CheckInsOptions = {
   scheduler: Pick<Scheduler, 'read' | 'create' | 'update' | 'runNow' | 'deleteOwnedBy' | 'addDefaultOnce' | 'runsSoon'>

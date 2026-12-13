@@ -47,7 +47,17 @@ export const LEGWORK_RULE =
   'For anything that needs the user, do the part you can first (compare, check, draft, prepare), then bring them a decision with your recommendation, not a bare to-do. Only a step they alone can do, such as paying, signing, turning up or collecting a document, becomes their to-do, with everything else for it ready.'
 
 /** How a channel's chat searches the user's mail when asked, as the morning brief does. */
-const MAIL_SEARCH_RULE = "Retry a failed search with a simpler query, start your reply with anything you still couldn't check, and never send, reply to, archive or delete anything."
+const MAIL_SEARCH_RULE = "Retry a failed search with a simpler query, and start your reply with anything you still couldn't check."
+
+/**
+ * Duet's "draft, don't send": a reply the user owes becomes a draft in its thread, in the account the
+ * mail came to, and their to-do says it's ready; sending stays their tap. Mail tools' reply commands
+ * send at once, so it says to use a create-draft call. No account is named here: each chat's folder
+ * says how it reaches the user's mail. In a channel's instructions and every morning brief's mail
+ * rules, word for word.
+ */
+export const DRAFT_RULE =
+  'Draft, don\'t send: for a reply the user owes, create a draft reply in its thread, in the mail account it came to, with a create-draft call (send, reply and forward commands send at once), and add their to-do to send it, such as "Send the reply to Isabel (draft ready)". Never send, archive or delete anything without their explicit OK.'
 
 /**
  * What a channel's chat does when the user asks it to check their mail or what they have to do.
@@ -93,6 +103,7 @@ export function channelInstructions(channel: Pick<Channel, 'id' | 'name' | 'purp
     "- Route the user's follow-ups about a started task to its chat with todo_update message, instead of doing that work here.",
     "- Add an idea with todo_update add only for work nobody asked for that the user would want. When something needs the user's explicit permission (spending money, sending messages for them, anything that can't be undone), suggest it and say why in its note, or post a decision card.",
     mailLine(root),
+    `- ${DRAFT_RULE}`,
     `- ${FINDINGS_RULE}`,
     `- ${CURATE_RULE}`,
     `- ${LEGWORK_RULE} Run real legwork, such as comparing rental cars, as a task with todo_update start, whose instructions say to end with a decision card and a recommendation; don't do long work in this chat.`,

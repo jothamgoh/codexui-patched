@@ -108,8 +108,14 @@ chat too. Ordinary chats get no system prompt, as before.
 
 When the user asks a channel's chat to check their mail or what they have to
 do, its instructions say to check their calendar too, retry a failed search
-with a simpler query, start the reply with anything it still couldn't check,
-and never send, reply to, archive or delete anything. Everything's chat reads
+with a simpler query, and start the reply with anything it still couldn't
+check. A reply the user owes becomes a draft, never a sent message
+(`DRAFT_RULE`): the chat drafts it in its thread, in the account the mail came
+to, with a create-draft call, since mail tools' reply commands send at once,
+and adds the user's to-do to send it ("Send the reply to Isabel (draft
+ready)"). It never sends, archives or deletes anything without the user's
+explicit OK, and names no account: the channel's folder says how it reaches
+the user's mail. Everything's chat reads
 mail since it last looked, such as at the last `[Check-in]`, or takes the
 morning brief's first look when it never has (see [Schedules](SCHEDULES.md#the-morning-brief)).
 What a chat finds on its own gets the brief's judgment, word for word

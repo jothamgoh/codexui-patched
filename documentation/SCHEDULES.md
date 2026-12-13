@@ -90,7 +90,9 @@ days, and what it should cover.
   at once, and longer legwork suggested as a task whose note says what Claude
   will do once Jo starts it, since a check-in can't start tasks. It adds facts worth
   keeping, such as flight times, to an existing note on the topic, never a
-  new one, and never sends, replies to, archives or deletes anything.
+  new one. A reply Jo owes becomes a draft in its thread, with his to-do to
+  send it, in the channel instructions' words (`DRAFT_RULE`); the brief never
+  sends, archives or deletes anything.
 
 - **On by default, once.** The first start of this version switches it on,
   daily when quiet hours end, unless Everything's check-in was set before.

@@ -469,12 +469,13 @@ function sameRankOrder(left: Ranked, right: Ranked): number {
 }
 
 /**
- * Where an open row waits (TaskGroupId): a repeat between runs in Repeating; Jo's own to-do due more
- * than DUE_SOON_DAYS out, added before today, and an Idle task that last moved before today, in
- * Later; everything else in Important.
+ * Where an open row waits (TaskGroupId): a repeat between runs in Repeating, unless its last run
+ * failed, which needs Jo and so stays in Important; Jo's own to-do due more than DUE_SOON_DAYS out,
+ * added before today, and an Idle task that last moved before today, in Later; everything else in
+ * Important.
  */
 function groupOf(entry: Ranked, today: number): TaskGroupId {
-  if (entry.rank === 'repeating') return 'repeating'
+  if (entry.rank === 'repeating') return entry.row.todo?.repeat?.failed ? 'important' : 'repeating'
   if (entry.rank === 'todo') return (entry.row.todo?.due?.inDays ?? 0) > DUE_SOON_DAYS && localDay(entry.addedAt ?? 0) < today ? 'later' : 'important'
   if (entry.rank === 'idle') return localDay(timeOrZero(entry.row.at)) < today ? 'later' : 'important'
   return 'important'

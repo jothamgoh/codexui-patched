@@ -730,7 +730,7 @@ test('a repeating task rests in Repeating, its own group, between runs; a live r
   assert.deepEqual(groupTitles(searchTasks(view, 'repeats every monday')), [['repeating', ['Weekly report']]], 'search finds a repeat that never ran by when it runs, in Repeating')
 })
 
-test('a repeating task whose last run failed rests in Repeating saying why, in place of its next run', () => {
+test('a repeating task whose last run failed comes up in Important saying why, in place of its next run', () => {
   const view = tasksFor({
     threads: [],
     todos: [
@@ -749,7 +749,7 @@ test('a repeating task whose last run failed rests in Repeating saying why, in p
     sgtIso('2026-12-12T08:45:00'),
     "Claude isn't signed in on this computer. Sign in under Accounts, then try again.",
   ], 'the row says, in plain words, that its last run failed and why, when it failed, and not its schedule')
-  assert.deepEqual(groupTitles(view), [['repeating', ['Water the plants', 'Job radar daily summary']]], 'still in Repeating, by its next run')
+  assert.deepEqual(groupTitles(view), [['important', ['Job radar daily summary']], ['repeating', ['Water the plants']]], 'a failed run needs Jo, so it leaves the folded Repeating group for Important')
   assert.deepEqual(resolvedTitles(view), [], 'not resolved: done by its last good run, it waits for its next')
   assert.equal(rowFor(view, 'Water the plants').todo.repeat.nextRun, 'Next run today 6:00 PM', 'a repeat whose runs went fine says when it runs next')
 })

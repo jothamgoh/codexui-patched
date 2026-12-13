@@ -300,6 +300,14 @@ export const TASK_BRIEF_RETITLE = 'The title above is the user\'s own words, as 
 export const FILE_NAMES_RULE = 'In replies, name a file by its name alone, such as "heat-pump.md", and leave out its folder unless the user asks where it is: the files you make show as cards they can open.'
 
 /**
+ * How a chat adds to the user's list and says so, as Duet does: on its own judgment, curated, then
+ * told in one line, and asking only when it must; dictated items as one checklist, and things weeks
+ * away in a checklist with their dates. No number caps what it adds. In both the to-do tool's
+ * instructions and the channel instructions, word for word.
+ */
+export const CURATE_RULE = "Act on your judgment, then tell: add what the user clearly needs, and ask first only for a real choice between options, for anything that spends, sends or can't be undone, or when you're unsure they want it at all. Lead your reply with what matters now and say in one line what you added, such as \"I added the 3 things due this week and a Japan checklist for the rest\"; never add what's already on their list. When the user lists items, add them, as one checklist if they serve one goal, and confirm in one line. Things weeks away go in a checklist with their dates, which brings each one up as it comes due."
+
+/**
  * How a chat started as a task runs it to the end: the brief's last lines. Its replies give the
  * result itself: models echo what they are told about the list, so this says how to finish, not
  * what the user's list then shows.

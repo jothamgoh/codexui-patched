@@ -5,7 +5,7 @@ import type { ReasoningEffort } from '../types/codex'
 import { DEFAULT_HOME_TIME_ZONE } from '../types/schedules'
 import { CHAT_MAIL_SEPARATOR } from '../utils/chatMail'
 import { shortenedNote, type Shortening } from '../utils/clipText'
-import { isSuggestedTodo, stepsAreChecklist, todoChatMessage } from '../utils/inboxTasks'
+import { CURATE_RULE, isSuggestedTodo, stepsAreChecklist, todoChatMessage } from '../utils/inboxTasks'
 import { formatClock, formatDay, formatDayTime } from '../utils/relativeTime'
 import { SILENT_REPLY } from '../utils/silentReplies'
 import { todoMarkdownLink } from '../utils/taskLinks'
@@ -237,6 +237,7 @@ export function todoToolDescription(chatOffers: boolean): string {
 export const TODO_TOOL_INSTRUCTIONS =
   "You can manage the user's tasks with todo_update. Tasks are the user's, not yours: add one only for work they asked for that's worth tracking, something only they can do, or an idea they'd want. While this chat works on a task, its steps, checks and follow-ups go in that task's steps and updates; todo_update refuses a new task then unless you pass separate: true for something of the user's beyond it. "
   + "Run work the user asked for yourself, don't suggest it: start it in a chat of its own (at most 3 in one reply), work on it here with start and here: true, or queue it with add, queue: true and a queueReason, and start it once it can go. When something needs the user's explicit permission (spending money, sending messages for them, anything that can't be undone), suggest it and say why in its note, or post a decision card. Before add or start, list the tasks: when an open task already covers the work, update it or message its chat instead of adding a near-duplicate. Send a follow-up that belongs to a started task to its chat with message. "
+  + `${CURATE_RULE} `
   + "When this chat was started as a task, or works on one here, finish it yourself with complete, which needs no todoId for your own task: give a headline saying what's ready, or review: false for a chore with nothing to see. If the user writes to you after it is ready or done, it opens again: complete it again once that is handled. Reply with the result itself in plain words, never with the task's state on their list or how to clear it. "
   + 'Dates are Singapore time (Asia/Singapore, GMT+8); when a date was ambiguous, pick one and tell the user which date you chose.'
 

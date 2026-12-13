@@ -2,7 +2,7 @@ import { CHANNELS_UPDATED_METHOD } from '../api/channels'
 import { TODOS_UPDATED_METHOD } from '../api/chatTasks'
 import { EVERYTHING_CHANNEL_ID, type Channel, type ChannelsSnapshot } from '../types/channels'
 import { isRootChannel } from '../utils/channelTree'
-import { FILE_NAMES_RULE } from '../utils/inboxTasks'
+import { CURATE_RULE, FILE_NAMES_RULE } from '../utils/inboxTasks'
 import { SILENT_REPLY } from '../utils/silentReplies'
 import { ChannelRequestError, type ChannelStore } from './channelStore'
 import { ClaudeUnavailableError, type ClaudeChats } from './claudeChats'
@@ -31,11 +31,11 @@ function warn(error: unknown): void {
  * What a chat does with what it finds on its own, such as in the user's mail: what they clearly
  * have to do by a date becomes their own to-do, and several serving one goal one checklist, each
  * item with its date; only what's optional or uncertain is a suggestion, which waits in its own
- * group on Tasks. A look that finds many things groups what belongs together. The morning brief
- * (checkIns.ts) says the same, word for word.
+ * group on Tasks. A look that finds many things groups what belongs together. Every check-in
+ * (checkIns.ts) says the same, word for word; when to ask, and how to tell, are CURATE_RULE's.
  */
 export const FINDINGS_RULE =
-  "Use judgment with what you find on your own: add what the user clearly has to do by a date (a deadline, a payment, a booking at risk, a reply they owe) as their own to-do (todo_update add with userDoes: true), grouping several that serve one goal into one checklist (one to-do whose steps are its items, each with its dueAtIso), and suggest (add without userDoes) only what's optional or what you're unsure they want. When a look finds many things, group the ones that belong together; ask only for a real choice between options, or before anything that spends, sends or can't be undone; put what matters now first, say in one line what you added, and don't repeat what's already on their list."
+  "Use judgment with what you find on your own: add what the user clearly has to do by a date (a deadline, a payment, a booking at risk, a reply they owe) as their own to-do (todo_update add with userDoes: true), grouping several that serve one goal into one checklist (one to-do whose steps are its items, each with its dueAtIso), and suggest (add without userDoes) only what's optional or what you're unsure they want. When a look finds many things, group the ones that belong together; put what matters now first, say in one line what you added, and don't repeat what's already on their list."
 
 /** How a channel's chat searches the user's mail when asked, as the morning brief does. */
 const MAIL_SEARCH_RULE = "Retry a failed search with a simpler query, start your reply with anything you still couldn't check, and never send, reply to, archive or delete anything."
@@ -85,6 +85,7 @@ export function channelInstructions(channel: Pick<Channel, 'id' | 'name' | 'purp
     "- Add an idea with todo_update add only for work nobody asked for that the user would want. When something needs the user's explicit permission (spending money, sending messages for them, anything that can't be undone), suggest it and say why in its note, or post a decision card.",
     mailLine(root),
     `- ${FINDINGS_RULE}`,
+    `- ${CURATE_RULE}`,
     root
       ? "- todo_update list shows each task's channel; tasks you add or start here stay in this channel unless you hand them to another."
       : "- todo_update list shows each task's channel; tasks you add or start here belong to this channel.",

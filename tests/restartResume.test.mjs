@@ -11,7 +11,10 @@ const directory = await mkdtemp(join(cache, 'restart-resume-test-'))
 test.after(() => rm(directory, { recursive: true, force: true }))
 const outfile = join(directory, 'restartResume.mjs')
 await build({ entryPoints: [new URL('../src/server/restartResume.ts', import.meta.url).pathname], outfile, bundle: true, platform: 'node', format: 'esm', logLevel: 'silent' })
-const { ActiveTurnTracker, RESTART_CONTINUE_TEXT, continueInterruptedTurns, recordInterruptedTurns, takeInterruptedTurns } = await import(pathToFileURL(outfile).href)
+const { ActiveTurnTracker, continueInterruptedTurns, recordInterruptedTurns, takeInterruptedTurns } = await import(pathToFileURL(outfile).href)
+const textsFile = join(directory, 'continueNotes.mjs')
+await build({ entryPoints: [new URL('../src/utils/continueNotes.ts', import.meta.url).pathname], outfile: textsFile, bundle: true, platform: 'node', format: 'esm', logLevel: 'silent' })
+const { RESTART_CONTINUE_TEXT } = await import(pathToFileURL(textsFile).href)
 
 test('tracks replies this server runs, not Claude sessions active in other apps', () => {
   const tracker = new ActiveTurnTracker()

@@ -151,6 +151,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { Blocks, ExternalLink, Hotel, Plane, Star } from '@lucide/vue'
 import { readMcpAppResource } from '../../api/codexGateway'
 import type { McpAppResultData } from '../../types/codex'
+import { formatDay } from '../../utils/relativeTime'
 
 type AccommodationCard = {
   id: string
@@ -374,7 +375,7 @@ function formatDate(value: string): string {
   if (!value) return ''
   const date = new Date(value.replace(' ', 'T'))
   if (Number.isNaN(date.getTime())) return value.split(' ')[0] ?? value
-  return new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' }).format(date)
+  return formatDay(date, { nowMs: Date.now() })
 }
 
 function formatDuration(value: number | null): string {

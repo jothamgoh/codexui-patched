@@ -30,7 +30,7 @@ async function loadModule(path) {
 const mapping = await loadModule('../src/server/watch/watchMapping.ts')
 const routes = await loadModule('../src/server/watch/watchRoutes.ts')
 const { readRequestQuestions, requestQuestionAnswerValues } = await loadModule('../src/api/requestUserInput.ts')
-const { RESTART_CONTINUE_TEXT } = await loadModule('../src/server/restartResume.ts')
+const { RESTART_CONTINUE_TEXT } = await loadModule('../src/utils/continueNotes.ts')
 const { GOAL_CONTINUATION_TAG } = await loadModule('../src/server/claudeTranscript.ts')
 const { ClaudeBackend } = await loadModule('../src/server/claudeBackend.ts')
 const { SENSITIVE_ENV_KEYS, getCodexUiChildEnv } = await loadModule('../src/server/envFile.ts')
@@ -425,8 +425,8 @@ test('a table reaches the watch as its first 8 rows of at most 6 cells, inline M
 test('turns the chat started itself get a note instead of a user message', () => {
   const note = (text, prompts) => mapping.selfStartedNote(text, prompts && new Set(prompts))
   assert.equal(note('<task-notification>\n<task-id>x</task-id>\n</task-notification>'), 'Background task finished')
-  assert.equal(note(RESTART_CONTINUE_TEXT), 'Continued after restart')
-  assert.equal(note('Continue where you left off. Do not redo work that is already done.'), 'Continued after usage limit')
+  assert.equal(note(RESTART_CONTINUE_TEXT), 'Continued after a restart')
+  assert.equal(note('Continue where you left off. Do not redo work that is already done.'), 'Continued when the limit reset')
   assert.equal(note('<<autonomous-loop-dynamic>>'), 'Scheduled check')
   assert.equal(note('Check CI again', ['Check CI again']), 'Scheduled check', 'a ScheduleWakeup prompt coming back')
   assert.equal(note(`${GOAL_CONTINUATION_TAG}\nKeep working toward this goal: ship`), 'Goal step')
@@ -716,7 +716,7 @@ test('GET chat: a Claude chat read through the Claude backend, with notes, steps
   const everything = (await call(`chat?id=${CLAUDE_ID}&limit=20`)).json
   assert.equal(everything.hasEarlier, false)
   assert.deepEqual(everything.turns.map((turn) => turn.userNote), [
-    null, 'Background task finished', 'Continued after restart', 'Continued after usage limit', 'Goal step',
+    null, 'Background task finished', 'Continued after a restart', 'Continued when the limit reset', 'Goal step',
     null, 'Scheduled check', 'Message from a helper', null, null,
   ])
   assert.deepEqual(everything.turns[0], {

@@ -1,12 +1,14 @@
+import type { TodoUpdate } from '../../../api/chatTasks'
 import type { UiMessage } from '../../../types/codex'
 import { splitSentences } from '../../../utils/notificationText'
+import { capitalized, formatWhen } from '../../../utils/relativeTime'
 import type { TurnTimes } from './streamMarks'
 import { workStepFor } from './workLog'
 
 /**
- * What the chat details sheet says about a chat, read from its messages: the
- * goal or outcome, one line per decision, the files it changed and a summary of
- * the tools its latest turn used.
+ * What the chat details sheet says about a chat, read from its messages: the goal or outcome,
+ * the files it changed and a summary of the tools its latest turn used; and for a task's chat, the
+ * decisions and updates it noted on the task.
  */
 
 /** Markdown reduced to the words a reader sees. */
@@ -58,13 +60,21 @@ function answersByTurn(messages: readonly UiMessage[], liveTurnId: string | null
   return answers
 }
 
-export type Decision = { turnId: string; text: string; atMs: number | null }
+export type DetailsUpdate = { key: string; text: string; time: string }
 
-/** "Decisions and updates": the first sentence of each turn's answer, newest first. */
-export function decisionsFrom(messages: readonly UiMessage[], times: ReadonlyMap<string, TurnTimes>, liveTurnId: string | null): Decision[] {
-  return [...answersByTurn(messages, liveTurnId).entries()]
-    .map(([turnId, answer]) => ({ turnId, text: firstSentences(answer.text), atMs: times.get(turnId)?.completedAtMs ?? times.get(turnId)?.startedAtMs ?? null }))
-    .filter((decision) => decision.text)
+/**
+ * "Decisions and updates", as Duet's task sheet lists them: what the chat noted on the task it
+ * works on, newest first, each with when ("Yesterday 4:06 PM"). A plain chat has none: the first
+ * sentence of each reply is no decision ("Stopped."), so the sheet shows its plan and changes.
+ */
+export function taskUpdatesFrom(updates: readonly TodoUpdate[], nowMs: number): DetailsUpdate[] {
+  return updates
+    .map((update, index) => ({
+      key: `${index.toString()}:${update.atIso}`,
+      text: update.source ? `${update.text} · ${update.source}` : update.text,
+      time: capitalized(formatWhen(update.atIso, nowMs)),
+    }))
+    .filter((update) => update.text.trim())
     .reverse()
 }
 

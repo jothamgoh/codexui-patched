@@ -38,7 +38,7 @@
     </div>
     <label class="check-in-field">
       <span class="check-in-label">At</span>
-      <input class="check-in-time" type="time" step="60" required :value="shownForm.time" :disabled="!ready || busy" @change="changeTime">
+      <ClockField class="check-in-time" label="Check-in time" :step="60" :value="shownForm.time" :disabled="!ready || busy" @change="changeTime" />
     </label>
 
     <div class="check-in-last">
@@ -67,6 +67,7 @@ import {
   type CheckInForm,
   type WeekDay,
 } from '../../../utils/schedulesView'
+import ClockField from '../settings/ClockField.vue'
 
 /**
  * A channel's check-in, in its sheet: a switch, off until Jo switches it on; the days and the time
@@ -102,8 +103,7 @@ function toggleDay(day: WeekDay): void {
   void save({ rule: checkInRuleOf({ ...shownForm.value, days }) })
 }
 
-function changeTime(event: Event): void {
-  const time = (event.target as HTMLInputElement).value
+function changeTime(time: string): void {
   if (!/^\d{2}:\d{2}$/u.test(time) || time === shownForm.value.time) return
   void save({ rule: checkInRuleOf({ ...shownForm.value, time }) })
 }

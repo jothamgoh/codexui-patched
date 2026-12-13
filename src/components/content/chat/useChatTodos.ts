@@ -2,6 +2,7 @@ import { computed, onBeforeUnmount, ref, type Ref } from 'vue'
 import { TODOS_UPDATED_METHOD, listTodos, type TodoItem } from '../../../api/chatTasks'
 import { subscribeCodexInPageNotifications } from '../../../api/codexGateway'
 import { taskOfChat } from '../../../utils/inboxTasks'
+import { daysFromNow, formatDay } from '../../../utils/relativeTime'
 
 /** Jo's to-dos as the chat needs them, loaded once and kept current by the server's broadcasts. */
 const todos = ref<TodoItem[]>([])
@@ -46,16 +47,11 @@ export function useChatTodos(threadId: Ref<string>) {
   return { chatTodo, ownTask, todoById }
 }
 
-/** "Today", "Tomorrow", "Sun 13 Dec", or "13 Dec 2027" in another year. */
+/** "Today", "Tomorrow", "Sun 13 Dec", or "Mon 13 Dec 2027" in another year. */
 export function formatDue(iso: string | null, now = Date.now()): string {
-  const due = iso ? Date.parse(iso) : Number.NaN
-  if (!Number.isFinite(due)) return ''
-  const start = (ms: number) => { const day = new Date(ms); day.setHours(0, 0, 0, 0); return day.getTime() }
-  const days = Math.round((start(due) - start(now)) / 86_400_000)
+  const days = iso ? daysFromNow(iso, now) : null
+  if (days === null) return ''
   if (days === 0) return 'Today'
   if (days === 1) return 'Tomorrow'
-  const date = new Date(due)
-  return date.getFullYear() === new Date(now).getFullYear()
-    ? date.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' }).replace(',', '')
-    : date.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })
+  return formatDay(iso ?? '', { nowMs: now })
 }

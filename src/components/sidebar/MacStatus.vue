@@ -25,7 +25,7 @@
 import { computed } from 'vue'
 import { ChevronRight, LaptopMinimal } from '@lucide/vue'
 import type { ProviderHealthProblem } from '../../utils/providerHealth'
-import { clockWords } from '../../utils/scheduleParts'
+import { formatClock } from '../../utils/relativeTime'
 
 /**
  * This Mac, as Claude Duet's Sessions list ends with its computers ("mac-mini · On · 2 need input",
@@ -55,7 +55,7 @@ const aside = computed(() => {
 const checkedWords = computed(() => {
   if (!props.checkedAt) return 'Not checked yet'
   const at = new Date(props.checkedAt)
-  return `Checked at ${clockWords(at.getHours(), at.getMinutes())}`
+  return `Checked at ${formatClock(at)}`
 })
 </script>
 

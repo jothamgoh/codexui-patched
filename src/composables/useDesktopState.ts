@@ -1,4 +1,5 @@
 import { normalizeAskedQuestions, normalizeAsyncQuestions } from '../api/requestUserInput'
+import { LIMIT_CONTINUE_TEXT } from '../utils/continueNotes'
 import { computed, getCurrentInstance, provide, ref } from 'vue'
 import {
   archiveThread,
@@ -5446,7 +5447,7 @@ export function useDesktopState() {
   )
 
   async function continueSelectedThreadAfterLimit(): Promise<void> {
-    await sendMessageToSelectedThread('Continue where you left off. Do not redo work that is already done.')
+    await sendMessageToSelectedThread(LIMIT_CONTINUE_TEXT)
   }
 
   async function stopThreadBackgroundTask(taskId: string): Promise<void> {

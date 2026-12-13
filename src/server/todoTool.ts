@@ -6,6 +6,7 @@ import { DEFAULT_HOME_TIME_ZONE } from '../types/schedules'
 import { CHAT_MAIL_SEPARATOR } from '../utils/chatMail'
 import { shortenedNote, type Shortening } from '../utils/clipText'
 import { isSuggestedTodo, todoChatMessage } from '../utils/inboxTasks'
+import { formatClock, formatDay, formatDayTime } from '../utils/relativeTime'
 import { todoMarkdownLink } from '../utils/taskLinks'
 import { taskMessageText, type TaskMessageSender } from '../utils/taskMessages'
 import { taskNoteTitle } from '../utils/taskNotes'
@@ -349,14 +350,12 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
-const DUE_DATE = new Intl.DateTimeFormat('en-GB', { timeZone: DEFAULT_HOME_TIME_ZONE, weekday: 'short', day: 'numeric', month: 'short' })
-const DUE_TIME = new Intl.DateTimeFormat('en-GB', { timeZone: DEFAULT_HOME_TIME_ZONE, hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+/** Times the chat reads, as it should write them back to the user (documentation/WRITING.md), in Singapore time. */
+const HOME_CLOCK = { timeZone: DEFAULT_HOME_TIME_ZONE }
 
-/** "Mon 14 Dec", or "Mon 14 Dec, 09:00" when it isn't due at midnight, in Singapore time. */
+/** "Mon 14 Dec", or "Mon 14 Dec, 9:00 AM" when it isn't due at midnight. */
 function dueLabel(dueAtIso: string): string {
-  const due = new Date(dueAtIso)
-  const time = DUE_TIME.format(due)
-  return time === '00:00' ? DUE_DATE.format(due) : `${DUE_DATE.format(due)}, ${time}`
+  return formatClock(dueAtIso, DEFAULT_HOME_TIME_ZONE) === '12:00 AM' ? formatDay(dueAtIso, HOME_CLOCK) : formatDayTime(dueAtIso, HOME_CLOCK)
 }
 
 function dueSuffix(todo: TodoItem): string {
@@ -426,7 +425,7 @@ function describeTodos(todos: TodoItem[], progress: Map<string, TaskProgress>, t
         state,
         ...(todo.headline ? { line: todo.headline.text } : {}),
         ...(todo.userDoes ? { userDoes: true } : {}),
-        ...(atIso ? { when: `${DUE_DATE.format(new Date(atIso))}, ${DUE_TIME.format(new Date(atIso))}` } : {}),
+        ...(atIso ? { when: formatDayTime(atIso, HOME_CLOCK) } : {}),
         ...(outcome ? { outcome } : {}),
         ...(todo.queued ? { queuedBy: todo.queued.byThreadId, ...(todo.queued.reason ? { waitsFor: todo.queued.reason } : {}) } : {}),
         chatId: todo.threadId,

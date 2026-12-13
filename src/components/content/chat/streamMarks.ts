@@ -1,8 +1,9 @@
 import type { UiMessage } from '../../../types/codex'
+import { capitalized, formatWhen } from '../../../utils/relativeTime'
 
 /**
  * Marks between conversation rows, as in Claude Duet: a muted time label
- * ("Today 6:48 pm") where the chat picks up after a pause or on a new day, and
+ * ("Today 6:48 PM") where the chat picks up after a pause or on a new day, and
  * an orange "New" line above what arrived since Jo last read the chat.
  */
 
@@ -27,23 +28,9 @@ function dayStart(ms: number): number {
   return date.getTime()
 }
 
-function clockTime(date: Date): string {
-  const hours = date.getHours()
-  const minutes = String(date.getMinutes()).padStart(2, '0')
-  return `${String(hours % 12 || 12)}:${minutes} ${hours < 12 ? 'am' : 'pm'}`
-}
-
-/** "Today 6:48 pm", "Yesterday 10:14 am", "Tue 8 Dec 9:05 am", or "8 Dec 2025 9:05 am" in another year. */
+/** "Today 6:48 PM", "Yesterday 10:14 AM", "Tue 9:05 AM" within the week, else "Tue 1 Dec, 9:05 AM" ("Mon 8 Dec 2025, 9:05 AM" in another year). */
 export function formatStreamTime(ms: number, now = Date.now()): string {
-  const date = new Date(ms)
-  const days = Math.round((dayStart(now) - dayStart(ms)) / 86_400_000)
-  if (days === 0) return `Today ${clockTime(date)}`
-  if (days === 1) return `Yesterday ${clockTime(date)}`
-  const sameYear = date.getFullYear() === new Date(now).getFullYear()
-  const day = sameYear
-    ? date.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })
-    : date.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })
-  return `${day.replace(',', '')} ${clockTime(date)}`
+  return capitalized(formatWhen(ms, now, { sayToday: true }))
 }
 
 /**

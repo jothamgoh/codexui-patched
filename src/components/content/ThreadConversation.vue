@@ -105,6 +105,7 @@
               link-label="Open task"
               @link="openTask(ownTask.id)"
             />
+            <QuietLine v-else-if="quietNotes.has(message.id)" :text="quietNotes.get(message.id) ?? ''" />
             <article
               v-else
               class="message-body"
@@ -421,7 +422,7 @@
             :allow-other="requestQuickReplies(request)!.allowOther"
             :sending="request.replyState === 'sending'"
             :error="request.replyError ?? ''"
-            :note="requestWaitNote(request)"
+            :note="waitNoteFor(request)"
             @answer="answerRequestQuickly(request, $event)"
           />
           <RequestUserInputCard v-else :request="request" :draft="questionDraftFor(request)" @respond="emit('respondServerRequest', $event)" />
@@ -486,7 +487,7 @@
               :allow-other="requestQuickReplies(request)!.allowOther"
               :sending="request.replyState === 'sending'"
               :error="request.replyError ?? ''"
-              :note="requestWaitNote(request)"
+              :note="waitNoteFor(request)"
               @answer="answerRequestQuickly(request, $event)"
             />
           </section>
@@ -530,6 +531,7 @@
       :model-options="modelOptions ?? []"
       :agent-name="agentName"
       :todo-text="chatTodo?.text ?? ''"
+      :todo-updates="chatTodo?.updates ?? []"
       :sheet="isMobile"
       @close="closeChatDetails()"
       @open-file="openReviewForFile"
@@ -874,7 +876,6 @@
 </template>
 
 <script setup lang="ts">
-import '@fontsource-variable/inter'
 import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, toRef, watch } from 'vue'
 import { useMediaQuery } from '@vueuse/core'
 import ConversationItem from './ConversationItem.vue'
@@ -883,7 +884,7 @@ import RequestUserInputCard from './RequestUserInputCard.vue'
 import AskedQuestionsCard from './AskedQuestionsCard.vue'
 import AsyncQuestionCard from './AsyncQuestionCard.vue'
 import {
-  encodeAsyncQuestionReply, readAsyncQuestionReplies, readRequestDeadline, readRequestQuestions,
+  encodeAsyncQuestionReply, readAsyncQuestionReplies, readRequestQuestions, requestWaitNote,
   type AsyncQuestion, type AsyncQuestionDraft,
 } from '../../api/requestUserInput'
 import type { RequestQuestionDraft } from '../../api/requestUserInput'
@@ -965,6 +966,7 @@ import TaskNotificationNote from './chat/TaskNotificationNote.vue'
 import TaskLiveRow from './chat/TaskLiveRow.vue'
 import ChatMailNote from './chat/ChatMailNote.vue'
 import StreamMark from './chat/StreamMark.vue'
+import QuietLine from './chat/QuietLine.vue'
 import PlanPill from './chat/PlanPill.vue'
 import ChatDetailsSheet from './chat/ChatDetailsSheet.vue'
 import type { AvailableModel } from '../../api/codexGateway'
@@ -973,6 +975,8 @@ import InboxPostRow from './chat/InboxPostRow.vue'
 import InboxReplyNote from './chat/InboxReplyNote.vue'
 import { useInboxCards } from '../../composables/useInboxCards'
 import { parseChatMail, type ChatMailPart } from '../../utils/chatMail'
+import { formatWhen } from '../../utils/relativeTime'
+import { continueNote, limitStopNote } from '../../utils/continueNotes'
 import type { InboxReply } from '../../utils/inbox'
 import { useChatTodos } from './chat/useChatTodos'
 import { withTaskLinkStates } from './chat/appLinks'
@@ -1415,11 +1419,8 @@ function requestQuickReplies(request: UiServerRequest) {
   return quickRepliesForRequest(readRequestQuestions(request.params))
 }
 
-function requestWaitNote(request: UiServerRequest): string {
-  const agent = isClaudeThreadId(request.threadId) ? 'Claude' : 'Codex'
-  const deadline = readRequestDeadline(request.params)
-  if (!deadline) return `${agent} will continue after you answer.`
-  return `No answer by ${deadline.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}? ${agent} carries on with its best guess.`
+function waitNoteFor(request: UiServerRequest): string {
+  return requestWaitNote(request.params, isClaudeThreadId(request.threadId) ? 'Claude' : 'Codex')
 }
 
 function answerRequestQuickly(request: UiServerRequest, answer: string): void {
@@ -1508,6 +1509,22 @@ const briefMarkerId = computed(() => (brief.value?.shown === 'marker' ? brief.va
 const streamMessages = computed(() => {
   const hidden = brief.value?.shown === 'above' ? brief.value.message.id : null
   return hidden ? conversation.value.rows.filter((row) => row.id !== hidden) : conversation.value.rows
+})
+
+/**
+ * What CodexUI sent by itself, and Claude's notice that it stopped at a usage limit, as one quiet
+ * line each instead of Jo's bubble or a reply card: "Continued after a restart", "Stopped at the
+ * 5-hour limit · resets 4:10 PM".
+ */
+const quietNotes = computed(() => {
+  const notes = new Map<string, string>()
+  for (const row of streamMessages.value) {
+    const note = row.role === 'user'
+      ? continueNote(row.text)
+      : row.role === 'assistant' ? limitStopNote(row.text, { nowMs: row.turnStartedAtMs ?? Date.now() }) : null
+    if (note) notes.set(row.id, note)
+  }
+  return notes
 })
 
 /**
@@ -1798,10 +1815,11 @@ const messageTap = useMessageTap({
   selectionShown: () => capturedResponseSelection.value !== null || responseAnnotationEditor.value !== null,
 })
 
-/** Jo's messages and the agent's replies get the "⋯" menu; background task notes, task updates and a task's brief do not. */
+/** Jo's messages and the agent's replies get the "⋯" menu; background task notes, task updates, a task's brief and quiet lines do not. */
 function hasMessageActions(message: UiMessage): boolean {
   if (message.role !== 'user' && message.role !== 'assistant') return false
   if (isTaskNotification(message) || taskMailFor(message).length > 0 || message.asyncQuestions?.length || message.id === briefMarkerId.value) return false
+  if (quietNotes.value.has(message.id)) return false
   return messageMenu.actionsFor(message).length > 0
 }
 
@@ -2391,9 +2409,7 @@ function asRecord(value: unknown): Record<string, unknown> | null {
 }
 
 function formatIsoTime(value: string): string {
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return value
-  return date.toLocaleTimeString()
+  return formatWhen(value, Date.now()) || value
 }
 
 function readRequestReason(request: UiServerRequest): string {
@@ -2984,10 +3000,6 @@ onBeforeUnmount(() => {
   @apply relative h-full min-h-0 p-0 flex flex-col overflow-y-hidden overflow-x-hidden bg-transparent border-none rounded-none;
   /* Duet's column: about 760 px of conversation, centred. */
   --conversation-readable-width: var(--chat-column-width, 760px);
-  font-family: "Inter Variable", ui-sans-serif, system-ui, sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Segoe UI Symbol", "Noto Color Emoji";
-  font-weight: 430;
-  -webkit-font-smoothing: antialiased;
-  text-rendering: optimizeLegibility;
 }
 
 @media (max-width: 639px) {
@@ -3766,7 +3778,7 @@ html[data-theme='dark'] .pinned-question {
   width: 100%;
   height: 100%;
   color: white;
-  font-family: ui-sans-serif, system-ui, sans-serif;
+  font-family: var(--font-sans);
   font-size: 10px;
   font-weight: 700;
   line-height: 1;
@@ -4201,11 +4213,12 @@ html[data-theme='dark'] .tool-call-row--warning .tool-call-status {
   color: inherit;
 }
 
+/* Duet's reply pitch: 16 px type on about 23 px lines, the same as Jo's bubbles. */
 .message-card[data-role='assistant'] .message-markdown-content,
 .message-card[data-role='system'] .message-markdown-content {
   color: var(--text-primary);
   font-size: 1rem;
-  line-height: 1.55;
+  line-height: 1.45;
 }
 
 .message-card .message-markdown-content :deep(p) {

@@ -23,7 +23,7 @@ import { itemStep } from '../../utils/liveSteps'
 import { activityThreadTitle } from '../../utils/notificationActivity'
 import { compactNotificationText, markdownToNotificationText, removeWritingBlockMarkers } from '../../utils/notificationText'
 import { GOAL_CONTINUATION_TAG } from '../claudeTranscript'
-import { RESTART_CONTINUE_TEXT } from '../restartResume'
+import { continueNote } from '../../utils/continueNotes'
 import { buildVoiceContext, flagThreads, normalizeSummary, type VoiceSourceSnapshot } from '../voice/voiceContext'
 import type { VoiceContext } from '../voice/voiceRouter'
 
@@ -301,8 +301,6 @@ export function markdownToBlocks(source: string): Block[] {
 
 // ── Turns the chat started itself ────────────────────────────────────────
 
-/** The text both backends send to continue a chat whose usage limit has reset. */
-const LIMIT_CONTINUATION_TEXT = 'Continue where you left off. Do not redo work that is already done.'
 /** buildTurnsFromChain shows Claude's goal continuation prompt as this. */
 const GOAL_CONTINUATION_SHOWN = 'Continue working toward the goal'
 const SCHEDULE_WAKEUP_TOOLS = new Set(['ScheduleWakeup', 'Schedule wakeup'])
@@ -316,10 +314,9 @@ export function selfStartedNote(raw: string, scheduledPrompts: ReadonlySet<strin
   const text = raw.trim()
   if (!text) return null
   if (text.startsWith('<task-notification>')) return 'Background task finished'
-  if (text === RESTART_CONTINUE_TEXT || text.startsWith('Continue where you left off. A restart interrupted this session')) {
-    return 'Continued after restart'
-  }
-  if (text === LIMIT_CONTINUATION_TEXT) return 'Continued after usage limit'
+  // CodexUI's own continue messages, in the words the phone shows for them.
+  const continued = continueNote(text)
+  if (continued) return continued
   if (text.startsWith('<<autonomous-loop') || scheduledPrompts.has(text)) return 'Scheduled check'
   if (text.startsWith(GOAL_CONTINUATION_TAG) || text.startsWith('Keep working toward this goal') || text === GOAL_CONTINUATION_SHOWN) {
     return 'Goal step'

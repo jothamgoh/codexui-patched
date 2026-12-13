@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import QuietLine from './QuietLine.vue'
+
 /**
  * A mark between conversation rows, as in Claude Duet: a muted time label where
  * the chat picks up after a pause or on another day, and the orange wavy "New"
@@ -12,7 +14,7 @@ defineProps<{
 
 <template>
   <li class="stream-mark" :class="{ 'has-new': isNew }">
-    <p v-if="time" class="stream-mark-time">{{ time }}</p>
+    <QuietLine v-if="time" :text="time" />
     <div v-if="isNew" class="stream-mark-new" data-new-divider role="separator" aria-label="New messages">
       <span class="stream-mark-wave" aria-hidden="true" />
       <span class="stream-mark-new-label">New</span>
@@ -30,15 +32,6 @@ defineProps<{
   max-width: var(--conversation-readable-width);
   margin: 4px auto 0;
   list-style: none;
-}
-
-.stream-mark-time {
-  margin: 0;
-  color: var(--text-tertiary);
-  font-size: 0.8125rem;
-  font-weight: 500;
-  line-height: 1.3;
-  font-variant-numeric: tabular-nums;
 }
 
 .stream-mark-new {

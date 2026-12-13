@@ -28,7 +28,7 @@
           <Check v-if="!atQuietHoursEnd" class="morning-brief-check" aria-hidden="true" />
         </button>
         <SettingsRow v-if="!atQuietHoursEnd" title="At">
-          <input class="settings-field" type="time" step="60" required aria-label="Time of the morning brief" :value="shownForm.time" :disabled="!ready || busy" @change="changeTime">
+          <ClockField class="settings-field" label="Time of the morning brief" :step="60" :value="shownForm.time" :disabled="!ready || busy" @change="changeTime" />
         </SettingsRow>
       </div>
     </div>
@@ -113,6 +113,7 @@ import { briefDaysOf, clockLabel, daysFor, daysWords, isQuietTime, quietHoursEnd
 import { nextRunWords } from '../../../utils/scheduleParts'
 import { checkInFormOf, checkInRuleOf, WEEK_DAY_NAMES, WEEK_DAYS, type CheckInForm, type WeekDay } from '../../../utils/schedulesView'
 import DictationField from '../DictationField.vue'
+import ClockField from './ClockField.vue'
 import SettingsRow from './SettingsRow.vue'
 import './settings.css'
 
@@ -168,8 +169,7 @@ function chooseSetTime(): void {
   if (atQuietHoursEnd.value) void save({ atQuietHoursEnd: false, rule: checkInRuleOf({ days: shownForm.value.days, time: time.value }) })
 }
 
-function changeTime(event: Event): void {
-  const value = (event.target as HTMLInputElement).value
+function changeTime(value: string): void {
   if (!/^\d{2}:\d{2}$/u.test(value) || value === shownForm.value.time) return
   void save({ rule: checkInRuleOf({ ...shownForm.value, time: value }) })
 }

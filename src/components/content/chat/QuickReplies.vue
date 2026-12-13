@@ -101,7 +101,7 @@ function sendOther(): void {
   margin: 0;
   color: var(--text-primary);
   font-size: 1rem;
-  line-height: 1.55;
+  line-height: 1.45;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }

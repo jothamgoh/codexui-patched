@@ -158,12 +158,13 @@ test('time labels mark the first turn, a new day and a pause of over an hour', (
   assert.equal(labels.get('u-b'), formatStreamTime(at('2026-12-11T10:14:00+08:00'), now))
 })
 
-test('stream times read like Duet', () => {
+test("stream times read like Duet, in WRITING.md's day and time", () => {
   const now = new Date(2026, 11, 11, 20, 0).getTime()
-  assert.equal(formatStreamTime(new Date(2026, 11, 11, 18, 48).getTime(), now), 'Today 6:48 pm')
-  assert.equal(formatStreamTime(new Date(2026, 11, 10, 10, 14).getTime(), now), 'Yesterday 10:14 am')
-  assert.equal(formatStreamTime(new Date(2026, 11, 8, 0, 5).getTime(), now), 'Tue 8 Dec 12:05 am')
-  assert.equal(formatStreamTime(new Date(2025, 11, 8, 9, 5).getTime(), now), '8 Dec 2025 9:05 am')
+  assert.equal(formatStreamTime(new Date(2026, 11, 11, 18, 48).getTime(), now), 'Today 6:48 PM')
+  assert.equal(formatStreamTime(new Date(2026, 11, 10, 10, 14).getTime(), now), 'Yesterday 10:14 AM')
+  assert.equal(formatStreamTime(new Date(2026, 11, 8, 0, 5).getTime(), now), 'Tue 12:05 AM')
+  assert.equal(formatStreamTime(new Date(2026, 11, 1, 9, 5).getTime(), now), 'Tue 1 Dec, 9:05 AM')
+  assert.equal(formatStreamTime(new Date(2025, 11, 8, 9, 5).getTime(), now), 'Mon 8 Dec 2025, 9:05 AM')
 })
 
 test('the New line goes above the first reply that came after the last read', () => {
@@ -211,8 +212,9 @@ test('Reply quotes a long message only up to a word boundary', async () => {
   assert.match(long, /word…$/u)
 })
 
-test('the details sheet reads decisions, the outcome, changes and a tool summary from the messages', async () => {
-  const { changesFrom, decisionsFrom, firstSentences, goalFrom, modelLabel, outcomeFrom, workSummaryFor } = await loadModule('../src/components/content/chat/chatDetails.ts')
+test('the details sheet reads the outcome, changes and a tool summary from the messages, and decisions only from a task', async () => {
+  const { changesFrom, firstSentences, goalFrom, modelLabel, outcomeFrom, taskUpdatesFrom, workSummaryFor } = await loadModule('../src/components/content/chat/chatDetails.ts')
+  const { displayFolderPath, effortLabel } = await loadModule('../src/utils/phoneChrome.ts')
   const messages = [
     { id: 'u1', role: 'user', text: 'Fix the **finance** job.\n\n# Files mentioned by the user:\n## a.sh: /w/a.sh', turnId: 'a' },
     { id: 'n1', role: 'assistant', text: 'Looking at the logs.', phase: 'commentary', turnId: 'a' },
@@ -226,10 +228,18 @@ test('the details sheet reads decisions, the outcome, changes and a tool summary
   ]
   const times = new Map([['a', { startedAtMs: 0, completedAtMs: 120_000 }], ['b', { startedAtMs: 200_000, completedAtMs: 260_000 }]])
   assert.equal(goalFrom(messages[0].text), 'Fix the finance job.')
-  assert.deepEqual(decisionsFrom(messages, times, null).map((decision) => [decision.text, decision.atMs]), [
-    ['The new launcher is written and tested.', 260_000],
-    ['Found three outages.', 120_000],
+  // A reply's first sentence is no decision ("Stopped."): only what a chat noted on its task is.
+  const now = new Date(2026, 11, 13, 16, 30).getTime()
+  assert.deepEqual(taskUpdatesFrom([
+    { text: 'You chose to install on your Mac Mini', source: null, atIso: new Date(2026, 11, 12, 19, 8).toISOString(), link: null },
+    { text: '8 Dec run skipped after a session limit', source: 'Summary, 9 Dec', atIso: new Date(2026, 11, 13, 10, 16).toISOString(), link: null },
+  ], now).map((update) => [update.text, update.time]), [
+    ['8 Dec run skipped after a session limit · Summary, 9 Dec', '10:16 AM'],
+    ['You chose to install on your Mac Mini', 'Yesterday 7:08 PM'],
   ])
+  assert.deepEqual(taskUpdatesFrom([], now), [])
+  assert.deepEqual(['xhigh', 'high', 'max', 'turbo'].map(effortLabel), ['Extra high', 'High', 'Max', 'Turbo'], "the composer's effort words")
+  assert.equal(displayFolderPath('/Users/you/workspace/repos/gp-ai', '/Users/you'), '~/workspace/repos/gp-ai')
   assert.equal(outcomeFrom(messages, null), 'The new launcher is written and tested. Installing it is yours.')
   const changes = changesFrom(messages)
   assert.deepEqual(changes.files.map((file) => [file.path, file.additions, file.deletions, file.messageId]), [['x/run.sh', 7, 4, 'b:turn-diff'], ['y.md', 1, 0, 'b:turn-diff']])
@@ -254,7 +264,7 @@ test('to-do due dates read like Duet', async () => {
   assert.equal(formatDue(new Date(2026, 11, 12, 9, 0).toISOString(), now), 'Today')
   assert.equal(formatDue(new Date(2026, 11, 13, 9, 0).toISOString(), now), 'Tomorrow')
   assert.equal(formatDue(new Date(2026, 11, 14, 9, 0).toISOString(), now), 'Mon 14 Dec')
-  assert.equal(formatDue(new Date(2027, 0, 4, 9, 0).toISOString(), now), '4 Jan 2027')
+  assert.equal(formatDue(new Date(2027, 0, 4, 9, 0).toISOString(), now), 'Mon 4 Jan 2027')
   assert.equal(formatDue(null, now), '')
 })
 

@@ -31,6 +31,7 @@
 
 <script setup lang="ts">
 import { computed } from 'vue'
+import { formatDay } from '../../utils/relativeTime'
 
 const props = defineProps<{
   skill: {
@@ -57,7 +58,7 @@ const publishedLabel = computed(() => {
   if (diff < 3600_000) return `${Math.floor(diff / 60_000)}m ago`
   if (diff < 86400_000) return `${Math.floor(diff / 3600_000)}h ago`
   if (diff < 2592000_000) return `${Math.floor(diff / 86400_000)}d ago`
-  return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+  return formatDay(d, { nowMs: now })
 })
 
 function onAvatarError(e: Event): void {

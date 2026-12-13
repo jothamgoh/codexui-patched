@@ -1,4 +1,5 @@
 import type { AskedQuestionsData, UiMessage } from '../types/codex'
+import { formatWhen } from '../utils/relativeTime'
 
 export type RequestQuestion = {
   id: string
@@ -119,6 +120,13 @@ export function readRequestDeadline(params: unknown): Date | null {
   const value = record(params)?.expiresAtIso
   const time = typeof value === 'string' ? Date.parse(value) : Number.NaN
   return Number.isFinite(time) ? new Date(time) : null
+}
+
+/** Under a question: how long the agent waits for the answer. "No answer by 9:30 AM? Claude carries on with its best guess." */
+export function requestWaitNote(params: unknown, agentName: string, nowMs = Date.now()): string {
+  const deadline = readRequestDeadline(params)
+  if (!deadline) return `${agentName} will continue after you answer.`
+  return `No answer by ${formatWhen(deadline, nowMs)}? ${agentName} carries on with its best guess.`
 }
 
 export function requestQuestionAnswerValues(question: RequestQuestion, answer?: RequestQuestionAnswer): string[] {

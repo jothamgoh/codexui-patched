@@ -119,6 +119,7 @@ import {
 } from '../../api/providerAccounts'
 import IconTablerRefresh from '../icons/IconTablerRefresh.vue'
 import RateLimitsSummary from './RateLimitsSummary.vue'
+import { formatWhen } from '../../utils/relativeTime'
 import ClaudeAccountControls from './ClaudeAccountControls.vue'
 import type { ClaudeAccountPool } from '../../types/claudeAccounts'
 
@@ -334,10 +335,10 @@ function remainingLabel(usedPercent: number): string {
   return `${String(remainingPercent(usedPercent))}% left`
 }
 
+/** "resets 8:00 AM", "resets tomorrow 8:00 AM", "resets Mon 14 Dec, 8:00 AM". */
 function resetLabel(value: string): string {
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return ''
-  return `resets ${date.toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}`
+  const when = formatWhen(value, Date.now())
+  return when ? `resets ${when}` : ''
 }
 </script>
 

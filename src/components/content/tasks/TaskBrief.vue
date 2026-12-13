@@ -158,6 +158,7 @@ import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { ArrowUpRight, CalendarDays, FileText, Globe, MessageCircle, Pencil } from '@lucide/vue'
 import type { TodoItem, TodoLink } from '../../../api/chatTasks'
 import { isSuggestedTodo, taskTimeLabel, todoDue } from '../../../utils/inboxTasks'
+import { capitalized } from '../../../utils/relativeTime'
 import type { InboxTone } from '../../../utils/notificationActivity'
 import type { TaskState } from '../../../utils/tasksView'
 import type { ChatPlan } from '../chat/plan'
@@ -301,8 +302,9 @@ function onLinkClick(event: MouseEvent, link: TodoLink): void {
   copiedTimer = setTimeout(() => { copiedKey.value = '' }, 1800)
 }
 
+/** An update's time on its own line: "Yesterday 2:27 PM". */
 function updateTime(iso: string): string {
-  return taskTimeLabel(iso, nowDate.value)
+  return capitalized(taskTimeLabel(iso, nowDate.value))
 }
 
 onBeforeUnmount(() => {

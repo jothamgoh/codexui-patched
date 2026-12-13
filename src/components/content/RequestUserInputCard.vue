@@ -4,7 +4,7 @@ import { MessageCircleQuestion } from '@lucide/vue'
 import { Button } from '../ui/button'
 import { Input } from '../ui/input'
 import DictationField from './DictationField.vue'
-import { readRequestDeadline, readRequestQuestions, requestQuestionAnswerValues, type RequestQuestionDraft } from '../../api/requestUserInput'
+import { readRequestQuestions, requestQuestionAnswerValues, requestWaitNote, type RequestQuestionDraft } from '../../api/requestUserInput'
 import { isClaudeThreadId } from '../../utils/chatProvider'
 import type { UiServerRequest, UiServerRequestReply } from '../../types/codex'
 
@@ -25,11 +25,7 @@ const answer = computed(() => {
   return answers.value.get(id)!
 })
 const agentName = computed(() => isClaudeThreadId(props.request.threadId) ? 'Claude' : 'Codex')
-const waitNote = computed(() => {
-  const deadline = readRequestDeadline(props.request.params)
-  if (!deadline) return `${agentName.value} will continue after you answer.`
-  return `No answer by ${deadline.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}? ${agentName.value} carries on with its best guess.`
-})
+const waitNote = computed(() => requestWaitNote(props.request.params, agentName.value))
 const sending = computed(() => props.request.replyState === 'sending')
 const busy = computed(() => sending.value || dictationBusy.value)
 const hasAnswer = computed(() => current.value && requestQuestionAnswerValues(current.value, answer.value).length > 0)

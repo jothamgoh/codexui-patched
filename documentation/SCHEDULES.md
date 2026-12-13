@@ -85,7 +85,10 @@ days, and what it should cover.
   payment, a booking at risk, a reply he owes) becomes his own to-do,
   several for one goal as one to-do with steps; only what's optional or
   uncertain is a suggestion; it asks only for a real choice, or before
-  anything that spends, sends or can't be undone. It adds facts worth
+  anything that spends, sends or can't be undone. It does the legwork it can
+  first, in the same words (`LEGWORK_RULE`): quick legwork, such as a draft,
+  at once, and longer legwork suggested as a task whose note says what Claude
+  will do once Jo starts it, since a check-in can't start tasks. It adds facts worth
   keeping, such as flight times, to an existing note on the topic, never a
   new one, and never sends, replies to, archives or deletes anything.
 

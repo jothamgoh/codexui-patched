@@ -37,6 +37,15 @@ function warn(error: unknown): void {
 export const FINDINGS_RULE =
   "Use judgment with what you find on your own: add what the user clearly has to do by a date (a deadline, a payment, a booking at risk, a reply they owe) as their own to-do (todo_update add with userDoes: true), grouping several that serve one goal into one checklist (one to-do whose steps are its items, each with its dueAtIso), and suggest (add without userDoes) only what's optional or what you're unsure they want. When a look finds many things, group the ones that belong together; put what matters now first, say in one line what you added, and don't repeat what's already on their list."
 
+/**
+ * Duet's "complete more of the steps itself": before a chat brings the user anything, it does the
+ * part it can, so they get a decision with a recommendation rather than a bare to-do, and only what
+ * they alone can do becomes their to-do. A channel's chat runs long legwork as a task; a check-in,
+ * which can't start tasks, does the quick part and suggests the rest. Both say this, word for word.
+ */
+export const LEGWORK_RULE =
+  'For anything that needs the user, do the part you can first (compare, check, draft, prepare), then bring them a decision with your recommendation, not a bare to-do. Only a step they alone can do, such as paying, signing, turning up or collecting a document, becomes their to-do, with everything else for it ready.'
+
 /** How a channel's chat searches the user's mail when asked, as the morning brief does. */
 const MAIL_SEARCH_RULE = "Retry a failed search with a simpler query, start your reply with anything you still couldn't check, and never send, reply to, archive or delete anything."
 
@@ -86,6 +95,7 @@ export function channelInstructions(channel: Pick<Channel, 'id' | 'name' | 'purp
     mailLine(root),
     `- ${FINDINGS_RULE}`,
     `- ${CURATE_RULE}`,
+    `- ${LEGWORK_RULE} Run real legwork, such as comparing rental cars, as a task with todo_update start, whose instructions say to end with a decision card and a recommendation; don't do long work in this chat.`,
     root
       ? "- todo_update list shows each task's channel; tasks you add or start here stay in this channel unless you hand them to another."
       : "- todo_update list shows each task's channel; tasks you add or start here belong to this channel.",

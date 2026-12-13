@@ -12,7 +12,7 @@ import { cardHome, homesByChat, isRootChannel, subChannels, taskHome } from '../
 import { chatPageHref, todoMarkdownLink } from '../utils/taskLinks'
 import { taskNoteTitle } from '../utils/taskNotes'
 import type { RunTurnTag } from '../utils/turnAlerts'
-import { FINDINGS_RULE, type ChannelService } from './channelService'
+import { FINDINGS_RULE, LEGWORK_RULE, type ChannelService } from './channelService'
 import { ChannelRequestError } from './channelStore'
 import type { InboxService } from './inboxService'
 import { CHECK_IN_GRACE_MS } from './scheduleRules'
@@ -207,8 +207,8 @@ function bySortKeys(left: Row, right: Row): number {
  * its own first, then each channel under it, one line for a channel that checks in by itself.
  * It also has the chat read mail and the calendar, a first look when no check-in has run before
  * and only what's new after that. Every check-in uses judgment with what it finds (FINDINGS_RULE),
- * with no number capping what it adds. Kept free of blank lines followed by a mail head, so it stays
- * one part.
+ * with no number capping what it adds, and does the part it can before it brings the user anything
+ * (LEGWORK_RULE). Kept free of blank lines followed by a mail head, so it stays one part.
  */
 export function checkInMessage(digest: CheckInDigest): string {
   const { timeZone, nowMs } = digest
@@ -370,6 +370,7 @@ export function checkInMessage(digest: CheckInDigest): string {
     '- Say what each has ready or needs in plain words ("Your heat pump note is ready to read"), never its state on the list ("Ready for review") or how to clear it.',
     ...(digest.away ? ['- Mention what happened while they were away only where it needs them.'] : []),
     `- ${FINDINGS_RULE} Never add your own steps or checks; you can't start tasks during a check-in.`,
+    `- ${LEGWORK_RULE} Do quick legwork, such as a draft, now; suggest longer legwork as a task whose note says what you'll do once they start it, such as "Once you start, I'll compare winter cars and leave the booking to you."`,
     '- Post a decision card with inbox_post only for a choice only the user can make.',
     ...(everything ? [] : ['- If you have mail or calendar tools, use them to find what needs the user today.']),
     `- If nothing needs the user${everything ? ' and every search worked' : ''}, reply exactly: ${CHECK_IN_NOTHING_REPLY}`,

@@ -119,6 +119,12 @@ for one goal as one to-do with steps; only what's optional or uncertain is a
 suggestion. The chat asks only for a real choice, or before anything that
 spends, sends or can't be undone, leads with what matters now, says in one
 line what it added, and doesn't repeat what's already on the list.
+Before it brings the user anything, it does the part it can (`LEGWORK_RULE`):
+it compares, checks, drafts and prepares, then comes back with a decision and
+its recommendation instead of a bare to-do. Only a step the user alone can do
+(pay, sign, turn up, collect a document) becomes their to-do, with the rest
+ready. Real legwork, such as comparing rental cars, runs as a task whose chat
+ends with a decision card, so the channel's chat stays free.
 
 ## Everything and the channels under it
 

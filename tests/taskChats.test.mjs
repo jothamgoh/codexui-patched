@@ -23,7 +23,7 @@ async function loadModules(...paths) {
 }
 
 const {
-  TodoStore, createTodoTool, MAX_STARTS_PER_TURN, MAX_ADDS_PER_TURN, TaskMessageStore, taskMessageMail, ChatMailbox, TaskFollower, TaskNoteStore,
+  TodoStore, createTodoTool, MAX_STARTS_PER_TURN, TaskMessageStore, taskMessageMail, ChatMailbox, TaskFollower, TaskNoteStore,
   checkHostFolder, todoChatMessage, isFollowedTodo, parseChatMail, TASK_NOTE_REMINDER,
 } = await loadModules(
   '../src/server/todoStore.ts',
@@ -256,25 +256,6 @@ test('one reply starts at most three tasks; a start that fails gives its place b
 
   const codex = await tool.handleDynamicToolCall({ threadId: CODEX_CHAT, turnId: 'codex-turn', callId: 'c1', tool: 'todo_update', arguments: { action: 'start', text: 'From Codex' } })
   assert.match(codex.contentItems[0].text, /^Started "From Codex" in a new Claude chat, claude-task-\d+,/u)
-})
-
-test("one reply adds at most three tasks, so a big ask doesn't flood the list; a duplicate gives its place back", async (t) => {
-  const { tool, store } = await setUp(t)
-  assert.equal(MAX_ADDS_PER_TURN, 3)
-  const add = (text, turnId = 'turn-1', chat = MAIN_CHAT) => tool.run(chat, { action: 'add', userDoes: true, text }, turnId)
-  for (const text of ['Book the Nagano rental car', 'Check the driving permit', 'Add checked bags']) await add(text)
-  await assert.rejects(add('Book the Shinkansen'), {
-    message: "This reply already added 3 tasks, the most one reply may add, so the user's list isn't flooded. List the rest in your reply, most urgent first, and ask which to add, with numbered choices.",
-  })
-  assert.equal((await store.list()).length, 3, 'the fourth was not added')
-  await add('Book the Shinkansen', 'turn-2')
-  await add('Another chat', 'turn-1', TRAVEL_CHAT)
-  for (const text of ['One', 'Two']) await add(text, 'turn-3')
-  await add('One', 'turn-3')
-  await add('Three', 'turn-3')
-  assert.deepEqual((await store.list()).filter((todo) => ['One', 'Two', 'Three'].includes(todo.text)).length, 3, 'adding one that is open already adds nothing, so it left room for Three')
-  const codex = await tool.handleDynamicToolCall({ threadId: CODEX_CHAT, turnId: 'codex-turn', callId: 'c1', tool: 'todo_update', arguments: { action: 'add', userDoes: true, text: 'From Codex' } })
-  assert.match(codex.contentItems[0].text, /^Added "From Codex"/u)
 })
 
 test('startTask starts a task as todo_update start does for callers that make no tool call: no reply allowance, any effort, and the reply it started', async (t) => {

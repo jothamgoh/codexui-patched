@@ -340,7 +340,7 @@ onBeforeUnmount(() => {
 
 const emptyTitle = computed(() => channel.value.id === EVERYTHING_CHANNEL_ID ? 'Nothing to do' : `No tasks in ${channel.value.name}`)
 const emptyText = computed(() => channel.value.id === EVERYTHING_CHANNEL_ID
-  ? 'Tasks your chats suggest, cards they post and your own to-dos show up here. Add one below.'
+  ? 'Your to-dos, the work you ask chats for, their ideas for you and the cards they post show up here. Add one below.'
   : 'Ask this channel’s chat to suggest some, or add one below.')
 
 /** The undo at the foot: a decision answered from its row, for a few seconds. */

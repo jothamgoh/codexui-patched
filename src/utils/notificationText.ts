@@ -136,9 +136,10 @@ function inlineLines(token: Token): string[] {
 /**
  * The lines of paragraphs and list items as plain text, in order; headings, code and tables are
  * not prose. A line outside a list that does not finish like a sentence ("**What changed**") is a
- * label for what follows.
+ * label for what follows. `joinBreaks` reads each paragraph or list item as one line, its line
+ * breaks as spaces, so a sentence broken over two lines stays one.
  */
-function proseLines(value: string): Array<{ text: string; label: boolean }> {
+function proseLines(value: string, joinBreaks = false): Array<{ text: string; label: boolean }> {
   const lines: Array<{ text: string; label: boolean }> = []
   let skipDepth = 0
   let listDepth = 0
@@ -148,7 +149,8 @@ function proseLines(value: string): Array<{ text: string; label: boolean }> {
     else if (token.type === 'bullet_list_open' || token.type === 'ordered_list_open') listDepth += 1
     else if (token.type === 'bullet_list_close' || token.type === 'ordered_list_close') listDepth -= 1
     else if (token.type === 'inline' && skipDepth === 0) {
-      for (const text of inlineLines(token)) lines.push({ text, label: listDepth === 0 && !FINISHED_LINE.test(text) })
+      const texts = joinBreaks ? [inlineLines(token).join(' ')].filter(Boolean) : inlineLines(token)
+      for (const text of texts) lines.push({ text, label: listDepth === 0 && !FINISHED_LINE.test(text) })
     }
   }
   return lines
@@ -185,7 +187,7 @@ function splitSentences(text: string): string[] {
  * "Here's the list:" takes the sentence after it. '' for a reply with no prose.
  */
 export function firstPlainSentence(value: string, maxLength = 160): string {
-  const sentences = proseLines(value).filter((line) => !line.label).flatMap((line) => splitSentences(line.text))
+  const sentences = proseLines(value, true).filter((line) => !line.label).flatMap((line) => splitSentences(line.text))
   const [first = '', second = ''] = sentences
   return clipAtWord(first.endsWith(':') && second ? `${first} ${second}` : first, maxLength)
 }

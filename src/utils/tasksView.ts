@@ -22,7 +22,7 @@ import {
   type InboxState,
   type InboxTone,
 } from './notificationActivity'
-import { compactNotificationText } from './notificationText'
+import { compactNotificationText, firstPlainSentence } from './notificationText'
 import { dayClockWords, daysFromToday, nextRunWords } from './scheduleParts'
 import type { RepeatTiming } from './schedulesView'
 
@@ -221,7 +221,8 @@ type TodoRowFacts = Pick<TaskRow, 'state' | 'stateLabel' | 'update' | 'at' | 'un
 /**
  * What a to-do's row says, by its stage. Every line speaks to the user about what matters now, and
  * names no chat and no tool; the line its chat wrote (headline) leads wherever it fits:
- * - an idea: its line, else why it matters (its note); no state word, its lightbulb says it;
+ * - an idea: its line, else why it matters: its note's first sentence, which leaves what the chat
+ *   will do to its page; no state word, its lightbulb says it;
  * - the user's own to-do: its line (the row adds its due date, and its note when it has no line);
  * - queued: why it waits ("Starts once the current work is done");
  * - working: its line, else its latest update; never the step its chat's tool is on;
@@ -240,7 +241,7 @@ export function todoRowFacts(todo: TodoItem, chat: ChatStatus | null, question: 
     case 'todo':
       return { state: 'todo', stateLabel: INBOX_STATE_LABELS.todo, update: line, ...quiet }
     case 'suggested':
-      return { state: 'todo', stateLabel: '', update: line || (todo.note ?? '').replace(/\s+/gu, ' ').trim(), ...quiet }
+      return { state: 'todo', stateLabel: '', update: line || firstPlainSentence(todo.note ?? '', 200), ...quiet }
     case 'queued':
       return { state: 'todo', stateLabel: 'Queued', update: queuedLine(todo.queued?.reason), at: todo.updatedAtIso, unread: false }
     case 'here':

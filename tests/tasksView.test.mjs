@@ -635,6 +635,7 @@ test("every state's row says one line for the user: its chat's line where it fit
   // Not started.
   assert.deepEqual(facts({ suggestedByThreadId: 'c', note: 'Income’s online discount\n runs until Mon 14 Dec at 9 AM.' }), ['todo', '', 'Income’s online discount runs until Mon 14 Dec at 9 AM.'], 'an idea: its why')
   assert.deepEqual(facts({ suggestedByThreadId: 'c', note: 'Why', headline: headline('The deal ends tomorrow') }), ['todo', '', 'The deal ends tomorrow'], "an idea: its chat's line leads")
+  assert.deepEqual(facts({ suggestedByThreadId: 'c', note: 'Madarao’s English lessons fill up by mid-January. Once you start, I’ll compare the two schools and leave the booking to you.' }), ['todo', '', 'Madarao’s English lessons fill up by mid-January.'], 'an idea: why, leaving what the chat will do to its page')
   assert.deepEqual(facts({ note: 'S$7.90' }), ['todo', 'To do', ''], "the user's own to-do: the row adds its due date and note")
   assert.deepEqual(facts({ suggestedByThreadId: 'c', userDoes: true, headline: headline('The form is in your Downloads folder') }), ['todo', 'To do', 'The form is in your Downloads folder'], 'one a chat wrote down for them is theirs, with its line')
   assert.deepEqual(facts({ queued: { byThreadId: 'everything-chat', reason: 'after the current builders finish' } }), ['todo', 'Queued', 'Starts after the current builders finish'], 'queued: why it waits, not which chat starts it')

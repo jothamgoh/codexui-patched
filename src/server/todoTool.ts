@@ -50,7 +50,7 @@ export const TODO_DYNAMIC_TOOL_SPEC = {
       },
       headline: {
         type: 'string',
-        description: "For update and complete: the task's one line on the user's list now, in their words, under 120 characters: what you're doing, what you need from them, or what's ready for them. An empty string clears it.",
+        description: "The task's one line on the user's list now, in their words, under 120 characters. For add: why it matters now, when the note's first sentence doesn't say it. For update and complete: what you're doing, what you need from them, or what's ready for them. An empty string clears it.",
       },
       review: {
         type: 'boolean',
@@ -624,12 +624,13 @@ export function createTodoTool(options: TodoToolOptions) {
     if (action === 'add') {
       const shortened: Shortening[] = []
       const input = parseNewTodo(args, shortened)
+      const headline = args.headline === undefined ? null : parseHeadline(args.headline, shortened)
       await checkNewTask(threadId, args)
       const made = args.made === undefined ? [] : parseMade(args.made, threadId || null, shortened)
       const queued = readQueue(args, threadId) ?? undefined
       const cwd = input.cwd ?? (threadId ? await readThreadCwd(threadId).catch(() => null) : null)
       const channelId = taskChannelId(channelOf(await channelsNow(), threadId))
-      const { todo, todos, duplicate } = await store.createUnlessDuplicate({ ...input, cwd, suggestedByThreadId: threadId || null, channelId, made, ...(queued ? { queued } : {}) }, threadId || null)
+      const { todo, todos, duplicate } = await store.createUnlessDuplicate({ ...input, cwd, suggestedByThreadId: threadId || null, channelId, made, ...(queued ? { queued } : {}), ...(headline ? { headline } : {}) }, threadId || null)
       const link = `Its task page is ${todoPageHref(todo.id)}; link it in your reply as ${todoMarkdownLink(todo.text, todo.id)}`
       if (duplicate) {
         return `"${todo.text}" is on the user's Tasks list already (to-do id ${todo.id}), so nothing was added: change that one with update instead of adding another. ${link}`

@@ -507,3 +507,12 @@ test("add with userDoes puts the user's own to-do on their list, and list tells 
   await tool.run('chat-1', { action: 'update', todoId: own.id, userDoes: false })
   assert.equal((await store.list()).find((todo) => todo.id === own.id).userDoes, undefined, 'a chat can take it back as an idea')
 })
+
+test('add may give an idea its line for the row, why it matters now, apart from its note', async (t) => {
+  const { store, call } = await setUp(t)
+  await call({ action: 'add', text: 'Get checkout tracking live in gp-ai', note: 'Friday’s review found gp-ai doesn’t record when someone starts paying. Once you start, I’ll set up the fix and follow it to release.', headline: 'Moves The Wise Otter’s revenue work; the review session waits on your go' })
+  const [todo] = await store.list()
+  assert.deepEqual(todo.headline, { text: 'Moves The Wise Otter’s revenue work; the review session waits on your go', atIso: '2026-12-12T09:00:00.000Z' })
+  await call({ action: 'add', text: 'Settle two personal year-end items' })
+  assert.equal((await store.list())[0].headline, undefined, 'none unless given')
+})

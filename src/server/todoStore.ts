@@ -51,6 +51,8 @@ export type NewTodo = Pick<TodoItem, 'text' | 'note' | 'cwd' | 'dueAtIso'> & {
   resources?: TodoResource[]
   /** What it made, from a chat's todo_update only: pages never send paths. */
   made?: TodoMadeDraft[]
+  /** Its line for the user from the start (TodoItem.headline), from a chat's todo_update only. */
+  headline?: string
 }
 /** A to-do moved from elsewhere (TodoStore.importTodo), such as a scheduled task of the old Scheduled tasks screen. */
 export type ImportedTodo = NewTodo & Pick<TodoItem, 'id' | 'createdAtIso' | 'completedAtIso' | 'threadId'>
@@ -603,6 +605,7 @@ export class TodoStore {
       dueAtIso: input.dueAtIso,
       suggestedByThreadId: input.suggestedByThreadId ?? null,
       ...(input.userDoes ? { userDoes: true as const } : {}),
+      ...(input.headline ? { headline: { text: input.headline, atIso: nowIso } } : {}),
       follow: Boolean(input.suggestedByThreadId) && input.follow !== false,
       steps: input.steps ?? [],
       updates: stampUpdates(input.updates ?? [], nowIso),

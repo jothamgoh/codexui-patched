@@ -394,5 +394,6 @@ test("a task's line from its reply is the first plain sentence: headings, labels
   assert.equal(firstPlainSentence("Here's what's ready:\n\n1. Your unsubscribe reply to Citibank is ready to send."), "Here's what's ready: Your unsubscribe reply to Citibank is ready to send.", 'a lead-in takes the sentence after it')
   assert.equal(firstPlainSentence('```\nnpm test\n```\n\nAll 1,300 tests pass, e.g. the task ones. Nothing else changed.'), 'All 1,300 tests pass, e.g. the task ones.')
   assert.equal(firstPlainSentence('| a | b |\n|---|---|\n| 1 | 2 |'), '', 'a table is no sentence')
+  assert.equal(firstPlainSentence('Six new roles came in\novernight. Two fit your brief.'), 'Six new roles came in overnight.', 'a sentence broken over two lines stays one')
   assert.equal(firstPlainSentence(`The ${'very '.repeat(60)}long sentence.`).length <= 160, true)
 })

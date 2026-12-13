@@ -612,6 +612,7 @@ import TaskPageHost from './components/content/tasks/TaskPageHost.vue'
 import TasksScreen from './components/content/tasks/TasksScreen.vue'
 import { copyText } from './components/content/chat/clipboard'
 import { useChannels } from './composables/useChannels'
+import { provideHomeDirectory } from './composables/useHomeDirectory'
 import { useTaskPage } from './composables/useTaskPage'
 import { provideTaskStates } from './composables/useTaskStates'
 import { useTodos } from './composables/useTodos'
@@ -851,6 +852,7 @@ const isSidebarToolsOpen = ref(loadSidebarToolsOpen())
 const isChatSearchOpen = ref(false)
 const defaultNewProjectName = ref('New Project (1)')
 const homeDirectory = ref('')
+provideHomeDirectory(homeDirectory)
 /** The computer's own name, for This Mac in Chats. */
 const hostName = ref('')
 const visibleThreadIdsForShortcuts = ref<string[]>([])

@@ -2,16 +2,18 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { MessageCircle } from '@lucide/vue'
 import { todoPageHref } from '../../../api/chatTasks'
+import { useHomeDirectory } from '../../../composables/useHomeDirectory'
 import { useTaskStates } from '../../../composables/useTaskStates'
 import type { InboxTone } from '../../../utils/notificationActivity'
 import { taskLiveState } from '../../../utils/tasksView'
 import type { TaskNote, TaskNoteEvent } from '../../../utils/taskNotes'
+import { plainProse } from './plainProse'
 
 /**
  * A [Task] note in a chat that follows the task, as Duet's channel feed shows a task's update:
  * a connector header naming the task and how it is doing now ("Book the Nagano rental car ·
- * Working"), which opens the task, and under it the start of the task's reply in a bubble, a few
- * lines until expanded.
+ * Working"), which opens the task, and under it the start of the task's reply in a bubble, as
+ * plain prose, a few lines until expanded.
  */
 const props = defineProps<{
   note: TaskNote
@@ -31,6 +33,9 @@ const deleted = computed(() => props.note.event === 'deleted' || (taskStates !==
 /** The task's state now, not when the note was written: a later reply may have it working again. */
 const state = computed(() => deleted.value ? EVENT_STATES.deleted : row.value ? taskLiveState(row.value) : EVENT_STATES[props.note.event])
 const title = computed(() => row.value?.title || props.note.title)
+const homeDirectory = useHomeDirectory()
+/** The reply's words without its markdown, its paths under the home folder as `~/…`. */
+const excerpt = computed(() => plainProse(props.note.excerpt, homeDirectory.value))
 const expanded = ref(false)
 const clamps = ref(false)
 const excerptRef = ref<HTMLElement | null>(null)
@@ -51,7 +56,7 @@ onMounted(() => {
   }
 })
 onBeforeUnmount(() => observer?.disconnect())
-watch(() => props.note.excerpt, () => void nextTick(measure))
+watch(excerpt, () => void nextTick(measure))
 </script>
 
 <template>
@@ -76,8 +81,8 @@ watch(() => props.note.excerpt, () => void nextTick(measure))
       <span class="task-update-sep" aria-hidden="true">·</span>
       <span class="task-update-word">Deleted</span>
     </p>
-    <div v-if="note.excerpt" class="task-update-bubble">
-      <p ref="excerptRef" class="task-update-excerpt" :class="{ 'is-clamped': !expanded }">{{ note.excerpt }}</p>
+    <div v-if="excerpt" class="task-update-bubble">
+      <p ref="excerptRef" class="task-update-excerpt" :class="{ 'is-clamped': !expanded }">{{ excerpt }}</p>
       <button
         v-if="clamps || expanded"
         type="button"

@@ -352,3 +352,26 @@ test("a reply that flags nothing new keeps the task's line from before it, as Du
   completed()
   await eventually(async () => assert.equal((await find(beach.id)).headline?.text, 'Your seven-item list now has a hat.'))
 })
+
+test("a started task's new title renames its own chat, as starting it named it; a chat that works on it here keeps its name", async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'codexui-titles-'))
+  const todos = new TodoStore({ stateFilePath: join(directory, 'todos.json') })
+  const renamed = []
+  const lifecycle = new TaskLifecycle({ todos, publishTodos: () => undefined, renameChat: async (threadId, name) => { renamed.push([threadId, name]) } })
+  t.after(async () => {
+    lifecycle.stop()
+    await todos.list()
+    await rm(directory, { recursive: true, force: true })
+  })
+  await lifecycle.start()
+  const typed = (await todos.create({ text: 'Make me a three-item packing list for a beach day', note: null, cwd: null, dueAtIso: null })).todo
+  await todos.update(typed.id, { threadId: 'chat-t' })
+  const here = (await todos.create({ text: 'Tidy the Downloads folder', note: null, cwd: null, dueAtIso: null, suggestedByThreadId: 'chat-main' })).todo
+  await todos.update(here.id, { threadId: 'chat-main', runHere: true })
+  assert.deepEqual(renamed, [], 'starting a task names its chat itself')
+
+  await todos.update(typed.id, { text: 'Make a beach day packing list' }, 'chat-t')
+  await todos.update(typed.id, { note: 'Three things for Saturday.' }, 'chat-t')
+  await todos.update(here.id, { text: 'Clear out the Downloads folder' }, 'chat-main')
+  await eventually(() => assert.deepEqual(renamed, [['chat-t', 'Make a beach day packing list']]))
+})

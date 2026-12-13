@@ -28,7 +28,8 @@ async function loadKit() {
         "export { ClaudeUnavailableError } from './src/server/claudeChats.ts'",
         "export { createTodoTool } from './src/server/todoTool.ts'",
         "export { TodoStore } from './src/server/todoStore.ts'",
-        "export { TASK_BRIEF_LIFECYCLE } from './src/utils/inboxTasks.ts'",
+        "export { TASK_BRIEF_LIFECYCLE, TASK_BRIEF_RETITLE } from './src/utils/inboxTasks.ts'",
+        "export { titleFromWords } from './src/server/chatTaskRoutes.ts'",
       ].join('\n'),
       resolveDir: fileURLToPath(new URL('..', import.meta.url)),
       sourcefile: 'chat-task-routes-kit.ts',
@@ -43,7 +44,7 @@ async function loadKit() {
   return import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].contents).toString('base64')}`)
 }
 
-const { createChatTaskRoutes, ClaudeUnavailableError, createTodoTool, TodoStore, TASK_BRIEF_LIFECYCLE } = await loadKit()
+const { createChatTaskRoutes, ClaudeUnavailableError, createTodoTool, TodoStore, TASK_BRIEF_LIFECYCLE, TASK_BRIEF_RETITLE, titleFromWords } = await loadKit()
 
 const NOW = '2026-12-12T09:00:00.000Z'
 
@@ -275,17 +276,18 @@ test("POST /codex-api/todos/start adds a task in Jo's words and starts it at onc
   assert.equal(answer.body.data.threadId, 'claude-task-1')
   assert.deepEqual(
     { text: todo.text, channelId: todo.channelId, cwd: todo.cwd, threadId: todo.threadId, suggestedByThreadId: todo.suggestedByThreadId, follow: todo.follow, dueAtIso: todo.dueAtIso },
-    { text: 'research nagano', channelId: 'ch_trip', cwd: '/work/trip', threadId: 'claude-task-1', suggestedByThreadId: null, follow: false, dueAtIso: '2026-12-14T01:00:00.000Z' },
-    "the channel's task, in its folder; no chat follows it, since Jo started it",
+    { text: 'Research nagano', channelId: 'ch_trip', cwd: '/work/trip', threadId: 'claude-task-1', suggestedByThreadId: null, follow: false, dueAtIso: '2026-12-14T01:00:00.000Z' },
+    "the channel's task, in its folder, its first letter a capital; no chat follows it, since Jo started it",
   )
-  assert.deepEqual(started, [{ cwd: '/work/trip', name: 'research nagano', message: `research nagano\n\n${TASK_BRIEF_LIFECYCLE}` }], 'its chat is told how to run it to the end, so its result waits as Ready for review')
+  assert.deepEqual(started, [{ cwd: '/work/trip', name: 'Research nagano', message: `Research nagano\n\n${TASK_BRIEF_RETITLE}\n\n${TASK_BRIEF_LIFECYCLE}` }],
+    'its chat is told to give it a short title first, and how to run it to the end, so its result waits as Ready for review')
   assert.deepEqual(events.at(-1), { method: 'codexui/todos/updated', params: { todos: [todo] } })
 
   const everything = await call('POST', '/codex-api/todos/start', { text: 'Find my passport renewal form' })
   assert.deepEqual([everything.status, everything.body.data.todo.channelId ?? null, started.at(-1).cwd], [200, null, '/work/home'], "outside a channel, Everything's folder")
 
   const again = await call('POST', '/codex-api/todos/start', { text: 'Research  Nagano', channelId: 'ch_trip' })
-  assert.deepEqual([again.status, again.body.error], [409, '“research nagano” is on your list already, and Claude is on it.'])
+  assert.deepEqual([again.status, again.body.error], [409, '“Research nagano” is on your list already, and Claude is on it.'])
   assert.equal(started.length, 2, 'nothing started twice')
 })
 
@@ -299,6 +301,7 @@ test("POST /codex-api/todos/start starts a task Jo has, and says why it can't in
   assert.equal(answer.status, 200)
   assert.deepEqual([answer.body.data.todo.threadId, answer.body.data.todo.cwd, answer.body.data.todo.suggestedByThreadId], ['claude-task-1', '/work/home', 'chat-mail'], 'the chat that suggested it still follows it')
   assert.match(started[0].message, /^Pay the mobile bill by 17 Dec\n\nYour provider asks by 17 Dec\.\n\nSuggested steps:\n1\. Check for an automatic charge\n\n/u)
+  assert.equal(started[0].message.includes(TASK_BRIEF_RETITLE), false, 'a task it has keeps its title')
 
   assert.deepEqual(await call('POST', '/codex-api/todos/start', { todoId: idea.id }), { status: 409, body: { error: '“Pay the mobile bill by 17 Dec” has started already.' } })
   assert.equal((await call('POST', '/codex-api/todos/start', { todoId: 'nope' })).status, 404)
@@ -311,4 +314,16 @@ test("POST /codex-api/todos/start starts a task Jo has, and says why it can't in
   assert.deepEqual(await down.call('POST', '/codex-api/todos/start', { text: 'research nagano' }), { status: 503, body: { error: "Claude isn't signed in on this computer." } })
   assert.deepEqual(await down.todos.list(), [], 'nothing is added when Claude cannot start it, so the words stay in the composer')
   assert.deepEqual((await (await startServer(t)).call('POST', '/codex-api/todos/start', { text: 'x' })).status, 501)
+})
+
+test("words typed in Tasks become a title with a capital first letter; a word that isn't all lower case stays as typed", async (t) => {
+  assert.equal(titleFromWords('make me a three-item packing list for a beach day'), 'Make me a three-item packing list for a beach day')
+  assert.equal(titleFromWords("don't forget the towels"), "Don't forget the towels")
+  assert.equal(titleFromWords('iPhone screen repair quote'), 'iPhone screen repair quote')
+  assert.equal(titleFromWords('eBay listing for the old bike'), 'eBay listing for the old bike')
+  assert.equal(titleFromWords('2 tickets for Saturday'), '2 tickets for Saturday')
+  assert.equal(titleFromWords('Already a title'), 'Already a title')
+
+  const { call } = await startServer(t)
+  assert.equal((await call('POST', '/codex-api/todos', { text: 'buy sunscreen' })).body.data.todo.text, 'Buy sunscreen', 'Add to my list too')
 })

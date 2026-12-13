@@ -117,7 +117,12 @@ chats do not have them.
   chat, ends with how its chat runs the task to the end, since a task started as
   a chat of its own is work Claude does for the user, whoever wrote it down.
   When it can't start, the answer is `{ error }` in words the page shows (503
-  while Claude can't run), and nothing is added.
+  while Claude can't run), and nothing is added. Words typed in the composer
+  get a capital first letter when their first word is all lower case, and a
+  task added from them asks its chat, in the brief, to give it a short title in
+  its first reply ("Make a beach day packing list"); the user's words stay in
+  the brief. A started task's new title renames its own chat, so Chats says the
+  same.
 - `message` sends text to a started task's chat through the chat mailbox: it
   waits while that chat replies, retries, and survives a restart. A done task
   is reopened first. A task nobody follows is followed from then on by the

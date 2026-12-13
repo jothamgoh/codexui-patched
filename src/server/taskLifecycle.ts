@@ -2,6 +2,7 @@ import type { TodoItem } from '../api/chatTasks'
 import type { ResolvedInboxItem } from '../types/inbox'
 import { isSuggestedTodo } from '../utils/inboxTasks'
 import { firstPlainSentence } from '../utils/notificationText'
+import { taskNoteTitle } from '../utils/taskNotes'
 import { isFollowUpTurn, TASK_LINE_TAG } from '../utils/turnAlerts'
 import type { TodoStore, TodoStoreChange } from './todoStore'
 
@@ -11,6 +12,8 @@ type TaskLifecycleOptions = {
   todos: Pick<TodoStore, 'list' | 'update' | 'subscribe'>
   /** Tells open pages the to-dos changed. */
   publishTodos: (todos: TodoItem[]) => void
+  /** Names a chat, in its app and in CodexUI's list of names: a task's chat follows its title. */
+  renameChat?: (threadId: string, name: string) => Promise<void>
 }
 
 /** Each chat's latest reply in its current turn is kept to this many characters, for this many chats. */
@@ -53,6 +56,7 @@ function turnReply(turn: Record<string, unknown> | null): string {
  *   Idle rows keep their last result ("Your six-item list for Saturday is ready"), however it ended;
  *   only a task with no line yet, or one the reply marked ready without one, gets the reply's first
  *   plain sentence. A reply that wrote a line alerts with it (TASK_LINE_TAG).
+ * - A task run in a chat of its own names that chat: a new title renames it, as starting it named it.
  * The user's own to-dos change only when ticked, and so do tasks a chat works on here, among other
  * things, since its cards, its replies and the user's messages there need not be about them.
  * Nothing here ever fails what the user or the chat did.
@@ -60,6 +64,7 @@ function turnReply(turn: Record<string, unknown> | null): string {
 export class TaskLifecycle {
   private readonly todos: TaskLifecycleOptions['todos']
   private readonly publishTodos: TaskLifecycleOptions['publishTodos']
+  private readonly renameChat: TaskLifecycleOptions['renameChat']
   /** Open tasks run in a chat of their own, by that chat, as of the last change heard. */
   private tasksByChat = new Map<string, TodoItem[]>()
   /** Each chat's latest reply in its current turn, for completions that don't repeat it. */
@@ -71,10 +76,14 @@ export class TaskLifecycle {
   constructor(options: TaskLifecycleOptions) {
     this.todos = options.todos
     this.publishTodos = options.publishTodos
+    this.renameChat = options.renameChat
   }
 
   async start(): Promise<void> {
-    this.unsubscribe ??= this.todos.subscribe((change: TodoStoreChange) => this.index(change.todos))
+    this.unsubscribe ??= this.todos.subscribe((change: TodoStoreChange) => {
+      this.index(change.todos)
+      this.titleChanged(change)
+    })
     this.index(await this.todos.list())
   }
 
@@ -203,6 +212,16 @@ export class TaskLifecycle {
     this.replies.set(threadId, text.slice(0, MAX_REMEMBERED_REPLY_LENGTH))
     const oldest = this.replies.keys().next().value
     if (this.replies.size > MAX_REMEMBERED_REPLIES && oldest !== undefined) this.replies.delete(oldest)
+  }
+
+  /**
+   * A started task got a new title, as when its chat gives a task typed in Tasks a short one: its
+   * own chat takes the name too, so Chats says the same. A chat it is worked on here keeps its own.
+   */
+  private titleChanged({ before, after }: TodoStoreChange): void {
+    if (!this.renameChat || !before || !after || before.text === after.text) return
+    if (!after.threadId || after.threadId !== before.threadId || after.runHere) return
+    void this.renameChat(after.threadId, taskNoteTitle(after.text)).catch(warn)
   }
 
   /** Open tasks a chat runs as their own, by chat; a task worked on here is its chat's business among others. */

@@ -67,6 +67,14 @@ function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
+/**
+ * The user's words as a task's title: its first letter a capital when the first word is all lower
+ * case ("make me a packing list" is "Make me a packing list"); a word such as "iPhone" stays.
+ */
+export function titleFromWords(text: string): string {
+  return /^\p{Ll}[\p{Ll}\p{M}'’-]*(?![\p{L}\p{N}])/u.test(text) ? `${text.charAt(0).toLocaleUpperCase()}${text.slice(1)}` : text
+}
+
 /** An open task in the channel with the same words that has a chat at work on it already. */
 function runningDuplicate(todos: readonly TodoItem[], text: string, channelId: string | null): TodoItem | null {
   const key = duplicateKey(text)
@@ -113,7 +121,8 @@ export function createChatTaskRoutes(options: ChatTaskRouteOptions) {
       channelId = todo.channelId ?? null
       folder = todo.cwd
     } else {
-      const input = parseNewTodo(body)
+      const parsed = parseNewTodo(body)
+      const input = { ...parsed, text: titleFromWords(parsed.text) }
       channelId = await readChannelId(asRecord(body)?.channelId, channelExists)
       const running = runningDuplicate(current, input.text, channelId)
       if (running) return { status: 409, payload: { error: `“${running.text}” is on your list already, and Claude is on it.` } }
@@ -134,7 +143,8 @@ export function createChatTaskRoutes(options: ChatTaskRouteOptions) {
       return { status: 503, payload: { error: errorText(error) } }
     }
     try {
-      const started = await starts.start({ ...target, threadId: null, cwd })
+      // Words typed in the composer are the task's title until its chat gives it a short one.
+      const started = await starts.start({ ...target, threadId: null, cwd, ...('create' in target ? { retitle: true } : {}) })
       const list = await todos.list()
       emitLocalNotification(TODOS_UPDATED_METHOD, { todos: list })
       return { status: 200, payload: { data: { todo: started.todo, todos: list, threadId: started.threadId } } }
@@ -156,7 +166,7 @@ export function createChatTaskRoutes(options: ChatTaskRouteOptions) {
     if (url.pathname === '/codex-api/todos' && req.method === 'POST') {
       const body = await readJsonBody(req)
       const input = parseNewTodo(body)
-      const change = await todos.create({ ...input, channelId: await readChannelId(asRecord(body)?.channelId, channelExists) })
+      const change = await todos.create({ ...input, text: titleFromWords(input.text), channelId: await readChannelId(asRecord(body)?.channelId, channelExists) })
       emitLocalNotification(TODOS_UPDATED_METHOD, { todos: change.todos })
       sendJson(res, 200, { data: change })
       return true

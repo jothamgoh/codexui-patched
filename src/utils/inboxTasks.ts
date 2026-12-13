@@ -170,17 +170,23 @@ type TodoBrief = Pick<TodoItem, 'text' | 'note'> & Partial<Pick<TodoItem, 'sugge
 export type TodoBriefParts = { shown: string; told: string }
 
 /**
+ * How a brief is told beyond the task itself. `retitle`: the task's title is the user's own words as
+ * they typed them in Tasks' composer, so its chat gives it a short title first.
+ */
+export type TodoBriefOptions = { retitle?: boolean }
+
+/**
  * The first message of a chat started from a to-do: its whole brief, the user's part and then its
  * chat's, so the chat picks up where the suggestion left off. A plain to-do is its text, then its
  * note, then how its chat runs it. `chatTitle` names the chats the brief links to.
  */
-export function todoChatMessage(todo: TodoBrief, chatTitle: (threadId: string) => string = () => ''): string {
-  const { shown, told } = todoBriefParts(todo, chatTitle)
+export function todoChatMessage(todo: TodoBrief, chatTitle: (threadId: string) => string = () => '', options: TodoBriefOptions = {}): string {
+  const { shown, told } = todoBriefParts(todo, chatTitle, options)
   return told ? `${shown}\n\n${told}` : shown
 }
 
 /** A task's brief, as the user reads it and as only its chat is told it (TodoBriefParts). */
-export function todoBriefParts(todo: TodoBrief, chatTitle: (threadId: string) => string = () => ''): TodoBriefParts {
+export function todoBriefParts(todo: TodoBrief, chatTitle: (threadId: string) => string = () => '', options: TodoBriefOptions = {}): TodoBriefParts {
   const text = todo.text.trim()
   const note = (todo.note ?? '').trim()
   const parts = [note && note !== text ? `${text}\n\n${note}` : text]
@@ -203,9 +209,16 @@ export function todoBriefParts(todo: TodoBrief, chatTitle: (threadId: string) =>
     })].join('\n'))
   }
   const instructions = (todo.instructions ?? '').trim()
-  const told = [instructions ? `Instructions:\n${instructions}` : '', TASK_BRIEF_LIFECYCLE].filter(Boolean)
+  const told = [instructions ? `Instructions:\n${instructions}` : '', options.retitle ? TASK_BRIEF_RETITLE : '', TASK_BRIEF_LIFECYCLE].filter(Boolean)
   return { shown: parts.join('\n\n'), told: told.join('\n\n') }
 }
+
+/**
+ * For a task typed in Tasks' composer, whose title is the user's words as they typed them: its chat
+ * gives it a short title in its first reply, as Duet titles what you type. Their words stay in the
+ * brief, which the chat keeps.
+ */
+export const TASK_BRIEF_RETITLE = 'The title above is the user\'s own words, as they typed them. In your first reply, give the task a short title with todo_update update text: their outcome as one plain action, such as "Make a beach day packing list". Their words stay here in the brief.'
 
 /**
  * How a chat started as a task runs it to the end: the brief's last lines. Its replies give the

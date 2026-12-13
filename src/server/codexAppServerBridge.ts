@@ -1760,6 +1760,10 @@ function getSharedBridgeState(): SharedBridgeState {
   const taskLifecycle = new TaskLifecycle({
     todos: todoStore,
     publishTodos: (todos) => appServer.publishLocalNotification(TODOS_UPDATED_METHOD, { todos }),
+    // Task chats are Claude chats CodexUI started; a new title for the task names its chat too.
+    renameChat: async (threadId, name) => {
+      if (isClaudeThreadId(threadId)) await claudeChats.rename(threadId, name)
+    },
   })
   const mailbox = new ChatMailbox({
     // Inbox answers and task notes go to Codex and Claude chats alike.

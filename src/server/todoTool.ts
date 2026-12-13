@@ -304,6 +304,8 @@ export type StartTaskInput = ({ todoId: string } | { create: NewTodo }) & {
   instructions?: string | null
   /** Whether the chat that starts it follows it: true unless set, or as the task to create says. */
   follow?: boolean
+  /** The task's title is the user's words as they typed them: its chat gives it a short title first (TASK_BRIEF_RETITLE). */
+  retitle?: boolean
   /**
    * Where the task's chat runs when the task names no folder: its channel's, for a task the user
    * starts from Tasks, which no chat starts.
@@ -641,7 +643,7 @@ export function createTodoTool(options: TodoToolOptions) {
       const titles = new Map(await Promise.all(linkedChatIds(brief).map(async (id) => [id, await taskChats.chatTitle(id).catch(() => '')] as const)))
       let chat: StartedChat
       try {
-        const message = todoChatMessage(brief, (id) => titles.get(id) ?? '')
+        const message = todoChatMessage(brief, (id) => titles.get(id) ?? '', { retitle: input.retitle === true })
         chat = await taskChats.start({
           cwd,
           name: taskNoteTitle(todo.text),

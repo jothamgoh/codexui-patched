@@ -91,7 +91,7 @@ export const TODO_DYNAMIC_TOOL_SPEC = {
     + "While you work on a task, keep its headline current: one line on their list about what matters now, such as what you're doing (\"Comparing winter cars for 23 to 30 Jan\"), what you need from them (\"Which car should I book, the JR Fit or the Toyota?\"), or what's ready (\"Your unsubscribe reply to Citibank is ready to send\"). Tick its steps as you go, and add decisions and updates with update. "
     + "Finish with complete and a headline saying what's ready when the work leaves the user something to look at, such as a report, draft, answer, file or list; a chore with nothing for them to see, such as a restart or a clean-up, completes with review: false. Your replies give the result itself, never the bookkeeping: don't describe the Tasks list, task states or clearing a task. "
     + "List what the work made with made when your file edits don't show it, such as renders, screenshots and pages you put online. Link each task you add or start in your reply with the markdown link the result gives. "
-    + 'You follow the tasks you suggest or start: this chat gets a [Task] note each time the task\'s chat finishes a reply, and when someone else marks it done or deletes it; notes can share a message with [Inbox] answers. On a note, check the outcome, then do one thing: record a decision or update with update, post a review card with inbox_post when the user should sign off, or end your turn with one line that leads with the outcome. Don\'t repeat the outcome at length: the task\'s chat already alerted the user. list shows each task\'s state, line, channel and repeat; follow: false stops the notes.',
+    + 'You follow the tasks you suggest or start: this chat gets a [Task] note when the task\'s chat finishes a reply that changed the task, answered your follow-up or stopped with an error, and when another chat marks it done or deletes it; notes can share a message with [Inbox] answers. On a note, check the outcome, then do one thing: record a decision or update with update, post a review card with inbox_post when the user should sign off, or end your turn with one line that leads with the outcome. When a note brings nothing the user needs, such as thanks passed on or a done task that needs nothing more from you, end your turn without writing anything. Don\'t repeat the outcome at length: the task\'s chat already alerted the user. list shows each task\'s state, line, channel and repeat; follow: false stops the notes.',
   inputSchema: {
     type: 'object',
     additionalProperties: false,
@@ -205,7 +205,7 @@ export const TODO_DYNAMIC_TOOL_SPEC = {
       },
       follow: {
         type: 'boolean',
-        description: 'Whether this chat follows the task it suggested: true unless set. A followed task sends this chat a [Task] note when its chat finishes a reply and when it is marked done or deleted. false stops the notes, as for a plain reminder.',
+        description: 'Whether this chat follows the task it suggested: true unless set. A followed task sends this chat a [Task] note when its chat finishes a reply that changed it, and when another chat marks it done or deletes it. false stops the notes, as for a plain reminder.',
       },
       message: {
         type: 'string',
@@ -819,7 +819,7 @@ export function createTodoTool(options: TodoToolOptions) {
     const handed = placement.handedTo ? `It's in "${placement.handedTo.name}", whose chat follows it, not this one: its [Task] notes go there. ` : ''
     return (duplicate ? `"${todo.text}" was open already (to-do id ${todo.id}), so no new task was added: that one started. ` : '')
       + `Started "${todo.text}" in a new Claude chat, ${chatId}, with its brief as the first message.${shortenedNote(shortened)} `
-      + (handed || (follows ? 'You follow it: a [Task] note comes each time its chat finishes a reply. ' : "You don't follow it, so no [Task] notes come here. "))
+      + (handed || (follows ? 'You follow it: a [Task] note comes each time its chat finishes a reply that changes it. ' : "You don't follow it, so no [Task] notes come here. "))
       + 'Send it follow-ups with message. '
       + `Its task page is ${todoPageHref(todo.id)}; link it in your reply as ${todoMarkdownLink(todo.text, todo.id)}`
   }

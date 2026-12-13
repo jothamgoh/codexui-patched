@@ -15,7 +15,7 @@ async function loadModule(path) {
 }
 
 const { summarizeShellCommand, describeFinishedCommand } = await loadModule('../src/api/toolCallPresentation.ts')
-const { buildFoldedConversation, fileChangesLabel, foldChangesIntoWorkLog, liveActivityLabel, recoveredFailureIds, segmentSummary, stepGroupTitle, workStepFor } = await loadModule('../src/components/content/chat/workLog.ts')
+const { buildFoldedConversation, fileChangesLabel, foldChangesIntoWorkLog, liveActivityLabel, recoveredFailureIds, segmentSummary, stepGroupTitle, withoutSilentNoteReplies, workStepFor } = await loadModule('../src/components/content/chat/workLog.ts')
 const { normalizeThreadMessagesV2 } = await loadModule('../src/api/normalizers/v2.ts')
 
 const user = (id, turnId, text = 'Fix the finance job') => ({ id, role: 'user', text, messageType: 'userMessage', turnId, turnIndex: 0 })
@@ -559,4 +559,22 @@ test("a folded changes card whose turn did no other work gets a work log of its 
   assert.deepEqual(after.rows.map((row) => row.id), ['u1', 'work:t1:turn-diff', 'a1'])
   assert.equal(stepGroupTitle('edit', after.runs.get('work:t1:turn-diff').parts[0].segment.entries[0].steps), 'Created 2 files')
   assert.equal(fileChangesLabel({ files: [{ path: 'a/notes.md', kind: 'update' }], fileCount: 1 }), 'Edited notes.md')
+})
+
+test('a reply to [Task] notes that wrote nothing leaves the feed with its notes; one that wrote, posted a card, failed or still runs stays', () => {
+  const head = '[Task] “Write a two-line haiku about tea”'
+  const notes = (id, turnId, text = `${head} finished a reply (task td1, chat claude-t1):\nGlad you like it.`) => user(id, turnId, text)
+  const folded = conversation([
+    notes('n1', 'silent'), todoCall('l1', 'silent', 'list', 'completed'),
+    notes('n2', 'bare', `${head} was marked done (task td1).`),
+    notes('n3', 'answered'), say('a3', 'answered', 'Your tea haiku is ready.', 'final_answer'),
+    notes('n4', 'carded'), cardCall('p4', 'carded', 'completed'),
+    user('n5', 'mixed', `[Inbox] Approved your review “The haiku” (card ibx_1).\n\n${head} was marked done (task td1).`),
+    notes('n6', 'failing'), todoCall('f6', 'failing', 'update', 'failed', 'No to-do has the id x.'),
+    user('u7', 'asked', 'Write me a haiku'),
+    notes('n8', 'live'), todoCall('l8', 'live', 'list', 'inProgress'),
+  ], { isTurnInProgress: true })
+  const shown = withoutSilentNoteReplies(folded, 'live')
+  assert.deepEqual(rowIds(shown), ['n3', 'a3', 'n4', 'p4', 'n5', 'n6', 'work', 'u7', 'n8', 'work'])
+  assert.equal(withoutSilentNoteReplies(conversation([user('u1', 't1'), say('a1', 't1', 'Done.', 'final_answer')]), null).rows.length, 2, 'any other turn is left as it was')
 })

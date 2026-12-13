@@ -1,5 +1,6 @@
 import type { ReviewChangesData, ToolCallData, UiMessage, UiTodoToolCall } from '../../../types/codex'
 import { describeFinishedCommand, summarizeShellCommand } from '../../../api/toolCallPresentation'
+import { parseChatMail } from '../../../utils/chatMail'
 import { itemStep, WORKING_STEP } from '../../../utils/liveSteps'
 import { isPlumbingToolCall, toolCallWords } from '../../../utils/toolWords'
 import { browserStep, mcpCall, spanLabel } from './browserSteps'
@@ -670,6 +671,36 @@ export function buildFoldedConversation(input: FoldedConversationInput): FoldedC
 
   const unplacedApprovals = placeApprovals(runs, input.answeredApprovals)
   return { rows: withToolRows(rows, toolRows), runs: new Map(runs.map((run) => [run.key, run])), unplacedApprovals }
+}
+
+/** A message CodexUI sent made only of [Task] notes. */
+function isTaskNotesOnly(message: UiMessage): boolean {
+  if (message.role !== 'user') return false
+  const parts = parseChatMail(message.text)
+  return parts.length > 0 && parts.every((part) => part.kind === 'task')
+}
+
+/**
+ * The conversation without the replies to [Task] notes that wrote nothing: a chat may answer a note
+ * that brings nothing the user needs by ending its turn in silence (todoTool.ts), and the feed then
+ * shows neither the notes nor that reply's work. A reply that wrote anything, posted a card, added
+ * or started a task, changed files or hit a failure, a question or an approval stays, as does the
+ * reply still running (`liveTurnId`).
+ */
+export function withoutSilentNoteReplies(folded: FoldedConversation, liveTurnId: string | null): FoldedConversation {
+  const rowsByTurn = new Map<string, UiMessage[]>()
+  for (const row of folded.rows) {
+    if (row.turnId) rowsByTurn.set(row.turnId, [...rowsByTurn.get(row.turnId) ?? [], row])
+  }
+  const silent = new Set<string>()
+  for (const [turnId, [first, ...rest]] of rowsByTurn) {
+    if (turnId === liveTurnId || !first || !isTaskNotesOnly(first)) continue
+    const quiet = rest.every((row) => row.messageType === WORK_LOG_MESSAGE_TYPE
+      && !(folded.runs.get(row.id)?.parts.some((part) => part.kind === 'pill') ?? true))
+    if (quiet) silent.add(turnId)
+  }
+  if (silent.size === 0) return folded
+  return { ...folded, rows: folded.rows.filter((row) => !row.turnId || !silent.has(row.turnId)) }
 }
 
 /** Puts each to-do or inbox tool call after its turn's last row (its reply), before the turn's changes card. */

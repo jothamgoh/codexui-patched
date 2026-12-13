@@ -50,7 +50,7 @@
     @undo="void undoDoneBatch()"
     @expire-undo="doneBatch = null"
     @open-accounts="openAccounts"
-    @open-settings="settingsOpen = true"
+    @open-settings="openSettings"
     @toggle-earlier="earlierExpanded = !earlierExpanded"
     @toggle-done-group="doneExpanded = !doneExpanded"
     @refresh-helpers="emit('refreshHelpers')"
@@ -58,9 +58,6 @@
     @voice-result="onPanelVoiceResult"
     @interact="stopLandingScroll"
   >
-    <BottomSheet v-model:open="settingsOpen" title="Notification settings">
-      <InboxSettings />
-    </BottomSheet>
     <InboxRowActions
       :row="actionRow"
       :dismissable="actionRow !== null && canDismissRow(actionRow)"
@@ -79,7 +76,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import BottomSheet from '@/components/ui/sheet/BottomSheet.vue'
 import {
   dismissWebPushHistoryActivity,
   markWebPushHistoryRead,
@@ -118,7 +114,6 @@ import type { VoiceCommandResponse } from '../../api/voice'
 import ChatPip from './inbox/ChatPip.vue'
 import InboxRowActions from './inbox/InboxRowActions.vue'
 import InboxScreen, { type InboxRowAnswer } from './inbox/InboxScreen.vue'
-import InboxSettings, { refreshNotificationSettings } from './inbox/InboxSettings.vue'
 import InboxTrigger from './inbox/InboxTrigger.vue'
 import { useChatPip } from './inbox/useChatPip'
 
@@ -174,6 +169,8 @@ const emit = defineEmits<{
   (event: 'respondServerRequest', reply: UiServerRequestReply): void
   /** A health card: show the sidebar's Accounts card. */
   (event: 'openAccounts'): void
+  /** The gear: Settings, where notifications are set now. */
+  (event: 'openSettings'): void
 }>()
 
 const isOpen = ref(false)
@@ -184,7 +181,6 @@ const providersInUse = computed(() => ({
   codex: props.threads.some((thread) => !isClaudeThreadId(thread.id)),
 }))
 const { problems: healthProblems } = useProviderHealth({ open: isOpen, inUse: providersInUse })
-const settingsOpen = ref(false)
 /** The row whose actions sheet is open. */
 const actionRow = ref<InboxRow | null>(null)
 const earlierExpanded = ref(false)
@@ -362,7 +358,6 @@ const threadActivitySignature = computed(() =>
 )
 
 watch(isOpen, (open) => {
-  settingsOpen.value = false
   actionRow.value = null
   // The inbox coming up (⌘J, a link) covers whatever task page or Start sheet showed.
   if (open) {
@@ -385,7 +380,6 @@ watch(isOpen, (open) => {
   void fetchMissingPinnedThreads()
   void initializeWebPushNotifications(true)
   void refreshDone()
-  refreshNotificationSettings()
 })
 
 watch(() => props.pinnedThreadIds, () => {
@@ -506,6 +500,12 @@ function openThread(threadId: string): void {
   void markThreadHistoryRead(threadId)
   emit('selectThread', threadId, isOpen.value)
   isOpen.value = false
+}
+
+/** The inbox makes way for Settings. */
+function openSettings(): void {
+  isOpen.value = false
+  emit('openSettings')
 }
 
 /** The inbox makes way for the sidebar's Accounts card, where Jo signs in again. */

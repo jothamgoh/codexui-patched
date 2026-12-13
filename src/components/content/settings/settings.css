@@ -1,0 +1,75 @@
+/*
+ * Settings, drawn as Claude Duet draws them: a quiet label over each group, rows in one rounded
+ * card, and a caption under it. Global, as each settings component imports it; every class starts
+ * with settings-.
+ */
+
+.settings-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.settings-label {
+  margin: 0;
+  padding: 0 16px;
+  color: var(--text-secondary);
+  font-size: 15px;
+  line-height: 20px;
+}
+
+.settings-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  overflow: hidden;
+  border-radius: 20px;
+  background: var(--border-subtle);
+}
+
+.settings-caption {
+  margin: 0;
+  padding: 0 16px;
+  color: var(--text-tertiary);
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.settings-caption button,
+.settings-link {
+  color: var(--status-working);
+  font: inherit;
+  text-decoration: none;
+}
+
+.settings-error {
+  margin: 0;
+  padding: 0 16px;
+  color: var(--status-danger);
+  font-size: 14px;
+  line-height: 20px;
+}
+
+/* A value a static row sets in place: a time, or one of a few choices. */
+.settings-field {
+  flex: none;
+  min-height: 36px;
+  max-width: 13rem;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 10px;
+  outline: none;
+  background: var(--surface-hover);
+  color: var(--text-primary);
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+}
+
+.settings-field:focus-visible {
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.settings-field:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}

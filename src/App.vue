@@ -124,23 +124,6 @@
                 <span>Plugins</span>
               </button>
 
-              <div class="sidebar-tools-settings">
-                <span class="sidebar-tools-settings-label">Settings</span>
-                <AppearanceSetting :model-value="themePreference" @update:model-value="setThemePreference" />
-                <UiFontSizeControl
-                  :model-value="uiFontSize"
-                  @update:model-value="setUiFontSize"
-                />
-                <SpeedSettingControl
-                  v-if="fastModeAvailable"
-                  :model-value="fastModeEnabled"
-                  :is-saving="isUpdatingFastMode"
-                  :error="fastModeError"
-                  @update:model-value="setFastModeEnabled"
-                />
-                <QuestionSettingControl />
-                <ChatOffersSettingControl />
-              </div>
             </div>
           </section>
 
@@ -275,6 +258,7 @@
             />
             <ChatDoneButton v-if="isChatRoute && selectedThread && !selectedThread.inProgress" :thread-id="selectedThreadId" :done="isSelectedChatDone" />
             </div>
+            <AccountButton v-if="!(isMobile && isTaskRoute)" @click="openSettings()" />
             <NotificationSettingsButton
               ref="notificationSettingsRef"
               :threads="notificationThreads"
@@ -293,6 +277,7 @@
               @select-thread="onSelectThreadFromBell"
               @open-voice-result="onNavigateVoiceResult"
               @open-accounts="showAccounts"
+              @open-settings="openSettings()"
             />
           </template>
         </ContentHeader>
@@ -529,6 +514,21 @@
     @open-thread="onSelectThread"
   />
   <InboxCardSheet :threads="notificationThreads" @open-chat="onSelectThread" />
+  <SettingsSheet @open-accounts="openAccountsFromSettings">
+    <template #general>
+      <AppearanceSetting :model-value="themePreference" @update:model-value="setThemePreference" />
+      <UiFontSizeControl :model-value="uiFontSize" @update:model-value="setUiFontSize" />
+      <SpeedSettingControl
+        v-if="fastModeAvailable"
+        :model-value="fastModeEnabled"
+        :is-saving="isUpdatingFastMode"
+        :error="fastModeError"
+        @update:model-value="setFastModeEnabled"
+      />
+      <QuestionSettingControl />
+      <ChatOffersSettingControl />
+    </template>
+  </SettingsSheet>
   <ChannelSheet
     :open="channelSheet.open"
     :channel="channelSheet.channel"
@@ -655,6 +655,9 @@ import AppearanceSetting from './components/content/AppearanceSetting.vue'
 import UiFontSizeControl from './components/content/UiFontSizeControl.vue'
 import SpeedSettingControl from './components/content/SpeedSettingControl.vue'
 import NotificationSettingsButton from './components/content/NotificationSettingsButton.vue'
+import AccountButton from './components/content/settings/AccountButton.vue'
+import SettingsSheet from './components/content/settings/SettingsSheet.vue'
+import { openSettings, useSettingsSheet } from './composables/useSettingsSheet'
 import QuestionSettingControl from './components/content/QuestionSettingControl.vue'
 import ChatOffersSettingControl from './components/content/ChatOffersSettingControl.vue'
 import WorkspaceSummaryButton from './components/content/WorkspaceSummaryButton.vue'
@@ -1195,6 +1198,13 @@ function showUsage(): void {
 /** The inbox's health card: the Accounts card, where Codex and Claude sign in. */
 function showAccounts(): void {
   revealSidebarCard(['.provider-accounts', '.provider-status-stack'])
+}
+
+/** Settings' "Accounts and usage": Settings makes way for the Accounts card. */
+const settingsSheet = useSettingsSheet()
+function openAccountsFromSettings(): void {
+  settingsSheet.open.value = false
+  showAccounts()
 }
 
 // Phones reach the workspace summary from the chat's "⋯" sheet.
@@ -2603,15 +2613,6 @@ async function submitFirstMessageForNewThread(
 
 .sidebar-tools-panel {
   @apply flex flex-col gap-1;
-}
-
-.sidebar-tools-settings {
-  @apply mt-2 flex flex-col gap-1;
-}
-
-.sidebar-tools-settings-label {
-  @apply px-2.5 pb-0.5 text-[13px] font-medium leading-5;
-  color: var(--text-tertiary);
 }
 
 .sidebar-rate-limits {

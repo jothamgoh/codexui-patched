@@ -26,6 +26,16 @@ export function refreshProviderHealth(): Promise<void> {
   return reading
 }
 
+/**
+ * Who is signed in, for the round button with Jo's initial that opens Settings: Claude's account,
+ * else Codex's. Empty until the providers answer, or when neither is signed in.
+ */
+export function useAccountIdentity() {
+  if (!statuses.value) void refreshProviderHealth()
+  const email = computed(() => statuses.value?.claude.email || statuses.value?.codex.email || '')
+  return { email, initial: computed(() => email.value.trim().charAt(0).toLocaleUpperCase()) }
+}
+
 export function useProviderHealth(options: { open: Ref<boolean>; inUse: Ref<ProviderHealthInput['inUse']> }) {
   let timer: ReturnType<typeof setInterval> | null = null
   const stop = () => {

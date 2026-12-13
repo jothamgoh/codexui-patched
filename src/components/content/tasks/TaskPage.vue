@@ -23,18 +23,23 @@
               </span>
             </span>
           </div>
-          <button
-            v-if="todo"
-            type="button"
-            class="task-round task-done"
-            :class="{ 'is-done': done }"
-            :aria-pressed="done"
-            :aria-label="done ? 'Mark not done' : 'Mark done'"
-            :title="done ? 'Mark not done' : 'Mark done'"
-            @click="emit('toggleDone')"
-          >
-            <Check aria-hidden="true" />
-          </button>
+          <!-- The task's ⋯ and ✓ in one pill, as a started task's header has them. -->
+          <div v-if="todo" class="task-tools">
+            <button type="button" class="task-tool" aria-label="More for this task" title="More for this task" data-task-more @click="emit('more')">
+              <Ellipsis aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              class="task-tool task-done"
+              :class="{ 'is-done': done }"
+              :aria-pressed="done"
+              :aria-label="done ? 'Mark not done' : 'Mark done'"
+              :title="done ? 'Mark not done' : 'Mark done'"
+              @click="emit('toggleDone')"
+            >
+              <Check :stroke-width="done ? 2.6 : 2" aria-hidden="true" />
+            </button>
+          </div>
           <span v-else class="task-round-space" aria-hidden="true" />
         </header>
 
@@ -100,7 +105,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { DialogContent, DialogOverlay, DialogPortal, DialogRoot, DialogTitle } from 'reka-ui'
-import { Check, ChevronLeft, Play, Repeat, TextAlignStart, Trash2, X } from '@lucide/vue'
+import { Check, ChevronLeft, Ellipsis, Play, Repeat, TextAlignStart, Trash2, X } from '@lucide/vue'
 import type { TodoItem } from '../../../api/chatTasks'
 import { useCloseOnLeave } from '../../../composables/useCloseOnLeave'
 import { useMobile } from '../../../composables/useMobile'
@@ -114,7 +119,8 @@ import type { TaskStateLine } from './useTaskView'
 
 /**
  * A to-do's task page, as in Claude Duet: a round back button, the title in a pill with the
- * task's state under it, as its row says it, and a round ✓ (mark done); then the task's brief
+ * task's state under it, as its row says it, and the task's ⋯ (TaskMenu, which the host opens)
+ * beside a round ✓ (mark done); then the task's brief
  * (TaskBrief). A wide "Start task" stays pinned at the bottom beside a round Delete; a task a chat
  * queued offers a lesser "Start now", and a task that repeats offers "Run now", with when it runs
  * next above it (`action`, see taskPageAction). A started task opens as its conversation instead
@@ -152,6 +158,8 @@ const emit = defineEmits<{
   (event: 'close'): void
   (event: 'save', edit: TaskEdit): void
   (event: 'toggleDone'): void
+  /** The ⋯: the task's menu, which the host shows. */
+  (event: 'more'): void
   (event: 'start'): void
   (event: 'runNow'): void
   (event: 'openChat'): void
@@ -397,10 +405,48 @@ onBeforeUnmount(() => {
   background: var(--surface-active);
 }
 
+/* ⋯ and ✓ side by side in one pill, as on a started task's page. */
+.task-tools {
+  display: flex;
+  height: 48px;
+  flex: none;
+  align-items: center;
+  padding: 0 2px;
+  border-radius: var(--radius-pill);
+  background: var(--float-bg);
+  box-shadow: inset 0 0 0 1px var(--float-border);
+  -webkit-backdrop-filter: blur(16px);
+  backdrop-filter: blur(16px);
+}
+
+.task-tool {
+  display: inline-flex;
+  width: 44px;
+  height: 48px;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-pill);
+  color: var(--text-primary);
+  -webkit-tap-highlight-color: transparent;
+}
+
+.task-tool svg {
+  width: 22px;
+  height: 22px;
+  stroke-width: 1.75;
+}
+
+.task-tool:active {
+  background: var(--surface-active);
+}
+
+/* Done: the ✓ on a filled disc, as the started task's header draws it. */
 .task-done.is-done {
-  background: var(--status-ready);
-  box-shadow: none;
-  color: #fff;
+  padding: 4px 2px;
+  background-color: var(--text-primary);
+  background-clip: content-box;
+  color: var(--content-bg);
 }
 
 .task-pill {
@@ -500,6 +546,7 @@ onBeforeUnmount(() => {
 }
 
 .task-round:focus-visible,
+.task-tool:focus-visible,
 .task-delete:focus-visible,
 .task-primary:focus-visible {
   outline: 2px solid var(--accent);
@@ -656,12 +703,9 @@ onBeforeUnmount(() => {
 }
 
 @media (hover: hover) and (pointer: fine) {
-  .task-round:hover {
+  .task-round:hover,
+  .task-tool:not(.is-done):hover {
     background: var(--surface-hover);
-  }
-
-  .task-done.is-done:hover {
-    background: color-mix(in srgb, var(--status-ready) 85%, #000);
   }
 
   .task-delete:not(.is-confirming):hover {
@@ -709,13 +753,20 @@ onBeforeUnmount(() => {
     height: 44px;
   }
 
-  .task-round svg {
+  .task-round svg,
+  .task-tool svg {
     width: 21px;
     height: 21px;
   }
 
-  .task-pill {
+  .task-pill,
+  .task-tools,
+  .task-tool {
     height: 44px;
+  }
+
+  .task-tool {
+    width: 40px;
   }
 
   .task-page-body {

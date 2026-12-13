@@ -177,10 +177,18 @@ test("task pages say when things happened as Duet does, and name a chat's agent 
   assert.equal(chatResourceDetail('019b0d3e-4c2a-7c51-9d3e-0123456789ab', undefined, now), 'Codex')
 })
 
-test("a task link's glyph follows its to-do: open, started, done, or gone", () => {
+test("a task link's glyph follows its to-do: open, its live state once started, done, or gone", () => {
+  const started = { threadId: 'chat-1', completedAtIso: null }
   assert.equal(todoLinkState({ threadId: null, completedAtIso: null }), 'open')
-  assert.equal(todoLinkState({ threadId: 'chat-1', completedAtIso: null }), 'started')
-  assert.equal(todoLinkState({ threadId: 'chat-1', completedAtIso: minutesAgo(5) }), 'done')
+  assert.equal(todoLinkState(started), 'started', 'no live state known, as outside the app')
+  assert.equal(todoLinkState(started, 'ready'), 'ready', 'a task ready for review is no longer drawn as working')
+  assert.equal(todoLinkState(started, 'working'), 'working')
+  assert.equal(todoLinkState(started, 'needs_answer'), 'needs')
+  assert.equal(todoLinkState(started, 'needs_ok'), 'needs')
+  assert.equal(todoLinkState(started, 'idle'), 'idle')
+  assert.equal(todoLinkState(started, 'failed'), 'failed')
+  assert.equal(todoLinkState({ threadId: 'chat-1', completedAtIso: minutesAgo(5) }, 'working'), 'done', 'done wins over a stale live state')
+  assert.equal(todoLinkState({ threadId: null, completedAtIso: null }, 'working'), 'open', 'an unstarted task has no live state')
   assert.equal(todoLinkState(undefined), 'missing')
 })
 

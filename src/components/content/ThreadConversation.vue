@@ -1593,9 +1593,9 @@ function openTodoFromRow(todoId: string): void {
   else openTodoList()
 }
 
-/** Replies render as markdown, their task links marked with each task's state for its glyph. */
+/** Replies render as markdown, their task links marked with each task's live state for its glyph, as its Tasks row. */
 function renderReply(text: string): string {
-  return withTaskLinkStates(renderMarkdown(text), (todoId) => todoLinkState(todoById.value.get(todoId)))
+  return withTaskLinkStates(renderMarkdown(text), (todoId) => todoLinkState(todoById.value.get(todoId), taskStates?.rowsById.value.get(todoId)?.state))
 }
 const detailsOpen = computed(() => Boolean(props.activeThreadId) && detailsThreadId.value === props.activeThreadId)
 

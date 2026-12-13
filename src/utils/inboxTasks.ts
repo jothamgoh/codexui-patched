@@ -1,4 +1,5 @@
 import type { TodoItem, TodoLink, TodoResource } from '../api/chatTasks'
+import type { TaskState } from './tasksView'
 import { daysFromNow, formatDay, formatWhen } from './relativeTime'
 import { chatPageHref } from './taskLinks'
 
@@ -270,13 +271,33 @@ export function chatResourceDetail(threadId: string, createdAtIso: string | null
   return `${agent}, ${date.getFullYear() === now.getFullYear() ? day : `${day} ${date.getFullYear().toString()}`}`
 }
 
-/** The small glyph a link to a to-do carries in a reply: open, started as a chat, or done. */
-export type TodoLinkState = 'open' | 'started' | 'done' | 'missing'
+/**
+ * The small glyph a link to a to-do carries in a reply: open; once started, its live state as its
+ * Tasks row shows it (working, needs you, ready for review, idle, failed); done. `started` is a
+ * started task whose live state isn't known here, as outside the app.
+ */
+export type TodoLinkState = 'open' | 'started' | 'working' | 'needs' | 'ready' | 'idle' | 'failed' | 'done' | 'missing'
 
-export function todoLinkState(todo: Pick<TodoItem, 'threadId' | 'completedAtIso'> | null | undefined): TodoLinkState {
+/** A started task's live state (its Tasks row's, from useTaskStates) as its link's glyph. */
+const LIVE_LINK_STATES: Readonly<Record<TaskState, TodoLinkState>> = {
+  working: 'working',
+  needs_ok: 'needs',
+  needs_answer: 'needs',
+  ready: 'ready',
+  failed: 'failed',
+  done: 'done',
+  idle: 'idle',
+  finished: 'idle',
+  paused: 'idle',
+  todo: 'idle',
+  started: 'idle',
+}
+
+export function todoLinkState(todo: Pick<TodoItem, 'threadId' | 'completedAtIso'> | null | undefined, live?: TaskState | null): TodoLinkState {
   if (!todo) return 'missing'
   if (todo.completedAtIso) return 'done'
-  return todo.threadId ? 'started' : 'open'
+  if (!todo.threadId) return 'open'
+  return live ? LIVE_LINK_STATES[live] : 'started'
 }
 
 /** The ids that are new in `next`: to-dos a chat or another device added while the list was showing. */

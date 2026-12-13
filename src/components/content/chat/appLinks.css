@@ -1,6 +1,8 @@
 /*
- * In-app links in rendered markdown (chat/appLinks.ts): a task as in Duet's chat, a speech
- * bubble (a dashed ring once started, a tick once done) and its title, underlined in the link
+ * In-app links in rendered markdown (chat/appLinks.ts): a task as in Duet's chat, a glyph (a
+ * speech bubble before it starts, then its live state as its Tasks row draws it: a dashed ring
+ * while working, amber when it needs you, a green ring when ready for review, a dotted grey ring
+ * when idle; a tick once done) and its title, underlined in the link
  * colour; a chat in the same colour; a file on the host as Duet's doc link, a page before its
  * name. Global, since replies, work-log narration and inbox cards share the renderer;
  * `:root body` outranks the message styles' plain links. Glyphs: Lucide (ISC).
@@ -35,8 +37,29 @@
   mask: var(--md-task-glyph) center / contain no-repeat;
 }
 
-a.md-task-link[data-todo-state='started'] > .md-task-glyph {
+a.md-task-link[data-todo-state='started'] > .md-task-glyph,
+a.md-task-link[data-todo-state='working'] > .md-task-glyph {
   --md-task-glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M10.1 2.182a10 10 0 0 1 3.8 0'/%3E%3Cpath d='M13.9 21.818a10 10 0 0 1-3.8 0'/%3E%3Cpath d='M17.609 3.721a10 10 0 0 1 2.69 2.7'/%3E%3Cpath d='M2.182 13.9a10 10 0 0 1 0-3.8'/%3E%3Cpath d='M20.279 17.609a10 10 0 0 1-2.7 2.69'/%3E%3Cpath d='M21.818 10.1a10 10 0 0 1 0 3.8'/%3E%3Cpath d='M3.721 6.391a10 10 0 0 1 2.7-2.69'/%3E%3Cpath d='M6.391 20.279a10 10 0 0 1-2.69-2.7'/%3E%3C/svg%3E");
+}
+
+a.md-task-link[data-todo-state='ready'] > .md-task-glyph {
+  --md-task-glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='10'/%3E%3C/svg%3E");
+  color: var(--status-ready);
+}
+
+a.md-task-link[data-todo-state='needs'] > .md-task-glyph {
+  --md-task-glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='10'/%3E%3Ccircle cx='12' cy='12' r='4' fill='black' stroke='none'/%3E%3C/svg%3E");
+  color: var(--status-attention);
+}
+
+a.md-task-link[data-todo-state='idle'] > .md-task-glyph {
+  --md-task-glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='10' stroke-width='2.6' stroke-dasharray='0.1 5.1'/%3E%3C/svg%3E");
+  color: var(--text-faint);
+}
+
+a.md-task-link[data-todo-state='failed'] > .md-task-glyph {
+  --md-task-glyph: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='12' cy='12' r='10'/%3E%3Cpath d='M12 8v4'/%3E%3Cpath d='M12 16h.01'/%3E%3C/svg%3E");
+  color: var(--status-danger);
 }
 
 a.md-task-link[data-todo-state='done'] > .md-task-glyph {

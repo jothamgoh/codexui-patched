@@ -3,7 +3,9 @@ import { computed } from 'vue'
 import { Circle, CircleCheck, CircleDashed, Lightbulb, Square } from '@lucide/vue'
 import type { TodoItem } from '../../../api/chatTasks'
 import type { UiTodoToolCall } from '../../../types/codex'
+import { useTaskStates } from '../../../composables/useTaskStates'
 import { isSuggestedTodo, todoLinkState } from '../../../utils/inboxTasks'
+import InboxGlyph from '../inbox/InboxGlyph.vue'
 import { firstSentences } from './chatDetails'
 import { formatDue } from './useChatTodos'
 
@@ -11,7 +13,8 @@ import { formatDue } from './useChatTodos'
  * A task a chat added or started, as Duet lists the tasks a chat made: a glyph, the task's title
  * underlined in the link colour, and the first line of why it matters under it; a tap opens its
  * task page. The glyph follows the task: a lightbulb for an idea, a square for the user's own
- * to-do, a dashed ring once started, a tick once done. Everything else a chat does with tasks is
+ * to-do, once started its live state as its Tasks row draws it (working, needs you, ready for
+ * review, idle), a tick once done. Everything else a chat does with tasks is
  * part of its work and folds into the work log (isTaskBookkeeping); a call on its way shows a
  * quiet line where its link will be.
  */
@@ -25,7 +28,10 @@ defineEmits<{ open: [] }>()
 
 const text = computed(() => props.todo?.text || props.call.text || 'a task')
 const linked = computed(() => props.call.status === 'completed')
-const state = computed(() => props.todo ? todoLinkState(props.todo) : 'open')
+const taskStates = useTaskStates()
+/** A started task's live state, as its Tasks row shows it; null when it isn't started or isn't known here. */
+const live = computed(() => props.todo?.threadId && !props.todo.completedAtIso ? taskStates?.rowsById.value.get(props.todo.id)?.state ?? null : null)
+const state = computed(() => props.todo ? todoLinkState(props.todo, live.value) : 'open')
 /** The user's own to-do, which a chat wrote down for them, rather than an idea of the chat's. */
 const theirs = computed(() => props.todo ? !isSuggestedTodo(props.todo) && !props.todo.threadId : false)
 const why = computed(() => {
@@ -40,6 +46,7 @@ const running = computed(() => props.call.action === 'start' ? 'Starting a taskâ
   <button v-if="linked" type="button" class="todo-suggestion" :data-state="state" data-todo-row @click="$emit('open')">
     <span class="todo-suggestion-glyph" aria-hidden="true">
       <CircleCheck v-if="state === 'done'" />
+      <InboxGlyph v-else-if="live" :state="live" />
       <CircleDashed v-else-if="state === 'started'" />
       <Square v-else-if="theirs" />
       <Lightbulb v-else />

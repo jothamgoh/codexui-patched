@@ -90,9 +90,9 @@
         <slot name="channels" :query="channelQuery ?? ''" />
       </section>
 
-      <section class="desk-section" aria-label="Sessions">
+      <section class="desk-section" aria-label="Chats">
         <header class="desk-section-header">
-          <h2 class="desk-section-title">Sessions</h2>
+          <h2 class="desk-section-title">Chats</h2>
           <button class="desk-icon is-small" type="button" aria-label="New chat" title="New chat" @click="emit('new-chat')">
             <Plus aria-hidden="true" />
           </button>
@@ -139,8 +139,8 @@ import IconTablerPuzzle from '../icons/IconTablerPuzzle.vue'
 
 /**
  * The desktop sidebar, after Claude Duet's: the wordmark with "···" (search, the hubs, Settings),
- * Everything and Tasks, the channels with search and +, Sessions (Jo's own chats and coding chats)
- * with + and Show all, and the account at the foot, which opens Settings. App fills in the channels,
+ * Everything and Tasks, the channels with search and +, Chats (Duet's Sessions: Jo's own chats and
+ * coding chats) with + and Show all, and the account at the foot, which opens Settings. App fills in the channels,
  * the chats and what Show all adds (This Mac, Accounts and usage). Phones never show it: their
  * Chats tab and channels drawer keep their own layouts.
  */
@@ -156,7 +156,7 @@ const props = defineProps<{
   tasksActive: boolean
   /** Open tasks that need Jo. */
   tasksNeedYou: number
-  /** Sessions lists every chat, This Mac and Accounts and usage (Show all), else the short list. */
+  /** Chats lists every chat, This Mac and Accounts and usage (Show all), else the short list. */
   sessionsExpanded: boolean
   /** The menu row of the page on show, if it is one of the hubs. */
   activeMenu?: MenuId | null

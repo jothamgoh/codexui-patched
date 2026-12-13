@@ -34,8 +34,16 @@ export type Schedule = {
   /** When it was last switched on; occurrences before then never run, so switching on starts no stale run. */
   enabledAtIso: string
   chat: ScheduleChatMode
-  /** What a run says; null for the owner's own: the task's text and brief, or the check-in's digest. */
+  /**
+   * What a run says; null for the owner's own: the task's text and brief. A check-in always sends
+   * its digest, which passes this on as the user's own wishes for it ("Include my calendar").
+   */
   prompt: string | null
+  /**
+   * A check-in that comes when quiet hours end: CodexUI keeps its rule's time with them, and at
+   * 8:00 AM while they are off. False for every task repeat.
+   */
+  atQuietHoursEnd: boolean
   /** For fresh chats only; never sent to a chat that exists. */
   effort: ReasoningEffort | null
   /** When a run's reply alerts Jo's devices. */

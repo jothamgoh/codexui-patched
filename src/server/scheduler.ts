@@ -8,6 +8,7 @@ import { SCHEDULE_ALERT_METHOD, type ScheduleAlert } from './scheduleAlert'
 import { dueOccurrence, ScheduleRuleError } from './scheduleRules'
 import {
   addSchedule,
+  applyDefaultOnce,
   applySchedulePatch,
   applySettingsPatch,
   changeRun,
@@ -95,10 +96,11 @@ export type ScheduleOwnerAdapter = {
    */
   started?: (schedule: Schedule, run: ScheduleRun) => Promise<void>
   /**
-   * The tag a run's own reply alerts under, from the reply's last message; the run's own tag when
-   * left out. A check-in alerts with its reply's first line, and not at all for "nothing".
+   * The tag a run's own reply alerts under, from the reply's last message and how the reply ended
+   * (its turn's status); the run's own tag when left out. A check-in alerts with its reply's first
+   * line, and not at all for "nothing".
    */
-  replyTag?: (tag: RunTurnTag, reply: string) => RunTurnTag
+  replyTag?: (tag: RunTurnTag, reply: string, run: { runId: string; status: string }) => RunTurnTag
 }
 
 /** A run whose reply runs now, in this process. */
@@ -272,6 +274,18 @@ export class Scheduler {
     return { schedule, snapshot: this.snapshot(saved?.state ?? await this.store.read()) }
   }
 
+  /**
+   * Adds a schedule (parseNewSchedule) the first time the default `name` is asked for, unless its
+   * owner has one already; either way `name` is applied for good (applyDefaultOnce), so the user
+   * switching it off later sticks. Answers the schedule added, or null. Throws ScheduleRequestError.
+   */
+  async addDefaultOnce(name: string, input: unknown): Promise<Schedule | null> {
+    await this.holdLeaseOrRefuse()
+    const schedule = parseNewSchedule(input, this.context())
+    const saved = await this.save((state) => applyDefaultOnce(state, name, schedule))
+    return saved?.result ?? null
+  }
+
   /** Changes a schedule (applySchedulePatch). Throws ScheduleRequestError. */
   async update(id: string, patch: unknown): Promise<{ schedule: Schedule; snapshot: SchedulesSnapshot }> {
     await this.holdLeaseOrRefuse()
@@ -343,6 +357,35 @@ export class Scheduler {
     if (!run || run.status !== 'waiting') throw new ScheduleRequestError('Its last run is still going.', 409)
     this.dispatch(schedule, owner, run)
     return run
+  }
+
+  /**
+   * Whether a schedule's run is about to send its message: claimed and still waiting for it to go
+   * out, due now and not yet claimed, or due within `soonMs`. False for one switched off, and in a
+   * process that doesn't run the schedules. The morning brief asks, to stand in for the summary
+   * quiet hours would send at the same moment.
+   */
+  async runsSoon(scheduleId: string, soonMs: number): Promise<boolean> {
+    if (!this.holding) return false
+    const state = await this.store.read()
+    const schedule = state.schedules.find((entry) => entry.id === scheduleId)
+    const owner = schedule ? this.owners.get(schedule.owner.kind) : undefined
+    if (!schedule?.enabled || !owner) return false
+    if (state.runs.some((run) => run.scheduleId === scheduleId && run.status === 'waiting' && run.delivery?.state !== 'failed')) return true
+    const nowMs = this.now()
+    const { lastIso, ruleIso } = latestClaims(state.runs, schedule.id)
+    const claimedIso = lastIso && lastIso > schedule.enabledAtIso ? lastIso : schedule.enabledAtIso
+    try {
+      const due = dueOccurrence(schedule.rule, new Date(nowMs), claimedIso, owner.graceMs, {
+        timeZone: this.timeZone(),
+        startIso: schedule.ruleStartIso,
+        anchorIso: ruleIso && ruleIso >= schedule.ruleStartIso ? ruleIso : null,
+      })
+      if (due.kind === 'run') return true
+      return due.kind === 'none' && due.nextIso !== null && Date.parse(due.nextIso) - nowMs <= soonMs
+    } catch {
+      return false
+    }
   }
 
   /** The scheduled run whose reply runs in this chat now, if any: a check-in, for instance, during which some tools refuse. */
@@ -706,7 +749,7 @@ export class Scheduler {
     const shape = this.owners.get(live.owner)?.replyTag
     if (!shape) return live.tag
     try {
-      return shape(live.tag, lastReplyText(turn))
+      return shape(live.tag, lastReplyText(turn), { runId: live.runId, status: readString(turn?.status) || 'completed' })
     } catch (error) {
       this.log(`[scheduler] Could not word run ${live.runId}'s alert: ${errorMessage(error)}`)
       return live.tag

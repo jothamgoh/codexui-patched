@@ -36,7 +36,12 @@ const RUN_STATUSES = ['waiting', 'started', 'finished', 'failed', 'skipped', 'mi
 /** Runs the scheduler started on one day of the home time zone, and whether Jo heard it hit the daily limit. */
 export type DailyRuns = { date: string; runs: number; alerted: boolean }
 
-export type SchedulesState = SchedulesData & { daily: DailyRuns }
+/**
+ * The state as the file keeps it: besides what pages read, the day's run count, and the one-time
+ * defaults already applied, by name, such as the morning brief's (BRIEF_DEFAULT_NAME), so turning
+ * one off later sticks.
+ */
+export type SchedulesState = SchedulesData & { daily: DailyRuns; defaultsApplied: string[] }
 
 /** What a change reads and writes: the state, and what the caller wants back. */
 export type StateChange<T> = { state: SchedulesState; result: T }
@@ -121,10 +126,18 @@ function readNotify(value: unknown): RunNotify {
   return value
 }
 
+function readAtQuietHoursEnd(value: unknown): boolean {
+  if (typeof value !== 'boolean') throw new ScheduleRequestError('atQuietHoursEnd is true or false.')
+  return value
+}
+
 /** Throws for fields that don't go together. */
 function checkConsistent(schedule: Schedule): Schedule {
   if (schedule.owner.kind === 'checkIn' && schedule.chat !== 'same') {
     throw new ScheduleRequestError('A check-in runs in its channel\'s chat: chat is "same".')
+  }
+  if (schedule.atQuietHoursEnd && schedule.owner.kind !== 'checkIn') {
+    throw new ScheduleRequestError('Only a check-in comes when quiet hours end: atQuietHoursEnd is for check-ins.')
   }
   if (schedule.effort && schedule.chat !== 'fresh') {
     throw new ScheduleRequestError('effort is for fresh chats only: a chat that exists keeps its own.')
@@ -133,9 +146,10 @@ function checkConsistent(schedule: Schedule): Schedule {
 }
 
 /**
- * A new schedule from a request: { owner, rule, enabled?, chat?, prompt?, effort?, notify? }. Its
- * rule is checked (checkNewRule) and takes effect now. Check-ins start switched off, task repeats
- * on; chat defaults to "same", notify to "always". Throws ScheduleRequestError.
+ * A new schedule from a request: { owner, rule, enabled?, chat?, prompt?, effort?, notify?,
+ * atQuietHoursEnd? }. Its rule is checked (checkNewRule) and takes effect now. Check-ins start
+ * switched off, task repeats on; chat defaults to "same", notify to "always". Throws
+ * ScheduleRequestError.
  */
 export function parseNewSchedule(value: unknown, context: ScheduleContext): Schedule {
   const record = asRecord(value)
@@ -153,6 +167,7 @@ export function parseNewSchedule(value: unknown, context: ScheduleContext): Sche
     prompt: readPrompt(record.prompt),
     effort: readEffort(record.effort),
     notify: record.notify === undefined ? 'always' : readNotify(record.notify),
+    atQuietHoursEnd: record.atQuietHoursEnd === undefined ? false : readAtQuietHoursEnd(record.atQuietHoursEnd),
     createdAtIso: nowIso,
     updatedAtIso: nowIso,
   })
@@ -183,6 +198,7 @@ export function applySchedulePatch(current: Schedule, value: unknown, context: S
   if (record.prompt !== undefined) next.prompt = readPrompt(record.prompt)
   if (record.effort !== undefined) next.effort = readEffort(record.effort)
   if (record.notify !== undefined) next.notify = readNotify(record.notify)
+  if (record.atQuietHoursEnd !== undefined) next.atQuietHoursEnd = readAtQuietHoursEnd(record.atQuietHoursEnd)
   checkConsistent(next)
   return JSON.stringify(next) === JSON.stringify(current) ? current : { ...next, updatedAtIso: nowIso }
 }
@@ -201,6 +217,18 @@ export function addSchedule(state: SchedulesState, schedule: Schedule): Schedule
   const taken = state.schedules.find((entry) => JSON.stringify(entry.owner) === JSON.stringify(schedule.owner))
   if (taken) throw new ScheduleRequestError(`This ${schedule.owner.kind === 'task' ? 'task' : 'channel'} already has a schedule, ${taken.id}: change that one.`, 409)
   return { ...state, schedules: [...state.schedules, schedule] }
+}
+
+/**
+ * Applies a one-time default named `name`: adds `schedule` unless its owner has one already, and
+ * either way marks `name` applied, so it never applies again, whatever the user changes later.
+ * Null, and nothing changes, once `name` is marked. The result is the schedule added, or null.
+ */
+export function applyDefaultOnce(state: SchedulesState, name: string, schedule: Schedule): StateChange<Schedule | null> | null {
+  if (state.defaultsApplied.includes(name)) return null
+  const marked = { ...state, defaultsApplied: [...state.defaultsApplied, name] }
+  const taken = state.schedules.some((entry) => JSON.stringify(entry.owner) === JSON.stringify(schedule.owner))
+  return taken ? { state: marked, result: null } : { state: addSchedule(marked, schedule), result: schedule }
 }
 
 /** Drops schedules and every run of theirs. */
@@ -334,6 +362,7 @@ function readStoredSchedule(value: unknown): Schedule | null {
     prompt: storedString(record.prompt) || null,
     effort: isOneOf(REASONING_EFFORTS, record.effort) ? record.effort : null,
     notify: isOneOf(RUN_NOTIFY_SETTINGS, record.notify) ? record.notify : 'always',
+    atQuietHoursEnd: record.atQuietHoursEnd === true && owner.kind === 'checkIn',
     createdAtIso,
     updatedAtIso: storedIso(record.updatedAtIso) ?? createdAtIso,
   }
@@ -404,11 +433,12 @@ function parseState(raw: string): SchedulesState | null {
     schedules: unique(record.schedules.map(readStoredSchedule)),
     runs: unique(record.runs.map(readStoredRun)),
     daily: readStoredDaily(record.daily),
+    defaultsApplied: Array.isArray(record.defaultsApplied) ? [...new Set(record.defaultsApplied.filter((name): name is string => typeof name === 'string' && name !== ''))] : [],
   }
 }
 
 export function emptySchedulesState(): SchedulesState {
-  return { settings: { chatOffers: false }, schedules: [], runs: [], daily: { date: '', runs: 0, alerted: false } }
+  return { settings: { chatOffers: false }, schedules: [], runs: [], daily: { date: '', runs: 0, alerted: false }, defaultsApplied: [] }
 }
 
 export class ScheduleStore {

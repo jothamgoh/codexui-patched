@@ -107,7 +107,10 @@ recorded in its session (`snapshot: false`), so the change applies to a resumed
 chat too. Ordinary chats get no system prompt, as before.
 
 When the user asks a channel's chat to check their mail or what they have to
-do, its instructions say to check their calendar too, retry a failed search
+do, its instructions say to check their calendar too, reading it with the mail
+(`CALENDAR_RULE`): flag a clash ahead of time, such as a meeting during a
+flight, and for a trip or event in the coming weeks check what's still
+unbooked or undone. They also say to retry a failed search
 with a simpler query, and start the reply with anything it still couldn't
 check. A reply the user owes becomes a draft, never a sent message
 (`DRAFT_RULE`): the chat drafts it in its thread, in the account the mail came

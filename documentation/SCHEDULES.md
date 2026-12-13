@@ -75,7 +75,10 @@ days, and what it should cover.
   4 weeks of mail from people still waiting on his reply; and the next 3
   months of the calendar. Later briefs read only what's new since the last
   one that finished, then remind him of what's coming up from the calendar,
-  the tasks due later and his notes. No new store keeps what it learned: its
+  the tasks due later and his notes. Every look reads the calendar with the
+  mail, in the channel instructions' words (`CALENDAR_RULE`): it flags a
+  clash ahead of time, such as a meeting during a flight, and for a trip or
+  event in the coming weeks checks what's still unbooked or undone. No new store keeps what it learned: its
   record is his tasks, his notes in Everything's folder, and when the last
   brief ran.
 - **What every brief does with what it reads.** A failed search is retried

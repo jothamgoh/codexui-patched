@@ -58,6 +58,14 @@ export const COMMITMENTS_RULE =
 const MAIL_SEARCH_RULE = "Retry a failed search with a simpler query, and start your reply with anything you still couldn't check."
 
 /**
+ * Duet reads the calendar with the mail: it flags a clash ahead of time (a meeting over a trip to the
+ * airport) and prepares for what's coming. In a channel's instructions and every morning brief's
+ * look at mail and the calendar, word for word.
+ */
+export const CALENDAR_RULE =
+  'Read the calendar with the mail: flag a clash ahead of time, such as a meeting during a flight or a trip, and for a trip or event in the coming weeks, check what\'s still unbooked or undone, such as "Japan trip in 40 days; the rental car isn\'t booked yet".'
+
+/**
  * Duet's "draft, don't send": a reply the user owes becomes a draft in its thread, in the account the
  * mail came to, and their to-do says it's ready; sending stays their tap. Mail tools' reply commands
  * send at once, so it says to use a create-draft call. No account is named here: each chat's folder
@@ -111,6 +119,7 @@ export function channelInstructions(channel: Pick<Channel, 'id' | 'name' | 'purp
     "- Route the user's follow-ups about a started task to its chat with todo_update message, instead of doing that work here.",
     "- Add an idea with todo_update add only for work nobody asked for that the user would want. When something needs the user's explicit permission (spending money, sending messages for them, anything that can't be undone), suggest it and say why in its note, or post a decision card.",
     mailLine(root),
+    `- ${CALENDAR_RULE}`,
     `- ${DRAFT_RULE}`,
     `- ${FINDINGS_RULE}`,
     `- ${CURATE_RULE}`,

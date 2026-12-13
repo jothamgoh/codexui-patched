@@ -37,7 +37,7 @@ const {
   ChannelService, channelInstructions, createChannelRoutes,
   CLAUDE_SIGNED_OUT_MESSAGE, ClaudeUnavailableError, checkHostFolder, TodoStore,
   FILE_NAMES_RULE, TASK_BRIEF_LIFECYCLE, CLOSE_CARD_RULE, INBOX_TOOL_INSTRUCTIONS, FINDINGS_RULE,
-  CURATE_RULE, TODO_TOOL_INSTRUCTIONS, LEGWORK_RULE, DRAFT_RULE, COMMITMENTS_RULE,
+  CURATE_RULE, TODO_TOOL_INSTRUCTIONS, LEGWORK_RULE, DRAFT_RULE, COMMITMENTS_RULE, CALENDAR_RULE,
 } = await loadModules(
   '../src/server/channelStore.ts',
   '../src/server/channelService.ts',
@@ -386,6 +386,7 @@ test("a channel's instructions name it, carry its purpose, and say how it coordi
     "- Route the user's follow-ups about a started task to its chat with todo_update message, instead of doing that work here.",
     "- Add an idea with todo_update add only for work nobody asked for that the user would want. When something needs the user's explicit permission (spending money, sending messages for them, anything that can't be undone), suggest it and say why in its note, or post a decision card.",
     "- When the user asks you to check their mail or what they have to do, check their calendar too. Retry a failed search with a simpler query, and start your reply with anything you still couldn't check.",
+    '- Read the calendar with the mail: flag a clash ahead of time, such as a meeting during a flight or a trip, and for a trip or event in the coming weeks, check what\'s still unbooked or undone, such as "Japan trip in 40 days; the rental car isn\'t booked yet".',
     '- Draft, don\'t send: for a reply the user owes, create a draft reply in its thread, in the mail account it came to, with a create-draft call (send, reply and forward commands send at once), and add their to-do to send it, such as "Send the reply to Isabel (draft ready)". Never send, archive or delete anything without their explicit OK.',
     "- Use judgment with what you find on your own: add what the user clearly has to do by a date (a deadline, a payment, a booking at risk, a reply they owe) as their own to-do (todo_update add with userDoes: true), grouping several that serve one goal into one checklist (one to-do whose steps are its items, each with its dueAtIso), and suggest (add without userDoes) only what's optional or what you're unsure they want. When a look finds many things, group the ones that belong together; put what matters now first, say in one line what you added, and don't repeat what's already on their list.",
     "- Act on your judgment, then tell: add what the user clearly needs, and ask first only for a real choice between options, for anything that spends, sends or can't be undone, or when you're unsure they want it at all. Lead your reply with what matters now and say in one line what you added, such as \"I added the 3 things due this week and a Japan checklist for the rest\"; never add what's already on their list. When the user lists items, add them, as one checklist if they serve one goal, and confirm in one line. Things weeks away go in a checklist with their dates, which brings each one up as it comes due.",
@@ -486,10 +487,19 @@ test("channel chats and every chat with the to-do tool are told one rule for add
   assert.doesNotMatch(FINDINGS_RULE, /\bask\b/u, 'when to ask is said once, in the rule for adding')
 })
 
+test('channel chats read the calendar with the mail: a clash flagged ahead of time, and what a coming trip still needs', () => {
+  for (const channel of [{ id: 'everything', name: 'Everything', purpose: '' }, { id: 'ch_0123456789ab', name: 'Japan trip', purpose: '' }]) {
+    assert.match(channelInstructions(channel), /anything you still couldn't check\.\n- Read the calendar with the mail: /u, `${channel.name}: right after how it reads mail`)
+    assert.ok(channelInstructions(channel).includes(`\n- ${CALENDAR_RULE}\n`), channel.name)
+  }
+  assert.match(CALENDAR_RULE, /flag a clash ahead of time, such as a meeting during a flight or a trip,/u)
+  assert.match(CALENDAR_RULE, /for a trip or event in the coming weeks, check what's still unbooked or undone/u)
+})
+
 test("channel chats draft a reply the user owes, in its thread and the account it came to, with a to-do to send it, and never send it themselves", () => {
   for (const channel of [{ id: 'everything', name: 'Everything', purpose: '' }, { id: 'ch_0123456789ab', name: 'Japan trip', purpose: '' }]) {
     const text = channelInstructions(channel)
-    assert.match(text, /anything you still couldn't check\.\n- Draft, don't send: /u, `${channel.name}: right after how it reads mail`)
+    assert.ok(text.includes(`\n- ${CALENDAR_RULE}\n- Draft, don't send: `), `${channel.name}: with how it reads mail and the calendar`)
     assert.ok(text.includes(`\n- ${DRAFT_RULE}\n`), channel.name)
     assert.doesNotMatch(text, /never send, reply to/u, 'drafting a reply is wanted now; sending it is not')
   }

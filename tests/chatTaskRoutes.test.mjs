@@ -396,3 +396,34 @@ test("PATCH { userDoes: true } makes a chat's idea the user's own to-do, its ste
     assert.match(refused.body.error, /userDoes can only be true/u)
   }
 })
+
+test("POST /codex-api/todos makes the user's checklist from steps with dates, and the composer's start route takes them too", async (t) => {
+  const started = []
+  const { call } = await startServer(t, { starts: pageStarts(started) })
+  const created = await call('POST', '/codex-api/todos', {
+    text: 'Get ready for Japan (22–31 Jan)',
+    note: 'Trip.com booking 1578949614130394.',
+    userDoes: true,
+    steps: [
+      { text: 'Book the Nagano rental car', dueAtIso: '2026-12-20T20:00:00+08:00' },
+      { text: 'Keep or cancel DDD Hotel Tokyo (Agoda 2037092840)', dueAtIso: '2027-01-27T20:00:00+08:00' },
+      'Pack the ski gear',
+    ],
+  })
+  assert.equal(created.status, 200)
+  const { todo } = created.body.data
+  assert.deepEqual([todo.userDoes, todo.suggestedByThreadId, todo.dueAtIso, todo.completedAtIso], [true, null, null, null], "the user's own, with no date of its own")
+  assert.deepEqual(todo.steps, [
+    { text: 'Book the Nagano rental car', status: 'todo', dueAtIso: '2026-12-20T12:00:00.000Z' },
+    { text: 'Keep or cancel DDD Hotel Tokyo (Agoda 2037092840)', status: 'todo', dueAtIso: '2027-01-27T12:00:00.000Z' },
+    { text: 'Pack the ski gear', status: 'todo' },
+  ])
+  const refused = await call('POST', '/codex-api/todos', { text: 'Trip', steps: [{ text: 'Book', dueAtIso: '20 Dec' }] })
+  assert.equal(refused.status, 400)
+  assert.match(refused.body.error, /^steps\[0\]\.dueAtIso must be an ISO 8601 date-time with an offset/u)
+
+  const sent = await call('POST', '/codex-api/todos/start', { text: 'plan the ski days', steps: [{ text: 'Check the snow report', dueAtIso: '2027-01-20T09:00:00+08:00' }] })
+  assert.equal(sent.status, 200)
+  assert.deepEqual(sent.body.data.todo.steps, [{ text: 'Check the snow report', status: 'todo', dueAtIso: '2027-01-20T01:00:00.000Z' }])
+  assert.match(started[0].message, /\nSuggested steps:\n1\. Check the snow report \(due Wed 20 Jan( 2027)?\)\n/u, 'its chat is told the date')
+})

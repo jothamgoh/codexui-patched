@@ -160,7 +160,11 @@ A to-do's `channelId` names its channel; missing or null means Everything only.
   on it here. Any other chat may name only the channel its tasks go in anyway.
 - `todo_update` `list` with `channel` shows that channel's tasks alone.
 - `POST /codex-api/todos` takes an optional `channelId`, for "Add a task" in a
-  channel's Tasks view. It must name an existing channel.
+  channel's Tasks view. It must name an existing channel. With `userDoes: true`
+  and `steps`, each `{ text, dueAtIso? }`, it makes the user's own checklist:
+  one to-do whose items they tick on its page
+  (`PATCH /codex-api/todos/<id>/steps/<index>` with `{ done, text? }`), and
+  which comes up on Tasks as its next item comes due.
 - `todo_update` `list` shows each task's channel by name.
 - Deleting a channel keeps its chat, which becomes an ordinary chat, and moves
   its tasks to Everything.
@@ -197,7 +201,7 @@ chats do not have them.
   runs here or is done.
 - Tasks' composer and a row's Start call `POST /codex-api/todos/start`:
   `{ todoId }` starts a task the user has, and `{ text, note?, dueAtIso?,
-  channelId? }` adds one in their words and starts it, as Duet's Tasks composer
+  channelId?, steps? }` adds one in their words and starts it, as Duet's Tasks composer
   does. Its chat is a new Claude chat in the task's folder, else its channel's
   (Everything's for none); no chat follows it. Every brief, from a page or a
   chat, ends with how its chat runs the task to the end, since a task started as

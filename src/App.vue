@@ -226,29 +226,27 @@
           </template>
           <template #actions>
             <div v-if="isTaskRoute && routeTodo" class="content-header-tools" :class="{ 'is-phone': isMobile }">
-              <HeaderRoundButton class="phone-header-more" title="More for this task" aria-label="More for this task" @click="taskMenuOpen = true; taskDeleteConfirming = false">
+              <HeaderRoundButton class="phone-header-more" title="More for this task" aria-label="More for this task" @click="taskMenuOpen = true">
                 <Ellipsis :stroke-width="1.75" aria-hidden="true" />
               </HeaderRoundButton>
               <TaskDoneButton :done="Boolean(routeTodo.completedAtIso)" @click="void toggleRouteTaskDone()" />
             </div>
             <div v-else class="content-header-tools" :class="{ 'is-phone': isMobile }">
-            <!-- Phones reach the summary from a "⋯" sheet, to leave the title room. -->
-            <template v-if="isMobile && isChatRoute && showWorkspaceSummary">
+            <!-- Phones reach a chat's actions, its changes and its summary from a "⋯" sheet, to leave the title room. -->
+            <template v-if="isMobile && isChatRoute && chatMoreActions.length > 0">
               <HeaderRoundButton class="phone-header-more" title="More for this chat" aria-label="More for this chat" @click="chatMoreSheetOpen = true">
                 <Ellipsis :stroke-width="1.75" aria-hidden="true" />
               </HeaderRoundButton>
-              <BottomSheet v-model:open="chatMoreSheetOpen" title="This chat">
-                <p class="phone-sheet-label">Workspace</p>
-                <div class="phone-sheet-rows">
-                  <button type="button" class="phone-sheet-row" @click="openPhoneWorkspaceSummary">
-                    <span class="phone-sheet-row-copy">
-                      <span>Summary</span>
-                      <span class="phone-sheet-row-note">Branch and uncommitted changes</span>
-                    </span>
-                    <ChevronRight class="phone-sheet-row-chevron" aria-hidden="true" />
-                  </button>
-                </div>
-              </BottomSheet>
+              <MoreSheet
+                v-model:open="chatMoreSheetOpen"
+                title="This chat"
+                :heading="chatMoreHeading"
+                :actions="chatMoreActions"
+                rename-label="Chat name"
+                :rename-value="selectedThread?.title ?? ''"
+                @select="onChatMoreAction"
+                @rename="renameSelectedChat"
+              />
             </template>
             <WorkspaceSummaryButton
               v-if="showWorkspaceSummary"
@@ -542,30 +540,25 @@
       @create="createChannelSheet"
     />
   </BottomSheet>
-  <BottomSheet v-model:open="taskMenuOpen" title="This task">
-    <div class="phone-sheet-rows">
-      <button type="button" class="phone-sheet-row" @click="openRouteTaskDetails">
-        <span class="phone-sheet-row-copy">
-          <span>Details</span>
-          <span class="phone-sheet-row-note">Steps, decisions and updates, resources</span>
-        </span>
-        <ChevronRight class="phone-sheet-row-chevron" aria-hidden="true" />
-      </button>
-      <button type="button" class="phone-sheet-row" @click="openRouteTaskAsChat">
-        <span class="phone-sheet-row-copy">
-          <span>Open chat</span>
-          <span class="phone-sheet-row-note">The task’s chat on its own</span>
-        </span>
-        <ChevronRight class="phone-sheet-row-chevron" aria-hidden="true" />
-      </button>
-      <button type="button" class="phone-sheet-row is-danger" @click="void deleteRouteTask()">
-        <span class="phone-sheet-row-copy">
-          <span>{{ taskDeleteConfirming ? 'Tap again to delete' : 'Delete task' }}</span>
-          <span class="phone-sheet-row-note">Its chat stays in Chats</span>
-        </span>
-      </button>
-    </div>
-    <p v-if="shownTaskError" class="task-action-error" role="alert">{{ shownTaskError }}</p>
+  <MoreSheet
+    v-model:open="taskMenuOpen"
+    title="This task"
+    :heading="taskMenuHeading"
+    :actions="taskMenuActions"
+    rename-label="Task name"
+    :rename-value="routeTodo?.text ?? ''"
+    :error="shownTaskError"
+    @select="onTaskMenuAction"
+    @rename="renameRouteTask"
+  />
+  <BottomSheet v-model:open="taskMoveOpen" title="Move to another channel">
+    <ChannelList
+      variant="sheet"
+      picking
+      :channels="channelList"
+      :selected-id="routeTodo ? taskHome(routeTodo, channelList) : ''"
+      @select="moveRouteTask"
+    />
   </BottomSheet>
   <ChatSearchDialog
     :open="isChatSearchOpen"
@@ -582,7 +575,7 @@
 
 <script setup lang="ts">
 import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch, watchEffect } from 'vue'
-import { ArrowLeft, Blocks, ChevronDown, ChevronRight, Ellipsis, ListChecks, Menu, Plus, Search } from '@lucide/vue'
+import { Archive, ArrowLeft, Blocks, ChevronDown, Ellipsis, FileDiff, Forward, GitFork, ListChecks, ListTree, Menu, MessageCircle, Pencil, Pin, PinOff, Plus, Search, Square, TextAlignStart, Trash2 } from '@lucide/vue'
 import { useRoute, useRouter } from 'vue-router'
 import DesktopLayout from './components/layout/DesktopLayout.vue'
 import SidebarThreadTree from './components/sidebar/SidebarThreadTree.vue'
@@ -622,6 +615,8 @@ import MacHealthBanner from './components/sidebar/MacHealthBanner.vue'
 import MacStatus from './components/sidebar/MacStatus.vue'
 import { chatsTabDot } from './utils/chatsView'
 import BottomSheet from './components/ui/sheet/BottomSheet.vue'
+import MoreSheet, { type MoreAction } from './components/content/chrome/MoreSheet.vue'
+import { taskHome } from './utils/channelTree'
 import { useChatDetailsSheet } from './composables/useChatDetailsSheet'
 import { chatHeaderStatus, isCalmChat } from './utils/phoneChrome'
 import { taskChatIds, taskOfChat } from './utils/inboxTasks'
@@ -674,6 +669,7 @@ import { useSheetDrag } from './composables/useSheetDrag'
 import { recedeScreen } from './utils/presentingScreen'
 import { showSnapshot, snapshotScreen, type ScreenSnapshot } from './utils/screenSnapshot'
 import { usePinnedThreads } from './composables/usePinnedThreads'
+import { togglePinIntent } from './utils/pinnedThreads'
 import { useTheme } from './composables/useTheme'
 import { useUiFontSize } from './composables/useUiFontSize'
 import {
@@ -932,7 +928,8 @@ const pipPlaceInChat = ref<HTMLElement | null>(null)
 const pipPlaceInNewChat = ref<HTMLElement | null>(null)
 watchEffect(() => { pipPlace.value = pipPlaceInChat.value ?? pipPlaceInNewChat.value })
 const taskMenuOpen = ref(false)
-const taskDeleteConfirming = ref(false)
+/** The task's "Move to another channel": the channels, to pick where it goes. */
+const taskMoveOpen = ref(false)
 /** Why marking a task done, saving or deleting it failed, shown on that task's page. */
 const taskActionError = ref<{ todoId: string; message: string } | null>(null)
 const shownTaskError = computed(() => taskActionError.value?.todoId === routeTodoId.value ? taskActionError.value.message : '')
@@ -1222,10 +1219,59 @@ function openAccountsFromSettings(): void {
   showAccounts()
 }
 
-// Phones reach the workspace summary from the chat's "⋯" sheet.
-function openPhoneWorkspaceSummary(): void {
-  chatMoreSheetOpen.value = false
-  void nextTick(() => workspaceSummaryRef.value?.openSummary())
+// --- A chat's "⋯" (phones) ----------------------------------------------------------------
+
+/** The last finished reply, which Fork carries on from in a new chat; null while one can't fork. */
+const forkTurnIndex = computed(() => {
+  if (isSelectedThreadInProgress.value || isRollingBack.value || isForkingThread.value) return null
+  return [...messages.value].reverse().find((message) => message.role === 'assistant' && typeof message.turnIndex === 'number')?.turnIndex ?? null
+})
+const chatMoreHeading = computed(() => (selectedThread.value ? { title: selectedThread.value.title, detail: selectedThreadProjectLabel.value } : null))
+/**
+ * A chat's ⋯, as Duet's More sheet: Stop while it replies, Rename, Pin, Fork from its last reply,
+ * then what its last reply changed and its folder's summary when they apply, and Archive, after a
+ * second tap. A helper's chat has only the last two kinds: its parent chat runs it. The actions are
+ * the ones Chats rows take (renameThread, togglePinIntent, archiving with the pin taken off) and the
+ * conversation's fork.
+ */
+const chatMoreActions = computed<MoreAction[]>(() => {
+  const thread = selectedThread.value
+  if (!thread) return []
+  const own = !selectedHelperParentId.value
+  const pinned = pinnedThreadIds.value.includes(thread.id)
+  const actions: MoreAction[] = []
+  if (own && isSelectedThreadInProgress.value) actions.push({ id: 'stop', label: 'Stop', icon: Square, danger: true })
+  if (own) {
+    actions.push({ id: 'rename', label: 'Rename', icon: Pencil, renames: true })
+    actions.push({ id: 'pin', label: pinned ? 'Unpin' : 'Pin', icon: pinned ? PinOff : Pin })
+  }
+  if (own && forkTurnIndex.value !== null) actions.push({ id: 'fork', label: 'Fork', note: 'Carry on from the last reply in a new chat', icon: GitFork })
+  if (showWorkspaceSummary.value && latestTurnReviewChanges.value) actions.push({ id: 'changes', label: 'Changes', note: 'What the last reply changed', icon: FileDiff, opens: true })
+  if (showWorkspaceSummary.value) actions.push({ id: 'summary', label: 'Summary', note: 'Branch and uncommitted changes', icon: ListTree, opens: true })
+  if (own) actions.push({ id: 'archive', label: 'Archive', icon: Archive, danger: true, confirm: 'Tap again to archive' })
+  return actions
+})
+
+function onChatMoreAction(id: string): void {
+  const threadId = selectedThreadId.value
+  if (!threadId) return
+  if (id === 'stop') onInterruptTurn()
+  else if (id === 'pin') updatePinnedThread(togglePinIntent(threadId, pinnedThreadIds.value))
+  else if (id === 'fork' && forkTurnIndex.value !== null) void onForkThread({ turnIndex: forkTurnIndex.value, target: 'workspace' })
+  else if (id === 'changes') void nextTick(() => workspaceSummaryRef.value?.openChanges())
+  else if (id === 'summary') void nextTick(() => workspaceSummaryRef.value?.openSummary())
+  else if (id === 'archive') void archiveSelectedChat(threadId)
+}
+
+function renameSelectedChat(name: string): void {
+  if (selectedThreadId.value) onRenameThread({ threadId: selectedThreadId.value, name })
+}
+
+/** Archive from the chat's ⋯: back where Jo came from first, so the page never shows the chat gone; its pin goes with it, as in Chats. */
+async function archiveSelectedChat(threadId: string): Promise<void> {
+  if (pinnedThreadIds.value.includes(threadId)) updatePinnedThread({ threadId, pinned: false })
+  await goBack()
+  onArchiveThread(threadId)
 }
 const filteredMessages = computed(() => {
   const recoveredConnectionFailureIds = findRecoveredConnectionFailureIds(messages.value)
@@ -1626,20 +1672,55 @@ async function saveRouteTask(edit: TaskEdit): Promise<void> {
   }
 }
 
+const taskMenuHeading = computed(() => {
+  const todo = routeTodo.value
+  return todo ? { title: todo.text, detail: channelById(taskHome(todo, channelList.value))?.name ?? '' } : null
+})
 /**
- * The ⋯ sheet's Delete asks once more, then goes back and deletes the task (its chat stays):
- * leaving first, so the page never shows the task gone. If the delete fails, the task is back
- * in its list, and opens again saying why.
+ * A task's ⋯, as Duet's: Rename and Move to another channel, then its details, its chat on its own,
+ * and Delete, after a second tap. Duet's Not yet (snooze) is left out: a task has nothing that keeps
+ * it off the list until a time.
+ */
+const taskMenuActions = computed<MoreAction[]>(() => [
+  { id: 'rename', label: 'Rename', icon: Pencil, renames: true },
+  ...(channelList.value.length > 1 ? [{ id: 'move', label: 'Move to another channel', icon: Forward, opens: true }] : []),
+  { id: 'details', label: 'Details', note: 'Steps, decisions and updates, resources', icon: TextAlignStart, opens: true },
+  ...(taskThreadId.value ? [{ id: 'chat', label: 'Open chat', note: 'The task’s chat on its own', icon: MessageCircle, opens: true }] : []),
+  { id: 'delete', label: 'Delete task', note: 'Its chat stays in Chats', icon: Trash2, danger: true, confirm: 'Tap again to delete' },
+])
+
+function onTaskMenuAction(id: string): void {
+  if (id === 'move') taskMoveOpen.value = true
+  else if (id === 'details') openRouteTaskDetails()
+  else if (id === 'chat') openRouteTaskAsChat()
+  else if (id === 'delete') void deleteRouteTask()
+}
+
+function renameRouteTask(text: string): void {
+  if (routeTodo.value) void saveRouteTask({ todoId: routeTodo.value.id, patch: { text } })
+}
+
+/** Moves the task to the channel picked; it stays open where it is, and its row moves to that channel's Tasks. */
+async function moveRouteTask(channelId: string): Promise<void> {
+  const todo = routeTodo.value
+  taskMoveOpen.value = false
+  if (!todo || taskHome(todo, channelList.value) === channelId) return
+  taskActionError.value = null
+  try {
+    await updateTodoItem(todo.id, { channelId: channelId === EVERYTHING_CHANNEL_ID ? null : channelId })
+  } catch (cause) {
+    failTaskAction(todo.id, cause, 'Couldn’t move the task')
+  }
+}
+
+/**
+ * The ⋯ sheet's Delete, after its second tap: goes back and deletes the task (its chat stays),
+ * leaving first, so the page never shows the task gone. If the delete fails, the task is back in
+ * its list, and opens again saying why.
  */
 async function deleteRouteTask(): Promise<void> {
   const todo = routeTodo.value
   if (!todo) return
-  if (!taskDeleteConfirming.value) {
-    taskDeleteConfirming.value = true
-    return
-  }
-  taskDeleteConfirming.value = false
-  taskMenuOpen.value = false
   taskActionError.value = null
   await goBack()
   try {
@@ -2912,61 +2993,6 @@ async function submitFirstMessageForNewThread(
   stroke-width: 1.75;
 }
 
-.phone-sheet-label {
-  margin: 12px 4px 8px;
-  font-size: 14px;
-  font-weight: 500;
-  color: var(--text-tertiary);
-}
-
-.phone-sheet-label:first-child {
-  margin-top: 0;
-}
-
-.phone-sheet-row-copy {
-  display: flex;
-  min-width: 0;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.phone-sheet-row-note {
-  font-size: 13px;
-  color: var(--text-tertiary);
-}
-
-.phone-sheet-rows {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  overflow: hidden;
-  border-radius: 20px;
-}
-
-.phone-sheet-row {
-  display: flex;
-  min-height: 56px;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 0 16px;
-  background: var(--surface-card);
-  color: var(--text-primary);
-  font-size: 16px;
-  text-align: left;
-}
-
-.phone-sheet-row:active {
-  background: var(--surface-hover);
-}
-
-.phone-sheet-row-chevron {
-  width: 18px;
-  height: 18px;
-  flex: none;
-  color: var(--text-tertiary);
-}
-
 .new-thread-project-status,
 .new-thread-project-error { @apply m-0 max-w-full text-sm; }
 .new-thread-project-status,
@@ -3140,10 +3166,6 @@ async function submitFirstMessageForNewThread(
   max-width: 360px;
   margin: 0;
   line-height: 1.45;
-}
-
-.phone-sheet-row.is-danger {
-  color: var(--status-danger);
 }
 
 .task-action-error {

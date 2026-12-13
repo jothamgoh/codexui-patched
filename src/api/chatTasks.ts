@@ -178,6 +178,8 @@ export type TodoPatch = {
   dueAtIso?: string | null
   /** Only a suggested to-do can be followed. */
   follow?: boolean
+  /** Moves it to another channel, which must exist; null moves it to Everything. Who follows it stays. */
+  channelId?: string | null
   /** Each list replaces the to-do's own; steps keep the status of a step with the same words. */
   steps?: TodoStepInput[]
   updates?: TodoUpdateDraft[]

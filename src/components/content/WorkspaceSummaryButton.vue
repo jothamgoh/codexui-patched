@@ -431,7 +431,12 @@ function openSummary(): void {
   if (props.threadId && props.cwd) summaryOpen.value = true
 }
 
-defineExpose({ openSummary })
+/** Phones open what the last reply changed from the chat's "⋯" sheet. */
+function openChanges(): void {
+  if (props.threadId && props.cwd) openReview(props.lastTurnChanges ? 'last-turn' : 'uncommitted')
+}
+
+defineExpose({ openSummary, openChanges })
 </script>
 
 <style scoped>

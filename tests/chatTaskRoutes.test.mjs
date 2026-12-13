@@ -257,6 +257,27 @@ test("POST /codex-api/todos puts a to-do in a channel that exists, or in Everyth
   assert.deepEqual(await callWithoutChannels('POST', '/codex-api/todos', { text: 'x', channelId: 'ch_0123456789ab' }), { status: 400, body: { error: 'This channel no longer exists.' } })
 })
 
+test('PATCH /codex-api/todos moves a task to a channel that exists, or back to Everything', async (t) => {
+  const { call, events, files } = await startServer(t, { channelIds: ['ch_0123456789ab'] })
+  const { body } = await call('POST', '/codex-api/todos', { text: 'Book the car' })
+  const path = `/codex-api/todos/${body.data.todo.id}`
+
+  const moved = await call('PATCH', path, { channelId: 'ch_0123456789ab' })
+  assert.equal(moved.status, 200)
+  assert.equal(moved.body.data.todo.channelId, 'ch_0123456789ab')
+  assert.equal(JSON.parse(await readFile(files.todos, 'utf8')).todos[0].channelId, 'ch_0123456789ab', 'saved')
+  assert.deepEqual(events.at(-1).params.todos.map((todo) => todo.channelId ?? null), ['ch_0123456789ab'], 'open pages hear of it')
+
+  const back = await call('PATCH', path, { channelId: null, text: 'Book the Nagano car' })
+  assert.deepEqual([back.body.data.todo.text, 'channelId' in back.body.data.todo], ['Book the Nagano car', false], 'null is Everything, with the other changes')
+  const renamed = await call('PATCH', path, { text: 'Book the Nagano rental car' })
+  assert.equal('channelId' in renamed.body.data.todo, false, 'a patch without channelId leaves the channel alone')
+
+  const published = events.length
+  assert.deepEqual(await call('PATCH', path, { channelId: 'ch_deleted0000' }), { status: 400, body: { error: 'This channel no longer exists.' } })
+  assert.equal(events.length, published, 'a refused move changes nothing')
+})
+
 test('leaves every other request to the rest of the bridge, the retired done-chat list included', async (t) => {
   const { call } = await startServer(t)
 

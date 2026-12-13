@@ -263,7 +263,7 @@ import VoiceNote from '../content/VoiceNote.vue'
 import { useMobile } from '../../composables/useMobile'
 import { useRelativeTimeClock } from '../../composables/useRelativeTimeClock'
 import { readThreadSummaryOnce } from '../../api/threadSummaryCache'
-import type { SetThreadPinnedIntent } from '../../utils/pinnedThreads'
+import { togglePinIntent, type SetThreadPinnedIntent } from '../../utils/pinnedThreads'
 import type { UiProjectGroup, UiThread } from '../../types/codex'
 import type { ChatActivityInput } from '../../utils/notificationActivity'
 import {
@@ -809,12 +809,7 @@ async function hydratePinnedThreadSummaries(): Promise<void> {
 }
 
 function togglePin(threadId: string): void {
-  const pinned = !isPinned(threadId)
-  emit('set-thread-pinned', {
-    threadId,
-    pinned,
-    beforeThreadId: pinned ? pinnedThreadIds.value[0] : undefined,
-  })
+  emit('set-thread-pinned', togglePinIntent(threadId, pinnedThreadIds.value))
 }
 
 function onSelect(threadId: string): void {

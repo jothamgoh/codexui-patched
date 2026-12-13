@@ -247,6 +247,10 @@ function patched(todo: TodoItem, patch: TodoPatch): TodoItem {
   }
   if (patch.cwd !== undefined) next.cwd = patch.cwd
   if (patch.dueAtIso !== undefined) next.dueAtIso = patch.dueAtIso
+  if (patch.channelId !== undefined) {
+    if (patch.channelId) next.channelId = patch.channelId
+    else delete next.channelId
+  }
   if (patch.completed !== undefined) {
     next.completedAtIso = patch.completed ? todo.completedAtIso ?? next.updatedAtIso : null
     // Ticked here, Jo did it; open again, nobody has.

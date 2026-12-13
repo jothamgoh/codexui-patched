@@ -1,7 +1,7 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { TODOS_UPDATED_METHOD, type TodoItem } from '../api/chatTasks'
 import { EVERYTHING_CHANNEL_ID } from '../types/channels'
-import { duplicateKey, parseNewTodo, parseTodoPatch, TodoInputError, type NewTodo, type TodoStore } from './todoStore'
+import { duplicateKey, parseNewTodo, parseTodoPatch, TodoInputError, type NewTodo, type TodoStore, type TodoStorePatch } from './todoStore'
 import type { StartedTask, StartTaskInput } from './todoTool'
 
 /**
@@ -53,7 +53,7 @@ function decodeTodoId(segment: string): string {
   }
 }
 
-/** A new to-do's channel: null for Everything, else a channel that exists. */
+/** A new or moved to-do's channel: null for Everything, else a channel that exists. */
 async function readChannelId(value: unknown, channelExists: ((channelId: string) => Promise<boolean>) | undefined): Promise<string | null> {
   if (value === undefined || value === null) return null
   if (typeof value !== 'string') throw new TodoInputError('channelId must be a channel id or null.')
@@ -153,6 +153,13 @@ export function createChatTaskRoutes(options: ChatTaskRouteOptions) {
     }
   }
 
+  /** A page's changes to a to-do; `channelId` moves it, to a channel that exists or to Everything (null). */
+  const readPagePatch = async (body: unknown): Promise<TodoStorePatch> => {
+    const patch = parseTodoPatch(body)
+    const record = asRecord(body)
+    return record && 'channelId' in record ? { ...patch, channelId: await readChannelId(record.channelId, channelExists) } : patch
+  }
+
   const handleTodoRoute = async (req: IncomingMessage, res: ServerResponse, url: URL): Promise<boolean> => {
     if (url.pathname === '/codex-api/todos' && req.method === 'GET') {
       sendJson(res, 200, { data: { todos: await todos.list() } })
@@ -175,7 +182,7 @@ export function createChatTaskRoutes(options: ChatTaskRouteOptions) {
     if (segment === undefined || (req.method !== 'PATCH' && req.method !== 'DELETE')) return false
     const id = decodeTodoId(segment)
     const change = req.method === 'PATCH'
-      ? await todos.update(id, parseTodoPatch(await readJsonBody(req)))
+      ? await todos.update(id, await readPagePatch(await readJsonBody(req)))
       : await todos.delete(id)
     if (!change) {
       sendJson(res, 404, { error: 'No to-do has this id.' })

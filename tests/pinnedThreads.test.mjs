@@ -16,6 +16,7 @@ const {
   applyPinnedThreadIntent,
   hasSamePinnedThreadMembership,
   normalizePinnedThreadIds,
+  togglePinIntent,
 } = await import(moduleUrl)
 
 test('normalizes persisted pin IDs without duplicates or blanks', () => {
@@ -34,6 +35,13 @@ test('pins a thread before the requested existing pin', () => {
     }),
     ['first', 'new', 'second'],
   )
+})
+
+test("a chat's row and its ⋯ toggle a pin alike: a chat newly pinned goes first, a pinned one comes off", () => {
+  const pinned = ['first', 'second']
+  assert.deepEqual(applyPinnedThreadIntent(pinned, togglePinIntent('new', pinned)), ['new', 'first', 'second'])
+  assert.deepEqual(applyPinnedThreadIntent(pinned, togglePinIntent('second', pinned)), ['first'])
+  assert.deepEqual(applyPinnedThreadIntent([], togglePinIntent('only', [])), ['only'])
 })
 
 test('unpins only the requested thread', () => {

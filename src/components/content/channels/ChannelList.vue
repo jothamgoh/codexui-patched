@@ -19,6 +19,7 @@
             <span v-if="dots[root.id]" class="channel-list-dot" :class="`is-${dots[root.id]}`" role="img" :aria-label="DOT_LABELS[dots[root.id]!]" />
           </button>
           <button
+            v-if="!picking"
             type="button"
             class="channel-list-more"
             :aria-label="`Edit ${root.name}`"
@@ -53,6 +54,7 @@
                 <span v-if="dots[channel.id]" class="channel-list-dot" :class="`is-${dots[channel.id]}`" role="img" :aria-label="DOT_LABELS[dots[channel.id]!]" />
               </button>
               <button
+                v-if="!picking"
                 type="button"
                 class="channel-list-more"
                 :aria-label="`Edit ${channel.name}`"
@@ -63,7 +65,7 @@
               </button>
             </div>
           </li>
-          <li class="channel-list-item is-new">
+          <li v-if="!picking" class="channel-list-item is-new">
             <button type="button" class="channel-list-new" @click="emit('create')">
               <span class="channel-list-new-icon" aria-hidden="true"><Plus /></span>
               <span>New channel</span>
@@ -87,7 +89,8 @@ import ChannelIcon from './ChannelIcon.vue'
  * The channels as Duet's drawer draws them: Everything on top, "Your main channel", and every other
  * channel under it on a thin └ line, with its purpose and a dot when something there needs Jo or
  * has news, then "New channel", which makes one under Everything. Each one can be edited, or
- * deleted from its edit sheet. The phone drawer, the desktop sidebar and the desktop picker use it.
+ * deleted from its edit sheet. The phone drawer, the desktop sidebar and the desktop picker use it;
+ * a task's "Move to another channel" picks from it (`picking`), without edit buttons or New channel.
  */
 const props = withDefaults(defineProps<{
   channels: Channel[]
@@ -96,7 +99,9 @@ const props = withDefaults(defineProps<{
   variant?: 'drawer' | 'sidebar' | 'sheet'
   /** Each channel's dot, by id: something in it needs Jo, or it has news; a channel with neither has none. */
   dots?: Record<string, ChannelDot>
-}>(), { variant: 'drawer', dots: () => ({}) })
+  /** Only picks a channel: no edit buttons, and no New channel. */
+  picking?: boolean
+}>(), { variant: 'drawer', dots: () => ({}), picking: false })
 
 const emit = defineEmits<{
   (event: 'select', channelId: string): void

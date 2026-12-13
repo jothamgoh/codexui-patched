@@ -4,6 +4,12 @@ export type SetThreadPinnedIntent = {
   beforeThreadId?: string
 }
 
+/** Pin or unpin a chat, as its Chats row and its ⋯ do: a chat newly pinned goes first. */
+export function togglePinIntent(threadId: string, pinnedThreadIds: readonly string[]): SetThreadPinnedIntent {
+  const pinned = !pinnedThreadIds.includes(threadId)
+  return { threadId, pinned, beforeThreadId: pinned ? pinnedThreadIds[0] : undefined }
+}
+
 export function normalizePinnedThreadIds(value: unknown): string[] {
   if (!Array.isArray(value)) return []
   const threadIds: string[] = []

@@ -66,7 +66,8 @@ days, and what it should cover.
   out anyway.
 - **Its greeting.** Its push is titled with a greeting by the hour it was
   due, "Good morning", with its first line under it; a failed one says
-  "Failed · Morning brief".
+  "Failed · Morning brief". In the chat, every check-in's reply opens with
+  that greeting under the channel's drawing; other replies have none.
 
 ## Rules every schedule follows
 

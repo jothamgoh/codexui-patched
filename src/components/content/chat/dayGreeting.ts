@@ -1,36 +1,36 @@
 import type { UiMessage } from '../../../types/codex'
-import type { TurnTimes } from './streamMarks'
+import { parseChatMail } from '../../../utils/chatMail'
+import { greetingForHour } from '../../../utils/morningBrief'
 
 /**
- * A channel's first reply of each day opens with a greeting and a small drawing, as Duet's
- * morning message does ("Jotham, hello!" under a doodle). The greeting follows the time the
- * reply's turn started.
+ * A check-in's reply opens with a greeting and a small drawing, as Duet's morning brief does
+ * ("Jotham, hello!" under a doodle). The greeting follows the hour the check-in was due, as its
+ * push does, so the phone's alert and the chat say the same. Any other reply has none: no
+ * check-in, no greeting.
  */
 
-export function greetingAt(ms: number): string {
-  const hour = new Date(ms).getHours()
-  if (hour >= 5 && hour < 12) return 'Good morning'
-  if (hour >= 12 && hour < 18) return 'Good afternoon'
-  return 'Good evening'
+/** 8 for "8:00 AM", 14 for "2:30 PM"; null for anything else. */
+function hourOf(time: string): number | null {
+  const match = /^(\d{1,2}):\d{2} ([AP])M$/u.exec(time)
+  if (!match) return null
+  const hour = Number(match[1]) % 12
+  return match[2] === 'P' ? hour + 12 : hour
 }
 
-function dayOf(ms: number): number {
-  const date = new Date(ms)
-  date.setHours(0, 0, 0, 0)
-  return date.getTime()
-}
-
-/** The greeting by row id, for the first of Claude's replies on each day. */
-export function greetingsByRowId(rows: readonly UiMessage[], times: ReadonlyMap<string, TurnTimes>): Map<string, string> {
+/** The greeting by row id: the first of Claude's replies after each check-in CodexUI sent. */
+export function checkInGreetings(rows: readonly Pick<UiMessage, 'id' | 'role' | 'text'>[]): Map<string, string> {
   const greetings = new Map<string, string>()
-  let lastDay: number | null = null
+  let pending = ''
   for (const row of rows) {
-    if (row.role !== 'assistant' || !row.text.trim() || !row.turnId) continue
-    const startedAtMs = times.get(row.turnId)?.startedAtMs
-    if (!startedAtMs) continue
-    const day = dayOf(startedAtMs)
-    if (day !== lastDay) greetings.set(row.id, greetingAt(startedAtMs))
-    lastDay = day
+    if (row.role === 'user') {
+      const part = parseChatMail(row.text).find((entry) => entry.kind === 'checkIn')
+      const hour = part?.kind === 'checkIn' ? hourOf(part.checkIn.time) : null
+      pending = hour === null ? '' : greetingForHour(hour)
+      continue
+    }
+    if (!pending || row.role !== 'assistant' || !row.text.trim()) continue
+    greetings.set(row.id, pending)
+    pending = ''
   }
   return greetings
 }

@@ -176,9 +176,8 @@
           :title="contentTitle"
           :overlay="phoneHeaderOverlay"
           :hide-title="isNewChatRoute"
-          :title-clickable="isChatRoute || isChannelRoute || isTaskRoute || isTasksRoute"
-          :title-hint="isChannelRoute || isTasksRoute ? 'Channels' : isTaskRoute ? 'Task details' : 'Chat details'"
-          :hide-title-chevron="isTasksRoute"
+          :title-clickable="isChatRoute || isChannelRoute || isTaskRoute"
+          :title-hint="isChannelRoute ? 'Channels' : isTaskRoute ? 'Task details' : 'Chat details'"
           @title-click="onTitleClick"
         >
           <template #leading>
@@ -217,14 +216,7 @@
               <ChevronDown v-if="isMobile" class="channel-title-chevron" aria-hidden="true" />
             </span>
           </template>
-          <template v-if="isTasksRoute" #meta>
-            <span class="channel-chip">
-              <ChannelIcon :icon="currentChannel.icon" :color="currentChannel.color" size="small" />
-              <span>{{ currentChannel.name }}</span>
-              <ChevronDown aria-hidden="true" />
-            </span>
-          </template>
-          <template v-else-if="isTaskRoute && taskHeaderState" #meta>
+          <template v-if="isTaskRoute && taskHeaderState" #meta>
             <span class="task-header-state">
               <span :class="`is-${taskHeaderState?.tone}`">{{ taskHeaderState?.label }}</span><template v-if="taskHeaderDetail"> · {{ taskHeaderDetail }}</template>
             </span>
@@ -1127,9 +1119,9 @@ const taskHeaderDetail = computed(() => {
   if (count > 0) return `${count.toString()} ${count === 1 ? 'update' : 'updates'}`
   return ''
 })
-/** A tap on the title: a chat's details, the channels, or a task's details. */
+/** A tap on the title: a chat's details, the channels, or a task's details. Tasks' title is only its name: its list's title picks the channel. */
 function onTitleClick(): void {
-  if (isChannelRoute.value || isTasksRoute.value) openChannelPicker()
+  if (isChannelRoute.value) openChannelPicker()
   else if (isTaskRoute.value) openRouteTaskDetails()
   else openChatDetails(selectedThreadId.value)
 }
@@ -1414,8 +1406,8 @@ function onSelectThread(threadId: string): void {
 }
 
 /**
- * A channel's Chat tab. Picked from the drawer or the picker on the Tasks tab, it shows that
- * channel's tasks instead; the desktop sidebar's channels always open their chat.
+ * A channel's Chat tab. Picked from the drawer while Tasks is open, it shows that channel's tasks
+ * instead; the desktop sidebar's channels always open their chat.
  */
 function openChannel(channelId: string, options: { fromSidebar?: boolean } = {}): void {
   setCurrentChannel(channelId)
@@ -3059,36 +3051,6 @@ async function submitFirstMessageForNewThread(
   flex: none;
   color: var(--text-tertiary);
 }
-
-/* Tasks' scope under its title: the channel whose tasks show, a tap to change it. */
-.channel-chip {
-  display: inline-flex;
-  min-height: 24px;
-  max-width: 100%;
-  align-items: center;
-  gap: 5px;
-  padding: 0 4px;
-  border-radius: var(--radius-pill);
-  color: var(--text-secondary);
-  font-size: 13px;
-  font-weight: 500;
-  line-height: 18px;
-}
-
-.channel-chip span {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.channel-chip > svg:last-child {
-  width: 13px;
-  height: 13px;
-  flex: none;
-  color: var(--text-tertiary);
-}
-
 
 /* A started task's header line: its state in colour, then how many updates it has. */
 .task-header-state {

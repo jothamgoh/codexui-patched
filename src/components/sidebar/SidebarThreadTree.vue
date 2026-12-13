@@ -15,12 +15,23 @@
       :note="landingNoteShown ? landing.voice.note : ''"
       :mic="false"
     />
-    <div v-if="threadStatusFilter !== 'all'" class="chats-filter" role="status">
+    <div v-if="threadStatusFilter !== 'all' && !compact" class="chats-filter" role="status">
       <span class="chats-filter-label">{{ filterLabel }}</span>
       <button class="chats-filter-clear" type="button" @click="setThreadStatusFilter('all')">Show all</button>
     </div>
 
     <p v-if="isLoading && groups.length === 0" class="thread-tree-loading">Loading chats…</p>
+
+    <!-- The desktop sidebar's Sessions, until Show all: one short list without headers, as Duet's sidebar has. -->
+    <section v-else-if="compact" class="chats-section is-compact" data-section="sessions">
+      <ul v-if="compactRows.length > 0" class="thread-list chats-section-list">
+        <li v-for="entry in compactRows" :key="entry.row.threadId" class="thread-row-item">
+          <SidebarChatRow v-bind="rowProps(entry.row, entry.pinnedIndex === null ? null : 'pinned', '', entry.pinnedIndex ?? 0)" pin-mark />
+          <ThreadHelpers v-if="entry.row.helpers.length > 0" class="chat-row-helpers" :helpers="entry.row.helpers" :waiting-thread-ids="waitingThreadIdSet" @select-thread="onSelect" />
+        </li>
+      </ul>
+      <p v-else class="thread-tree-no-results">No chats yet</p>
+    </section>
 
     <section v-else-if="threadStatusFilter !== 'all'" class="chats-section" :class="{ 'is-landing-focus': landedSectionId === 'filtered' }" data-section="filtered">
       <ul v-if="filteredRows.length > 0" class="thread-list chats-section-list">
@@ -273,6 +284,7 @@ import {
   folderCountParts,
   mergeSubsetOrder,
   nextRecentLimit,
+  sessionRows,
   type ChatRow,
   type ChatsFilter,
   type ChatsFolder,
@@ -321,6 +333,11 @@ const props = defineProps<{
   landing?: (ChatsLanding & { key: number }) | null
   /** What Chats' voice command mic is doing, said at the top while it records or works. */
   micStatus?: VoiceMicStatus | null
+  /**
+   * The desktop sidebar's Sessions before Show all: the chats that need Jo, the ones replying, his
+   * pinned chats and his 6 latest, in one list (sessionRows), without folders or section headers.
+   */
+  compact?: boolean
 }>()
 
 const { isMobile } = useMobile()
@@ -531,6 +548,9 @@ const view = computed(() => buildChatsView({
 
 const showsRecentPaging = computed(() => view.value.recentPaging.more > 0 || view.value.recentPaging.fewer)
 
+/** The desktop sidebar's short Sessions list. */
+const compactRows = computed(() => sessionRows(view.value))
+
 /**
  * Show more lists the next 10 chats under Recent. Show fewer folds it back to 6 and keeps its row
  * where it was on screen, instead of leaving Jo far down the page. When the button pressed had
@@ -642,7 +662,9 @@ const noMatchingThreadsLabel = computed(() => threadStatusFilter.value === 'runn
 
 /** ⌘1–9, top to bottom as the list shows them. */
 const activeShortcutThreadIds = computed<string[]>(() => {
-  const rows = isThreadFilterActive.value
+  const rows = props.compact
+    ? compactRows.value.map((entry) => entry.row)
+    : isThreadFilterActive.value
     ? filteredRows.value
     : [
         ...shownSections.value.flatMap((section) => section.rows),

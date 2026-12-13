@@ -40,6 +40,7 @@ export const ALLOWED_FIELDS = [
   { file: 'src/components/content/chrome/FolderPickerPanel.vue', field: 'searchQuery', reason: SEARCH },
   { file: 'src/components/content/chrome/ComposerSkillsSheet.vue', field: 'query', reason: SEARCH },
   { file: 'src/components/content/tasks/TasksScreen.vue', field: 'query', reason: SEARCH },
+  { file: 'src/components/sidebar/DesktopSidebar.vue', field: 'channelQuery', reason: SEARCH },
 ]
 
 const FIELD_TAG = /<(textarea|Textarea|input|Input)(?=[\s/>])/g

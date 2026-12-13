@@ -15,151 +15,135 @@
       </section>
     </template>
     <template #sidebar>
-      <section class="sidebar-root" :class="{ 'is-phone-page': isMobile }">
-        <SidebarThreadControls
-          v-if="!isSidebarCollapsed && !isMobile"
-          class="sidebar-thread-controls-host"
-          :is-sidebar-collapsed="isSidebarCollapsed"
-          :show-new-thread-button="false"
-          @toggle-sidebar="setSidebarCollapsed(!isSidebarCollapsed)"
-          @start-new-thread="onStartNewThreadFromToolbar"
-        >
-          <VoiceCommandMic ref="chatsMicRef" v-model:status="chatsMicStatus" class="sidebar-voice-mic" size="compact" @result="onChatsVoiceResult" />
-        </SidebarThreadControls>
+      <section class="sidebar-root" :class="{ 'is-phone-page': isMobile, 'is-desk': !isMobile }">
+        <!-- Phones: the Chats tab's page. -->
+        <template v-if="isMobile">
+          <div v-if="macHealth.problems.value.length > 0" class="sidebar-health">
+            <MacHealthBanner v-for="problem in macHealth.problems.value" :key="problem.provider" :problem="problem" @open="showAccounts" />
+          </div>
 
-        <template v-if="!isSidebarCollapsed && !isMobile">
-          <ChannelList
-            variant="sidebar"
-            :channels="channelList"
-            :selected-id="routeChannelId"
-            :dots="channelDots"
-            :activity="channelActivityById"
-            @select="openChannel($event, { fromSidebar: true })"
-            @edit="editChannel"
-            @create="createChannelSheet"
-          />
-          <nav class="sidebar-primary-nav" aria-label="Tasks">
-            <button class="sidebar-primary-link" :class="{ 'is-active': isTasksRoute }" type="button" @click="openTasks">
-              <ListChecks class="sidebar-primary-link-icon" />
-              <span>Tasks</span>
-              <span v-if="tasksNeedYou > 0" class="sidebar-primary-count is-attention" :aria-label="`${tasksNeedYou} need you`">{{ tasksNeedYou }}</span>
+          <nav class="sidebar-primary-nav" aria-label="Primary">
+            <button class="sidebar-primary-link is-new-chat-card" type="button" @click="onStartNewThreadFromToolbar">
+              <Plus class="sidebar-primary-link-icon" aria-hidden="true" />
+              <span>New chat</span>
             </button>
           </nav>
-          <div class="sidebar-divider" aria-hidden="true" />
+
+          <SidebarThreadTree v-bind="threadTreeProps" v-on="threadTreeEvents" />
+
+          <MacStatus v-bind="macStatusProps" class="sidebar-mac" @open="showAccounts" @check-again="void macHealth.checkAgain()" />
+
+          <div class="sidebar-bottom-stack">
+            <section class="sidebar-tools" aria-label="Sidebar tools">
+              <button
+                class="sidebar-tools-toggle"
+                type="button"
+                :aria-expanded="isSidebarToolsOpen"
+                @click="toggleSidebarTools"
+              >
+                <span>Tools</span>
+                <IconTablerChevronDown class="sidebar-tools-toggle-icon" :data-open="isSidebarToolsOpen" />
+              </button>
+
+              <div v-if="isSidebarToolsOpen" class="sidebar-tools-panel">
+                <button
+                  class="sidebar-primary-link"
+                  :class="{ 'is-active': isChatSearchOpen }"
+                  type="button"
+                  :aria-pressed="isChatSearchOpen"
+                  @click="openChatSearch"
+                >
+                  <IconTablerSearch class="sidebar-primary-link-icon" />
+                  <span>Search</span>
+                </button>
+
+                <button
+                  class="sidebar-primary-link"
+                  :class="{ 'is-active': isSkillsRoute }"
+                  type="button"
+                  @click="openSkillsHub"
+                >
+                  <IconTablerPuzzle class="sidebar-primary-link-icon" />
+                  <span>Skills Hub</span>
+                </button>
+
+                <button
+                  class="sidebar-primary-link"
+                  :class="{ 'is-active': isMcpRoute }"
+                  type="button"
+                  @click="openMcpHub"
+                >
+                  <IconTablerPlug class="sidebar-primary-link-icon" />
+                  <span>MCP servers</span>
+                </button>
+
+                <button
+                  class="sidebar-primary-link"
+                  :class="{ 'is-active': isPluginsRoute }"
+                  type="button"
+                  @click="openPluginsHub"
+                >
+                  <Blocks class="sidebar-primary-link-icon" />
+                  <span>Plugins</span>
+                </button>
+
+              </div>
+            </section>
+
+            <UnifiedProviderStatus v-bind="providerStatusProps" class="sidebar-rate-limits" @providers-changed="onProvidersChanged" />
+          </div>
         </template>
 
-        <div v-if="showSidebarContent && macHealth.problems.value.length > 0" class="sidebar-health">
-          <MacHealthBanner v-for="problem in macHealth.problems.value" :key="problem.provider" :problem="problem" @open="showAccounts" />
-        </div>
-
-        <nav v-if="showSidebarContent" class="sidebar-primary-nav" aria-label="Primary">
-          <button class="sidebar-primary-link" :class="{ 'is-new-chat-card': isMobile }" type="button" @click="onStartNewThreadFromToolbar">
-            <Plus v-if="isMobile" class="sidebar-primary-link-icon" aria-hidden="true" />
-            <IconTablerFilePencil v-else class="sidebar-primary-link-icon" />
-            <span>New chat</span>
-          </button>
-        </nav>
-
-        <SidebarThreadTree :groups="sidebarProjectGroups" :project-display-name-by-id="projectDisplayNameById"
-          v-if="showSidebarContent"
-          :pinned-thread-ids="pinnedThreadIds"
-          :chat-activity="taskStates.chatActivity.value"
-          :decisions="openDecisionByThreadId"
-          :channel-names="channelNameByThreadId"
-          :task-thread-ids="taskChatThreadIds"
-          :selected-thread-id="selectedThreadId" :is-loading="isLoadingThreads"
-          :show-shortcut-hints="isCommandKeyHeld"
-          :landing="chatsLanding"
-          :mic-status="chatsMicStatus"
-          @retry-voice="chatsMicRef?.retry()"
-          @delete="void deleteThreadById($event)"
-          @select="onSelectThread"
-          @shortcut-threads-change="onShortcutThreadsChange"
-          @set-thread-pinned="updatePinnedThread"
-          @set-pinned-threads-order="reorderPinnedThreads"
-          @archive="onArchiveThread" @unarchive="onUnarchiveThread" @rename-thread="onRenameThread" @start-new-thread="onStartNewThread" @rename-project="onRenameProject"
-          @remove-project="onRemoveProject" @reorder-project="onReorderProject"
-          @reorder-thread="onReorderThread" />
-
-        <MacStatus
-          v-if="showSidebarContent"
-          class="sidebar-mac"
-          :host-name="hostName"
-          :problems="macHealth.problems.value"
-          :needs-you="chatsNeedYouIds.length"
-          :checked-at="macHealth.checkedAt.value"
-          :checking="macHealth.checking.value"
-          @open="showAccounts"
-          @check-again="void macHealth.checkAgain()"
-        />
-
-        <div v-if="showSidebarContent" class="sidebar-bottom-stack">
-          <section class="sidebar-tools" aria-label="Sidebar tools">
-            <button
-              class="sidebar-tools-toggle"
-              type="button"
-              :aria-expanded="isSidebarToolsOpen"
-              @click="toggleSidebarTools"
-            >
-              <span>Tools</span>
-              <IconTablerChevronDown class="sidebar-tools-toggle-icon" :data-open="isSidebarToolsOpen" />
-            </button>
-
-            <div v-if="isSidebarToolsOpen" class="sidebar-tools-panel">
-              <button
-                class="sidebar-primary-link"
-                :class="{ 'is-active': isChatSearchOpen }"
-                type="button"
-                :aria-pressed="isChatSearchOpen"
-                @click="openChatSearch"
-              >
-                <IconTablerSearch class="sidebar-primary-link-icon" />
-                <span>Search</span>
-                <span v-if="!isMobile" class="sidebar-primary-shortcut">{{ chatSearchShortcutLabel }}</span>
-              </button>
-
-              <button
-                class="sidebar-primary-link"
-                :class="{ 'is-active': isSkillsRoute }"
-                type="button"
-                @click="openSkillsHub"
-              >
-                <IconTablerPuzzle class="sidebar-primary-link-icon" />
-                <span>Skills Hub</span>
-              </button>
-
-              <button
-                class="sidebar-primary-link"
-                :class="{ 'is-active': isMcpRoute }"
-                type="button"
-                @click="openMcpHub"
-              >
-                <IconTablerPlug class="sidebar-primary-link-icon" />
-                <span>MCP servers</span>
-              </button>
-
-              <button
-                class="sidebar-primary-link"
-                :class="{ 'is-active': isPluginsRoute }"
-                type="button"
-                @click="openPluginsHub"
-              >
-                <Blocks class="sidebar-primary-link-icon" />
-                <span>Plugins</span>
-              </button>
-
+        <!-- Wide screens: Duet's sidebar. -->
+        <DesktopSidebar
+          v-else
+          :everything="everythingChannel"
+          :everything-active="routeChannelId === EVERYTHING_CHANNEL_ID"
+          :everything-activity="channelActivityById[EVERYTHING_CHANNEL_ID]"
+          :everything-dot="channelDotFor(EVERYTHING_CHANNEL_ID)"
+          :tasks-active="isTasksRoute || isTaskRoute"
+          :tasks-need-you="tasksNeedYou"
+          :sessions-expanded="sessionsExpanded"
+          :active-menu="activeSidebarMenu"
+          :search-shortcut="chatSearchShortcutLabel"
+          @toggle-sidebar="setSidebarCollapsed(true)"
+          @open-everything="openChannel(EVERYTHING_CHANNEL_ID, { fromSidebar: true })"
+          @open-tasks="openTasks"
+          @create-channel="createChannelSheet"
+          @new-chat="onStartNewThreadFromToolbar"
+          @toggle-sessions="setSessionsExpanded(!sessionsExpanded)"
+          @open-settings="openSettings()"
+          @menu="onSidebarMenu"
+        >
+          <template #health>
+            <div v-if="macHealth.problems.value.length > 0" class="sidebar-health">
+              <MacHealthBanner v-for="problem in macHealth.problems.value" :key="problem.provider" :problem="problem" @open="showAccounts" />
             </div>
-          </section>
-
-          <UnifiedProviderStatus
-            class="sidebar-rate-limits"
-            :rate-limits="accountRateLimits"
-            :refresh-rate-limits="refreshAccountRateLimits"
-            :use-rate-limit-reset="useRateLimitReset"
-            :is-using-rate-limit-reset="isUsingRateLimitReset"
-            @providers-changed="onProvidersChanged"
-          />
-        </div>
+          </template>
+          <template #channels="{ query }">
+            <ChannelList
+              variant="sidebar"
+              :channels="channelList"
+              :selected-id="routeChannelId"
+              :dots="channelDots"
+              :activity="channelActivityById"
+              :query="query"
+              @select="openChannel($event, { fromSidebar: true })"
+              @edit="editChannel"
+              @create="createChannelSheet"
+            />
+          </template>
+          <template #sessions>
+            <SidebarThreadTree v-bind="threadTreeProps" :compact="!sessionsExpanded" v-on="threadTreeEvents" />
+          </template>
+          <template #more>
+            <MacStatus v-bind="macStatusProps" class="sidebar-mac" @open="showAccounts" @check-again="void macHealth.checkAgain()" />
+            <UnifiedProviderStatus v-bind="providerStatusProps" class="sidebar-rate-limits" @providers-changed="onProvidersChanged" />
+          </template>
+          <template #footer>
+            <VoiceCommandMic ref="chatsMicRef" v-model:status="chatsMicStatus" class="sidebar-voice-mic" size="compact" @result="onChatsVoiceResult" />
+          </template>
+        </DesktopSidebar>
       </section>
     </template>
 
@@ -268,7 +252,8 @@
             />
             </div>
             <VoiceCommandMic v-if="isMobile && isChatsRoute" ref="chatsMicRef" v-model:status="chatsMicStatus" class="phone-header-mic" @result="onChatsVoiceResult" />
-            <AccountButton v-if="!(isMobile && isTaskRoute)" @click="openSettings()" />
+            <!-- Wide screens keep the account at the sidebar's foot; with the sidebar hidden, it comes back here. -->
+            <AccountButton v-if="isMobile ? !isTaskRoute : isSidebarCollapsed" @click="openSettings()" />
           </template>
         </ContentHeader>
 
@@ -569,7 +554,7 @@
 
 <script setup lang="ts">
 import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch, watchEffect } from 'vue'
-import { Archive, ArrowLeft, Blocks, ChevronDown, Ellipsis, FileDiff, GitFork, ListChecks, ListTree, Menu, MessageCircle, Pencil, Pin, PinOff, Plus, Search, Square, TextAlignStart, Trash2 } from '@lucide/vue'
+import { Archive, ArrowLeft, Blocks, ChevronDown, Ellipsis, FileDiff, GitFork, ListTree, Menu, MessageCircle, Pencil, Pin, PinOff, Plus, Search, Square, TextAlignStart, Trash2 } from '@lucide/vue'
 import { useRoute, useRouter } from 'vue-router'
 import DesktopLayout from './components/layout/DesktopLayout.vue'
 import SidebarThreadTree from './components/sidebar/SidebarThreadTree.vue'
@@ -600,7 +585,7 @@ import { useTodos } from './composables/useTodos'
 import { EVERYTHING_CHANNEL_ID, type Channel } from './types/channels'
 import { activityLinkLanding, backAction, chatRoute, phoneTabFor, type PhoneTab } from './utils/appRoutes'
 import { headName, type TaskMessageSender } from './utils/taskMessages'
-import { buildTasks, channelDots as channelDotsFor, EVERYTHING_SCOPE, restingRepeatLine, TASK_STATE_TONES, taskDoneByLabel, tasksDot, tasksNeedingYou } from './utils/tasksView'
+import { buildTasks, channelDots as channelDotsFor, EVERYTHING_SCOPE, restingRepeatLine, TASK_STATE_TONES, taskDoneByLabel, tasksDot, tasksNeedingYou, type ChannelDot } from './utils/tasksView'
 import { useSchedules } from './composables/useSchedules'
 import { useInboxCards } from './composables/useInboxCards'
 import { useRelativeTimeClock } from './composables/useRelativeTimeClock'
@@ -653,8 +638,8 @@ import QuestionSettingControl from './components/content/QuestionSettingControl.
 import ChatOffersSettingControl from './components/content/ChatOffersSettingControl.vue'
 import WorkspaceSummaryButton from './components/content/WorkspaceSummaryButton.vue'
 import SidebarThreadControls from './components/sidebar/SidebarThreadControls.vue'
+import DesktopSidebar from './components/sidebar/DesktopSidebar.vue'
 import IconTablerChevronDown from './components/icons/IconTablerChevronDown.vue'
-import IconTablerFilePencil from './components/icons/IconTablerFilePencil.vue'
 import IconTablerPlug from './components/icons/IconTablerPlug.vue'
 import IconTablerPuzzle from './components/icons/IconTablerPuzzle.vue'
 import IconTablerSearch from './components/icons/IconTablerSearch.vue'
@@ -691,6 +676,7 @@ const PluginsHub = lazyScreen(() => import('./components/content/PluginsHub.vue'
 
 const SIDEBAR_COLLAPSED_STORAGE_KEY = 'codex-web-local.sidebar-collapsed.v1'
 const SIDEBAR_TOOLS_OPEN_STORAGE_KEY = 'codex-web-local.sidebar-tools-open.v1'
+const SESSIONS_EXPANDED_STORAGE_KEY = 'codexui.sidebar.sessions-all.v1'
 const NEW_THREAD_CWD_STORAGE_KEY = 'codex-web-local.new-thread-cwd.v1'
 const worktreeName = import.meta.env.VITE_WORKTREE_NAME ?? 'unknown'
 
@@ -826,6 +812,50 @@ const sidebarProjectGroups = computed<UiProjectGroup[]>(() => projectGroups.valu
     .filter((thread) => !channelThreadIds.value.has(thread.id))
     .map((thread) => pendingRequestThreadIds.value.has(thread.id) ? { ...thread, inProgress: false } : thread),
 })).filter((group) => group.threads.length > 0 || !projectGroups.value.find((entry) => entry.projectName === group.projectName)?.threads.length))
+/** The chats list's props and events, the same on the phone's Chats page and in the desktop sidebar's Sessions. */
+const threadTreeProps = computed(() => ({
+  groups: sidebarProjectGroups.value,
+  projectDisplayNameById: projectDisplayNameById.value,
+  pinnedThreadIds: pinnedThreadIds.value,
+  chatActivity: taskStates.chatActivity.value,
+  decisions: openDecisionByThreadId.value,
+  channelNames: channelNameByThreadId.value,
+  taskThreadIds: taskChatThreadIds.value,
+  selectedThreadId: selectedThreadId.value,
+  isLoading: isLoadingThreads.value,
+  showShortcutHints: isCommandKeyHeld.value,
+  landing: chatsLanding.value,
+  micStatus: chatsMicStatus.value,
+}))
+const threadTreeEvents = {
+  'retry-voice': () => chatsMicRef.value?.retry(),
+  delete: (threadId: string) => void deleteThreadById(threadId),
+  select: (threadId: string) => onSelectThread(threadId),
+  'shortcut-threads-change': (threadIds: string[]) => onShortcutThreadsChange(threadIds),
+  'set-thread-pinned': (intent: Parameters<typeof updatePinnedThread>[0]) => updatePinnedThread(intent),
+  'set-pinned-threads-order': (threadIds: string[]) => reorderPinnedThreads(threadIds),
+  archive: (threadId: string) => onArchiveThread(threadId),
+  unarchive: (threadId: string) => onUnarchiveThread(threadId),
+  'rename-thread': (payload: { threadId: string; name: string }) => onRenameThread(payload),
+  'start-new-thread': (projectName: string) => void onStartNewThread(projectName),
+  'rename-project': (payload: { projectName: string; displayName: string }) => onRenameProject(payload),
+  'remove-project': (projectName: string) => onRemoveProject(projectName),
+  'reorder-project': (payload: { projectName: string; toIndex: number }) => onReorderProject(payload),
+  'reorder-thread': (payload: { threadId: string; toIndex: number; projectName?: string; threadIds?: string[] }) => onReorderThread(payload),
+}
+const macStatusProps = computed(() => ({
+  hostName: hostName.value,
+  problems: macHealth.problems.value,
+  needsYou: chatsNeedYouIds.value.length,
+  checkedAt: macHealth.checkedAt.value,
+  checking: macHealth.checking.value,
+}))
+const providerStatusProps = computed(() => ({
+  rateLimits: accountRateLimits.value,
+  refreshRateLimits: refreshAccountRateLimits,
+  useRateLimitReset,
+  isUsingRateLimitReset: isUsingRateLimitReset.value,
+}))
 const chatMoreSheetOpen = ref(false)
 const isRouteSyncInProgress = ref(false)
 const hasInitialized = ref(false)
@@ -834,9 +864,9 @@ const projectRegistrationBusy = ref(false)
 const projectRegistrationError = ref('')
 const projectRegistrationRequest = ref<{ path: string; createIfMissing: boolean; label: string } | null>(null)
 const isSidebarCollapsed = ref(loadSidebarCollapsed())
-/** The sidebar's chats, tools and accounts: in the open desktop sidebar, or a phone's Chats tab. */
-const showSidebarContent = computed(() => isMobile.value || !isSidebarCollapsed.value)
 const isSidebarToolsOpen = ref(loadSidebarToolsOpen())
+/** The desktop sidebar's Show all: every chat in its sections, This Mac, and Accounts and usage. */
+const sessionsExpanded = ref(loadFlag(SESSIONS_EXPANDED_STORAGE_KEY))
 const isChatSearchOpen = ref(false)
 const defaultNewProjectName = ref('New Project (1)')
 const homeDirectory = ref('')
@@ -1136,6 +1166,34 @@ const channelDots = computed(() => channelDotsFor(
 ))
 /** What each channel's chat is doing while it works or waits on Jo: its row in the drawer and the sidebar, and the Chat tab, say it. */
 const channelActivityById = computed(() => channelActivity(channelList.value, taskStates.chatActivity.value, openDecisionByThreadId.value))
+/** A channel's dot, as its row in the channel list draws it: a chat waiting on Jo needs him, whatever its tasks say. */
+function channelDotFor(channelId: string): ChannelDot | undefined {
+  const live = channelActivityById.value[channelId]
+  return live && live.state !== 'working' ? 'attention' : channelDots.value[channelId]
+}
+/** Everything, the desktop sidebar's first destination. */
+const everythingChannel = computed(() => channelById(EVERYTHING_CHANNEL_ID) ?? { name: 'Everything', icon: 'layers' as const, color: 'orange' as const })
+/** The desktop sidebar's "···" row for the page on show. */
+const activeSidebarMenu = computed(() => {
+  if (isChatSearchOpen.value) return 'search' as const
+  if (isSkillsRoute.value) return 'skills' as const
+  if (isMcpRoute.value) return 'mcps' as const
+  if (isPluginsRoute.value) return 'plugins' as const
+  return null
+})
+
+function onSidebarMenu(id: 'search' | 'skills' | 'mcps' | 'plugins' | 'settings'): void {
+  if (id === 'search') openChatSearch()
+  else if (id === 'skills') openSkillsHub()
+  else if (id === 'mcps') openMcpHub()
+  else if (id === 'plugins') openPluginsHub()
+  else openSettings()
+}
+
+function setSessionsExpanded(expanded: boolean): void {
+  sessionsExpanded.value = expanded
+  saveFlag(SESSIONS_EXPANDED_STORAGE_KEY, expanded)
+}
 const chatStatusForTasks = computed(() => chatStatusReader(taskStates.chatActivity.value))
 const tasksBase = computed(() => ({
   todos: todosForTasks.value,
@@ -1187,7 +1245,10 @@ const workspaceSummaryRef = ref<InstanceType<typeof WorkspaceSummaryButton> | nu
  */
 function revealSidebarCard(selectors: string[]): void {
   if (isMobile.value) openChats()
-  else setSidebarCollapsed(false)
+  else {
+    setSidebarCollapsed(false)
+    setSessionsExpanded(true)
+  }
   window.setTimeout(() => {
     const section = selectors.map((selector) => document.querySelector<HTMLElement>(selector)).find(Boolean)
     if (!section) return
@@ -1971,7 +2032,11 @@ const chatsMicRef = ref<{ retry: () => void } | null>(null)
 function showChatsLanding(landing: ChatsLanding): void {
   chatsLanding.value = { ...landing, key: ++chatsLandingCount }
   if (isMobile.value) openChats()
-  else setSidebarCollapsed(false)
+  else {
+    // The section a link lands on is one of Show all's.
+    setSidebarCollapsed(false)
+    setSessionsExpanded(true)
+  }
 }
 
 // The landing note stays until Jo moves on: to another page, or into a chat.
@@ -2377,6 +2442,16 @@ function saveSidebarCollapsed(value: boolean): void {
   window.localStorage.setItem(SIDEBAR_COLLAPSED_STORAGE_KEY, value ? '1' : '0')
 }
 
+function loadFlag(key: string): boolean {
+  if (typeof window === 'undefined') return false
+  return window.localStorage.getItem(key) === '1'
+}
+
+function saveFlag(key: string, value: boolean): void {
+  if (typeof window === 'undefined') return
+  window.localStorage.setItem(key, value ? '1' : '0')
+}
+
 function loadSidebarToolsOpen(): boolean {
   if (typeof window === 'undefined') return false
   return window.localStorage.getItem(SIDEBAR_TOOLS_OPEN_STORAGE_KEY) === '1'
@@ -2663,6 +2738,26 @@ async function submitFirstMessageForNewThread(
   @apply select-text;
 }
 
+/* Wide screens: Duet's sidebar (DesktopSidebar) fills the column and scrolls inside it, between its wordmark and its account. */
+.sidebar-root.is-desk {
+  height: 100%;
+  min-height: 0;
+  padding: 0;
+  gap: 0;
+}
+
+.sidebar-root.is-desk .sidebar-health {
+  margin: 4px 2px 10px;
+}
+
+.sidebar-root.is-desk .sidebar-mac {
+  margin-top: 4px;
+}
+
+.sidebar-root.is-desk .sidebar-rate-limits {
+  margin-top: 14px;
+}
+
 .content-root {
   @apply h-full min-h-0 w-full flex flex-col overflow-y-hidden overflow-x-visible;
   background: var(--content-bg);
@@ -2673,10 +2768,6 @@ async function submitFirstMessageForNewThread(
   .content-root.has-workspace-review {
     padding-right: min(64rem, max(34rem, 46vw));
   }
-}
-
-.sidebar-thread-controls-host {
-  @apply px-0 pb-1;
 }
 
 .sidebar-primary-nav {
@@ -2701,19 +2792,6 @@ async function submitFirstMessageForNewThread(
 .sidebar-primary-link-icon {
   @apply h-[18px] w-[18px] shrink-0;
   color: var(--text-secondary);
-}
-
-.sidebar-primary-shortcut {
-  @apply ml-auto rounded-md px-1.5 py-0.5 text-[10.5px] leading-none;
-  background: var(--surface-hover);
-  color: var(--text-tertiary);
-}
-
-/* A count beside a link, such as the tasks that need Jo (is-attention). */
-.sidebar-primary-count {
-  @apply ml-auto min-w-5 rounded-full px-1.5 py-0.5 text-center text-[10.5px] font-semibold leading-none tabular-nums;
-  background: var(--accent-soft);
-  color: var(--accent-strong);
 }
 
 .sidebar-health {
@@ -2996,17 +3074,6 @@ async function submitFirstMessageForNewThread(
   font-family: var(--font-serif);
   font-size: 24px;
   line-height: 1.2;
-}
-
-.sidebar-divider {
-  height: 1px;
-  margin: 6px 10px 4px;
-  background: var(--border-subtle);
-}
-
-.sidebar-primary-count.is-attention {
-  background: color-mix(in srgb, var(--status-attention) 18%, transparent);
-  color: var(--status-attention);
 }
 
 /* The Chats tab: the sidebar as a page, with Duet's larger rows (DesktopLayout styles them). */

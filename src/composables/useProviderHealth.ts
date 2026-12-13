@@ -37,13 +37,19 @@ export function refreshProviderHealth(force = false): Promise<void> {
 }
 
 /**
- * Who is signed in, for the round button with Jo's initial that opens Settings: Claude's account,
- * else Codex's. Empty until the providers answer, or when neither is signed in.
+ * Who is signed in, for the round button with Jo's initial that opens Settings and the desktop
+ * sidebar's account line: Claude's account, else Codex's, with that account's organization. Empty
+ * until the providers answer, or when neither is signed in.
  */
 export function useAccountIdentity() {
   if (!statuses.value) void refreshProviderHealth()
-  const email = computed(() => statuses.value?.claude.email || statuses.value?.codex.email || '')
-  return { email, initial: computed(() => email.value.trim().charAt(0).toLocaleUpperCase()) }
+  const account = computed(() => (statuses.value?.claude.email ? statuses.value.claude : statuses.value?.codex.email ? statuses.value.codex : null))
+  const email = computed(() => account.value?.email || '')
+  return {
+    email,
+    organization: computed(() => account.value?.organization || ''),
+    initial: computed(() => email.value.trim().charAt(0).toLocaleUpperCase()),
+  }
 }
 
 export function useProviderHealth(options: { open: Ref<boolean>; inUse: Ref<ProviderHealthInput['inUse']> }) {

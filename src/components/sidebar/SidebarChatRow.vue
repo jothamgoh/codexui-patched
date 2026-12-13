@@ -69,8 +69,8 @@
             <span v-if="hasMarks" ref="tagsRef" class="thread-row-tags" data-thread-row-tags><span v-if="glyph" class="thread-row-kind" :data-thread-kind="glyph" :title="GLYPHS_BY_KIND[glyph].title" role="img" :aria-label="GLYPHS_BY_KIND[glyph].word"><component :is="GLYPHS_BY_KIND[glyph].icon" aria-hidden="true" /></span><span v-if="codex" class="thread-row-tag" :title="CODEX_TITLE">Codex</span></span>
           </span>
           <span v-else class="thread-row-title">{{ row.title }}</span>
-          <!-- A pinned chat listed under Needs you or Running says it is still pinned. -->
-          <IconTablerPin v-if="row.pinned && LIVE_STATES.has(row.state)" class="thread-row-pinned-mark" aria-label="Pinned" />
+          <!-- A pinned chat listed under Needs you or Running, or in the desktop sidebar's short list, says it is pinned. -->
+          <IconTablerPin v-if="row.pinned && (pinMark || LIVE_STATES.has(row.state))" class="thread-row-pinned-mark" aria-label="Pinned" />
           <IconTablerGitFork v-if="row.thread?.hasWorktree" class="thread-row-worktree-icon" title="Chat in a worktree" />
         </span>
         <span class="thread-row-sub">
@@ -155,6 +155,8 @@ const props = defineProps<{
   renaming: boolean
   /** With a mouse, Archive waits for a second click. */
   archiveConfirm: boolean
+  /** Marks a pinned chat whatever its state: the desktop sidebar's short list has no Pinned header. */
+  pinMark?: boolean
 }>()
 
 const renameDraft = defineModel<string>('renameDraft', { default: '' })
@@ -383,6 +385,18 @@ span.thread-status-indicator.is-background {
 
 .thread-main-button {
   @apply flex min-h-5 w-full min-w-0 flex-col items-stretch rounded px-0 py-1 text-left;
+}
+
+/* The desktop sidebar's rows keep to Duet's 48 px. */
+.chat-row:not(.is-phone) .thread-row {
+  min-height: 0;
+  padding-top: 2px;
+  padding-bottom: 2px;
+}
+
+.chat-row:not(.is-phone) .thread-main-button {
+  padding-top: 3px;
+  padding-bottom: 3px;
 }
 
 .thread-row-title-wrap {

@@ -19,6 +19,18 @@ export function subChannels<T extends Pick<Channel, 'id'>>(channels: readonly T[
   return channels.filter((channel) => !isRootChannel(channel))
 }
 
+/**
+ * The sub-channels a search in the desktop sidebar's Channels keeps: those whose name or purpose
+ * holds every word typed, in any case; all of them for an empty search.
+ */
+export function searchSubChannels<T extends Pick<Channel, 'id' | 'name' | 'purpose'>>(channels: readonly T[], query: string): T[] {
+  const words = query.toLocaleLowerCase().split(/\s+/u).filter(Boolean)
+  return subChannels(channels).filter((channel) => {
+    const text = `${channel.name} ${channel.purpose}`.toLocaleLowerCase()
+    return words.every((word) => text.includes(word))
+  })
+}
+
 /** A channel's name as it is matched: lower case, without a leading #, hyphens, underscores and spaces alike. */
 function nameKey(name: string): string {
   return name.trim().replace(/^#/u, '').toLocaleLowerCase().replace(/[\s_-]+/gu, ' ').trim()

@@ -1,7 +1,40 @@
 <template>
   <nav class="channel-list" :class="`is-${variant}`" aria-label="Channels">
-    <p v-if="variant === 'sidebar'" class="channel-list-label">Channels</p>
-    <ul class="channel-list-rows">
+    <!-- The desktop sidebar: Duet's flat list of the channels under Everything, which is a destination of its own. -->
+    <template v-if="variant === 'sidebar'">
+      <ul v-if="shownSubs.length > 0" class="channel-list-rows">
+        <li v-for="channel in shownSubs" :key="channel.id" class="channel-list-item">
+          <div class="channel-list-entry">
+            <button
+              type="button"
+              class="channel-list-row"
+              :class="{ 'is-selected': channel.id === selectedId }"
+              :aria-current="channel.id === selectedId ? 'page' : undefined"
+              @click="emit('select', channel.id)"
+            >
+              <ChannelIcon :icon="channel.icon" :color="channel.color" size="small" />
+              <span class="channel-list-text">
+                <span class="channel-list-name">{{ channel.name }}</span>
+                <ChannelRowLine v-if="activity[channel.id]" class="channel-list-note" :activity="activity[channel.id]" note="" />
+              </span>
+              <span v-if="dotOf(channel.id)" class="channel-list-dot" :class="`is-${dotOf(channel.id)}`" role="img" :aria-label="DOT_LABELS[dotOf(channel.id)!]" />
+            </button>
+            <button
+              type="button"
+              class="channel-list-more"
+              :aria-label="`Edit ${channel.name}`"
+              :title="`Edit ${channel.name}`"
+              @click="emit('edit', channel)"
+            >
+              <Ellipsis aria-hidden="true" />
+            </button>
+          </div>
+        </li>
+      </ul>
+      <p v-else-if="query.trim()" class="channel-list-none">No channel matches “{{ query.trim() }}”</p>
+      <p v-else class="channel-list-none">No channels yet</p>
+    </template>
+    <ul v-else class="channel-list-rows">
       <li v-if="root" class="channel-list-item is-root">
         <div class="channel-list-entry">
           <button
@@ -11,7 +44,7 @@
             :aria-current="root.id === selectedId ? 'page' : undefined"
             @click="emit('select', root.id)"
           >
-            <ChannelIcon :icon="root.icon" :color="root.color" :size="variant === 'sidebar' ? 'small' : 'medium'" :tile="variant !== 'sidebar'" />
+            <ChannelIcon :icon="root.icon" :color="root.color" size="medium" tile />
             <span class="channel-list-text">
               <span class="channel-list-name">{{ root.name }}</span>
               <ChannelRowLine class="channel-list-note" :activity="activity[root.id]" note="Your main channel" />
@@ -46,7 +79,7 @@
                 :aria-current="channel.id === selectedId ? 'page' : undefined"
                 @click="emit('select', channel.id)"
               >
-                <ChannelIcon :icon="channel.icon" :color="channel.color" :size="variant === 'sidebar' ? 'small' : 'medium'" :tile="variant !== 'sidebar'" />
+                <ChannelIcon :icon="channel.icon" :color="channel.color" size="medium" tile />
                 <span class="channel-list-text">
                   <span class="channel-list-name">{{ channel.name }}</span>
                   <ChannelRowLine v-if="activity[channel.id] || purposeOf(channel)" class="channel-list-note" :activity="activity[channel.id]" :note="purposeOf(channel)" />
@@ -82,7 +115,7 @@ import { computed } from 'vue'
 import { Ellipsis, Plus } from '@lucide/vue'
 import type { Channel } from '../../../types/channels'
 import type { ChannelActivity } from '../../../utils/channelActivity'
-import { isRootChannel, subChannels } from '../../../utils/channelTree'
+import { isRootChannel, searchSubChannels, subChannels } from '../../../utils/channelTree'
 import type { ChannelDot } from '../../../utils/tasksView'
 import ChannelIcon from './ChannelIcon.vue'
 import ChannelRowLine from './ChannelRowLine.vue'
@@ -92,9 +125,10 @@ import ChannelRowLine from './ChannelRowLine.vue'
  * channel under it on a thin └ line, with its purpose and a dot when something there needs Jo or
  * has news, then "New channel", which makes one under Everything. While a channel's chat works or
  * waits on Jo, its row says so in place of its purpose (ChannelRowLine), since Chats doesn't list
- * a channel's chat. Each one can be edited, or deleted from its edit sheet. The phone drawer, the
- * desktop sidebar and the desktop picker use it; a task's "Move to another channel" picks from it
- * (`picking`), without edit buttons or New channel.
+ * a channel's chat. Each one can be edited, or deleted from its edit sheet. The phone drawer and the
+ * desktop picker use it; a task's "Move to another channel" picks from it (`picking`), without edit
+ * buttons or New channel. The desktop sidebar (`sidebar`) lists the channels under Everything flat,
+ * as Duet's sidebar does: no purpose lines, only a live state line, and its header's search.
  */
 const props = withDefaults(defineProps<{
   channels: Channel[]
@@ -107,7 +141,9 @@ const props = withDefaults(defineProps<{
   activity?: Record<string, ChannelActivity>
   /** Only picks a channel: no edit buttons, and no New channel. */
   picking?: boolean
-}>(), { variant: 'drawer', dots: () => ({}), activity: () => ({}), picking: false })
+  /** The desktop sidebar: the search typed in its Channels header, which the list keeps to. */
+  query?: string
+}>(), { variant: 'drawer', dots: () => ({}), activity: () => ({}), picking: false, query: '' })
 
 const emit = defineEmits<{
   (event: 'select', channelId: string): void
@@ -119,6 +155,8 @@ const DOT_LABELS: Record<ChannelDot, string> = { attention: 'Needs you', unread:
 
 const root = computed(() => props.channels.find(isRootChannel) ?? null)
 const subs = computed(() => subChannels(props.channels))
+/** The desktop sidebar's channels, as its search keeps them. */
+const shownSubs = computed(() => searchSubChannels(props.channels, props.query))
 
 function purposeOf(channel: Channel): string {
   return channel.purpose.replace(/\s+/gu, ' ').trim()
@@ -145,14 +183,6 @@ function dotOf(channelId: string): ChannelDot | undefined {
   display: flex;
   flex-direction: column;
   gap: 6px;
-}
-
-.channel-list-label {
-  margin: 0;
-  padding: 6px 10px 2px;
-  color: var(--text-tertiary);
-  font-size: 13px;
-  font-weight: 500;
 }
 
 .channel-list-rows,
@@ -328,21 +358,22 @@ function dotOf(channelId: string): ChannelDot | undefined {
   outline-offset: 2px;
 }
 
-/* The desktop sidebar: compact rows like its other links, the edit button on hover. */
+/* The desktop sidebar: Duet's flat rows, 34 px like its destinations, the edit button on hover. */
 .channel-list.is-sidebar {
-  --tree-x: 19px;
-  --tree-indent: 26px;
-  --tree-gap: 2px;
   --row-pad: 10px;
   --icon-box: 18px;
+  gap: 0;
+}
+
+.channel-list.is-sidebar .channel-list-rows {
   gap: 2px;
 }
 
 .channel-list.is-sidebar .channel-list-row {
-  min-height: 38px;
+  min-height: 34px;
   gap: 10px;
-  padding: 4px 40px 4px var(--row-pad);
-  border-radius: 12px;
+  padding: 4px 36px 4px var(--row-pad);
+  border-radius: 10px;
 }
 
 .channel-list.is-sidebar .channel-list-row.is-selected {
@@ -365,10 +396,6 @@ function dotOf(channelId: string): ChannelDot | undefined {
   line-height: 16px;
 }
 
-.channel-list.is-sidebar .channel-list-branch {
-  border-bottom-left-radius: 8px;
-}
-
 .channel-list.is-sidebar .channel-list-dot {
   width: 8px;
   height: 8px;
@@ -376,9 +403,14 @@ function dotOf(channelId: string): ChannelDot | undefined {
 
 .channel-list.is-sidebar .channel-list-more {
   right: 2px;
-  width: 32px;
-  height: 32px;
+  width: 30px;
+  height: 30px;
   opacity: 0;
+}
+
+/* The dot steps aside for the edit button while the pointer is on the row. */
+.channel-list.is-sidebar .channel-list-entry:hover .channel-list-dot {
+  visibility: hidden;
 }
 
 .channel-list.is-sidebar .channel-list-entry:hover .channel-list-more,
@@ -386,26 +418,21 @@ function dotOf(channelId: string): ChannelDot | undefined {
   opacity: 1;
 }
 
+.channel-list.is-sidebar .channel-list-more:hover {
+  background: var(--sidebar-row-hover);
+  color: var(--text-primary);
+}
+
 .channel-list.is-sidebar .channel-list-more svg {
   width: 16px;
   height: 16px;
 }
 
-.channel-list.is-sidebar .channel-list-new {
-  min-height: 38px;
-  gap: 10px;
-  border-radius: 12px;
-  color: var(--text-secondary);
-  font-size: 14px;
-}
-
-.channel-list.is-sidebar .channel-list-new:hover {
-  background: var(--sidebar-row-hover);
-  color: var(--text-primary);
-}
-
-.channel-list.is-sidebar .channel-list-new svg {
-  width: 18px;
-  height: 18px;
+.channel-list-none {
+  margin: 0;
+  padding: 6px 10px;
+  color: var(--text-tertiary);
+  font-size: 13px;
+  line-height: 18px;
 }
 </style>

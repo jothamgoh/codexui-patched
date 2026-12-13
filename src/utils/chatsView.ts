@@ -246,6 +246,23 @@ export function buildChatsView(input: ChatsViewInput): ChatsView {
   return { needsYou, running, pinned, recent, recentPaging, folders }
 }
 
+/** A row of the desktop sidebar's Sessions list; `pinnedIndex` is its place among the pinned chats, for dragging. */
+export type SessionRow = { row: ChatRow; pinnedIndex: number | null }
+
+/**
+ * The desktop sidebar's Sessions, as Claude Duet's sidebar lists them: one short list, without
+ * section headers, of the chats that need Jo, the ones replying now, his pinned chats and his 6
+ * latest, each saying its own state. Show all opens the full list (buildChatsView's sections).
+ */
+export function sessionRows(view: Pick<ChatsView, 'needsYou' | 'running' | 'pinned' | 'recent'>): SessionRow[] {
+  return [
+    ...view.needsYou.map((row) => ({ row, pinnedIndex: null })),
+    ...view.running.map((row) => ({ row, pinnedIndex: null })),
+    ...view.pinned.map((row, index) => ({ row, pinnedIndex: index })),
+    ...view.recent.slice(0, RECENT_CHAT_LIMIT).map((row) => ({ row, pinnedIndex: null })),
+  ]
+}
+
 /**
  * The rows a filter keeps, newest first: the chats replying now, or the ones with news. `keepIds`
  * holds chats read while the unread filter was on, so they don't vanish as they are read.

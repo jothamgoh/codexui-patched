@@ -15,7 +15,7 @@ async function loadModule(path) {
   return import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].contents).toString('base64')}`)
 }
 
-const { buildChatsView, chatRowLine, chatRowMarks, chatsTabDot, filterChatRows, folderCountsLine, mergeSubsetOrder, nextRecentLimit, RECENT_CHAT_LIMIT } = await loadModule('../src/utils/chatsView.ts')
+const { buildChatsView, chatRowLine, chatRowMarks, chatsTabDot, filterChatRows, folderCountsLine, mergeSubsetOrder, nextRecentLimit, RECENT_CHAT_LIMIT, sessionRows } = await loadModule('../src/utils/chatsView.ts')
 const { selectNotificationActivity } = await loadModule('../src/utils/notificationActivity.ts')
 const { channelActivity, chatTabDot } = await loadModule('../src/utils/channelActivity.ts')
 const { formatTimeAgo } = await loadModule('../src/utils/relativeTime.ts')
@@ -326,6 +326,18 @@ test('however far Recent goes, each chat is listed once and folder counts still 
     assert.equal(view.folders.flatMap((folder) => folder.rows).length, view.recentPaging.more, 'the chats Show more can list are the ones in folders')
     assert.deepEqual(Object.fromEntries(view.folders.map((folder) => [folder.projectName, { ...folder.counts, total: folder.total }])), everyChat)
   }
+})
+
+test("the desktop sidebar's Sessions is one short list: needs you, running, pinned, then the 6 latest, whatever Recent lists", () => {
+  const { restingIds, input } = manyChats()
+  const shortList = (view) => sessionRows(view).map((entry) => entry.row.threadId)
+  const expected = ['waiting', 'replying', 'pinned', ...restingIds.slice(0, 6)]
+  assert.deepEqual(shortList(buildChatsView(input)), expected)
+  assert.deepEqual(shortList(buildChatsView({ ...input, recentLimit: nextRecentLimit(RECENT_CHAT_LIMIT, 'more') })), expected, 'Show more under Recent leaves it short')
+  assert.deepEqual(shortList(buildChatsView({ ...input, organize: 'newest' })), expected, 'newest first, which lists every chat under Recent, too')
+  assert.deepEqual(sessionRows(buildChatsView(input)).map((entry) => entry.pinnedIndex), [null, null, 0, null, null, null, null, null, null], 'only a pinned chat can be dragged among the pinned')
+  const { input: twoPinned } = scenario({ input: { pinnedThreadIds: ['macos', 'login'] } })
+  assert.deepEqual(sessionRows(buildChatsView(twoPinned)).filter((entry) => entry.pinnedIndex !== null).map((entry) => [entry.row.threadId, entry.pinnedIndex]), [['macos', 0], ['login', 1]])
 })
 
 test('newest first lists every chat at rest under Recent, with no Show more or Show fewer', () => {

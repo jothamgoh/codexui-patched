@@ -1,9 +1,11 @@
 <template>
   <div class="task-brief">
-    <div v-if="showTitle" class="task-title">
+    <!-- As Duet's page: the title and note read as text; Edit makes them fields, each with its mic. -->
+    <div v-if="showTitle" class="task-title" :class="{ 'is-editing': editor.editing.value }" data-task-title>
       <DictationField
+        v-if="editor.editing.value"
         ref="titleField"
-        v-model="title"
+        v-model="editor.title.value"
         wrap
         label="Task"
         rows="1"
@@ -11,22 +13,39 @@
         maxlength="500"
         enterkeyhint="done"
         @keydown.enter.exact.prevent="($event.target as HTMLTextAreaElement).blur()"
-        @blur="saveText"
+        @blur="editor.save"
         @busy-change="onDictation"
       />
+      <h1 v-else class="task-title-text">{{ todo.text }}</h1>
+      <button
+        v-if="editor.editing.value"
+        type="button"
+        class="task-edit-done"
+        data-task-edit-done
+        @pointerdown.prevent
+        @click="editor.finish"
+      >
+        Done
+      </button>
+      <button v-else type="button" class="task-edit" aria-label="Edit the title and note" title="Edit" data-task-edit @click="startEditing('title')">
+        <Pencil aria-hidden="true" />
+      </button>
     </div>
-    <div class="task-note">
+    <div class="task-note" :class="{ 'is-editing': editor.editing.value }">
       <DictationField
+        v-if="editor.editing.value"
         ref="noteField"
-        v-model="note"
+        v-model="editor.note.value"
         multiline
         label="Description"
         rows="1"
         :placeholder="suggested ? 'Why it matters' : 'Add a note'"
         maxlength="1000"
-        @blur="saveText"
+        @blur="editor.save"
         @busy-change="onDictation"
       />
+      <p v-else-if="todo.note" class="task-note-text">{{ todo.note }}</p>
+      <button v-else type="button" class="task-note-add" data-task-note-add @click="startEditing('note')">Add a note</button>
     </div>
     <div class="task-meta">
       <span v-if="noticed">{{ suggested ? 'Noticed' : 'Added' }} {{ noticed }}</span>
@@ -136,13 +155,14 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
-import { ArrowUpRight, CalendarDays, FileText, Globe, MessageCircle } from '@lucide/vue'
-import type { TodoItem, TodoLink, TodoPatch } from '../../../api/chatTasks'
+import { ArrowUpRight, CalendarDays, FileText, Globe, MessageCircle, Pencil } from '@lucide/vue'
+import type { TodoItem, TodoLink } from '../../../api/chatTasks'
 import { isSuggestedTodo, taskTimeLabel, todoDue } from '../../../utils/inboxTasks'
 import type { InboxTone } from '../../../utils/notificationActivity'
 import type { TaskState } from '../../../utils/tasksView'
 import type { ChatPlan } from '../chat/plan'
 import DictationField from '../DictationField.vue'
+import { createBriefEditor, type TaskEdit as BriefEdit } from './taskBriefEditor'
 import { stepsHeading, stepsPhase, stepViews, type StepState } from './taskSteps'
 import TaskRepeatControl from './TaskRepeatControl.vue'
 import DueChips from './DueChips.vue'
@@ -150,11 +170,8 @@ import TaskMadeSection from './TaskMadeSection.vue'
 
 export type TaskChatState = { label: string; state: TaskState; tone: InboxTone; update: string; agent: 'Claude' | 'Codex' }
 export type TaskResourceView = { key: string; title: string; detail: string; link: TodoLink }
-/**
- * An edit to one task, named by id: a brief saves as it closes, by when the page may show
- * another task, so the edit must not go to whichever task shows then.
- */
-export type TaskEdit = { todoId: string; patch: TodoPatch }
+/** An edit to one task, named by id (taskBriefEditor.ts). */
+export type TaskEdit = BriefEdit
 
 const STEP_STATE_WORDS: Record<Exclude<StepState, 'todo'>, string> = {
   working: 'in progress',
@@ -165,8 +182,8 @@ const STEP_STATE_WORDS: Record<Exclude<StepState, 'todo'>, string> = {
 }
 
 /**
- * A task's brief, as Duet's task page lists it: the title and description (both editable in
- * place), when it was noticed, who follows it and when it is due, its steps (taskSteps.ts:
+ * A task's brief, as Duet's task page lists it: the title and description, read as text with an
+ * Edit action that makes them fields (taskBriefEditor.ts), when it was noticed, who follows it and when it is due, its steps (taskSteps.ts:
  * suggested, then what Claude is doing and did, ticked as its chat goes), a wavy line, the
  * decisions and updates behind it, and the chats, files and links it came from. The task page shows it for a task not
  * started; a started task's conversation shows it under "Details".
@@ -193,8 +210,7 @@ const emit = defineEmits<{
   (event: 'copyPath', path: string): void
 }>()
 
-const title = ref('')
-const note = ref('')
+const editor = createBriefEditor({ todo: () => props.todo, showTitle: () => props.showTitle, save: (edit) => emit('save', edit) })
 const dueOpen = ref(false)
 const copiedKey = ref('')
 const titleField = ref<InstanceType<typeof DictationField> | null>(null)
@@ -218,49 +234,45 @@ function fit(field: HTMLTextAreaElement | null | undefined): void {
   field.style.height = `${field.scrollHeight.toString()}px`
 }
 
-/** Takes the to-do's text afresh, as when the page opens on it. */
+/** Reads the task afresh, as when the page opens on it: text, not fields. */
 async function reset(): Promise<void> {
-  title.value = props.todo.text
-  note.value = props.todo.note ?? ''
+  editor.reset()
   dueOpen.value = false
   copiedKey.value = ''
-  await nextTick()
-  fit(titleBox())
-  fit(noteBox())
 }
 
 watch(() => props.todo.id, () => void reset(), { immediate: true })
 
-// A chat or another device may change the text while it shows; take it unless it is being edited.
-watch(() => props.todo.text, (text) => {
-  if (document.activeElement !== titleBox()) title.value = text
-})
-watch(() => props.todo.note, (value) => {
-  if (document.activeElement !== noteBox()) note.value = value ?? ''
-})
-// Each grows with its text, typed, dictated or changed elsewhere.
-watch(title, () => void nextTick(() => fit(titleBox())))
-watch(note, () => void nextTick(() => fit(noteBox())))
+/** Edit turns the title and note into fields, and puts the caret in the one asked for. */
+async function startEditing(field: 'title' | 'note'): Promise<void> {
+  editor.edit()
+  await nextTick()
+  fit(titleBox())
+  fit(noteBox())
+  const box = field === 'title' ? titleBox() : noteBox()
+  box?.focus({ preventScroll: true })
+  box?.setSelectionRange(box.value.length, box.value.length)
+}
+
+// A chat or another device may change the text while it shows; taken unless it is being typed in.
+watch(() => props.todo.text, () => editor.take('title', document.activeElement === titleBox()))
+watch(() => props.todo.note, () => editor.take('note', document.activeElement === noteBox()))
+// Each field grows with its text, typed, dictated or changed elsewhere.
+watch(editor.title, () => void nextTick(() => fit(titleBox())))
+watch(editor.note, () => void nextTick(() => fit(noteBox())))
 
 /** Words dictated with the field unfocused never blur it, so they save when the mic is done. */
 function onDictation(busy: boolean): void {
-  if (!busy) saveText()
+  if (!busy) editor.save()
 }
 
-/** Text and description save when they lose focus, and when the page closes. */
+/** Text and description save when they lose focus, on Done, and when the page closes. */
 function saveText(): void {
-  const todo = props.todo
-  const patch: TodoPatch = {}
-  const nextTitle = title.value.trim()
-  if (props.showTitle && nextTitle && nextTitle !== todo.text) patch.text = nextTitle
-  if (!nextTitle) title.value = todo.text
-  const nextNote = note.value.trim()
-  if (nextNote !== (todo.note ?? '').trim()) patch.note = nextNote || null
-  if (Object.keys(patch).length > 0) emit('save', { todoId: todo.id, patch })
+  editor.save()
 }
 
-/** The title as typed, so Start can wait for one. */
-const typedTitle = computed(() => title.value)
+/** The title as it reads or is typed, so Start can wait for one. */
+const typedTitle = editor.typedTitle
 
 function linkKey(link: TodoLink): string {
   return `${link.kind}:${link.target}`
@@ -306,7 +318,104 @@ defineExpose({ saveText, reset, typedTitle })
   flex-direction: column;
 }
 
-/* Text edited in place, with CodexUI's mic at the right of each. */
+/* Read: the title as Duet's page has it, with Edit (a pencil) where Duet keeps its refresh. */
+.task-title {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.task-title > :deep(.dictation-field) {
+  min-width: 0;
+  flex: 1;
+}
+
+.task-title-text {
+  min-width: 0;
+  flex: 1;
+  margin: 0;
+  padding: 7px 0;
+  color: var(--text-primary);
+  font-size: 23px;
+  font-weight: 500;
+  line-height: 1.25;
+  letter-spacing: -0.01em;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.task-edit {
+  display: inline-flex;
+  width: 44px;
+  height: 44px;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  margin: 0 -10px 0 0;
+  border-radius: var(--radius-pill);
+  color: var(--text-tertiary);
+  -webkit-tap-highlight-color: transparent;
+}
+
+.task-edit svg {
+  width: 19px;
+  height: 19px;
+}
+
+.task-edit-done {
+  display: inline-flex;
+  min-height: 34px;
+  flex: none;
+  align-items: center;
+  margin-top: 5px;
+  padding: 0 14px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-inverse);
+  color: var(--content-bg);
+  font-size: 14px;
+  font-weight: 600;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.task-note-text {
+  margin: 0;
+  padding: 6px 0 2px;
+  color: var(--text-primary);
+  font-size: 16px;
+  line-height: 1.42;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.task-note-add {
+  display: inline-flex;
+  min-height: 36px;
+  align-items: center;
+  color: var(--text-tertiary);
+  font-size: 15px;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.task-edit:focus-visible,
+.task-edit-done:focus-visible,
+.task-note-add:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .task-edit:hover {
+    background: var(--surface-hover);
+    color: var(--text-primary);
+  }
+
+  .task-note-add:hover {
+    color: var(--text-secondary);
+  }
+}
+
+/* Edit: the text becomes fields in place, with CodexUI's mic at the right of each. */
 .task-title :deep([data-dictation-target]),
 .task-note :deep([data-dictation-target]) {
   width: 100%;
@@ -758,7 +867,8 @@ defineExpose({ saveText, reset, typedTitle })
 }
 
 @media (min-width: 768px) {
-  .task-title :deep([data-dictation-target]) {
+  .task-title :deep([data-dictation-target]),
+  .task-title-text {
     font-size: 24px;
   }
 }

@@ -1,6 +1,7 @@
 import { computed, ref, watch, type Ref } from 'vue'
 import { isFollowedTodo } from '../../../api/chatTasks'
 import { readThreadSummaryOnce } from '../../../api/threadSummaryCache'
+import { useChannels } from '../../../composables/useChannels'
 import { useSchedules } from '../../../composables/useSchedules'
 import { useTaskStates } from '../../../composables/useTaskStates'
 import { useTodos } from '../../../composables/useTodos'
@@ -25,6 +26,7 @@ export function useTaskView(todoId: Readonly<Ref<string | null>>, options: { thr
   const { todos, loaded } = useTodos()
   const taskStates = useTaskStates()
   const schedules = useSchedules()
+  const channels = useChannels()
   /** Chats a task links to that the loaded list does not have, read once. */
   const fetchedThreads = ref<Record<string, UiThread>>({})
 
@@ -38,8 +40,9 @@ export function useTaskView(todoId: Readonly<Ref<string | null>>, options: { thr
     return options.threads.value.find((thread) => thread.id === threadId) ?? fetchedThreads.value[threadId] ?? null
   }
 
+  /** A chat's name: its title, else its channel's name for a channel's chat, which the chat list may leave out. */
   function chatTitle(threadId: string): string {
-    return threadFor(threadId)?.title.trim() || ''
+    return threadFor(threadId)?.title.trim() || channels.channelForThread(threadId)?.name || ''
   }
 
   /** A started task's chat, as its row in Tasks shows it. */
@@ -79,11 +82,11 @@ export function useTaskView(todoId: Readonly<Ref<string | null>>, options: { thr
     return null
   })
 
-  /** A started task the chat that suggested it follows: that chat, by name. */
+  /** A started task the chat that suggested it follows: that chat, by name ("Followed by Everything"). */
   const followedBy = computed(() => {
     const item = todo.value
     if (!item?.threadId || !item.suggestedByThreadId || !isFollowedTodo(item)) return null
-    return { threadId: item.suggestedByThreadId, title: chatTitle(item.suggestedByThreadId) || 'the chat that suggested it' }
+    return { threadId: item.suggestedByThreadId, title: chatTitle(item.suggestedByThreadId) || 'a chat' }
   })
 
   /** Each resource with the name and second line it shows: a chat's title and "Claude Code, 11 Dec". */
@@ -96,11 +99,13 @@ export function useTaskView(todoId: Readonly<Ref<string | null>>, options: { thr
       const key = `${link.kind}:${link.target}`
       if (link.kind === 'chat') {
         const thread = threadFor(link.target)
+        const channel = channels.channelForThread(link.target)
         return {
           key,
           link,
-          title: resource.label ?? (thread?.title.trim() || 'A chat'),
-          detail: resource.detail ?? chatResourceDetail(link.target, thread?.createdAtIso, nowDate),
+          title: resource.label ?? (chatTitle(link.target) || 'A chat'),
+          // A channel's chat is where the task came from, as the drawer names it.
+          detail: resource.detail ?? (channel && !thread ? 'Channel' : chatResourceDetail(link.target, thread?.createdAtIso, nowDate)),
         }
       }
       const title = resource.label ?? linkFallbackLabel(link)
@@ -109,8 +114,14 @@ export function useTaskView(todoId: Readonly<Ref<string | null>>, options: { thr
     })
   })
 
-  // The chats a shown task links to, when the sidebar has not loaded them.
-  watch(() => todo.value ? todoResources(todo.value).flatMap((resource) => resource.link.kind === 'chat' ? [resource.link.target] : []) : [], async (threadIds) => {
+  // The chats a shown task links to or names (the chat that follows it, queued it, or works on it),
+  // when the sidebar has not loaded them.
+  watch(() => {
+    const item = todo.value
+    if (!item) return []
+    const named = [item.suggestedByThreadId, item.queued?.byThreadId, item.runHere ? item.threadId : null]
+    return [...new Set([...todoResources(item).flatMap((resource) => resource.link.kind === 'chat' ? [resource.link.target] : []), ...named.filter((id): id is string => Boolean(id))])]
+  }, async (threadIds) => {
     const missingIds = threadIds.filter((threadId) => !threadFor(threadId))
     if (missingIds.length === 0) return
     const summaries = await Promise.all(missingIds.map((threadId) => readThreadSummaryOnce(threadId)))

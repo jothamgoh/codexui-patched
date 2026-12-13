@@ -1,5 +1,5 @@
 <template>
-  <section class="tasks-screen" :class="`is-${mode}`" aria-label="Tasks">
+  <section ref="screenRef" class="tasks-screen" :class="`is-${mode}`" aria-label="Tasks">
     <!-- Wide screens: Duet's "Tasks" heading over the list, with ✕ when it is a panel beside a chat. -->
     <header v-if="mode !== 'page'" class="tasks-head">
       <h2 class="tasks-head-title">Tasks</h2>
@@ -145,9 +145,22 @@
         <p class="tasks-empty-text">Loading tasks…</p>
       </div>
 
-      <div v-else class="tasks-empty">
-        <p class="tasks-empty-title">{{ emptyTitle }}</p>
-        <p class="tasks-empty-text">{{ emptyText }}</p>
+      <!-- Duet's empty Tasks: a drawing, "No tasks yet", and Add a task; an empty channel also offers every channel's tasks. -->
+      <div v-else class="tasks-empty is-none" data-tasks-empty>
+        <svg class="tasks-empty-art" viewBox="0 0 64 64" width="56" height="56" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <rect x="13" y="13" width="31" height="41" rx="3.5" />
+          <path d="M22 13v-2.5a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2V13" />
+          <path d="M19.5 24.5l1.6 1.6 3-3.2M19.5 34l1.6 1.6 3-3.2M19.5 43.5l1.6 1.6 3-3.2" />
+          <path d="M28 25h10M28 34.5h10M28 44h7" />
+          <path d="M48 31V6.5" />
+          <path d="M48 7h9.5l-3 4.2 3 4.3H48" />
+        </svg>
+        <p class="tasks-empty-title">{{ empty.title }}</p>
+        <p class="tasks-empty-text">{{ empty.text }}</p>
+        <div class="tasks-empty-actions">
+          <button type="button" class="tasks-empty-add" @click="focusComposer">Add a task</button>
+          <button v-if="empty.seeAll" type="button" class="tasks-empty-all" data-tasks-see-all @click="chooseChannel(EVERYTHING_CHANNEL_ID)">{{ empty.seeAll }}</button>
+        </div>
       </div>
     </div>
 
@@ -181,6 +194,7 @@ import { formatCompactRelativeTime } from '../../../utils/relativeTime'
 import {
   buildTasks,
   cardInScope,
+  EVERYTHING_SCOPE,
   openTaskFolds,
   resolvedByDay,
   searchTasks,
@@ -198,6 +212,7 @@ import InboxRow from '../inbox/InboxRow.vue'
 import InboxUndoToast from '../inbox/InboxUndoToast.vue'
 import AddTodoField from './AddTodoField.vue'
 import { taskComposerPlaceholder } from './taskComposer'
+import { tasksEmptyState } from './tasksEmpty'
 import TodoRow from './TodoRow.vue'
 
 /**
@@ -293,7 +308,8 @@ const chatStatus = computed(() => {
   return chatStatusReader({ ...base, lookedUpOutcomes: lookedUpOutcomes.value })
 })
 
-const view = computed(() => buildTasks({
+/** What buildTasks reads, but the scope. */
+const tasksInput = computed(() => ({
   todos: todos.value,
   cards: inboxCards.items.value,
   openedCardIds: inboxCards.openedIds.value,
@@ -303,9 +319,9 @@ const view = computed(() => buildTasks({
   channels: channels.channels.value,
   repeats: schedules.repeatTimings.value,
   timeZone: schedules.snapshot.value?.timeZone,
-  scope: scope.value,
   now: props.now,
 }))
+const view = computed(() => buildTasks({ ...tasksInput.value, scope: scope.value }))
 const shown = computed(() => searching.value ? searchTasks(view.value, query.value) : view.value)
 const matching = computed(() => searching.value && query.value.trim() !== '')
 /** Nothing needs Jo: Important is empty, and the list says so calmly above the folded groups. */
@@ -406,10 +422,21 @@ onBeforeUnmount(() => {
   if (repliesTimer) clearTimeout(repliesTimer)
 })
 
-const emptyTitle = computed(() => channel.value.id === EVERYTHING_CHANNEL_ID ? 'Nothing to do' : `No tasks in ${channel.value.name}`)
-const emptyText = computed(() => channel.value.id === EVERYTHING_CHANNEL_ID
-  ? 'Your to-dos, the work you ask chats for, their ideas for you and the cards they post show up here. Add one below.'
-  : 'Ask this channel’s chat to suggest some, or add one below.')
+/** Open tasks in every channel, for an empty channel's "See all channels · 12 tasks"; read only while the list is empty. */
+const openEverywhere = computed(() => {
+  if (allChannels.value || !loaded.value || listSections.value.length > 0) return 0
+  const everywhere = buildTasks({ ...tasksInput.value, scope: EVERYTHING_SCOPE })
+  return everywhere.groups.reduce((count, group) => count + group.rows.length, 0)
+})
+const empty = computed(() => tasksEmptyState({ allChannels: allChannels.value, openEverywhere: openEverywhere.value }))
+
+/** The empty list's Add a task: the composer, ready for words; a search steps aside for it first. */
+const screenRef = ref<HTMLElement | null>(null)
+async function focusComposer(): Promise<void> {
+  if (searching.value) endSearch()
+  await nextTick()
+  screenRef.value?.querySelector<HTMLElement>('.add-todo [data-dictation-target]')?.focus()
+}
 
 /** The undo at the foot: a decision answered from its row, for a few seconds. */
 const undoOffer = computed(() => {
@@ -871,6 +898,100 @@ void inboxCards.refresh()
   font-family: var(--font-serif);
   font-size: 28px;
   line-height: 1.2;
+}
+
+/* Duet's empty Tasks: the drawing over the words, then Add a task. */
+.tasks-empty.is-none {
+  gap: 6px;
+  padding-top: 9vh;
+}
+
+.tasks-empty-art {
+  margin-bottom: 8px;
+  color: var(--text-secondary);
+}
+
+.tasks-empty.is-none .tasks-empty-title {
+  font-size: 24px;
+}
+
+.tasks-empty-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  margin-top: 12px;
+}
+
+.tasks-empty-add {
+  min-height: 44px;
+  padding: 0 20px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-card);
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+  color: var(--text-primary);
+  font-size: 15px;
+  font-weight: 600;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.tasks-empty-add:active {
+  background: var(--surface-hover);
+}
+
+.tasks-empty-all {
+  min-height: 44px;
+  padding: 0 14px;
+  border-radius: var(--radius-pill);
+  color: var(--text-secondary);
+  font-size: 14px;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.tasks-empty-all:active {
+  color: var(--text-primary);
+}
+
+.tasks-empty-add:focus-visible,
+.tasks-empty-all:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .tasks-empty-add:hover {
+    background: var(--surface-hover);
+  }
+
+  .tasks-empty-all:hover {
+    color: var(--text-primary);
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+}
+
+/* Wide screens: smaller, as in Duet's panel. */
+.tasks-screen:not(.is-page) .tasks-empty.is-none {
+  padding-top: 32px;
+}
+
+.tasks-screen:not(.is-page) .tasks-empty.is-none .tasks-empty-title {
+  font-size: 19px;
+}
+
+.tasks-screen:not(.is-page) .tasks-empty.is-none .tasks-empty-text {
+  font-size: 13.5px;
+}
+
+.tasks-screen:not(.is-page) .tasks-empty-add,
+.tasks-screen:not(.is-page) .tasks-empty-all {
+  min-height: 32px;
+  font-size: 13.5px;
+}
+
+.tasks-screen:not(.is-page) .tasks-empty-add {
+  padding: 0 14px;
+  border-radius: 10px;
 }
 
 .tasks-empty-text {

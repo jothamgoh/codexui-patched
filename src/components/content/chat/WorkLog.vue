@@ -8,7 +8,7 @@ import {
 import type { UiMessage } from '../../../types/codex'
 import {
   segmentSummary, stepGroupTitle, workPillLabel,
-  type WorkEntry, type WorkPill, type WorkRun, type WorkSegment, type WorkStep, type WorkStepCategory,
+  type FeedLook, type WorkEntry, type WorkPill, type WorkRun, type WorkSegment, type WorkStep, type WorkStepCategory,
 } from './workLog'
 
 const props = defineProps<{
@@ -16,6 +16,8 @@ const props = defineProps<{
   expandedKeys: ReadonlySet<string>
   parentThreadId: string
   renderMarkdown: (text: string) => string
+  /** A conversation's lines leave CodexUI's bookkeeping out and name a single step (segmentSummary). */
+  look?: FeedLook
 }>()
 
 const emit = defineEmits<{
@@ -68,8 +70,12 @@ function liveEntries(segment: WorkSegment): WorkEntry[] {
   return flat.slice(-LIVE_TAIL)
 }
 
+function summary(segment: WorkSegment): string {
+  return segmentSummary(segment, props.look ?? 'session')
+}
+
 function showSummaryLine(segment: WorkSegment): boolean {
-  if (!segmentSummary(segment)) return false
+  if (!summary(segment)) return false
   // A working segment with only a few rows shows them without a summary line.
   if (isLiveTail(segment)) return liveEntries(segment).length < segment.steps + segment.replies + segment.helpers
   return true
@@ -140,7 +146,7 @@ function onPill(pill: WorkPill): void {
           @click="emit('toggle', part.segment.key, $event.currentTarget as HTMLElement | null)"
         >
           <component :is="lineIcon(part.segment)" class="work-line-icon" aria-hidden="true" />
-          <span class="work-line-text">{{ segmentSummary(part.segment) }}</span>
+          <span class="work-line-text">{{ summary(part.segment) }}</span>
           <ChevronRight
             v-if="hasContent(part.segment)"
             class="work-line-chevron"

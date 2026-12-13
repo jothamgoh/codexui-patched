@@ -51,7 +51,13 @@ are Duet's conversations: each of Claude's replies sits in a grey card that
 hugs its words (`ThreadConversation`'s `look`, keyed on `isCalmChat`), and the
 composer is the calm one, with the model and effort in its + sheet. A coding
 chat keeps the bare session look and its chips. In a task's own chat a changes
-card whose files all show as Made cards folds into the reply's work log.
+card whose files all show as Made cards folds into the reply's work log. A
+conversation shows a work line only for real work, as Duet does: a reply that
+only looked at or updated tasks, checked or read channels, or posted a card has
+none; one other step names what it did ("Searched Gmail · 6s"); more read
+"Worked for 1m 5s · 4 steps", as a coding chat's lines always do
+(`segmentSummary` in `src/components/content/chat/workLog.ts`). A reply that
+also wrote along the way keeps its full line, so those words stay one tap away.
 
 ## The channel's chat
 

@@ -377,7 +377,7 @@ test("a run keeps the follower's notes as the user left them; a task nobody foll
   assert.deepEqual(env.sentTo(TRAVEL_CHAT), [], "a task in a channel nobody follows sends its channel's chat nothing")
 })
 
-test("a run that can't start leaves its task as it was, and the task's Repeating row says why", async (t) => {
+test("a run that can't start leaves its task as it was, and the task's row comes up in Important saying why", async (t) => {
   const env = await setUp(t)
   // Done by its last run's chat, which is still its chat.
   const radar = await env.task('Job radar daily summary', { follow: false })
@@ -394,7 +394,8 @@ test("a run that can't start leaves its task as it was, and the task's Repeating
 
   const snapshot = await env.scheduler.read()
   const view = buildTasks({ todos: await env.todos.list(), cards: [], chatStatus: () => ({ state: 'finished', update: '', unread: false, at: '' }), chatTitle: () => '', repeats: repeatTimings(snapshot), timeZone: SINGAPORE, scope: EVERYTHING_SCOPE, now: env.clock.now })
-  const [row] = view.groups.find((group) => group.id === 'repeating').rows
+  assert.equal(view.groups.some((group) => group.id === 'repeating'), false, 'a failed run needs the user, so it leaves the folded Repeating group')
+  const [row] = view.groups.find((group) => group.id === 'important').rows
   assert.deepEqual([row.title, row.stateLabel, row.update, row.todo.repeat.failed], [
     'Job radar daily summary',
     'Last run failed',

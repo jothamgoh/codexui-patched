@@ -468,6 +468,11 @@ function onClick(): void {
   line-height: 20px;
 }
 
+/* On a line of its own, as under an idea's why, the tag may take the line. */
+.todo-row-line > .task-channel-tag:only-child {
+  max-width: 100%;
+}
+
 .todo-row-line-text {
   min-width: 0;
   flex: 1;

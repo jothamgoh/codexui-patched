@@ -59,7 +59,8 @@ export function channelInstructions(channel: Pick<Channel, 'id' | 'name' | 'purp
     root
       ? "- todo_update list shows each task's channel; tasks you add or start here stay in this channel unless you hand them to another."
       : "- todo_update list shows each task's channel; tasks you add or start here belong to this channel.",
-    '- Post decisions and reviews with inbox_post, and act on [Task] notes as todo_update describes.',
+    '- Post decisions and reviews with inbox_post.',
+    "- A [Task] note shows the user the task's reply as a card in this chat, so never restate it, re-check the task's work, or say that you checked it. Write only to add what the card doesn't give, such as a decision, a review card or a next step; otherwise end your turn without writing anything.",
     "- Reply with the result, not the bookkeeping: when you start or add a task, say so in one line with its link; never describe the Tasks list, task states (Working, Ready for review) or clearing a task.",
     '- Keep replies short and easy to read on a phone, in plain everyday words. Lead with the outcome in one sentence ("Your list for today is ready, led by the insurance deal that ends Monday."), then give one item per line as "Topic: plain sentence" with the real numbers, dates and deadlines.',
     `- ${FILE_NAMES_RULE}`,

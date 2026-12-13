@@ -524,8 +524,8 @@ test('a repeating task rests in Repeating between runs, after Ready for review a
   assert.equal(new Set(all).size, all.length, 'no task has two rows')
 
   const line = (title) => { const row = rowFor(view, title); return [row.stateLabel, row.update, row.todo.repeat] }
-  assert.deepEqual(line('Tidy the inbox'), ['', 'Repeats daily at 8:45 AM', { when: 'daily at 8:45 AM', next: 'tomorrow', nextRun: 'Next run tomorrow 8:45 AM', resting: true, failed: null }], 'never ran with a line: what its repeat is, quietly, and its next run under it')
-  assert.deepEqual(line('Weekly report'), ['', 'Repeats every Monday at 9:00 AM', { when: 'every Monday at 9:00 AM', next: 'Mon', nextRun: 'Next run Mon 9:00 AM', resting: true, failed: null }], 'an idea that repeats is started by its first run')
+  assert.deepEqual(line('Tidy the inbox'), ['', '', { when: 'daily at 8:45 AM', next: 'tomorrow', nextRun: 'Next run tomorrow 8:45 AM', resting: true, failed: null }], 'never ran with a line: only when it runs next, once, not its schedule as well')
+  assert.deepEqual(line('Weekly report'), ['', '', { when: 'every Monday at 9:00 AM', next: 'Mon', nextRun: 'Next run Mon 9:00 AM', resting: true, failed: null }], 'an idea that repeats is started by its first run')
   assert.deepEqual(line('Job radar'), ['Working', 'Reading 3 job boards', { when: 'daily at 8:45 AM', next: 'tomorrow', nextRun: 'Next run tomorrow 8:45 AM', resting: false, failed: null }], 'a live run is its chat\'s row, marked as a repeat')
   assert.deepEqual(line('Water the plants').slice(0, 2), ['Ready for review', 'Watered all six; the fern needs a bigger pot.'])
   const inbox = rowFor(view, 'Tidy the inbox')
@@ -550,9 +550,9 @@ test('a repeating task whose last run failed rests in Repeating saying why, in p
   const radar = rowFor(view, 'Job radar daily summary')
   assert.deepEqual([radar.stateLabel, radar.update, radar.todo.repeat.failed], [
     '',
-    'Repeats daily at 8:45 AM',
+    '',
     "Claude isn't signed in on this computer. Sign in under Accounts, then try again.",
-  ], 'the row says why under its line, where its next run would be')
+  ], 'the row says why, where its next run would be, and not its schedule')
   assert.deepEqual(openTitles(view), ['Water the plants', 'Job radar daily summary'], 'still in Repeating, by its next run')
   assert.deepEqual(resolvedTitles(view), [], 'not resolved: done by its last good run, it waits for its next')
   assert.equal(rowFor(view, 'Water the plants').todo.repeat.nextRun, 'Next run today 6:00 PM', 'a repeat whose runs went fine says when it runs next')

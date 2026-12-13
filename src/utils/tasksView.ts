@@ -419,9 +419,9 @@ export function buildTasks(input: TasksInput): TasksView {
   const resolved: TaskRow[] = []
   const zone = input.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone
   /**
-   * A repeating task between runs: quiet in Repeating, with its last run's line, else what its
-   * repeat is, and when it runs next, or why its last run failed: a run that couldn't start leaves
-   * its task as it was. Its schedule's details stay on its page.
+   * A repeating task between runs: quiet in Repeating, with its last run's line, and when it runs
+   * next, or why its last run failed: a run that couldn't start leaves its task as it was. Before its
+   * first result it says only when it runs next, once. Its schedule's details stay on its page.
    */
   const resting = (item: TodoItem, row: TaskRow & { todo: TaskTodo }, timing: RepeatTiming): Ranked => {
     const { lookupThreadId: _lookup, resolvedAt: _resolved, ...kept } = row
@@ -430,7 +430,7 @@ export function buildTasks(input: TasksInput): TasksView {
     return {
       rank: 'repeating',
       channelId: todoChannelId(item),
-      row: { ...kept, stateLabel: '', update: item.headline?.text || `Repeats ${repeat.when}`, at: timing.lastRunAtIso ?? '', todo: { ...row.todo, due: null, startable: false, repeat } },
+      row: { ...kept, stateLabel: '', update: item.headline?.text ?? '', at: timing.lastRunAtIso ?? '', todo: { ...row.todo, due: null, startable: false, repeat } },
       updatedAt: timeOrZero(item.updatedAtIso),
       nextAt: timeOrZero(timing.nextAtIso),
       today: ranToday || daysFromToday(timing.nextAtIso, now, zone) <= 0,
@@ -527,10 +527,11 @@ export function resolvedByDay(rows: readonly TaskRow[], now: number): Array<{ la
   return days
 }
 
-/** The rows that match a search, section by section: title, line, chat, a to-do's note and a card's summary. */
+/** The rows that match a search, section by section: title, line, chat, a to-do's note and repeat, and a card's summary. */
 export function searchTasks(view: TasksView, query: string): TasksView {
   if (!searchText(query)) return view
-  const matches = (row: TaskRow) => matchesSearch(query, [row.title, row.update, row.context, row.stateLabel, row.todo?.item.note, row.card?.item.summary])
+  const repeat = (row: TaskRow) => (row.todo?.repeat ? `Repeats ${row.todo.repeat.when}` : '')
+  const matches = (row: TaskRow) => matchesSearch(query, [row.title, row.update, row.context, row.stateLabel, row.todo?.item.note, repeat(row), row.card?.item.summary])
   return {
     ...view,
     sections: view.sections.map((section) => ({ ...section, rows: section.rows.filter(matches) })).filter((section) => section.rows.length > 0),

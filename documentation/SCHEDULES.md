@@ -29,7 +29,8 @@ an RRULE, such as `FREQ=MONTHLY;BYMONTHDAY=1;BYHOUR=9;BYMINUTE=0`.
 - **In Tasks.** A repeating task's row shows results, not its schedule. A new
   result is Ready for review with a small repeat mark. Between runs the task
   rests quietly in the Repeating group, after Ready for review, with its last
-  run's line and "Next run tomorrow 8:45 AM" under it. While a run is going,
+  run's line and "Next run tomorrow 8:45 AM" under it; before its first result,
+  just "Next run tomorrow 8:45 AM", once. While a run is going,
   the task shows in its state's group with the repeat mark. Its schedule
   ("Repeats daily at 8:45 AM · next tomorrow") is on its page.
 

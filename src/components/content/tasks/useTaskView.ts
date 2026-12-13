@@ -6,10 +6,11 @@ import { useSchedules } from '../../../composables/useSchedules'
 import { useTaskStates } from '../../../composables/useTaskStates'
 import { useTodos } from '../../../composables/useTodos'
 import type { UiThread } from '../../../types/codex'
-import { chatResourceDetail, todoResources } from '../../../utils/inboxTasks'
+import { chatResourceView, resourcesListChat, todoResources } from '../../../utils/inboxTasks'
 import type { InboxTone } from '../../../utils/notificationActivity'
 import { displayFolderPath } from '../../../utils/phoneChrome'
 import { linkFallbackLabel } from '../../../utils/taskLinks'
+import { taskRepeatLine } from '../../../utils/schedulesView'
 import { restingRepeatLine, TASK_STATE_TONES, taskDoneByLabel, taskStage } from '../../../utils/tasksView'
 import type { TaskChatState, TaskResourceView } from './TaskBrief.vue'
 import { useTaskChatPlan } from './useTaskChatPlan'
@@ -54,6 +55,16 @@ export function useTaskView(todoId: Readonly<Ref<string | null>>, options: { thr
     return { ...state, agent: item.threadId.startsWith('claude-') ? 'Claude' : 'Codex' }
   })
 
+  const timeZone = computed(() => schedules.snapshot.value?.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone)
+
+  /** A task that repeats, between runs: its schedule, which the header then says (restingRepeatLine). */
+  const resting = computed(() => {
+    const item = todo.value
+    const row = item ? taskStates?.rowsById.value.get(item.id) : undefined
+    const timing = item ? schedules.repeatTimings.value.get(item.id) : undefined
+    return item && row && timing ? restingRepeatLine(item, row, timing, options.now.value, timeZone.value) : null
+  })
+
   /**
    * Where the task is, as its row in Tasks says it, with what rows leave to the page: "Not started"
    * for an idea (its why is right below), who ticked it off by name ("Done by Everything"), and for
@@ -63,9 +74,7 @@ export function useTaskView(todoId: Readonly<Ref<string | null>>, options: { thr
     const item = todo.value
     const row = item ? taskStates?.rowsById.value.get(item.id) : undefined
     if (!item || !row) return null
-    const timing = schedules.repeatTimings.value.get(item.id)
-    const resting = timing ? restingRepeatLine(item, row, timing, options.now.value, schedules.snapshot.value?.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone) : null
-    if (resting) return { label: resting.label, tone: 'quiet', detail: resting.update }
+    if (resting.value) return { label: resting.value.label, tone: 'quiet', detail: resting.value.update }
     if (row.state === 'done' && item.completedAtIso) return { label: taskDoneByLabel(item, chatTitle), tone: 'quiet', detail: '' }
     if (taskStage(item) === 'suggested') return { label: 'Not started', tone: 'quiet', detail: '' }
     return { label: row.stateLabel, tone: TASK_STATE_TONES[row.state], detail: row.update }
@@ -73,23 +82,38 @@ export function useTaskView(todoId: Readonly<Ref<string | null>>, options: { thr
 
   /**
    * The chat a task waits on or runs in, which its row doesn't name: "Queued by Everything",
-   * "Worked on in Everything".
+   * "Worked on in Everything". None when Resources already lists that chat: the page names a chat once.
    */
   const byChat = computed(() => {
     const item = todo.value
-    if (item?.queued) return { words: 'Queued by', threadId: item.queued.byThreadId, title: chatTitle(item.queued.byThreadId) || 'a chat' }
-    if (item?.runHere && item.threadId && !item.completedAtIso) return { words: 'Worked on in', threadId: item.threadId, title: chatTitle(item.threadId) || 'a chat' }
-    return null
+    const by = item?.queued ? { words: 'Queued by', threadId: item.queued.byThreadId }
+      : item?.runHere && item.threadId && !item.completedAtIso ? { words: 'Worked on in', threadId: item.threadId }
+        : null
+    if (!item || !by || resourcesListChat(item, by.threadId)) return null
+    return { ...by, title: chatTitle(by.threadId) || 'a chat' }
   })
 
-  /** A started task the chat that suggested it follows: that chat, by name ("Followed by Everything"). */
+  /** How it repeats, as the page's line under "Noticed": "Repeats daily at 8:45 AM" (taskRepeatLine). */
+  const repeatLine = computed(() => {
+    const item = todo.value
+    if (!item) return ''
+    return taskRepeatLine({ schedule: schedules.taskSchedule(item.id), timeZone: timeZone.value, done: Boolean(item.completedAtIso), headerSaysIt: resting.value !== null })
+  })
+
+  /**
+   * A started task the chat that suggested it follows: that chat, by name ("Followed by Everything"),
+   * unless Resources lists it, as they do the chat that suggested a task.
+   */
   const followedBy = computed(() => {
     const item = todo.value
-    if (!item?.threadId || !item.suggestedByThreadId || !isFollowedTodo(item)) return null
+    if (!item?.threadId || !item.suggestedByThreadId || !isFollowedTodo(item) || resourcesListChat(item, item.suggestedByThreadId)) return null
     return { threadId: item.suggestedByThreadId, title: chatTitle(item.suggestedByThreadId) || 'a chat' }
   })
 
-  /** Each resource with the name and second line it shows: a chat's title and "Claude Code, 11 Dec". */
+  /**
+   * Each resource with the name and second line it shows: a channel's chat as that channel ("holiday
+   * plans · Channel", on its tile), any other chat its title and "Claude Code, 11 Dec" (chatResourceView).
+   */
   const resources = computed<TaskResourceView[]>(() => {
     const item = todo.value
     if (!item) return []
@@ -99,18 +123,12 @@ export function useTaskView(todoId: Readonly<Ref<string | null>>, options: { thr
       const key = `${link.kind}:${link.target}`
       if (link.kind === 'chat') {
         const thread = threadFor(link.target)
-        const channel = channels.channelForThread(link.target)
-        return {
-          key,
-          link,
-          title: resource.label ?? (chatTitle(link.target) || 'A chat'),
-          // A channel's chat is where the task came from, as the drawer names it.
-          detail: resource.detail ?? (channel && !thread ? 'Channel' : chatResourceDetail(link.target, thread?.createdAtIso, nowDate)),
-        }
+        const chat = { threadId: link.target, title: chatTitle(link.target), createdAtIso: thread?.createdAtIso, channel: channels.channelForThread(link.target) }
+        return { key, link, ...chatResourceView(resource, chat, nowDate) }
       }
       const title = resource.label ?? linkFallbackLabel(link)
       const shown = link.kind === 'file' ? displayFolderPath(link.target, options.homeDirectory.value) : link.target.replace(/^https?:\/\/(www\.)?/u, '')
-      return { key, link, title, detail: resource.detail ?? (shown === title ? '' : shown) }
+      return { key, link, title, detail: resource.detail ?? (shown === title ? '' : shown), channel: null }
     })
   })
 
@@ -130,5 +148,5 @@ export function useTaskView(todoId: Readonly<Ref<string | null>>, options: { thr
     fetchedThreads.value = next
   }, { immediate: true })
 
-  return { todo, missing, chat, state, plan, followedBy, byChat, resources, chatTitle }
+  return { todo, missing, chat, state, plan, followedBy, byChat, resources, repeatLine, chatTitle }
 }

@@ -1,4 +1,5 @@
 import type { TodoItem, TodoLink, TodoResource } from '../api/chatTasks'
+import type { Channel } from '../types/channels'
 import type { TaskState } from './tasksView'
 import { daysFromNow, formatDay, formatWhen } from './relativeTime'
 import { chatPageHref } from './taskLinks'
@@ -40,6 +41,19 @@ export function todoDue(dueAtIso: string | null | undefined, now: Date): TodoDue
 /** "Sun 13 Dec", with the year when it is not this year's. */
 export function dueDateLabel(due: Date, now: Date): string {
   return formatDay(due, { nowMs: now.getTime() })
+}
+
+/**
+ * A task's due date as its page says it, under "Noticed": "Due today", "Due tomorrow", "Due Thu 17
+ * Dec", or "Was due Mon 14 Dec" once it has passed. Null when none is set, and on a done task, which
+ * is past caring.
+ */
+export function taskDueLine(todo: Pick<TodoItem, 'dueAtIso' | 'completedAtIso'>, now: Date): { text: string; overdue: boolean } | null {
+  const due = todo.completedAtIso ? null : todoDue(todo.dueAtIso, now)
+  if (!due) return null
+  if (due.overdue) return { text: `Was due ${dueDateLabel(new Date(Date.parse(todo.dueAtIso ?? '')), now)}`, overdue: true }
+  if (due.inDays <= 1) return { text: `Due ${due.label.toLocaleLowerCase()}`, overdue: false }
+  return { text: `Due ${due.label}`, overdue: false }
 }
 
 /** The quick dates offered when adding or editing a to-do; "Pick a date" uses the date field. */
@@ -259,6 +273,30 @@ export function taskTimeLabel(iso: string | null | undefined, now: Date): string
   const days = daysFromNow(iso ?? '', now.getTime())
   if (days === null) return ''
   return Math.abs(days) < 7 ? formatWhen(iso ?? '', now.getTime()) : formatDay(iso ?? '', { nowMs: now.getTime() })
+}
+
+/** Whether a task's Resources list this chat (todoResources), so its page names the chat there alone. */
+export function resourcesListChat(todo: Partial<Pick<TodoItem, 'suggestedByThreadId' | 'resources'>>, threadId: string): boolean {
+  return todoResources(todo).some((resource) => resource.link.kind === 'chat' && resource.link.target === threadId)
+}
+
+/** A chat as a task's Resources show it: its name, its second line, and for a channel's chat that channel's tile. */
+export type ChatResourceView = { title: string; detail: string; channel: Pick<Channel, 'icon' | 'color'> | null }
+
+/**
+ * A chat in a task's Resources. A channel's chat is that channel, as the channels drawer names it:
+ * the channel's name over "Channel", on its icon's tile, whatever its chat is called and whatever
+ * second line the chat that wrote the task gave it. Any other chat: its title over "Claude Code, 11
+ * Dec" (chatResourceDetail). A name the chat that wrote the task gave (`label`) comes first.
+ */
+export function chatResourceView(
+  resource: Pick<TodoResource, 'label' | 'detail'>,
+  chat: { threadId: string; title: string; createdAtIso: string | null | undefined; channel: Pick<Channel, 'name' | 'icon' | 'color'> | null },
+  now: Date,
+): ChatResourceView {
+  const { channel } = chat
+  if (channel) return { title: resource.label ?? channel.name, detail: 'Channel', channel: { icon: channel.icon, color: channel.color } }
+  return { title: resource.label ?? (chat.title || 'A chat'), detail: resource.detail ?? chatResourceDetail(chat.threadId, chat.createdAtIso, now), channel: null }
 }
 
 /** A chat as Resources names it under its title: "Claude Code, 11 Dec" or "Codex, 11 Dec". */

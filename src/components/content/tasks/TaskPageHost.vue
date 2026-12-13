@@ -1,5 +1,6 @@
 <template>
   <TaskPage
+    ref="pageRef"
     :open="pageTodoId !== null"
     :todo="page.todo.value"
     :missing="page.missing.value"
@@ -10,13 +11,15 @@
     :resources="page.resources.value"
     :followed-by="page.followedBy.value"
     :by-chat="page.byChat.value"
+    :repeat-line="page.repeatLine.value"
     :action="action"
-    :repeat-line="repeatLine"
+    :next-run="nextRun"
     :running="running"
     :error="error"
     @close="closeTaskPage"
     @save="void save($event)"
     @toggle-done="void toggleDone()"
+    @more="menuOpen = true"
     @start="page.todo.value && startTask(page.todo.value.id)"
     @run-now="void runNow()"
     @open-chat="openChat"
@@ -24,6 +27,18 @@
     @copy-path="void copyText($event)"
     @delete="void remove()"
   />
+  <TaskMenu v-model:open="menuOpen" :todo="page.todo.value" :now="now" :error="error" @select="onMenu" @failed="(_todoId, message) => { error = message }" />
+  <!-- A task's sheets, opened from its ⋯ or its page's lines on any task page: its due date, its repeat, the channel it moves to. -->
+  <BottomSheet :open="sheetTodo !== null && taskSheet?.kind === 'due'" title="Due date" @update:open="!$event && closeTaskSheet()">
+    <div v-if="sheetTodo" class="task-due-sheet">
+      <p v-if="sheetDue" class="task-due-sheet-line" :class="{ 'is-overdue': sheetDue.overdue }">{{ sheetDue.text }}</p>
+      <DueChips wrap :model-value="sheetTodo.dueAtIso" :now="now" label="Due date" @update:model-value="void saveDue($event)" />
+    </div>
+  </BottomSheet>
+  <TaskRepeatSheet :open="taskSheet?.kind === 'repeat'" :todo="taskSheet?.kind === 'repeat' ? sheetTodo : null" :now="now" @update:open="!$event && closeTaskSheet()" />
+  <BottomSheet :open="sheetTodo !== null && taskSheet?.kind === 'move'" title="Move to another channel" @update:open="!$event && closeTaskSheet()">
+    <ChannelList variant="sheet" picking :channels="channels" :selected-id="sheetTodo ? taskHome(sheetTodo, channels) : ''" @select="void moveTask($event)" />
+  </BottomSheet>
   <StartTodoSheet
     :todo="startingTodo"
     :folders="folders"
@@ -39,21 +54,30 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, toRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import BottomSheet from '@/components/ui/sheet/BottomSheet.vue'
 import type { TodoItem } from '../../../api/chatTasks'
+import { useChannels } from '../../../composables/useChannels'
 import { useInboxCards } from '../../../composables/useInboxCards'
 import { useSchedules } from '../../../composables/useSchedules'
 import { useTaskPage } from '../../../composables/useTaskPage'
 import { useTodos } from '../../../composables/useTodos'
+import { EVERYTHING_CHANNEL_ID } from '../../../types/channels'
 import type { UiThread } from '../../../types/codex'
 import { taskRoute } from '../../../utils/appRoutes'
+import { taskHome } from '../../../utils/channelTree'
+import { taskDueLine } from '../../../utils/inboxTasks'
 import { plainErrorText } from '../../../utils/plainErrors'
 import { nextRunLine, taskPageAction } from '../../../utils/schedulesView'
 import { appLinkFromClick } from '../chat/appLinks'
 import { showLatestMessage } from '../chat/latestMessage'
 import { copyText } from '../chat/clipboard'
+import ChannelList from '../channels/ChannelList.vue'
+import DueChips from './DueChips.vue'
 import StartTodoSheet from './StartTodoSheet.vue'
 import type { TaskEdit } from './TaskBrief.vue'
+import TaskMenu from './TaskMenu.vue'
 import TaskPage from './TaskPage.vue'
+import TaskRepeatSheet from './TaskRepeatSheet.vue'
 import { useTaskView } from './useTaskView'
 
 type FolderOption = { value: string; label: string }
@@ -62,8 +86,9 @@ type FolderOption = { value: string; label: string }
  * Tasks for the whole app. A to-do row, a link in a reply, the to-do tool's row in a chat or a
  * `/#/?todo=<id>` link (a push, a Telegram message) asks for a task with useTaskPage().openTask:
  * a started task opens as its conversation (the task route), any other as its page over the
- * current view. The host also runs the page's Start sheet, and follows in-app task and chat links
- * wherever they render.
+ * current view. The host also runs the page's ⋯ and Start sheet, the sheets a task's ⋯ opens on
+ * any task page (useTaskPage().openTaskSheet), and follows in-app task and chat links wherever
+ * they render.
  */
 const props = defineProps<{
   threads: UiThread[]
@@ -78,13 +103,23 @@ const props = defineProps<{
 const emit = defineEmits<{
   /** Open this chat where it lives: a channel's chat in its Chat tab, any other full screen. */
   (event: 'openThread', threadId: string): void
+  /** A change from a task sheet failed while no task page shows that task: its conversation says why. */
+  (event: 'failed', todoId: string, message: string): void
 }>()
 
 const route = useRoute()
 const router = useRouter()
-const { pageTodoId, startingTodoId, taskRequest, openTaskPage, closeTaskPage, startTask, closeStart } = useTaskPage()
+const { pageTodoId, startingTodoId, taskSheet, taskRequest, openTaskPage, closeTaskPage, startTask, closeStart, closeTaskSheet } = useTaskPage()
 const { todos, loaded, updateTodo, removeTodo, refresh } = useTodos()
+const { channels } = useChannels()
 const error = ref('')
+/** The page's ⋯. */
+const menuOpen = ref(false)
+const pageRef = ref<InstanceType<typeof TaskPage> | null>(null)
+/** The task a task sheet is open for. */
+const sheetTodo = computed(() => todos.value.find((item) => item.id === taskSheet.value?.todoId) ?? null)
+/** Its due date as its page says it, atop the due date sheet. */
+const sheetDue = computed(() => sheetTodo.value ? taskDueLine(sheetTodo.value, new Date(props.now)) : null)
 /** A task asked for before the to-dos loaded, opened once they have. */
 const waitingTodoId = ref('')
 
@@ -98,7 +133,7 @@ const startingTodo = computed(() => todos.value.find((item) => item.id === start
 const schedules = useSchedules()
 const pageSchedule = computed(() => page.todo.value ? schedules.taskSchedule(page.todo.value.id) : null)
 const action = computed(() => page.todo.value ? taskPageAction(page.todo.value, pageSchedule.value, schedules.snapshot.value?.runs ?? []) : 'start')
-const repeatLine = computed(() => {
+const nextRun = computed(() => {
   const schedule = pageSchedule.value
   const snapshot = schedules.snapshot.value
   return schedule && snapshot ? nextRunLine(schedule, snapshot.nextRuns[schedule.id] ?? null, props.now, snapshot.timeZone) : ''
@@ -166,6 +201,7 @@ watch(loaded, (isLoaded) => { if (isLoaded && waitingTodoId.value) open(waitingT
 
 watch(pageTodoId, (id) => {
   error.value = ''
+  menuOpen.value = false
   if (pageRun.value?.todoId !== id) pageRun.value = null
   if (id) void refresh()
 })
@@ -235,6 +271,42 @@ function failed(cause: unknown, fallback: string): void {
   error.value = cause instanceof Error ? cause.message : fallback
 }
 
+/** The page's own rows in its ⋯: the note, which becomes a field on the page. */
+function onMenu(id: string): void {
+  if (id === 'note') pageRef.value?.editNote()
+}
+
+/** Why a task sheet's change failed: on the task's page when it shows, else on its conversation. */
+function sheetFailed(todoId: string, cause: unknown, fallback: string): void {
+  const message = cause instanceof Error ? cause.message : fallback
+  if (pageTodoId.value === todoId) error.value = message
+  else emit('failed', todoId, message)
+}
+
+/** The due date picked in its sheet, or none: saved, and the sheet closes. */
+async function saveDue(dueAtIso: string | null): Promise<void> {
+  const item = sheetTodo.value
+  closeTaskSheet()
+  if (!item || (item.dueAtIso ?? null) === dueAtIso) return
+  try {
+    await updateTodo(item.id, { dueAtIso })
+  } catch (cause) {
+    sheetFailed(item.id, cause, 'Couldn’t save the due date')
+  }
+}
+
+/** Moves the task to the channel picked; its page stays open, and its row moves to that channel's Tasks. */
+async function moveTask(channelId: string): Promise<void> {
+  const item = sheetTodo.value
+  closeTaskSheet()
+  if (!item || taskHome(item, channels.value) === channelId) return
+  try {
+    await updateTodo(item.id, { channelId: channelId === EVERYTHING_CHANNEL_ID ? null : channelId })
+  } catch (cause) {
+    sheetFailed(item.id, cause, 'Couldn’t move the task')
+  }
+}
+
 async function save(edit: TaskEdit): Promise<void> {
   error.value = ''
   try {
@@ -290,3 +362,24 @@ function onStarted(payload: { todo: TodoItem; threadId: string; cwd: string }): 
   void linking
 }
 </script>
+
+<style scoped>
+.task-due-sheet {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding-bottom: 8px;
+}
+
+.task-due-sheet-line {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 15px;
+  line-height: 20px;
+  text-align: center;
+}
+
+.task-due-sheet-line.is-overdue {
+  color: var(--status-attention);
+}
+</style>

@@ -1,0 +1,86 @@
+import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import test from 'node:test'
+import { build } from 'esbuild'
+import { parse } from 'vue/compiler-sfc'
+
+async function loadModule(path) {
+  const { outputFiles } = await build({
+    entryPoints: [fileURLToPath(new URL(path, import.meta.url))],
+    bundle: true,
+    write: false,
+    format: 'esm',
+    platform: 'node',
+    logLevel: 'silent',
+  })
+  return import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].contents).toString('base64')}`)
+}
+
+const { taskMenuRows } = await loadModule('../src/components/content/tasks/taskMenu.ts')
+
+const root = fileURLToPath(new URL('..', import.meta.url))
+const template = (file) => parse(readFileSync(`${root}${file}`, 'utf8')).descriptor.template?.content ?? ''
+const ids = (rows) => rows.map((row) => row.id)
+
+/** A task's rows as an open task with a note, no due date and no repeat has them, with these changes. */
+const rows = (fields = {}) => taskMenuRows({ channelCount: 3, hasNote: true, done: false, due: '', repeat: '', ...fields })
+
+test("a task's ⋯ has Rename, its note, its due date and repeat, then Move while there is another channel, then the page's own rows", () => {
+  assert.deepEqual(ids(rows()), ['rename', 'note', 'due', 'repeat', 'move'])
+  assert.deepEqual(ids(rows({ channelCount: 1 })), ['rename', 'note', 'due', 'repeat'], 'nowhere to move it with Everything alone')
+  const own = [{ id: 'details', label: 'Details' }, { id: 'delete', label: 'Delete task', danger: true }]
+  assert.deepEqual(ids(rows({ extra: own })), ['rename', 'note', 'due', 'repeat', 'move', 'details', 'delete'])
+  assert.equal(rows()[0].renames, true, 'Rename asks for the name in the sheet, with the mic')
+})
+
+test('adding a due date or a repeat is in the ⋯, which says the ones set; a done task has no due date to add', () => {
+  const row = (id, fields) => rows(fields).find((entry) => entry.id === id)
+  const say = (entry) => entry && [entry.label, entry.note ?? '', entry.opens === true]
+  assert.deepEqual(say(row('due')), ['Add a due date', '', true])
+  assert.deepEqual(say(row('due', { due: 'Due Thu 17 Dec' })), ['Due Thu 17 Dec', 'Change or remove it', true])
+  assert.equal(row('due', { done: true, due: 'Due Thu 17 Dec' }), undefined, 'done: nothing to be due')
+  assert.deepEqual(say(row('repeat')), ['Repeat', 'Run it again on a schedule', true])
+  assert.deepEqual(say(row('repeat', { repeat: 'Repeats daily at 8:45 AM', done: true })), ['Repeats daily at 8:45 AM', 'Change or stop it', true], 'a repeat rests done between runs, and stays changeable')
+})
+
+test('a task page shows no Due date or Repeat chips: its due date and repeat are lines, each only once set', () => {
+  const brief = template('src/components/content/tasks/TaskBrief.vue')
+  assert.doesNotMatch(brief, /<DueChips\b|<TaskRepeat|Due date|'Repeat'/u, 'no chips to add them on the page')
+  assert.match(brief, /<button\s+v-if="due"[^>]*data-task-due/u, 'the due date line, once set')
+  assert.match(brief, /<button v-if="repeatLine"[^>]*data-task-repeat/u, 'the repeat line, once set')
+})
+
+test("a channel in Resources is drawn on its own icon's tile, and the brief names no chat twice", () => {
+  const brief = template('src/components/content/tasks/TaskBrief.vue')
+  assert.match(brief, /<ChannelIcon v-if="resource\.channel"[^>]*tile/u)
+  const view = readFileSync(`${root}src/components/content/tasks/useTaskView.ts`, 'utf8')
+  const body = (name) => view.slice(view.indexOf(`const ${name} = computed(`), view.indexOf('\n  })', view.indexOf(`const ${name} = computed(`)))
+  for (const line of ['byChat', 'followedBy']) assert.match(body(line), /resourcesListChat\(/u, `${line}: a chat Resources list is not named again above them`)
+})
+
+test('the title and note read as text: Rename and the note are in the ⋯, not a pencil or an "Add a note" on the page', () => {
+  const note = (hasNote) => rows({ hasNote }).find((row) => row.id === 'note')
+  assert.equal(note(true).label, 'Edit note')
+  assert.equal(note(false).label, 'Add a note')
+  assert.equal(note(true).focuses, true, 'the note becomes a field on the page, and keeps the focus there as the sheet closes')
+  const brief = template('src/components/content/tasks/TaskBrief.vue')
+  assert.doesNotMatch(brief, /<Pencil\b|data-task-edit(?![\w-])|data-task-note-add/u, 'no pencil and no "Add a note" button on the page')
+})
+
+test('every task page has the ⋯: a started task’s conversation and the brief page of one not started or worked on in another chat', () => {
+  const more = /aria-label="More for this task"/u
+  assert.match(template('src/components/content/tasks/TaskPage.vue'), more, 'the brief page’s header')
+  assert.match(template('src/App.vue'), more, 'a started task’s header')
+  for (const host of ['src/App.vue', 'src/components/content/tasks/TaskPageHost.vue']) {
+    assert.match(template(host), /<TaskMenu\b/u, `${host} shows the task's ⋯`)
+  }
+})
+
+test("the page runs in Duet's order: title, note, Noticed, then its due date and repeat once set; steps, the wave, decisions, resources; then what it made and, folded, what Claude was asked", () => {
+  const brief = template('src/components/content/tasks/TaskBrief.vue')
+  const marks = ['data-task-title', 'class="task-note', 'data-task-meta', "suggested ? 'Noticed'", 'data-task-due', 'data-task-repeat', 'data-task-by-chat', 'data-task-steps', 'class="task-wave"', 'aria-label="Decisions and updates"', 'aria-label="Resources"', '<TaskMadeSection', 'data-task-asked']
+  const at = marks.map((mark) => brief.indexOf(mark))
+  assert.deepEqual(marks.filter((_, index) => at[index] < 0), [], 'every part is on the page')
+  assert.deepEqual([...at].sort((left, right) => left - right), at, `in this order: ${marks.join(' > ')}`)
+})

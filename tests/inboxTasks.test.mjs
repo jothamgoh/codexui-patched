@@ -23,9 +23,12 @@ const {
   dueFromDateInput,
   matchesSearch,
   chatResourceDetail,
+  chatResourceView,
+  resourcesListChat,
   isSuggestedTodo,
   sortOpenTodos,
   TASK_BRIEF_LIFECYCLE,
+  taskDueLine,
   taskTimeLabel,
   todoBriefParts,
   todoChatMessage,
@@ -65,6 +68,17 @@ test('a due date reads Today, Tomorrow, a short date, or Overdue', () => {
   assert.deepEqual(todoDue(localNoon(11, 11), now), { label: 'Overdue', overdue: true, inDays: -1 })
   assert.equal(todoDue(null, now), null)
   assert.equal(todoDue('soon', now), null)
+})
+
+test("a task's page says its due date in a line only once one is set, and never once it is done", () => {
+  const now = new Date(NOW)
+  const line = (dueAtIso, completedAtIso = null) => taskDueLine({ dueAtIso, completedAtIso }, now)
+  assert.deepEqual(line(new Date(2026, 11, 12, 8).toISOString()), { text: 'Due today', overdue: false })
+  assert.deepEqual(line(localNoon(11, 13)), { text: 'Due tomorrow', overdue: false })
+  assert.deepEqual(line(localNoon(11, 17)), { text: 'Due Thu 17 Dec', overdue: false })
+  assert.deepEqual(line(localNoon(11, 10)), { text: 'Was due Thu 10 Dec', overdue: true }, 'past: the date it was due, never "Due Overdue"')
+  assert.equal(line(null), null, 'no line, and no "Due date" chip, until one is set')
+  assert.equal(line(localNoon(11, 17), minutesAgo(5)), null, 'a done task is past caring')
 })
 
 test('quick dates land at local noon on the right day', () => {
@@ -160,6 +174,25 @@ test('Resources lead with the chat that suggested the task, listed once', () => 
   assert.equal(isSuggestedTodo({ suggestedByThreadId: REVIEW_CHAT }), true)
   assert.equal(isSuggestedTodo({ suggestedByThreadId: null }), false)
   assert.equal(isSuggestedTodo({ suggestedByThreadId: REVIEW_CHAT, userDoes: true }), false, "the user's own to-do a chat wrote down is no chat's idea")
+})
+
+test('Resources show a channel as a channel, its tile and "Channel", and any other chat by its agent and day', () => {
+  const now = new Date(NOW)
+  const created = new Date(2026, 11, 12, 9).toISOString()
+  const checkChannel = { name: 'CodexUI check', icon: 'code', color: 'blue' }
+  const view = (resource, chat) => chatResourceView({ label: null, detail: null, ...resource }, { threadId: REVIEW_CHAT, title: 'CodexUI check', createdAtIso: created, channel: null, ...chat }, now)
+  assert.deepEqual(view({}, { channel: checkChannel }), { title: 'CodexUI check', detail: 'Channel', channel: { icon: 'code', color: 'blue' } }, 'not "Claude Code, 12 Dec" with a speech bubble, though the chat list knows its chat')
+  assert.deepEqual(view({ detail: 'Claude Code, 12 Dec' }, { title: 'Write two jobs', channel: checkChannel }), { title: 'CodexUI check', detail: 'Channel', channel: { icon: 'code', color: 'blue' } }, "a channel's name, whatever its chat is called or a chat wrote")
+  assert.equal(view({ label: 'Where you asked for it' }, { channel: checkChannel }).title, 'Where you asked for it', 'a name the task was given comes first')
+  assert.deepEqual(view({}, { title: 'Explore Claude Duet mobile UX' }), { title: 'Explore Claude Duet mobile UX', detail: 'Claude Code, 12 Dec', channel: null })
+  assert.equal(view({}, { title: '' }).title, 'A chat')
+})
+
+test('a chat Resources list is named there alone: the page drops its "Worked on in" and "Followed by" lines', () => {
+  assert.equal(resourcesListChat(suggestedTask, REVIEW_CHAT), true, 'the chat that suggested it leads Resources')
+  assert.equal(resourcesListChat({ suggestedByThreadId: null, resources: [{ label: null, detail: null, link: { kind: 'chat', target: 'chat-9' } }] }, 'chat-9'), true)
+  assert.equal(resourcesListChat(suggestedTask, 'chat-9'), false, 'another chat working on it here is still named')
+  assert.equal(resourcesListChat({ suggestedByThreadId: null, resources: [{ label: null, detail: null, link: { kind: 'url', target: 'chat-9' } }] }, 'chat-9'), false, 'only a chat link')
 })
 
 test("task pages say when things happened as Duet does, and name a chat's agent and day", () => {

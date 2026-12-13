@@ -51,12 +51,13 @@ function openChat(result: MadeAskResult): void {
 </template>
 
 <style scoped>
+/* Spaced as the brief's sections before it (TaskBrief). */
 .task-made {
-  margin-top: 28px;
+  margin-top: 24px;
 }
 
 .task-made-title {
-  margin: 0 0 8px;
+  margin: 0 0 10px;
   color: var(--text-primary);
   font-size: 14px;
   font-weight: 600;

@@ -1,5 +1,5 @@
 <template>
-  <div class="due-chips" role="group" :aria-label="label">
+  <div class="due-chips" :class="{ 'is-wrapped': wrap }" role="group" :aria-label="label">
     <button
       v-for="choice in dateChoices"
       :key="choice.id"
@@ -54,7 +54,8 @@ import {
 
 /**
  * A to-do's due date as one row of chips: Today, Tomorrow, the weekend, Pick a date (the
- * system date picker) and None, which clears it. Light enough to sit by the add field.
+ * system date picker) and None, which clears it. Light enough to sit by the add field; in a task's
+ * due date sheet the chips wrap onto lines of their own (`wrap`).
  */
 const props = withDefaults(defineProps<{
   /** The due time, or null for none. */
@@ -63,7 +64,9 @@ const props = withDefaults(defineProps<{
   now: number
   label?: string
   disabled?: boolean
-}>(), { label: 'Due date', disabled: false })
+  /** Wrap onto more lines instead of scrolling sideways. */
+  wrap?: boolean
+}>(), { label: 'Due date', disabled: false, wrap: false })
 
 const emit = defineEmits<{ 'update:modelValue': [value: string | null] }>()
 
@@ -117,6 +120,14 @@ function onDatePicked(event: Event): void {
 
 .due-chips::-webkit-scrollbar {
   display: none;
+}
+
+.due-chips.is-wrapped {
+  flex-wrap: wrap;
+  padding-right: 4px;
+  overflow: visible;
+  -webkit-mask-image: none;
+  mask-image: none;
 }
 
 .due-chip {

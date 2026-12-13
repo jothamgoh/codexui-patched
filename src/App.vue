@@ -403,6 +403,7 @@
                   <template v-if="isTaskRoute && routeTodo" #before="{ brief }">
                     <p v-if="shownTaskError" class="task-action-error is-page" role="alert">{{ shownTaskError }}</p>
                     <TaskDetails
+                      ref="taskDetailsRef"
                       :todo="routeTodo"
                       :now="clockNow"
                       :threads="notificationThreads"
@@ -501,6 +502,7 @@
     :home-directory="homeDirectory"
     :start-chat="startChatForTask"
     @open-thread="onSelectThread"
+    @failed="(todoId, message) => { taskActionError = { todoId, message } }"
   />
   <InboxCardSheet :threads="notificationThreads" @open-chat="onSelectThread" />
   <ChatPip :pip="shownPip" @open="openPip" @dismiss="chatPip.dismiss" />
@@ -540,26 +542,15 @@
       @create="createChannelSheet"
     />
   </BottomSheet>
-  <MoreSheet
+  <TaskMenu
     v-model:open="taskMenuOpen"
-    title="This task"
-    :heading="taskMenuHeading"
-    :actions="taskMenuActions"
-    rename-label="Task name"
-    :rename-value="routeTodo?.text ?? ''"
+    :todo="routeTodo"
+    :now="clockNow"
+    :extra="routeTaskMenuRows"
     :error="shownTaskError"
     @select="onTaskMenuAction"
-    @rename="renameRouteTask"
+    @failed="(todoId, message) => { taskActionError = { todoId, message } }"
   />
-  <BottomSheet v-model:open="taskMoveOpen" title="Move to another channel">
-    <ChannelList
-      variant="sheet"
-      picking
-      :channels="channelList"
-      :selected-id="routeTodo ? taskHome(routeTodo, channelList) : ''"
-      @select="moveRouteTask"
-    />
-  </BottomSheet>
   <ChatSearchDialog
     :open="isChatSearchOpen"
     :threads="notificationThreads"
@@ -575,7 +566,7 @@
 
 <script setup lang="ts">
 import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch, watchEffect } from 'vue'
-import { Archive, ArrowLeft, Blocks, ChevronDown, Ellipsis, FileDiff, Forward, GitFork, ListChecks, ListTree, Menu, MessageCircle, Pencil, Pin, PinOff, Plus, Search, Square, TextAlignStart, Trash2 } from '@lucide/vue'
+import { Archive, ArrowLeft, Blocks, ChevronDown, Ellipsis, FileDiff, GitFork, ListChecks, ListTree, Menu, MessageCircle, Pencil, Pin, PinOff, Plus, Search, Square, TextAlignStart, Trash2 } from '@lucide/vue'
 import { useRoute, useRouter } from 'vue-router'
 import DesktopLayout from './components/layout/DesktopLayout.vue'
 import SidebarThreadTree from './components/sidebar/SidebarThreadTree.vue'
@@ -594,6 +585,7 @@ import TaskDetails from './components/content/tasks/TaskDetails.vue'
 import type { TaskEdit } from './components/content/tasks/TaskBrief.vue'
 import TaskOpenQuestion from './components/content/tasks/TaskOpenQuestion.vue'
 import { pipPlace } from './components/content/inbox/pipPlace'
+import TaskMenu from './components/content/tasks/TaskMenu.vue'
 import TaskPageHost from './components/content/tasks/TaskPageHost.vue'
 import TasksScreen from './components/content/tasks/TasksScreen.vue'
 import { copyText } from './components/content/chat/clipboard'
@@ -616,7 +608,6 @@ import MacStatus from './components/sidebar/MacStatus.vue'
 import { chatsTabDot } from './utils/chatsView'
 import BottomSheet from './components/ui/sheet/BottomSheet.vue'
 import MoreSheet, { type MoreAction } from './components/content/chrome/MoreSheet.vue'
-import { taskHome } from './utils/channelTree'
 import { useChatDetailsSheet } from './composables/useChatDetailsSheet'
 import { chatHeaderStatus, isCalmChat } from './utils/phoneChrome'
 import { taskChatIds, taskOfChat } from './utils/inboxTasks'
@@ -928,8 +919,8 @@ const pipPlaceInChat = ref<HTMLElement | null>(null)
 const pipPlaceInNewChat = ref<HTMLElement | null>(null)
 watchEffect(() => { pipPlace.value = pipPlaceInChat.value ?? pipPlaceInNewChat.value })
 const taskMenuOpen = ref(false)
-/** The task's "Move to another channel": the channels, to pick where it goes. */
-const taskMoveOpen = ref(false)
+/** The started task's brief at the top of its conversation, whose note the ⋯ edits. */
+const taskDetailsRef = ref<InstanceType<typeof TaskDetails> | null>(null)
 /** Why marking a task done, saving or deleting it failed, shown on that task's page. */
 const taskActionError = ref<{ todoId: string; message: string } | null>(null)
 const shownTaskError = computed(() => taskActionError.value?.todoId === routeTodoId.value ? taskActionError.value.message : '')
@@ -1672,45 +1663,22 @@ async function saveRouteTask(edit: TaskEdit): Promise<void> {
   }
 }
 
-const taskMenuHeading = computed(() => {
-  const todo = routeTodo.value
-  return todo ? { title: todo.text, detail: channelById(taskHome(todo, channelList.value))?.name ?? '' } : null
-})
 /**
- * A task's ⋯, as Duet's: Rename and Move to another channel, then its details, its chat on its own,
- * and Delete, after a second tap. Duet's Not yet (snooze) is left out: a task has nothing that keeps
- * it off the list until a time.
+ * A started task's own rows in its ⋯ (TaskMenu), after Rename and Move to another channel: its
+ * details, its chat on its own, and Delete, after a second tap. Duet's Not yet (snooze) is left
+ * out: a task has nothing that keeps it off the list until a time.
  */
-const taskMenuActions = computed<MoreAction[]>(() => [
-  { id: 'rename', label: 'Rename', icon: Pencil, renames: true },
-  ...(channelList.value.length > 1 ? [{ id: 'move', label: 'Move to another channel', icon: Forward, opens: true }] : []),
+const routeTaskMenuRows = computed<MoreAction[]>(() => [
   { id: 'details', label: 'Details', note: 'Steps, decisions and updates, resources', icon: TextAlignStart, opens: true },
   ...(taskThreadId.value ? [{ id: 'chat', label: 'Open chat', note: 'The task’s chat on its own', icon: MessageCircle, opens: true }] : []),
   { id: 'delete', label: 'Delete task', note: 'Its chat stays in Chats', icon: Trash2, danger: true, confirm: 'Tap again to delete' },
 ])
 
 function onTaskMenuAction(id: string): void {
-  if (id === 'move') taskMoveOpen.value = true
+  if (id === 'note') taskDetailsRef.value?.editNote()
   else if (id === 'details') openRouteTaskDetails()
   else if (id === 'chat') openRouteTaskAsChat()
   else if (id === 'delete') void deleteRouteTask()
-}
-
-function renameRouteTask(text: string): void {
-  if (routeTodo.value) void saveRouteTask({ todoId: routeTodo.value.id, patch: { text } })
-}
-
-/** Moves the task to the channel picked; it stays open where it is, and its row moves to that channel's Tasks. */
-async function moveRouteTask(channelId: string): Promise<void> {
-  const todo = routeTodo.value
-  taskMoveOpen.value = false
-  if (!todo || taskHome(todo, channelList.value) === channelId) return
-  taskActionError.value = null
-  try {
-    await updateTodoItem(todo.id, { channelId: channelId === EVERYTHING_CHANNEL_ID ? null : channelId })
-  } catch (cause) {
-    failTaskAction(todo.id, cause, 'Couldn’t move the task')
-  }
 }
 
 /**

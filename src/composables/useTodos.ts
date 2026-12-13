@@ -6,6 +6,7 @@ import {
   TODOS_UPDATED_METHOD,
   updateTodo,
   type TodoCompletedBy,
+  type TodoHeadline,
   type TodoItem,
   type TodoLink,
   type TodoPatch,
@@ -75,6 +76,14 @@ function readCompletedBy(value: unknown): TodoCompletedBy | null {
   return by?.kind === 'chat' && threadId ? { kind: 'chat', threadId } : null
 }
 
+/** A task's line for the user, from a server that sends one. */
+function readHeadline(value: unknown): TodoHeadline | null {
+  const headline = record(value)
+  const lineText = text(headline?.text)
+  const atIso = text(headline?.atIso)
+  return lineText && atIso ? { text: lineText, atIso } : null
+}
+
 function readQueue(value: unknown): TodoQueue | null {
   const queue = record(value)
   const byThreadId = text(queue?.byThreadId)
@@ -89,6 +98,8 @@ function readTodo(value: unknown): TodoItem | null {
   const completedBy = completedAtIso ? readCompletedBy(raw.completedBy) : null
   const queued = readQueue(raw.queued)
   const threadId = text(raw.threadId)
+  const headline = readHeadline(raw.headline)
+  const readyAtIso = completedAtIso ? null : text(raw.readyAtIso)
   return {
     id: raw.id,
     text: raw.text,
@@ -104,6 +115,10 @@ function readTodo(value: unknown): TodoItem | null {
     dueAtIso: text(raw.dueAtIso),
     channelId: text(raw.channelId),
     ...readBrief(raw),
+    // Its line, its wait for review, and whether it is the user's own: left out when the server sends none.
+    ...(raw.userDoes === true ? { userDoes: true as const } : {}),
+    ...(headline ? { headline } : {}),
+    ...(readyAtIso ? { readyAtIso } : {}),
   }
 }
 
@@ -216,10 +231,14 @@ function patched(todo: TodoItem, patch: TodoPatch): TodoItem {
   if (patch.text !== undefined) next.text = patch.text
   if (patch.note !== undefined) next.note = patch.note
   if (patch.threadId !== undefined) {
-    // Started in a chat of its own: no longer queued, nor worked on in another chat.
+    // Started in a chat of its own: no longer queued, nor worked on in another chat, and its line starts afresh.
     next.threadId = patch.threadId
     delete next.queued
     delete next.runHere
+    if (patch.threadId !== todo.threadId) {
+      delete next.headline
+      delete next.readyAtIso
+    }
   }
   if (patch.cwd !== undefined) next.cwd = patch.cwd
   if (patch.dueAtIso !== undefined) next.dueAtIso = patch.dueAtIso
@@ -229,6 +248,9 @@ function patched(todo: TodoItem, patch: TodoPatch): TodoItem {
     if (patch.completed && !todo.completedAtIso) next.completedBy = { kind: 'user' }
     if (!patch.completed) delete next.completedBy
     if (patch.completed) delete next.queued
+    // Cleared, it no longer waits for review; opened again, its line starts afresh.
+    delete next.readyAtIso
+    if (!patch.completed && todo.completedAtIso) delete next.headline
   }
   if (patch.steps !== undefined) next.steps = patch.steps
   if (patch.updates !== undefined) next.updates = patch.updates.map((update) => ({ ...update, atIso: update.atIso ?? next.updatedAtIso }))

@@ -251,3 +251,21 @@ test("the page keeps who ticked a task off, a chat's queue and work here, and sh
   start.answer(200, { todo: todo('here', { threadId: 'chat-new' }), todos: [todo('here', { threadId: 'chat-new' })] })
   await starting
 })
+
+test("the page keeps a task's line, its wait for review and whether it is the user's own, and clearing it ends the wait at once", async () => {
+  const line = { text: 'Your unsubscribe reply to Citibank is ready to send', atIso: '2026-12-12T02:00:00.000Z' }
+  const { server, todos } = await seededTodos([
+    todo('ready', { threadId: 'chat-1', suggestedByThreadId: 'chat-c', readyAtIso: '2026-12-12T02:00:00.000Z', headline: line }),
+    todo('bill', { suggestedByThreadId: 'chat-c', userDoes: true }),
+    todo('odd', { headline: { text: 'No time' }, readyAtIso: '2026-12-12T02:00:00.000Z', completedAtIso: '2026-12-12T03:00:00.000Z', userDoes: 'yes' }),
+  ])
+  const byId = (id) => todos.todos.value.find((item) => item.id === id)
+  assert.deepEqual([byId('ready').headline, byId('ready').readyAtIso, byId('bill').userDoes], [line, '2026-12-12T02:00:00.000Z', true])
+  assert.deepEqual([byId('odd').headline, byId('odd').readyAtIso, byId('odd').userDoes], [undefined, undefined, undefined], 'a line with no time, a done task waiting, and a userDoes that is not true are left out')
+
+  const clearing = todos.updateTodo('ready', { completed: true })
+  const request = await server.next()
+  assert.deepEqual([Boolean(byId('ready').completedAtIso), byId('ready').readyAtIso, byId('ready').headline], [true, undefined, line], 'cleared at once, keeping its line')
+  request.answer(200, { todo: byId('ready'), todos: todos.todos.value })
+  await clearing
+})

@@ -44,7 +44,8 @@ import { pipPlace } from './pipPlace'
  * Phones: a slim card docked just above the reply bar (pipPlace), between the feed and the reply
  * bar, so it never covers the feed's text; where a screen has no reply bar, a compact card
  * top-right under the header. Desktop: a small card bottom-right of the chat area, above the
- * composer. A tap opens the chat, or a decision's inbox card.
+ * composer, or above a task page's comment field and buttons. A tap opens the chat, or a
+ * decision's inbox card.
  */
 const props = defineProps<{ pip: ChatPip | null }>()
 const emit = defineEmits<{
@@ -68,7 +69,8 @@ const openLabel = computed(() => props.pip ? `${announcement.value} Open the ${p
 
 // --- Placement --------------------------------------------------------------------
 // The card floats over the page, so it reads the layout it must keep clear of: the chat area
-// (beside the sidebar, less a side panel) and the composer with whatever is stacked on it.
+// (beside the sidebar, less a side panel) and the composer with whatever is stacked on it, or on
+// a task page with no chat, its bar of comment field and buttons.
 
 const geometry = ref({ width: 0, height: 0, chatRight: null as number | null, composerTop: null as number | null })
 /** Where the card was last drawn; before that, roughly where phones draw it. */
@@ -100,7 +102,7 @@ function observe(elements: Element[]): void {
 
 function measure(): void {
   const root = document.querySelector<HTMLElement>('.content-root')
-  const composer = root?.querySelector<HTMLElement>('.composer-with-queue, .thread-composer') ?? null
+  const composer = root?.querySelector<HTMLElement>('.composer-with-queue, .thread-composer, .task-desk-bar') ?? null
   const card = cardRef.value
   observe([root, composer, card].filter((element): element is HTMLElement => element !== null))
   const rootBox = root?.getBoundingClientRect()

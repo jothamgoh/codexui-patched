@@ -163,10 +163,14 @@ export function inboxAnswerSummary(item: Pick<ResolvedInboxItem, 'kind' | 'resol
   }
 }
 
-/** A card's state in a few words, as the chat shows it under the card it posted: what it needs, or how it was answered. */
+/**
+ * A card's state in a few words, as the chat shows it under the card it posted: what it needs, how
+ * it was answered, or that the chat closed it and why ("Closed · You answered in chat").
+ */
 export function inboxCardStatus(item: InboxItem | undefined, nowMs: number): string {
   if (!item) return ''
   if (item.status === 'withdrawn') return 'Replaced'
+  if (item.status === 'closed') return `Closed · ${item.reason}`
   if (item.status === 'resolved') return inboxAnswerSummary(item)
   const until = Date.parse(item.snoozedUntilIso)
   if (Number.isFinite(until) && until > nowMs) return `Snoozed until ${formatWhen(item.snoozedUntilIso, nowMs)}`

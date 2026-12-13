@@ -9,9 +9,9 @@ import type { InboxState } from '../../../utils/notificationActivity'
 import InboxGlyph from '../inbox/InboxGlyph.vue'
 
 /**
- * A card the chat posted for Jo, where the chat posted it: its title, and what it needs now or how
- * it was answered ("Needs your answer", "You chose: Postgres", "Approved"), kept live from Tasks.
- * A tap opens the card's sheet.
+ * A card the chat posted for Jo, where the chat posted it: its title, and what it needs now, how
+ * it was answered or why the chat closed it ("Needs your answer", "You chose: Postgres", "Closed ·
+ * You answered in chat"), kept live from Tasks. A tap opens the card's sheet.
  */
 const props = defineProps<{ call: UiInboxPostCall }>()
 const emit = defineEmits<{ open: [cardId: string] }>()
@@ -30,6 +30,7 @@ const presentation = computed((): { state: InboxState; status: string } => {
   const status = inboxCardStatus(card, now.value)
   if (card.status === 'resolved') return { state: card.delivery.state === 'failed' ? 'failed' : 'done', status }
   if (card.status === 'withdrawn') return { state: 'finished', status }
+  if (card.status === 'closed') return { state: 'done', status }
   if (Date.parse(card.snoozedUntilIso) > now.value) return { state: 'paused', status }
   return { state: card.kind === 'decision' ? 'needs_answer' : card.kind === 'fyi' ? 'finished' : 'ready', status }
 })

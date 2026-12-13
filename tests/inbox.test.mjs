@@ -516,6 +516,80 @@ test('a plain "got it" on an FYI sends nothing to the chat', async (t) => {
   assert.deepEqual((await itemById(store, item.id)).delivery, { state: 'none' })
 })
 
+// ── A chat closing a card it posted ──
+
+/** A posted card's own fields, as a closed card keeps them. */
+const postedFields = ({ status: _status, snoozedUntilIso: _snoozed, ...fields }) => fields
+
+test('only the chat that posted a card closes it, open or snoozed, with when and why; a card no longer open stays as it was', async (t) => {
+  const { store, stateFilePath, advance } = await setUpStore(t)
+  const decision = (await store.post(draft({ kind: 'decision', title: 'Which change next?', options: ['Calm task page', 'Not yet'] }))).item
+  const snoozed = (await store.post(draft({ title: 'Trip budget' }))).item
+  await store.snooze(snoozed.id, new Date(T0 + 3_600_000).toISOString())
+  const answered = (await store.post(draft({ title: 'Login fix' }))).item
+  await store.resolve(answered.id, { verdict: 'approve' })
+  const replaced = (await store.post(draft({ title: 'v1' }))).item
+  await store.post(draft({ title: 'v2', replacesItemId: replaced.id }))
+
+  await assert.rejects(store.close(decision.id, 'thread-b', 'You answered in chat'), (error) => rejectsWith(403)(error) && /Only the chat that posted a card can close it/u.test(error.message))
+  assert.equal((await itemById(store, decision.id)).status, 'open', "another chat's try changes nothing")
+  await assert.rejects(store.close('ibx_000000000000', 'thread-a', 'You answered in chat'), rejectsWith(404))
+
+  advance(60_000)
+  const closedAtIso = new Date(T0 + 60_000).toISOString()
+  const closed = await store.close(decision.id, 'thread-a', 'You answered in chat')
+  assert.equal(closed.closed, true)
+  assert.deepEqual(closed.item, { ...postedFields(decision), updatedAtIso: closedAtIso, status: 'closed', closedAtIso, reason: 'You answered in chat' })
+  assert.deepEqual(closed.snapshot.items.find((item) => item.id === decision.id), closed.item)
+  assert.equal((await store.close(snoozed.id, 'thread-a', 'No longer needed: the trip is cancelled')).item.status, 'closed', 'a snoozed card is still open')
+
+  const version = (await store.read()).version
+  for (const [id, status] of [[decision.id, 'closed'], [answered.id, 'resolved'], [replaced.id, 'withdrawn']]) {
+    const again = await store.close(id, 'thread-a', 'Never mind')
+    assert.deepEqual([again.closed, again.item.status], [false, status], `a ${status} card stays ${status}`)
+  }
+  assert.equal((await store.read()).version, version, 'and nothing is written')
+  assert.equal((await itemById(store, decision.id)).reason, 'You answered in chat', 'the first reason stands')
+
+  await assert.rejects(store.resolve(decision.id, { verdict: 'choose', choice: 'Not yet' }), (error) => rejectsWith(409)(error) && error.message === 'Its chat already closed this card (You answered in chat).')
+  await assert.rejects(store.snooze(decision.id, ''), rejectsWith(409))
+  assert.deepEqual(await itemById(new InboxStore({ stateFilePath }), decision.id), closed.item, 'read back by a new store')
+})
+
+test('a closed card reads back as saved, beside replaced cards saved before cards could be closed', async (t) => {
+  const { store, stateFilePath } = await setUpStore(t)
+  const { replacesItemId: _replaces, ...fields } = draft()
+  const base = { ...fields, createdAtIso: '2026-12-12T01:00:00.000Z', updatedAtIso: '2026-12-12T01:30:00.000Z' }
+  const closed = { ...base, id: 'ibx_aaaaaaaaaaaa', status: 'closed', closedAtIso: '2026-12-12T01:30:00.000Z', reason: 'You answered in chat' }
+  const replaced = { ...base, id: 'ibx_bbbbbbbbbbbb', status: 'withdrawn', withdrawnAtIso: '2026-12-12T01:30:00.000Z', replacedById: 'ibx_cccccccccccc' }
+  await writeFile(stateFilePath, JSON.stringify({ schemaVersion: 1, version: 4, items: [closed, replaced] }))
+  assert.deepEqual((await store.read()).items, [closed, replaced])
+})
+
+test("a chat closing its card sends nothing back to the chat and alerts nobody; open pages see it closed", async (t) => {
+  const { store } = await setUpStore(t)
+  const { service, mailbox, chats, published } = setUpService(store)
+  const harness = routerHarness()
+  t.after(() => harness.router.dispose())
+  const { item } = await service.post('thread-a', draft({ kind: 'decision', title: 'Which change next?', options: ['Calm task page', 'Not yet'] }))
+  published.length = 0
+  chats.calls.length = 0
+
+  const result = await service.close('thread-a', item.id, 'You answered in chat')
+  assert.equal(result.closed, true)
+  assert.deepEqual(published.map((entry) => entry.method), [INBOX_UPDATED_METHOD], 'pages hear of it; no alert is published')
+  assert.equal(published[0].params.snapshot.items.find((card) => card.id === item.id).status, 'closed')
+  for (const entry of published) harness.emit({ ...entry, atIso: new Date(T0).toISOString() })
+  mailbox.handleNotification({ method: 'turn/completed', params: { threadId: 'thread-a', turn: { id: 'turn-2' } } })
+  await delay(30)
+  assert.deepEqual(chats.calls, [], 'no [Inbox] message goes to the chat, now or after its reply')
+  assert.deepEqual([harness.webPush, harness.telegram, harness.held], [[], [], []], 'no push, no Telegram message')
+
+  published.length = 0
+  assert.equal((await service.close('thread-a', item.id, 'You answered in chat')).closed, false)
+  assert.deepEqual(published, [], 'closing it again changes nothing, so nothing is published')
+})
+
 // ── HTTP routes ──
 
 async function startServer(t, service) {

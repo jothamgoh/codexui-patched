@@ -3,7 +3,7 @@ import type { InboxAnswer, InboxSnapshot } from '../types/inbox'
 /** The tool chats post cards with: a Codex dynamic tool, and a Claude tool on the in-process `codexui` MCP server. */
 export const INBOX_TOOL_NAME = 'inbox_post'
 
-/** Published with `{ snapshot: InboxSnapshot }` whenever a card is posted, answered, snoozed, replaced or delivered. */
+/** Published with `{ snapshot: InboxSnapshot }` whenever a card is posted, answered, snoozed, replaced, closed or delivered. */
 export const INBOX_UPDATED_METHOD = 'codexui/inbox/updated'
 
 function asRecord(value: unknown): Record<string, unknown> | null {

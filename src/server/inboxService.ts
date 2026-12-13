@@ -4,7 +4,7 @@ import { clipAtWord } from '../utils/clipText'
 import { inboxReplyText } from '../utils/inbox'
 import type { ChatMailbox, MailSource } from './chatMailbox'
 import { INBOX_ALERT_METHOD, shouldAlertInboxItem } from './inboxAlert'
-import type { InboxPostDraft, InboxStore } from './inboxStore'
+import type { InboxCloseResult, InboxPostDraft, InboxStore } from './inboxStore'
 
 type Rpc = (method: string, params: unknown) => Promise<unknown>
 
@@ -68,6 +68,8 @@ function waitingAnswers(snapshot: InboxSnapshot): ResolvedInboxItem[] {
  * The inbox's server side. Chats post cards with the inbox_post tool, the user answers them in the
  * browser, and each answer goes back to its chat as an [Inbox] message through the chat mailbox,
  * which waits while the chat is replying and sends everything waiting for a chat as one message.
+ * A chat may also close a card it posted, saying why, when the user answered it in the chat or it
+ * no longer applies.
  */
 export class InboxService {
   private readonly store: InboxStore
@@ -122,6 +124,16 @@ export class InboxService {
     })
     if (item.delivery.state === 'waiting') this.mailbox.wake(item.threadId)
     return snapshot
+  }
+
+  /**
+   * The chat `threadId` closes a card it posted, saying why. Nothing goes back to the chat and
+   * nothing alerts: open pages see the card closed, and that is all.
+   */
+  async close(threadId: string, id: string, reason: string): Promise<InboxCloseResult> {
+    const result = await this.store.close(id, threadId, reason)
+    if (result.closed) this.publishSnapshot(result.snapshot)
+    return result
   }
 
   async snooze(id: string, untilIso: string): Promise<InboxSnapshot> {

@@ -92,6 +92,13 @@ test('a card’s status reads as the chat shows it', () => {
   assert.equal(inboxCardStatus({ ...fields, status: 'withdrawn', withdrawnAtIso: minutesAgo(1), replacedById: 'ibx_n' }, now), 'Replaced')
 })
 
+test("the posting chat's feed says a card it closed is closed, and why", () => {
+  const { status: _s, snoozedUntilIso: _u, ...fields } = card('c')
+  const closed = { ...fields, status: 'closed', closedAtIso: minutesAgo(1), reason: 'You answered in chat' }
+  assert.equal(inboxCardStatus(closed, NOW), 'Closed · You answered in chat')
+  assert.equal(inboxCardStatus({ ...closed, reason: 'No longer needed: the trip is cancelled' }, NOW), 'Closed · No longer needed: the trip is cancelled')
+})
+
 test('delivery reads as sent, waiting for the chat, or failed', () => {
   assert.deepEqual(inboxDeliveryView({ state: 'delivered', deliveredAtIso: minutesAgo(1) }), { tone: 'sent', text: 'Sent to the chat', detail: '' })
   assert.deepEqual(inboxDeliveryView({ state: 'waiting', attempts: 0, lastError: '' }), { tone: 'waiting', text: 'Sends when the chat finishes its reply', detail: '' })

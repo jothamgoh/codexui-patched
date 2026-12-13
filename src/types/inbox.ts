@@ -1,7 +1,9 @@
 /**
  * The inbox: one queue of cards that agents post for the user to decide or
  * review, cleared in batches. Each card links back to the chat that posted it,
- * and the user's answer goes back to that chat as a message.
+ * and the user's answer goes back to that chat as a message. A card stays open
+ * until someone closes it on purpose: the user, by answering it, or the chat
+ * that posted it, which says why.
  */
 import type { MailDelivery } from './mailbox'
 
@@ -63,10 +65,16 @@ export type InboxItem = InboxItemFields & (
   | { status: 'resolved'; resolution: InboxResolution; delivery: InboxDelivery }
   /** The posting chat replaced the card with a newer one. */
   | { status: 'withdrawn'; withdrawnAtIso: string; replacedById: string }
+  /**
+   * The posting chat closed the card without an answer, and said why in a few words, as the user
+   * reads them: "You answered in chat", "No longer needed: the trip is cancelled".
+   */
+  | { status: 'closed'; closedAtIso: string; reason: string }
 )
 
 export type OpenInboxItem = Extract<InboxItem, { status: 'open' }>
 export type ResolvedInboxItem = Extract<InboxItem, { status: 'resolved' }>
+export type ClosedInboxItem = Extract<InboxItem, { status: 'closed' }>
 
 export type InboxSnapshot = {
   schemaVersion: 1

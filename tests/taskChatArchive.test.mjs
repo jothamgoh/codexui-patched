@@ -35,7 +35,13 @@ test("deleting a task sends its own chat to Archive, whoever deletes it; a chat 
   t.after(() => rm(directory, { recursive: true, force: true }))
   const store = new TodoStore({ stateFilePath: join(directory, 'codexui-todos.json') })
   const archived = []
-  const stop = archiveChatsOfDeletedTasks({ todos: store, archive: async (threadId) => { archived.push(threadId) }, keeps: async (threadId) => threadId === 'claude-channel' })
+  const calls = []
+  const stop = archiveChatsOfDeletedTasks({
+    todos: store,
+    interrupt: async (threadId) => { calls.push(`interrupt ${threadId}`) },
+    archive: async (threadId) => { archived.push(threadId); calls.push(`archive ${threadId}`) },
+    keeps: async (threadId) => threadId === 'claude-channel',
+  })
   t.after(stop)
   const add = async (text, fields) => (await store.create(draft(text, fields))).todo
   const started = await add('Compare ski passes', { threadId: 'claude-task' })
@@ -49,4 +55,5 @@ test("deleting a task sends its own chat to Archive, whoever deletes it; a chat 
   for (const todo of [started, here, idea, channel, twin]) await store.delete(todo.id, todo === started ? 'claude-everything' : null)
   await settle()
   assert.deepEqual(archived, ['claude-task'], 'only the deleted task’s own chat, once no other task runs in it')
+  assert.deepEqual(calls, ['interrupt claude-task', 'archive claude-task'], 'a reply still running stops before the chat goes to Archive')
 })

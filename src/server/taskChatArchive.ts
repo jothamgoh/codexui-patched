@@ -2,6 +2,8 @@ import type { TodoStore, TodoStoreChange } from './todoStore'
 
 type TaskChatArchiveOptions = {
   todos: Pick<TodoStore, 'subscribe'>
+  /** Stops the chat's reply, if one runs (`turn/interrupt`); a chat at rest is left as it is. */
+  interrupt?: (threadId: string) => Promise<unknown>
   /** Sends a chat to Archive (`thread/archive`), where it stays findable. */
   archive: (threadId: string) => Promise<unknown>
   /** A chat that must stay where it is, such as a channel's: it is never archived. */
@@ -10,7 +12,8 @@ type TaskChatArchiveOptions = {
 
 /**
  * A task's conversation lives in its task, so deleting the task sends its own chat to Archive:
- * nothing disappears unseen, and Archive finds it. Whoever deletes the task, Jo on its page or a
+ * nothing disappears unseen, and Archive finds it. A reply still running is stopped first, since a
+ * deleted task is one the user no longer wants worked on. Whoever deletes the task, Jo on its page or a
  * chat with todo_update delete. A chat that worked on it here (runHere) is Jo's own and stays, as
  * does a chat another task still runs in. Answers the unsubscribe.
  */
@@ -21,6 +24,7 @@ export function archiveChatsOfDeletedTasks(options: TaskChatArchiveOptions): () 
     if (todos.some((todo) => todo.threadId === threadId && !todo.runHere)) return
     void (async () => {
       if (await options.keeps?.(threadId)) return
+      await options.interrupt?.(threadId)
       await options.archive(threadId)
     })().catch((error: unknown) => {
       console.warn(`[todos] Could not archive the chat of the deleted task "${before.text}":`, error instanceof Error ? error.message : error)

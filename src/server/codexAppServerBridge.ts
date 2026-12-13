@@ -1904,6 +1904,8 @@ function getSharedBridgeState(): SharedBridgeState {
   // A deleted task's own chat goes to Archive; a channel's chat never does.
   archiveChatsOfDeletedTasks({
     todos: todoStore,
+    // Task chats run in Claude, whose interrupt leaves a chat at rest as it is.
+    interrupt: async (threadId) => { if (isClaudeThreadId(threadId)) await chatBackends.rpc('turn/interrupt', { threadId }) },
     archive: (threadId) => chatBackends.rpc('thread/archive', { threadId }),
     keeps: async (threadId) => (await channelStore.read()).channels.some((channel) => channel.threadId === threadId),
   })

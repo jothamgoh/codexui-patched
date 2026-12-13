@@ -561,9 +561,9 @@ test("a folded changes card whose turn did no other work gets a work log of its 
   assert.equal(fileChangesLabel({ files: [{ path: 'a/notes.md', kind: 'update' }], fileCount: 1 }), 'Edited notes.md')
 })
 
-test('a reply to [Task] notes that wrote nothing leaves the feed with its notes; one that wrote, posted a card, failed or still runs stays', () => {
+test('a reply to [Task] notes that wrote nothing leaves the feed, and a note with a task\'s reply stays as its card; a bare done note leaves with it; a reply that wrote, posted a card, failed or still runs stays', () => {
   const head = '[Task] “Write a two-line haiku about tea”'
-  const notes = (id, turnId, text = `${head} finished a reply (task td1, chat claude-t1):\nGlad you like it.`) => user(id, turnId, text)
+  const notes = (id, turnId, text = `${head} finished a reply (task td1, chat claude-t1):\nYour tea haiku is saved in tea-haiku.md.`) => user(id, turnId, text)
   const folded = conversation([
     notes('n1', 'silent'), todoCall('l1', 'silent', 'list', 'completed'),
     notes('n2', 'bare', `${head} was marked done (task td1).`),
@@ -575,11 +575,11 @@ test('a reply to [Task] notes that wrote nothing leaves the feed with its notes;
     notes('n8', 'live'), todoCall('l8', 'live', 'list', 'inProgress'),
   ], { isTurnInProgress: true })
   const shown = withoutSilentNoteReplies(folded, 'live')
-  assert.deepEqual(rowIds(shown), ['n3', 'a3', 'n4', 'p4', 'n5', 'n6', 'work', 'u7', 'n8', 'work'])
+  assert.deepEqual(rowIds(shown), ['n1', 'n3', 'a3', 'n4', 'p4', 'n5', 'n6', 'work', 'u7', 'n8', 'work'], 'the result stays as its card; the done note and the silent reply\'s work leave')
   assert.equal(withoutSilentNoteReplies(conversation([user('u1', 't1'), say('a1', 't1', 'Done.', 'final_answer')]), null).rows.length, 2, 'any other turn is left as it was')
 })
 
-test('a reply to [Task] notes that says only NO_REPLY, however wrapped, leaves the feed as an empty one does; one that also posted a card keeps the card alone', () => {
+test('a reply to [Task] notes that says only NO_REPLY, however wrapped, leaves the feed as an empty one does, and its note stays as a card; one that also posted a card keeps the card', () => {
   const note = (id, turnId) => user(id, turnId, `[Task] “Write a birthday toast” finished a reply (task td1, chat claude-t1):\nYour toast is ready.\n(The user sees this note as a card. If you have nothing to add, reply with only NO_REPLY.)`)
   const folded = conversation([
     user('u0', 'asked', 'Write me a toast'), say('a0', 'asked', 'Started it.', 'final_answer'),
@@ -589,7 +589,7 @@ test('a reply to [Task] notes that says only NO_REPLY, however wrapped, leaves t
     note('n4', 'carded'), cardCall('p4', 'carded', 'completed'), say('a4', 'carded', 'NO_REPLY', 'final_answer'),
     note('n5', 'said'), say('a5', 'said', 'I suggest sending it tonight, since the party is tomorrow.', 'final_answer'),
   ])
-  assert.deepEqual(rowIds(withoutSilentNoteReplies(folded, null)), ['u0', 'a0', 'n4', 'p4', 'n5', 'a5'])
+  assert.deepEqual(rowIds(withoutSilentNoteReplies(folded, null)), ['u0', 'a0', 'n1', 'n2', 'n3', 'n4', 'p4', 'n5', 'a5'], 'each result keeps its card; only the NO_REPLY replies and their work leave')
 })
 
 test('NO_REPLY never shows in any reply: not as the answer, not along the way, not while a live reply may still become it', () => {

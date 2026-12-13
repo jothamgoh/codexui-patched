@@ -150,8 +150,11 @@ Booked a 4WD at Iiyama station. Pickup 23 Jan, 10:00.
   words at all (`isSilentReply` and `isSilentTurn` in
   `src/utils/silentReplies.ts`, which every reader below shares). The feed
   never shows `NO_REPLY`, not even while it streams in, and then hides that
-  reply and the notes that started it (`withoutSilentNoteReplies` in
-  `src/components/content/chat/workLog.ts`), unless the reply posted a card,
+  reply and its work (`withoutSilentNoteReplies` in
+  `src/components/content/chat/workLog.ts`). Notes that bring news (a task's
+  reply, or the error it stopped with) stay as cards, as Duet shows a task's
+  result in its channel; a note that only says a task was marked done or
+  deleted leaves with the reply. All of it stays when the reply posted a card,
   added or started a task, changed files, or hit a failure or a question. In
   any other reply, `NO_REPLY` renders nothing and the message it answered
   stays.

@@ -199,7 +199,7 @@ test("no phone screen shows NO_REPLY: a channel's silent replies leave the feed,
     assert.ok(said('reply', 'I suggest sending it tonight, since the party is tomorrow.'))
     assert.ok(said('user bubble', 'Anything to add?'), 'NO_REPLY to the user renders nothing; the asking stays')
     assert.ok(said('chat row preview', `Task update · ${NOTE.title}`))
-    assert.equal(screens.filter((screen) => screen.where === 'task update card').length, 2 * 2, 'the live reply and the one with words keep their notes; the silent ones leave')
+    assert.equal(screens.filter((screen) => screen.where === 'task update card').length, 5 * 2, 'every note with a task\'s reply keeps its card, silent reply or not; only the NO_REPLY replies leave')
   }
 })
 

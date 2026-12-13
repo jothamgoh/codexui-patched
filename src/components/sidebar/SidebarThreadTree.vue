@@ -1,13 +1,19 @@
 <template>
   <section ref="treeRootRef" class="thread-tree-root" :class="{ 'is-phone': isMobile }">
-    <p v-if="micStatus && micStatus.phase !== 'idle'" class="chats-mic-status" :class="`is-${micStatus.phase}`" role="status">{{ micStatus.text }}</p>
+    <div v-if="micStatus && micStatus.phase !== 'idle'" class="chats-mic-status" :class="`is-${micStatus.phase}`" role="status" aria-label="Voice mic">
+      <LoaderCircle v-if="micStatus.phase === 'working' || micStatus.phase === 'starting'" class="chats-mic-status-icon is-spinning" aria-hidden="true" />
+      <CircleAlert v-else-if="micStatus.phase === 'error'" class="chats-mic-status-icon" aria-hidden="true" />
+      <span v-else class="chats-mic-status-dot" aria-hidden="true" />
+      <span class="chats-mic-status-text">{{ micStatus.text }}</span>
+      <button v-if="micStatus.canRetry" class="chats-mic-status-retry" type="button" @click="emit('retry-voice')">Retry</button>
+    </div>
     <VoiceNote
       v-if="landing?.voice"
       class="chats-landing-note"
       :lead="landing.voice.lead"
       :heard="landing.voice.heard"
       :note="landingNoteShown ? landing.voice.note : ''"
-      @result="emit('voice-result', $event)"
+      :mic="false"
     />
     <div v-if="threadStatusFilter !== 'all'" class="chats-filter" role="status">
       <span class="chats-filter-label">{{ filterLabel }}</span>
@@ -16,7 +22,7 @@
 
     <p v-if="isLoading && groups.length === 0" class="thread-tree-loading">Loading chats…</p>
 
-    <section v-else-if="threadStatusFilter !== 'all'" class="chats-section" data-section="filtered">
+    <section v-else-if="threadStatusFilter !== 'all'" class="chats-section" :class="{ 'is-landing-focus': landedSectionId === 'filtered' }" data-section="filtered">
       <ul v-if="filteredRows.length > 0" class="thread-list chats-section-list">
         <li v-for="row in filteredRows" :key="row.threadId" class="thread-row-item">
           <SidebarChatRow v-bind="rowProps(row, null)" />
@@ -26,7 +32,7 @@
     </section>
 
     <template v-else>
-      <section v-for="section in shownSections" :key="section.id" class="chats-section" :data-section="section.id">
+      <section v-for="section in shownSections" :key="section.id" class="chats-section" :class="{ 'is-landing-focus': landedSectionId === section.id }" :data-section="section.id">
         <header class="chats-section-header">
           <h2 class="chats-section-title">{{ section.title }}</h2>
           <!-- The list's options sit on its last section, which lists the rest: Folders, or Recent when newest first. -->
@@ -226,8 +232,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { ComponentPublicInstance } from 'vue'
-import { Trash2 } from '@lucide/vue'
-import type { VoiceCommandResponse } from '../../api/voice'
+import { CircleAlert, LoaderCircle, Trash2 } from '@lucide/vue'
 import type { ChatsLanding } from '../../utils/voiceLanding'
 import type { VoiceMicStatus } from '../../utils/voiceMic'
 import VoiceNote from '../content/VoiceNote.vue'
@@ -311,8 +316,8 @@ const emit = defineEmits<{
   'reorder-thread': [payload: { threadId: string; toIndex: number; projectName?: string; threadIds?: string[] }]
   /** Delete a chat for good, from a phone's row menu after a second tap. */
   delete: [threadId: string]
-  /** A command said into the landing note's mic. */
-  'voice-result': [response: VoiceCommandResponse]
+  /** Send the Chats mic's last recording again, after it failed. */
+  'retry-voice': []
 }>()
 
 type PendingProjectDrag = {
@@ -892,12 +897,19 @@ const landingNoteShown = computed(() => {
   return true
 })
 
+/** The section the last landing brought into view, marked until the landing ends. */
+const landedSectionId = ref<string | null>(null)
+
 watch(() => props.landing?.key, async () => {
   const landing = props.landing
-  if (!landing) return
+  if (!landing) {
+    landedSectionId.value = null
+    return
+  }
   setThreadStatusFilter(landing.focus === 'unread' ? 'unread' : 'all')
   await nextTick()
   const section = landing.focus in LANDING_SECTIONS ? LANDING_SECTIONS[landing.focus as keyof typeof LANDING_SECTIONS] : null
+  landedSectionId.value = landing.focus === 'unread' ? 'filtered' : section
   const target = section ? treeRootRef.value?.querySelector<HTMLElement>(`[data-section="${section}"]`) : null
   ;(target ?? treeRootRef.value)?.scrollIntoView({ block: 'start', behavior: 'smooth' })
   target?.animate?.([{ boxShadow: '0 0 0 2px var(--accent)' }, { boxShadow: '0 0 0 2px transparent' }], { duration: 1800, easing: 'ease-out', delay: 250 })
@@ -1667,16 +1679,83 @@ onBeforeUnmount(() => {
 }
 
 .chats-mic-status {
-  padding: 8px 12px;
-  border-radius: 12px;
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  padding: 4px 6px 4px 12px;
+  border-radius: 18px;
   background: var(--surface-card);
   color: var(--text-secondary);
   font-size: 13px;
   line-height: 18px;
 }
 
-.chats-mic-status.is-error {
+.chats-mic-status-text {
+  min-width: 0;
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+
+.chats-mic-status-icon {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+
+.chats-mic-status-icon.is-spinning {
+  animation: chats-mic-spin 900ms linear infinite;
+}
+
+.chats-mic-status.is-error .chats-mic-status-icon {
   color: var(--status-danger);
+}
+
+.chats-mic-status-dot {
+  width: 8px;
+  height: 8px;
+  flex: none;
+  border-radius: var(--radius-pill);
+  background: #e5484d;
+  animation: chats-mic-blink 1200ms ease-in-out infinite;
+}
+
+.chats-mic-status-retry {
+  min-height: 36px;
+  flex: none;
+  padding: 0 10px;
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+@keyframes chats-mic-spin {
+  to { transform: rotate(360deg); }
+}
+
+@keyframes chats-mic-blink {
+  50% { opacity: 0.25; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chats-mic-status-icon.is-spinning,
+  .chats-mic-status-dot {
+    animation: none;
+  }
+}
+
+/* A phone's 44 px targets. */
+.thread-tree-root.is-phone .chats-mic-status {
+  min-height: 44px;
+  margin: 4px 0 10px;
+  padding-left: 16px;
+  border-radius: 22px;
+  font-size: 15px;
+  line-height: 20px;
+}
+
+.thread-tree-root.is-phone .chats-mic-status-retry {
+  min-height: 44px;
 }
 
 .chats-filter {

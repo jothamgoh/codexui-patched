@@ -84,7 +84,7 @@ test('old ?activity= links land in Chats on their section, or in Tasks for cards
   }
   assert.deepEqual(landing({ activity: 'everything' }), { kind: 'chats', focus: 'all', route: { name: 'chats' } }, 'an unknown section is the top of Chats')
   assert.deepEqual(landing({ activity: 'needs_you', voice: 'v9', other: 'kept' }, false), { kind: 'chats', focus: 'needs_you', route: { query: { other: 'kept' } } }, 'a wide screen stays on its channel, the chats in its sidebar, and the link leaves the address')
-  assert.deepEqual(landing({ activity: 'todos' }), { kind: 'tasks', route: { name: 'tasks', query: {} } })
+  for (const phone of [true, false]) assert.deepEqual(landing({ activity: 'todos' }, phone), { kind: 'tasks', route: { name: 'tasks', query: {} } }, `the old to-do list opens Tasks (${phone ? 'phone' : 'wide screen'})`)
   assert.deepEqual(landing({ activity: 'all', card: 'ibx_4f2a' }), { kind: 'tasks', route: { name: 'tasks', query: { card: 'ibx_4f2a' } } }, "a card's old push opens its sheet in Tasks")
   assert.deepEqual(landing({ activity: 'needs_you', card: 'ibx_4f2a' }, false), { kind: 'tasks', route: { name: 'tasks', query: { card: 'ibx_4f2a' } } })
 })

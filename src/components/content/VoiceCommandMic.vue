@@ -83,7 +83,11 @@ watch(() => dictation.state.value, (state) => {
   const started = Date.now()
   clock = setInterval(() => { elapsedMs.value = Date.now() - started }, 1000)
 })
-onBeforeUnmount(stopClock)
+onBeforeUnmount(() => {
+  stopClock()
+  // Leaving stops the recording; the host's status line must not keep saying "Listening…".
+  status.value = IDLE_MIC_STATUS
+})
 
 const label = computed(() => {
   if (status.value.phase === 'recording') return 'Stop and run the voice command'

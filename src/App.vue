@@ -23,7 +23,7 @@
           @toggle-sidebar="setSidebarCollapsed(!isSidebarCollapsed)"
           @start-new-thread="onStartNewThreadFromToolbar"
         >
-          <VoiceCommandMic v-model:status="chatsMicStatus" class="sidebar-voice-mic" size="compact" @result="onChatsVoiceResult" />
+          <VoiceCommandMic ref="chatsMicRef" v-model:status="chatsMicStatus" class="sidebar-voice-mic" size="compact" @result="onChatsVoiceResult" />
         </SidebarThreadControls>
 
         <template v-if="!isSidebarCollapsed && !isMobile">
@@ -69,7 +69,7 @@
           :show-shortcut-hints="isCommandKeyHeld"
           :landing="chatsLanding"
           :mic-status="chatsMicStatus"
-          @voice-result="onChatsVoiceResult"
+          @retry-voice="chatsMicRef?.retry()"
           @delete="void deleteThreadById($event)"
           @select="onSelectThread"
           @shortcut-threads-change="onShortcutThreadsChange"
@@ -275,7 +275,7 @@
               @click="void toggleChatTaskDone()"
             />
             </div>
-            <VoiceCommandMic v-if="isMobile && isChatsRoute" v-model:status="chatsMicStatus" class="phone-header-mic" @result="onChatsVoiceResult" />
+            <VoiceCommandMic v-if="isMobile && isChatsRoute" ref="chatsMicRef" v-model:status="chatsMicStatus" class="phone-header-mic" @result="onChatsVoiceResult" />
             <AccountButton v-if="!(isMobile && isTaskRoute)" @click="openSettings()" />
           </template>
         </ContentHeader>
@@ -1915,6 +1915,8 @@ const chatsLanding = ref<(ChatsLanding & { key: number }) | null>(null)
 let chatsLandingCount = 0
 /** What Chats' voice command mic is doing. */
 const chatsMicStatus = ref<VoiceMicStatus>(IDLE_MIC_STATUS)
+/** Chats' mic: the phone's header has it, the desktop sidebar's controls otherwise; never both at once. */
+const chatsMicRef = ref<{ retry: () => void } | null>(null)
 
 function showChatsLanding(landing: ChatsLanding): void {
   chatsLanding.value = { ...landing, key: ++chatsLandingCount }
@@ -2816,6 +2818,14 @@ async function submitFirstMessageForNewThread(
   .voice-command-mic.phone-header-mic {
     width: 40px;
     height: 40px;
+  }
+
+  /* A 44 px target around the 40 px circle, as the round buttons have; recording draws its rings here instead. */
+  .voice-command-mic.phone-header-mic:not(.is-recording)::after {
+    content: '';
+    position: absolute;
+    inset: -2px;
+    border-radius: inherit;
   }
 
   .new-thread-empty {

@@ -15,6 +15,49 @@
 export const MADE_PREVIEW_KINDS = ['markdown', 'code', 'html', 'text', 'image', 'svg', 'pdf'] as const
 export type MadePreviewKind = (typeof MADE_PREVIEW_KINDS)[number]
 
+function extensions(kind: MadePreviewKind, list: string): Array<[string, MadePreviewKind]> {
+  return list.split(' ').map((extension) => [`.${extension}`, kind])
+}
+
+const KIND_BY_EXTENSION = new Map<string, MadePreviewKind>([
+  ...extensions('markdown', 'md markdown mdown mkd mdx'),
+  ...extensions('html', 'html htm xhtml'),
+  ...extensions('text', 'txt text log csv tsv rst adoc org tex diff patch'),
+  ...extensions('code', [
+    'js mjs cjs jsx ts mts cts tsx json jsonc json5 ipynb css scss sass less vue svelte astro',
+    'py pyi rb go rs java kt kts scala swift m mm c h cc cpp cxx hpp hh cs fs php pl lua r jl dart',
+    'ex exs erl hrl hs clj cljs elm sh bash zsh fish ps1 bat cmd sql graphql gql proto yaml yml toml',
+    'ini cfg conf properties xml gradle cmake tf hcl nix zig vim el mk sol glsl wgsl',
+  ].join(' ')),
+  ...extensions('image', 'png jpg jpeg gif webp avif bmp ico'),
+  ['.svg', 'svg'],
+  ['.pdf', 'pdf'],
+])
+
+/** Files whose names alone say what they are. */
+const KIND_BY_NAME = new Map<string, MadePreviewKind>([
+  ...['dockerfile', 'makefile', 'procfile', 'gemfile', 'rakefile', 'justfile', 'brewfile', 'vagrantfile', 'jenkinsfile']
+    .map((name): [string, MadePreviewKind] => [name, 'code']),
+  ...['readme', 'license', 'licence', 'changelog', 'notice', 'authors', 'contributing']
+    .map((name): [string, MadePreviewKind] => [name, 'text']),
+])
+
+/** A file name's extension, lower case, with its dot; '' for none, as for ".env", whose dot starts the name. */
+export function fileExtension(name: string): string {
+  const dot = name.lastIndexOf('.')
+  return dot > 0 ? name.slice(dot).toLowerCase() : ''
+}
+
+/**
+ * What a file is from its name (not its path), in the kinds CodexUI previews: by its extension,
+ * or for a name without one, by the name itself ("Makefile"); null for any other file. The server
+ * previews by it, and the page names a file's kind by it whether or not the file can be previewed.
+ */
+export function madeFileKind(name: string): MadePreviewKind | null {
+  const extension = fileExtension(name)
+  return KIND_BY_EXTENSION.get(extension) ?? (extension ? null : KIND_BY_NAME.get(name.toLowerCase()) ?? null)
+}
+
 export type MadeItem = {
   /** The same for the same file from the same chat (or listed for the same task), so a preview can ask for it. */
   id: string

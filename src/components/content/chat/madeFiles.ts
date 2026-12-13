@@ -1,10 +1,10 @@
 import type { UiMessage } from '../../../types/codex'
-import type { MadeItem, MadePreviewKind } from '../../../types/made'
+import { fileExtension, madeFileKind, type MadeItem, type MadePreviewKind } from '../../../types/made'
 import { formatTimeAgo } from '../../../utils/relativeTime'
 
 /**
  * The files a chat made, as Duet shows them in its chat: a card under the reply of the turn that
- * made each one ("finance-sync-runner · Code · SH"), and links to them that open a preview. Cards
+ * made each one ("nagano-cars.html · Web page"), and links to them that open a preview. Cards
  * go to what a reply hands Jo (pages, documents, pictures, PDFs, text), not every source file a
  * coding turn writes: code gets a card only when the reply names it.
  */
@@ -12,9 +12,10 @@ import { formatTimeAgo } from '../../../utils/relativeTime'
 const SHOWN_KINDS = new Set<MadePreviewKind>(['markdown', 'html', 'image', 'svg', 'pdf', 'text'])
 const MAX_CARDS = 4
 
-const KIND_NAMES: Record<MadePreviewKind, string> = {
+/** What a file is, in a word, by how CodexUI shows it. */
+const KIND_WORDS: Record<MadePreviewKind, string> = {
   markdown: 'Document',
-  html: 'Page',
+  html: 'Web page',
   code: 'Code',
   text: 'Text',
   image: 'Picture',
@@ -22,34 +23,84 @@ const KIND_NAMES: Record<MadePreviewKind, string> = {
   pdf: 'PDF',
 }
 
-/** A page's site, as people say it: "cars.example.com". */
-export function madeSite(url: string): string {
-  try {
-    return new URL(url).hostname.replace(/^www\./u, '') || url
-  } catch {
-    return url
-  }
+function extensionWords(word: string, list: string): Array<[string, string]> {
+  return list.split(' ').map((extension) => [`.${extension}`, word])
+}
+
+/** Files CodexUI doesn't preview, or previews as text, that still have a word of their own. */
+const OTHER_KIND_WORDS = new Map<string, string>([
+  ...extensionWords('Document', 'doc docx rtf odt pages'),
+  ...extensionWords('Spreadsheet', 'csv tsv xls xlsx numbers ods'),
+  ...extensionWords('Slides', 'ppt pptx key odp'),
+  ...extensionWords('Audio', 'mp3 m4a wav aac flac ogg'),
+  ...extensionWords('Video', 'mp4 m4v mov webm mkv avi'),
+  ...extensionWords('Archive', 'zip tar gz tgz bz2 xz 7z rar'),
+])
+
+/** Words a chat may give for a kind besides the word itself and its formats ("Markdown", "PNG"). */
+const KIND_SYNONYMS = new Map<string, string>([
+  ['doc', 'Document'],
+  ['word document', 'Document'],
+  ['page', 'Web page'],
+  ['webpage', 'Web page'],
+  ['website', 'Web page'],
+  ['image', 'Picture'],
+  ['photo', 'Picture'],
+  ['script', 'Code'],
+  ['sheet', 'Spreadsheet'],
+  ['presentation', 'Slides'],
+])
+
+/** A file's kind in a word, from its name; null for a name that says nothing. */
+function kindWordOfName(name: string): string | null {
+  const other = OTHER_KIND_WORDS.get(fileExtension(name))
+  if (other) return other
+  const kind = madeFileKind(name)
+  return kind ? KIND_WORDS[kind] : null
+}
+
+/** Whether a piece of a chat's words for an item only names its kind: "Markdown", "A PNG image", "HTML page". */
+function namesKind(part: string, word: string): boolean {
+  const plain = part.toLowerCase().replace(/^(?:a|an|the)\s+/u, '')
+  if (plain === word.toLowerCase() || KIND_SYNONYMS.get(plain) === word) return true
+  const format = plain.replace(/\s+(?:file|document|doc|page|image|picture|photo)$/u, '')
+  return KIND_SYNONYMS.get(format) === word || (/^[a-z0-9]+$/u.test(format) && kindWordOfName(`file.${format}`) === word)
+}
+
+type KindFields = Pick<MadeItem, 'label' | 'preview'> & Partial<Pick<MadeItem, 'path' | 'url' | 'detail'>>
+
+/** The file's own name, since a chat may name what it listed in words. */
+function fileName(item: KindFields): string {
+  return item.path?.split('/').at(-1) || item.label
 }
 
 /**
- * "Page · HTML", "Code · SH", "PDF": what a file is, as Duet's file card says it, from its own
- * name, since a chat may name what it listed in words; a page online, its site.
+ * How a made item looks in its tile: a page online, else its file's kind by name whether or not
+ * CodexUI can preview it, so a code file outside the task's folders still looks like code.
  */
-export function madeFileType(item: Pick<MadeItem, 'label' | 'preview'> & Partial<Pick<MadeItem, 'path' | 'url'>>): string {
-  if (item.url) return madeSite(item.url)
-  const fileName = item.path?.split('/').at(-1) || item.label
-  const extension = fileName.includes('.') ? fileName.split('.').at(-1)!.toUpperCase() : ''
-  const name = item.preview ? KIND_NAMES[item.preview] : 'File'
-  return extension && extension !== name ? `${name} · ${extension}` : name
+export function madeTileKind(item: KindFields): MadePreviewKind | 'page' | 'file' {
+  if (item.url) return 'page'
+  return item.preview ?? madeFileKind(fileName(item)) ?? 'file'
 }
 
 /**
- * A row's second line in a Made list, as Duet's Make list says it: "Document · MD · 2 h ago", or
- * the chat's own words for what it listed ("PDF, 3 pages · yesterday").
+ * What a made item is, in a word, said once, then the chat's own words for it without the ones
+ * that only repeat that word: "Document", "Document · 2 lines" for what a chat listed as
+ * "Markdown, 2 lines", "PDF · 3 pages", "Web page · Live on Vercel". The word comes from the file's
+ * name, whether or not CodexUI can preview it, and never repeats its extension. Every place that
+ * says what an item is says it this way: a Made row, before when; the card under a task's row in
+ * Tasks; a file card under a reply; its preview.
  */
+export function madeKind(item: KindFields): string {
+  const word = item.url ? 'Web page' : kindWordOfName(fileName(item)) ?? (item.preview ? KIND_WORDS[item.preview] : 'File')
+  const words = (item.detail ?? '').split(/\s*·\s*|,\s+/u).map((part) => part.trim()).filter((part) => part && !namesKind(part, word))
+  return [word, words.join(', ')].filter(Boolean).join(' · ')
+}
+
+/** A row's second line in a Made list, as Duet's Make list says it: "Document · 2 h ago", "PDF · 3 pages · yesterday". */
 export function madeItemLine(item: MadeItem, nowMs: number): string {
   const when = item.atIso ? formatTimeAgo(item.atIso, nowMs) : ''
-  return [item.detail || madeFileType(item), when].filter(Boolean).join(' · ')
+  return [madeKind(item), when].filter(Boolean).join(' · ')
 }
 
 /**
@@ -66,13 +117,6 @@ export function latestMadeByTask(items: readonly MadeItem[]): Map<string, MadeIt
     if (!known || (item.atIso ?? '') > (known.atIso ?? '')) latest.set(item.todoId, item)
   }
   return latest
-}
-
-/** What a made item is, in a word, on the card under a task's row: the chat's own words, else "Document", "Page", "Picture", "PDF". */
-export function madeKind(item: Pick<MadeItem, 'detail' | 'url' | 'preview'>): string {
-  if (item.detail) return item.detail
-  if (item.url) return 'Page'
-  return item.preview ? KIND_NAMES[item.preview] : 'File'
 }
 
 /** A link's path names the file: the whole path, the part after `~`, or a relative path's end. */

@@ -3,11 +3,11 @@ import { computed, ref } from 'vue'
 import { ChevronDown, CodeXml, FileText, FileType, Globe, Image } from '@lucide/vue'
 import type { MadeItem } from '../../../types/made'
 import { madePreviewUrl, type MadeScope } from '../../../api/madeFiles'
-import { madeFileType, madeItemLine } from './madeFiles'
+import { madeItemLine, madeKind, madeTileKind } from './madeFiles'
 
 /**
  * A Made list's rows, as Duet's Make list shows them: a tile in the file's colour (a picture shows
- * itself, a page online its globe), the name, and what it is and when ("Document · MD · 2 h ago").
+ * itself, a page online its globe), the name, and what it is and when ("Document · 2 h ago").
  * Files a chat changed rather than made fold away under "Changed files". A tap opens the preview.
  */
 const props = defineProps<{
@@ -32,17 +32,13 @@ const groups = computed(() => [
 ])
 const failed = ref(new Set<string>())
 
-function tone(item: MadeItem): string {
-  return item.url ? 'page' : item.preview ?? 'file'
-}
-
 function picture(item: MadeItem): boolean {
   return (item.preview === 'image' || item.preview === 'svg') && !failed.value.has(item.id)
 }
 
 function icon(item: MadeItem) {
-  if (item.url) return Globe
-  return item.preview ? ICONS[item.preview] : FileText
+  const kind = madeTileKind(item)
+  return kind === 'page' ? Globe : kind === 'file' ? FileText : ICONS[kind]
 }
 
 function task(item: MadeItem): string {
@@ -74,8 +70,8 @@ function onPictureError(item: MadeItem): void {
           <button
             type="button"
             class="made-row"
-            :data-kind="tone(item)"
-            :aria-label="`Open ${item.label}, ${item.kind === 'changed' ? 'changed, ' : ''}${madeFileType(item)}`"
+            :data-kind="madeTileKind(item)"
+            :aria-label="`Open ${item.label}, ${item.kind === 'changed' ? 'changed, ' : ''}${madeKind(item)}`"
             data-made-row
             @click="emit('open', item)"
           >

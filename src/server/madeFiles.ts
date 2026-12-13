@@ -2,10 +2,10 @@ import { createHash } from 'node:crypto'
 import { constants } from 'node:fs'
 import { open, realpath, stat, type FileHandle } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
-import { basename, extname, isAbsolute, join, resolve, sep } from 'node:path'
+import { basename, isAbsolute, join, resolve, sep } from 'node:path'
 import type { TodoItem, TodoMade } from '../api/chatTasks'
 import type { Channel } from '../types/channels'
-import type { MadeItem, MadePreviewKind } from '../types/made'
+import { fileExtension, madeFileKind, type MadeItem, type MadePreviewKind } from '../types/made'
 import type { SchedulesSnapshot } from '../types/schedules'
 import { linkFallbackLabel } from '../utils/taskLinks'
 import { todoInScope } from '../utils/tasksView'
@@ -47,33 +47,6 @@ export const MAX_CHANNEL_CHATS = 24
 
 const TEXT_PREVIEWS = new Set<MadePreviewKind>(['markdown', 'code', 'html', 'text'])
 
-function extensions(kind: MadePreviewKind, list: string): Array<[string, MadePreviewKind]> {
-  return list.split(' ').map((extension) => [`.${extension}`, kind])
-}
-
-const PREVIEW_BY_EXTENSION = new Map<string, MadePreviewKind>([
-  ...extensions('markdown', 'md markdown mdown mkd mdx'),
-  ...extensions('html', 'html htm xhtml'),
-  ...extensions('text', 'txt text log csv tsv rst adoc org tex diff patch'),
-  ...extensions('code', [
-    'js mjs cjs jsx ts mts cts tsx json jsonc json5 ipynb css scss sass less vue svelte astro',
-    'py pyi rb go rs java kt kts scala swift m mm c h cc cpp cxx hpp hh cs fs php pl lua r jl dart',
-    'ex exs erl hrl hs clj cljs elm sh bash zsh fish ps1 bat cmd sql graphql gql proto yaml yml toml',
-    'ini cfg conf properties xml gradle cmake tf hcl nix zig vim el mk sol glsl wgsl',
-  ].join(' ')),
-  ...extensions('image', 'png jpg jpeg gif webp avif bmp ico'),
-  ['.svg', 'svg'],
-  ['.pdf', 'pdf'],
-])
-
-/** Files whose names alone say what they are. */
-const PREVIEW_BY_NAME = new Map<string, MadePreviewKind>([
-  ...['dockerfile', 'makefile', 'procfile', 'gemfile', 'rakefile', 'justfile', 'brewfile', 'vagrantfile', 'jenkinsfile']
-    .map((name): [string, MadePreviewKind] => [name, 'code']),
-  ...['readme', 'license', 'licence', 'changelog', 'notice', 'authors', 'contributing']
-    .map((name): [string, MadePreviewKind] => [name, 'text']),
-])
-
 const IMAGE_CONTENT_TYPES: Record<string, string> = {
   '.avif': 'image/avif',
   '.bmp': 'image/bmp',
@@ -109,13 +82,12 @@ function readString(value: unknown): string {
 
 /** How a file previews and the type it is served as; null for a type CodexUI does not preview. */
 export function previewOf(path: string): { kind: MadePreviewKind; contentType: string } | null {
-  const name = basename(path).toLowerCase()
-  const extension = extname(name)
-  const kind = PREVIEW_BY_EXTENSION.get(extension) ?? (extension ? undefined : PREVIEW_BY_NAME.get(name))
+  const name = basename(path)
+  const kind = madeFileKind(name)
   if (!kind) return null
   if (TEXT_PREVIEWS.has(kind)) return { kind, contentType: 'text/plain; charset=utf-8' }
   if (kind === 'pdf') return { kind, contentType: 'application/pdf' }
-  return { kind, contentType: IMAGE_CONTENT_TYPES[extension] ?? 'application/octet-stream' }
+  return { kind, contentType: IMAGE_CONTENT_TYPES[fileExtension(name)] ?? 'application/octet-stream' }
 }
 
 /** A path as an absolute, resolved one; relative paths are read from `cwd`. '' when it cannot be. */

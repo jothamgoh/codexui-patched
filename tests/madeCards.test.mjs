@@ -15,7 +15,7 @@ async function loadModule(path) {
   return import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].contents).toString('base64')}`)
 }
 
-const { changesShownAsMade, latestMadeByTask, madeCardsByMessage, madeFileType, madeItemForPath, madeItemLine, madeKind } = await loadModule('../src/components/content/chat/madeFiles.ts')
+const { changesShownAsMade, latestMadeByTask, madeCardsByMessage, madeItemForPath, madeItemLine, madeKind, madeTileKind } = await loadModule('../src/components/content/chat/madeFiles.ts')
 
 const DIR = '/Users/you/trip'
 const made = (label, preview, kind = 'made') => ({ id: `id-${label}`, kind, label, path: `${DIR}/${label}`, threadId: 'claude-1', atIso: null, preview })
@@ -58,25 +58,40 @@ test("a link finds its file in the chat's list by path, from home or relative to
   assert.equal(madeItemForPath(items, 'cars.html'), null, 'a relative path matches whole segments')
 })
 
-test('a file says what it is as Duet does', () => {
-  assert.equal(madeFileType({ label: 'nagano-cars.html', preview: 'html' }), 'Page · HTML')
-  assert.equal(madeFileType({ label: 'finance-sync-runner.sh', preview: 'code' }), 'Code · SH')
-  assert.equal(madeFileType({ label: 'brief.pdf', preview: 'pdf' }), 'PDF')
-  assert.equal(madeFileType({ label: 'Makefile', preview: 'code' }), 'Code')
-  assert.equal(madeFileType({ label: 'archive.zip', preview: null }), 'File · ZIP')
-})
-
-test("a listed file says what it is from its own name, a page online names its site, and a row adds when", () => {
-  assert.equal(madeFileType({ label: 'Car comparison', path: '/work/trip/cars.pdf', preview: 'pdf' }), 'PDF', 'the name a chat gave it hides no type')
-  assert.equal(madeFileType({ label: 'Car chart', path: '/work/trip/renders/cars.png', preview: 'image' }), 'Picture · PNG')
-  assert.equal(madeFileType({ label: 'Booking page', path: '', url: 'https://www.cars.example.com/plan', preview: null }), 'cars.example.com')
-  assert.equal(madeFileType({ label: 'Odd', path: '', url: 'not a url', preview: null }), 'not a url')
+test("a made item says its kind in words, once: a Made row and the card under a task's row alike", () => {
+  const listed = (detail, fields = {}) => ({ label: 'Tea haiku', path: '/work/tea-haiku.md', preview: 'markdown', detail, ...fields })
+  assert.equal(madeKind(listed('Markdown, 2 lines')), 'Document · 2 lines', "the chat's count stays; its word for the kind gives way to one word")
+  assert.equal(madeKind(listed('Markdown, 2 sentences')), 'Document · 2 sentences')
+  assert.equal(madeKind(listed('A Markdown file, 1,200 words')), 'Document · 1,200 words')
+  assert.equal(madeKind(listed('MD · 4 lines')), 'Document · 4 lines')
+  assert.equal(madeKind(listed('Document')), 'Document')
+  assert.equal(madeKind(listed('Markdown notes, 2 lines')), 'Document · Markdown notes, 2 lines', 'words that say more than the kind stay')
+  assert.equal(madeKind(listed('PDF, 3 pages')), 'Document · PDF, 3 pages', 'another kind is not its own, so it stays')
+  assert.equal(madeKind(listed('PDF, 3 pages', { label: 'Car comparison', path: '/work/trip/cars.pdf', preview: 'pdf' })), 'PDF · 3 pages')
+  assert.equal(madeKind(listed('PNG image, 1200 × 800', { label: 'Car chart', path: '/work/trip/cars.png', preview: 'image' })), 'Picture · 1200 × 800')
+  assert.equal(madeKind(listed('Rendered from the prices', { label: 'Car chart', path: '/work/trip/cars.png', preview: 'image' })), 'Picture · Rendered from the prices')
+  assert.equal(madeKind(listed('Live on Vercel', { label: 'Booking page', path: '', url: 'https://www.cars.example.com/plan', preview: null })), 'Web page · Live on Vercel')
+  assert.equal(madeKind(listed(null, { label: 'cars.example.com', path: '', url: 'https://cars.example.com/', preview: null })), 'Web page')
 
   const now = Date.parse('2026-12-12T12:00:00.000Z')
   const item = (fields) => ({ id: 'x', kind: 'made', label: 'trip-notes.md', path: '/work/trip/trip-notes.md', threadId: 'claude-1', todoId: 'todo-1', atIso: '2026-12-12T10:00:00.000Z', preview: 'markdown', ...fields })
-  assert.equal(madeItemLine(item({}), now), 'Document · MD · 2 h ago')
-  assert.equal(madeItemLine(item({ detail: 'PDF, 3 pages', atIso: '2026-12-11T09:00:00.000Z' }), now), 'PDF, 3 pages · yesterday', "a chat's own words replace the type")
-  assert.equal(madeItemLine(item({ atIso: null }), now), 'Document · MD', 'no time when the chat did not say')
+  assert.equal(madeItemLine(item({}), now), 'Document · 2 h ago', 'never the extension again')
+  assert.equal(madeItemLine(item({ detail: 'Markdown, 2 lines', atIso: '2026-12-11T09:00:00.000Z' }), now), 'Document · 2 lines · yesterday', 'a row says what the card says, then when')
+  assert.equal(madeItemLine(item({ atIso: null }), now), 'Document', 'no time when the chat did not say')
+})
+
+test("a file's kind comes from its name, whether or not CodexUI can preview it", () => {
+  const file = (label, preview, path = `/work/${label}`) => ({ label, path, preview })
+  assert.deepEqual([
+    file('nagano-cars.html', 'html'), file('finance-sync-runner.sh', 'code'), file('brief.pdf', 'pdf'), file('Makefile', 'code'),
+    file('chart.png', 'image'), file('logo.svg', 'svg'), file('notes.txt', 'text'), file('prices.csv', 'text'),
+    file('budget.xlsx', null), file('deck.key', null), file('archive.zip', null), file('memo.docx', null), file('blob.bin', null),
+  ].map(madeKind), ['Web page', 'Code', 'PDF', 'Code', 'Picture', 'Picture', 'Text', 'Spreadsheet', 'Spreadsheet', 'Slides', 'Archive', 'Document', 'File'])
+  // Outside the task's folders a file has no preview, yet it is still what its name says, in words and in its tile.
+  assert.equal(madeKind(file('ROUND-BRIEF.md', null)), 'Document')
+  assert.equal(madeKind(file('chatTasks.ts', null)), 'Code')
+  assert.deepEqual([file('chatTasks.ts', null), file('chart.png', null), file('blob.bin', null)].map(madeTileKind), ['code', 'image', 'file'])
+  assert.equal(madeTileKind({ label: 'Booking page', path: '', url: 'https://cars.example.com/', preview: null }), 'page')
 })
 
 test("a task chat's changes card folds away only when every file it lists shows as a Made card under the same reply", () => {
@@ -113,10 +128,9 @@ test("a task's row in Tasks shows the newest page, document or picture it made, 
   ]
   const latest = latestMadeByTask(items)
   assert.deepEqual([...latest].map(([todoId, made]) => [todoId, made.label, madeKind(made)]), [
-    ['xmas', 'shortlist.html', 'Page'],
-    ['car', 'Nagano car comparison', 'Page'],
+    ['xmas', 'shortlist.html', 'Web page'],
+    ['car', 'Nagano car comparison', 'Web page'],
   ], "a newer code file or a changed file doesn't take the card; a zip has none; the channel's own files belong to no row")
-  assert.equal(madeKind({ preview: 'markdown' }), 'Document')
-  assert.equal(madeKind({ preview: 'image' }), 'Picture')
-  assert.equal(madeKind({ preview: 'pdf', detail: 'PDF, 3 pages' }), 'PDF, 3 pages', "a chat's own words win")
+  assert.equal(madeKind({ label: 'christmas-ideas.md', preview: 'markdown' }), 'Document')
+  assert.equal(madeKind({ label: 'chart.png', preview: 'image' }), 'Picture')
 })

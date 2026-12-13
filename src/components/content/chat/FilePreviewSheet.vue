@@ -6,7 +6,7 @@ import { MAX_MADE_ASK_LENGTH, type MadeAskResult, type MadeItem } from '../../..
 import { askMadeChange, madePreviewUrl, type MadeAskScope, type MadeScope } from '../../../api/madeFiles'
 import DictationField from '../DictationField.vue'
 import { renderChatMarkdown } from './chatMarkdown'
-import { madeFileType } from './madeFiles'
+import { madeKind } from './madeFiles'
 
 /**
  * A file a chat made or changed, opened from its card or a link in a reply, or from a task's or
@@ -137,7 +137,7 @@ function openChat(result: MadeAskResult): void {
         </button>
         <div class="file-preview-heading">
           <p class="file-preview-title">{{ title }}</p>
-          <p v-if="item" class="file-preview-type">{{ item.detail || madeFileType(item) }}<template v-if="item.kind === 'changed'"> · changed by {{ askScope ? 'its chat' : 'this chat' }}</template></p>
+          <p v-if="item" class="file-preview-type">{{ madeKind(item) }}<template v-if="item.kind === 'changed'"> · changed by {{ askScope ? 'its chat' : 'this chat' }}</template></p>
         </div>
         <a v-if="item?.url" class="file-preview-close" :href="item.url" target="_blank" rel="noreferrer noopener" :aria-label="`Open ${item.label} in a new tab`">
           <ArrowUpRight aria-hidden="true" />

@@ -3,12 +3,12 @@ import { computed, ref } from 'vue'
 import { CodeXml, FileText, FileType, Globe, Image } from '@lucide/vue'
 import type { MadeItem } from '../../../types/made'
 import { madePreviewUrl } from '../../../api/madeFiles'
-import { madeFileType } from './madeFiles'
+import { madeKind, madeTileKind } from './madeFiles'
 
 /**
  * A file the chat made, under the reply of the turn that made it, as Duet's file card: a tile in
- * the file's colour (a picture shows itself), its name, and what it is ("Page · HTML"). A tap
- * opens its preview.
+ * the file's colour (a picture shows itself), its name, and what it is ("Web page"). A tap opens
+ * its preview.
  */
 const props = defineProps<{ item: MadeItem; threadId: string }>()
 const emit = defineEmits<{ open: [item: MadeItem] }>()
@@ -17,15 +17,16 @@ const ICONS = { markdown: FileText, html: Globe, code: CodeXml, text: FileText, 
 
 const picture = computed(() => props.item.preview === 'image' || props.item.preview === 'svg')
 const failed = ref(false)
-const icon = computed(() => (props.item.preview ? ICONS[props.item.preview] : FileText))
+const tile = computed(() => madeTileKind(props.item))
+const icon = computed(() => (tile.value === 'page' ? Globe : tile.value === 'file' ? FileText : ICONS[tile.value]))
 </script>
 
 <template>
   <button
     type="button"
     class="made-card"
-    :data-kind="item.preview ?? 'file'"
-    :aria-label="`Open ${item.label}, ${madeFileType(item)}`"
+    :data-kind="tile"
+    :aria-label="`Open ${item.label}, ${madeKind(item)}`"
     data-made-card
     @click="emit('open', item)"
   >
@@ -35,7 +36,7 @@ const icon = computed(() => (props.item.preview ? ICONS[props.item.preview] : Fi
     </span>
     <span class="made-card-text">
       <span class="made-card-name">{{ item.label }}</span>
-      <span class="made-card-type">{{ madeFileType(item) }}</span>
+      <span class="made-card-type">{{ madeKind(item) }}</span>
     </span>
   </button>
 </template>

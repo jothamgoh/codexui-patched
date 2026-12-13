@@ -20,6 +20,17 @@ import { formatTimeAgo } from './relativeTime'
 /** How many chats Recent lists before the rest go into their folders. */
 export const RECENT_CHAT_LIMIT = 6
 
+/** How many more chats each Show more under Recent lists: about a phone screen of rows. */
+const RECENT_CHAT_STEP = 10
+
+/** Show more lists the next chats under Recent; Show fewer folds it back to its first 6. */
+export type RecentStep = 'more' | 'fewer'
+
+/** Recent's limit after a Show more or a Show fewer. */
+export function nextRecentLimit(limit: number, step: RecentStep): number {
+  return step === 'more' ? limit + RECENT_CHAT_STEP : RECENT_CHAT_LIMIT
+}
+
 export type ChatRowState =
   | 'needs_ok'
   | 'needs_answer'
@@ -69,6 +80,12 @@ export type ChatsView = {
   running: ChatRow[]
   pinned: ChatRow[]
   recent: ChatRow[]
+  /**
+   * Recent's last row: `more` counts the chats past its limit, which wait in their folders until
+   * Show more lists them; `fewer` is whether it lists more than 6, so Show fewer can fold it back.
+   * Newest first lists every chat under Recent, so it has neither.
+   */
+  recentPaging: { more: number; fewer: boolean }
   folders: ChatsFolder[]
 }
 
@@ -93,6 +110,7 @@ export type ChatsViewInput = {
   /** Started tasks' chats. */
   taskThreadIds?: Iterable<string>
   organize?: ChatsOrganize
+  /** How many chats Recent lists while organized by folder: 6, then 10 more for each Show more. */
   recentLimit?: number
 }
 
@@ -201,6 +219,9 @@ export function buildChatsView(input: ChatsViewInput): ChatsView {
   }).sort((left, right) => timestampOrZero(right.updatedAtIso || right.createdAtIso) - timestampOrZero(left.updatedAtIso || left.createdAtIso))
   const recent = (organize === 'newest' ? rest : rest.slice(0, input.recentLimit ?? RECENT_CHAT_LIMIT)).map(restingRow)
   for (const entry of recent) listed.add(entry.threadId)
+  const recentPaging = organize === 'newest'
+    ? { more: 0, fewer: false }
+    : { more: rest.length - recent.length, fewer: recent.length > RECENT_CHAT_LIMIT }
 
   const folders: ChatsFolder[] = organize === 'newest' ? [] : input.groups.map((group) => {
     const threads = group.threads.filter(listable)
@@ -218,7 +239,7 @@ export function buildChatsView(input: ChatsViewInput): ChatsView {
     return { projectName: group.projectName, rows, counts, total: threads.length }
   })
 
-  return { needsYou, running, pinned, recent, folders }
+  return { needsYou, running, pinned, recent, recentPaging, folders }
 }
 
 /**

@@ -15,7 +15,7 @@ async function loadModule(path) {
   return import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].contents).toString('base64')}`)
 }
 
-const { buildChatsView, chatRowLine, chatsTabDot, filterChatRows, folderCountsLine, mergeSubsetOrder, RECENT_CHAT_LIMIT } = await loadModule('../src/utils/chatsView.ts')
+const { buildChatsView, chatRowLine, chatsTabDot, filterChatRows, folderCountsLine, mergeSubsetOrder, nextRecentLimit, RECENT_CHAT_LIMIT } = await loadModule('../src/utils/chatsView.ts')
 const { selectNotificationActivity } = await loadModule('../src/utils/notificationActivity.ts')
 const { formatTimeAgo } = await loadModule('../src/utils/relativeTime.ts')
 
@@ -110,6 +110,7 @@ test('sections come in Duet order: needs you, running, pinned, recent, then fold
   assert.deepEqual(ids(view.pinned), ['macos'])
   assert.equal(RECENT_CHAT_LIMIT, 6)
   assert.deepEqual(ids(view.recent), ['release', 'newsletters', 'rental', 'login', 'blog', 'disk'])
+  assert.deepEqual(view.recentPaging, { more: 6, fewer: false })
   assert.deepEqual(view.folders.map((folder) => [folder.projectName, ids(folder.rows)]), [
     ['web-app', ['css']],
     ['home', ['radar']],
@@ -161,7 +162,7 @@ test('rows say what they wait on or do, label task, channel and helper chats, an
 
 test('Chats lists only live states: no Done group, and a chat at rest says when it finished or failed, never Ready for review or Done', () => {
   const view = buildChatsView(scenario().input)
-  assert.deepEqual(Object.keys(view).sort(), ['folders', 'needsYou', 'pinned', 'recent', 'running'])
+  assert.deepEqual(Object.keys(view).sort(), ['folders', 'needsYou', 'pinned', 'recent', 'recentPaging', 'running'])
   const rows = [...view.needsYou, ...view.running, ...view.pinned, ...view.recent, ...view.folders.flatMap((folder) => folder.rows)]
   assert.deepEqual([...new Set(rows.map((row) => row.state))].sort(), ['decision', 'failed', 'finished', 'needs_ok', 'working'])
   for (const row of rows) assert.doesNotMatch(chatRowLine(row, NOW).state, /Ready for review|Done/u, row.threadId)
@@ -217,6 +218,85 @@ test('newest first lists every resting chat under Recent and no folders', () => 
   const view = buildChatsView({ ...scenario().input, organize: 'newest' })
   assert.deepEqual(view.folders, [])
   assert.deepEqual(ids(view.recent), ['release', 'newsletters', 'rental', 'login', 'blog', 'disk', 'apiDocs', 'radar', 'css', 'invoice', 'retry', 'packing'])
+})
+
+/**
+ * Recent's Show more: 25 chats at rest across 3 folders, an hour apart (c01 newest), two of them
+ * unread, plus a pinned chat, one replying and one waiting on an approval, which Recent never lists.
+ */
+function manyChats() {
+  const folderOrder = ['web-app', 'home', 'reports']
+  const resting = Array.from({ length: 25 }, (_, index) => {
+    const id = `c${String(index + 1).padStart(2, '0')}`
+    return thread(id, folderOrder[index % 3], 60 * (index + 1), { unread: id === 'c02' || id === 'c20' })
+  })
+  const all = [...resting, thread('pinned', 'home', 30), thread('replying', 'web-app', 1, { inProgress: true }), thread('waiting', 'reports', 5)]
+  const activity = selectNotificationActivity({
+    threads: all,
+    threadSources: {},
+    pendingRequests: [{ id: 7, method: 'item/commandExecution/requestApproval', threadId: 'waiting', receivedAtIso: minutesAgo(4), params: { command: 'npm test' } }],
+    history: [],
+    dismissedActivityByThreadId: {},
+  })
+  return {
+    restingIds: resting.map((entry) => entry.id),
+    allIds: all.map((entry) => entry.id),
+    input: {
+      chats: { activity, threads: all, liveSteps: {} },
+      groups: folderOrder.map((projectName) => ({ projectName, threads: all.filter((entry) => entry.projectName === projectName) })),
+      pinnedThreadIds: ['pinned'],
+    },
+  }
+}
+
+const listedIds = (view) => [...view.needsYou, ...view.running, ...view.pinned, ...view.recent, ...view.folders.flatMap((folder) => folder.rows)].map((row) => row.threadId)
+
+test('Recent lists the 6 newest chats at rest; each Show more lists the next 10, then the last few', () => {
+  const { restingIds, input } = manyChats()
+  const first = buildChatsView(input)
+  assert.deepEqual(ids(first.recent), restingIds.slice(0, 6))
+  assert.deepEqual(first.recentPaging, { more: 19, fewer: false })
+
+  const once = nextRecentLimit(RECENT_CHAT_LIMIT, 'more')
+  const second = buildChatsView({ ...input, recentLimit: once })
+  assert.deepEqual(ids(second.recent), restingIds.slice(0, 16), 'the next 10 newest, in order')
+  assert.deepEqual(second.recentPaging, { more: 9, fewer: true })
+
+  const third = buildChatsView({ ...input, recentLimit: nextRecentLimit(once, 'more') })
+  assert.deepEqual(ids(third.recent), restingIds, 'the last 9, and no Show more after them')
+  assert.deepEqual(third.recentPaging, { more: 0, fewer: true })
+  assert.deepEqual(third.folders.map((folder) => folder.rows.length), [0, 0, 0])
+})
+
+test('Show fewer folds Recent back to its first 6 and gives the rest back to their folders', () => {
+  const { input } = manyChats()
+  const expanded = nextRecentLimit(nextRecentLimit(RECENT_CHAT_LIMIT, 'more'), 'more')
+  assert.equal(nextRecentLimit(expanded, 'fewer'), RECENT_CHAT_LIMIT)
+  assert.deepEqual(buildChatsView({ ...input, recentLimit: nextRecentLimit(expanded, 'fewer') }), buildChatsView(input))
+})
+
+test('however far Recent goes, each chat is listed once and folder counts still cover every chat', () => {
+  const { allIds, input } = manyChats()
+  const everyChat = {
+    'web-app': { needsYou: 0, running: 1, unread: 0, total: 10 },
+    home: { needsYou: 0, running: 0, unread: 2, total: 9 },
+    reports: { needsYou: 1, running: 0, unread: 0, total: 9 },
+  }
+  for (const recentLimit of [6, 16, 26]) {
+    const view = buildChatsView({ ...input, recentLimit })
+    const listed = listedIds(view)
+    assert.equal(new Set(listed).size, listed.length, `Recent of ${String(recentLimit)} lists twice: ${listed.filter((id, index) => listed.indexOf(id) !== index).join(', ')}`)
+    assert.deepEqual([...listed].sort(), [...allIds].sort(), `Recent of ${String(recentLimit)} leaves out a chat`)
+    assert.equal(view.folders.flatMap((folder) => folder.rows).length, view.recentPaging.more, 'the chats Show more can list are the ones in folders')
+    assert.deepEqual(Object.fromEntries(view.folders.map((folder) => [folder.projectName, { ...folder.counts, total: folder.total }])), everyChat)
+  }
+})
+
+test('newest first lists every chat at rest under Recent, with no Show more or Show fewer', () => {
+  const { restingIds, input } = manyChats()
+  const view = buildChatsView({ ...input, organize: 'newest', recentLimit: nextRecentLimit(RECENT_CHAT_LIMIT, 'more') })
+  assert.deepEqual(ids(view.recent), restingIds)
+  assert.deepEqual(view.recentPaging, { more: 0, fewer: false })
 })
 
 test('filters keep the chats replying now, or the unread ones newest first with those read meanwhile', () => {

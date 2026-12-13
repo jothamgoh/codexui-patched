@@ -23,12 +23,21 @@ const root = fileURLToPath(new URL('..', import.meta.url))
 const template = (file) => parse(readFileSync(`${root}${file}`, 'utf8')).descriptor.template?.content ?? ''
 const ids = (rows) => rows.map((row) => row.id)
 
-test("a task's ⋯ has Rename, then Move while there is another channel, then the page's own rows", () => {
-  assert.deepEqual(ids(taskMenuRows({ channelCount: 3 })), ['rename', 'move'])
-  assert.deepEqual(ids(taskMenuRows({ channelCount: 1 })), ['rename'], 'nowhere to move it with Everything alone')
+test("a task's ⋯ has Rename and its note, then Move while there is another channel, then the page's own rows", () => {
+  assert.deepEqual(ids(taskMenuRows({ channelCount: 3, hasNote: true })), ['rename', 'note', 'move'])
+  assert.deepEqual(ids(taskMenuRows({ channelCount: 1, hasNote: true })), ['rename', 'note'], 'nowhere to move it with Everything alone')
   const own = [{ id: 'details', label: 'Details' }, { id: 'delete', label: 'Delete task', danger: true }]
-  assert.deepEqual(ids(taskMenuRows({ channelCount: 2, extra: own })), ['rename', 'move', 'details', 'delete'])
-  assert.equal(taskMenuRows({ channelCount: 1 })[0].renames, true, 'Rename asks for the name in the sheet, with the mic')
+  assert.deepEqual(ids(taskMenuRows({ channelCount: 2, hasNote: true, extra: own })), ['rename', 'note', 'move', 'details', 'delete'])
+  assert.equal(taskMenuRows({ channelCount: 1, hasNote: true })[0].renames, true, 'Rename asks for the name in the sheet, with the mic')
+})
+
+test('the title and note read as text: Rename and the note are in the ⋯, not a pencil or an "Add a note" on the page', () => {
+  const note = (hasNote) => taskMenuRows({ channelCount: 1, hasNote }).find((row) => row.id === 'note')
+  assert.equal(note(true).label, 'Edit note')
+  assert.equal(note(false).label, 'Add a note')
+  assert.equal(note(true).focuses, true, 'the note becomes a field on the page, and keeps the focus there as the sheet closes')
+  const brief = template('src/components/content/tasks/TaskBrief.vue')
+  assert.doesNotMatch(brief, /<Pencil\b|data-task-edit(?![\w-])|data-task-note-add/u, 'no pencil and no "Add a note" button on the page')
 })
 
 test('every task page has the ⋯: a started task’s conversation and the brief page of one not started or worked on in another chat', () => {

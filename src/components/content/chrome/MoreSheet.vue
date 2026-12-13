@@ -1,5 +1,5 @@
 <template>
-  <BottomSheet :open="open" :title="title" @update:open="setOpen">
+  <BottomSheet :open="open" :title="title" :return-focus="returnFocus" @update:open="setOpen">
     <div v-if="renaming" class="more-sheet-rename">
       <div class="more-sheet-rename-field" data-more-rename>
         <DictationField
@@ -54,7 +54,8 @@ import DictationField from '../DictationField.vue'
  * One row of a ⋯ sheet. `danger` draws it red, as Duet's Stop and a delete; `confirm` makes it wait
  * for a second tap, which the row asks for in those words ("Tap again to archive"); `opens` marks a
  * row that opens a page or another sheet, with a chevron; `renames` asks for a new name in the sheet
- * itself, which then answers with `rename` instead of `select`.
+ * itself, which then answers with `rename` instead of `select`; `focuses` marks a row that puts the
+ * caret in a field on the page, so closing the sheet leaves the focus there instead of on the ⋯.
  */
 export type MoreAction = {
   id: string
@@ -65,6 +66,7 @@ export type MoreAction = {
   confirm?: string
   opens?: boolean
   renames?: boolean
+  focuses?: boolean
 }
 
 /**
@@ -93,6 +95,8 @@ const emit = defineEmits<{
 
 const renaming = ref(false)
 const confirming = ref('')
+/** Closing gives the focus back to the ⋯, unless the row chosen put it in a field. */
+const returnFocus = ref(true)
 const draft = ref('')
 /** The rename field's mic is recording or transcribing: Save waits for its words. */
 const dictating = ref(false)
@@ -103,6 +107,7 @@ watch(() => props.open, (open) => {
   if (!open) return
   renaming.value = false
   confirming.value = ''
+  returnFocus.value = true
 })
 
 function setOpen(open: boolean): void {
@@ -126,6 +131,7 @@ function choose(action: MoreAction): void {
     return
   }
   confirming.value = ''
+  returnFocus.value = !action.focuses
   emit('select', action.id)
   setOpen(false)
 }

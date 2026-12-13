@@ -70,6 +70,13 @@ const askedHtml = computed(() => (askedOpen.value && props.asked
 
 // Edits save as each field loses focus, and as the page goes.
 onBeforeUnmount(() => briefRef.value?.saveText())
+
+/** The ⋯'s note row: the note becomes a field with its mic, scrolled into view. */
+function editNote(): void {
+  void briefRef.value?.editNote()
+}
+
+defineExpose({ editNote })
 </script>
 
 <style scoped>

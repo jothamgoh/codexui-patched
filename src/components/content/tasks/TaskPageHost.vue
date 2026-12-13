@@ -1,5 +1,6 @@
 <template>
   <TaskPage
+    ref="pageRef"
     :open="pageTodoId !== null"
     :todo="page.todo.value"
     :missing="page.missing.value"
@@ -25,7 +26,7 @@
     @copy-path="void copyText($event)"
     @delete="void remove()"
   />
-  <TaskMenu v-model:open="menuOpen" :todo="page.todo.value" :error="error" @failed="(_todoId, message) => { error = message }" />
+  <TaskMenu v-model:open="menuOpen" :todo="page.todo.value" :error="error" @select="onMenu" @failed="(_todoId, message) => { error = message }" />
   <!-- A task's sheets, opened from its ⋯ on any task page: the channel it moves to. -->
   <BottomSheet :open="sheetTodo !== null && taskSheet?.kind === 'move'" title="Move to another channel" @update:open="!$event && closeTaskSheet()">
     <ChannelList variant="sheet" picking :channels="channels" :selected-id="sheetTodo ? taskHome(sheetTodo, channels) : ''" @select="void moveTask($event)" />
@@ -103,6 +104,7 @@ const { channels } = useChannels()
 const error = ref('')
 /** The page's ⋯. */
 const menuOpen = ref(false)
+const pageRef = ref<InstanceType<typeof TaskPage> | null>(null)
 /** The task a task sheet is open for. */
 const sheetTodo = computed(() => todos.value.find((item) => item.id === taskSheet.value?.todoId) ?? null)
 /** A task asked for before the to-dos loaded, opened once they have. */
@@ -254,6 +256,11 @@ onBeforeUnmount(() => document.removeEventListener('click', onDocumentClick))
 
 function failed(cause: unknown, fallback: string): void {
   error.value = cause instanceof Error ? cause.message : fallback
+}
+
+/** The page's own rows in its ⋯: the note, which becomes a field on the page. */
+function onMenu(id: string): void {
+  if (id === 'note') pageRef.value?.editNote()
 }
 
 /** Why a task sheet's change failed: on the task's page when it shows, else on its conversation. */

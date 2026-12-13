@@ -21,59 +21,60 @@ const { createBriefEditor } = await loadModule('../src/components/content/tasks/
 function editorFor(fields = {}) {
   let todo = { id: 'car', text: 'Book the Nagano rental car', note: 'Your stay runs 23 to 30 Jan.', ...fields }
   const saved = []
-  const editor = createBriefEditor({ todo: () => todo, showTitle: () => true, save: (edit) => saved.push(edit) })
+  const editor = createBriefEditor({ todo: () => todo, save: (edit) => saved.push(edit) })
   return { editor, saved, change: (next) => { todo = { ...todo, ...next } } }
 }
 
-test("a task's page reads as text until Edit, which makes the title and note fields filled with the task", () => {
+test("a task's note reads as text until the ⋯'s note row makes it a field, filled with the note", () => {
   const { editor, saved } = editorFor()
-  assert.equal(editor.editing.value, false, 'read-only by default: no fields, so no mic buttons')
+  assert.equal(editor.editing.value, false, 'read-only by default: no field, so no mic button')
   editor.save()
   assert.deepEqual(saved, [], 'nothing saves while it only reads')
   editor.edit()
-  assert.deepEqual([editor.editing.value, editor.title.value, editor.note.value], [true, 'Book the Nagano rental car', 'Your stay runs 23 to 30 Jan.'])
+  assert.deepEqual([editor.editing.value, editor.note.value], [true, 'Your stay runs 23 to 30 Jan.'])
+  assert.equal(editor.title, undefined, 'the note alone: the title is renamed in the ⋯, never typed on the page')
 })
 
-test('Done saves what changed and reads again; nothing changed saves nothing; a blank title goes back', () => {
+test('Done saves a changed note and reads again; nothing changed saves nothing; an emptied note is cleared', () => {
   const { editor, saved } = editorFor()
   editor.edit()
   editor.finish()
   assert.deepEqual([saved, editor.editing.value], [[], false])
 
   editor.edit()
-  editor.title.value = '  Book the JR Fit at Iiyama  '
-  editor.note.value = ''
+  editor.note.value = '  Pick it up at Iiyama station.  '
   editor.finish()
-  assert.deepEqual(saved, [{ todoId: 'car', patch: { text: 'Book the JR Fit at Iiyama', note: null } }])
+  assert.deepEqual(saved, [{ todoId: 'car', patch: { note: 'Pick it up at Iiyama station.' } }])
   assert.equal(editor.editing.value, false)
 
   editor.edit()
-  editor.title.value = '   '
+  editor.note.value = '   '
   editor.save()
-  assert.equal(editor.title.value, 'Book the Nagano rental car', 'a blank title is never saved')
-  assert.equal(saved.length, 1)
+  assert.deepEqual(saved[1], { todoId: 'car', patch: { note: null } })
 })
 
-test('another task, or the page opening again, reads; a change from a chat is taken unless Jo is typing in that field', () => {
+test('another task, or the page opening again, reads; a change from a chat is taken unless Jo is typing in the note', () => {
   const { editor, change } = editorFor()
   editor.edit()
   editor.note.value = 'Half typed'
-  change({ text: 'Book the car', note: 'From the chat' })
-  editor.take('note', true)
-  editor.take('title', false)
-  assert.deepEqual([editor.title.value, editor.note.value], ['Book the car', 'Half typed'])
+  change({ note: 'From the chat' })
+  editor.take(true)
+  assert.equal(editor.note.value, 'Half typed')
+  editor.take(false)
+  assert.equal(editor.note.value, 'From the chat')
+  editor.note.value = 'Typed again'
   editor.reset()
   assert.deepEqual([editor.editing.value, editor.note.value], [false, 'From the chat'])
-  assert.equal(editor.typedTitle.value, 'Book the car', 'Start reads the title as it shows')
 })
 
-test("the brief's title and note fields, each a DictationField with its mic, exist only while editing", async () => {
+test("the brief's title always reads as text; its note is a DictationField with its mic only while the ⋯'s note row edits it", async () => {
   const { readFile } = await import('node:fs/promises')
   const source = await readFile(fileURLToPath(new URL('../src/components/content/tasks/TaskBrief.vue', import.meta.url)), 'utf8')
   const template = source.slice(source.indexOf('<template>'), source.lastIndexOf('</template>'))
   const fields = [...template.matchAll(/<DictationField\b[^>]*>/gu)].map((match) => match[0])
-  assert.equal(fields.length, 2, 'the title and the note')
-  for (const field of fields) assert.match(field, /v-if="editor\.editing\.value"/u, 'read-only by default, so the page reads as text, not as a form')
-  assert.match(template, /<h1 v-else class="task-title-text">\{\{ todo\.text \}\}<\/h1>/u)
-  assert.match(template, /data-task-edit\b/u, 'with an Edit action to turn them into fields')
+  assert.equal(fields.length, 1, 'the note alone: the ⋯ renames the title, in its sheet with the mic')
+  assert.match(fields[0], /v-if="editor\.editing\.value"/u, 'read-only by default, so the page reads as text, not as a form')
+  assert.match(fields[0], /label="Description"/u)
+  assert.match(template, /<h1 class="task-title-text">\{\{ todo\.text \}\}<\/h1>/u, 'the title is never a field on the page')
+  assert.match(source, /defineExpose\(\{[^}]*\beditNote\b/u, "the ⋯'s note row makes the note a field")
 })

@@ -92,8 +92,8 @@
                 <Play v-if="!runBusy" aria-hidden="true" />
                 {{ runBusy ? 'Starting…' : 'Run now' }}
               </button>
-              <button v-else-if="action === 'startNow'" type="button" class="task-primary is-secondary" :disabled="!typedTitle.trim()" title="Start now, before the chat that queued it does (⌘↩)" @click="startTask">Start now</button>
-              <button v-else type="button" class="task-primary" :disabled="!typedTitle.trim()" title="Start task (⌘↩)" @click="startTask">Start task</button>
+              <button v-else-if="action === 'startNow'" type="button" class="task-primary is-secondary" title="Start now, before the chat that queued it does (⌘↩)" @click="startTask">Start now</button>
+              <button v-else type="button" class="task-primary" title="Start task (⌘↩)" @click="startTask">Start task</button>
             </div>
           </div>
         </footer>
@@ -177,8 +177,6 @@ let confirmTimer: ReturnType<typeof setTimeout> | null = null
 const done = computed(() => Boolean(props.todo?.completedAtIso))
 /** Run now waits for its run: while it asks, and until a new chat for it starts. */
 const runBusy = computed(() => props.running || props.action === 'runStarting')
-/** The title as typed, so Start waits for one. */
-const typedTitle = computed(() => briefRef.value?.typedTitle ?? props.todo?.text ?? '')
 
 /** "3 updates" once the task has some; else the chat's latest line. */
 watch(() => [props.open, props.todo?.id] as const, async ([open], previous) => {
@@ -193,6 +191,13 @@ watch(() => [props.open, props.todo?.id] as const, async ([open], previous) => {
 function saveText(): void {
   briefRef.value?.saveText()
 }
+
+/** The ⋯'s note row: the note becomes a field with its mic. */
+function editNote(): void {
+  void briefRef.value?.editNote()
+}
+
+defineExpose({ editNote })
 
 function close(): void {
   saveText()
@@ -271,7 +276,7 @@ function onKeydown(event: KeyboardEvent): void {
   event.preventDefault()
   if (props.action === 'openChat') emit('openChat')
   else if (props.action === 'runNow' || props.action === 'runStarting') runNow()
-  else if (typedTitle.value.trim()) startTask()
+  else startTask()
 }
 
 /** Nothing is focused on the way in (a phone would open its keyboard); the page itself is, for the keys. */

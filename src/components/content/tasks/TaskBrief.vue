@@ -1,22 +1,8 @@
 <template>
   <div class="task-brief">
-    <!-- As Duet's page: the title and note read as text; Edit makes them fields, each with its mic. -->
-    <div v-if="showTitle" class="task-title" :class="{ 'is-editing': editor.editing.value }" data-task-title>
-      <DictationField
-        v-if="editor.editing.value"
-        ref="titleField"
-        v-model="editor.title.value"
-        wrap
-        label="Task"
-        rows="1"
-        placeholder="Task"
-        maxlength="500"
-        enterkeyhint="done"
-        @keydown.enter.exact.prevent="($event.target as HTMLTextAreaElement).blur()"
-        @blur="editor.save"
-        @busy-change="onDictation"
-      />
-      <h1 v-else class="task-title-text">{{ todo.text }}</h1>
+    <!-- As Duet's page: the title and note read as text. Rename and the note's edit are in the ⋯. -->
+    <div class="task-title" data-task-title>
+      <h1 class="task-title-text">{{ todo.text }}</h1>
       <button
         v-if="editor.editing.value"
         type="button"
@@ -27,11 +13,8 @@
       >
         Done
       </button>
-      <button v-else type="button" class="task-edit" aria-label="Edit the title and note" title="Edit" data-task-edit @click="startEditing('title')">
-        <Pencil aria-hidden="true" />
-      </button>
     </div>
-    <div class="task-note" :class="{ 'is-editing': editor.editing.value }">
+    <div v-if="editor.editing.value || todo.note" class="task-note" :class="{ 'is-editing': editor.editing.value }">
       <DictationField
         v-if="editor.editing.value"
         ref="noteField"
@@ -44,8 +27,7 @@
         @blur="editor.save"
         @busy-change="onDictation"
       />
-      <p v-else-if="todo.note" class="task-note-text">{{ todo.note }}</p>
-      <button v-else type="button" class="task-note-add" data-task-note-add @click="startEditing('note')">Add a note</button>
+      <p v-else class="task-note-text">{{ todo.note }}</p>
     </div>
     <div class="task-meta">
       <span v-if="noticed">{{ suggested ? 'Noticed' : 'Added' }} {{ noticed }}</span>
@@ -155,7 +137,7 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
-import { ArrowUpRight, CalendarDays, FileText, Globe, MessageCircle, Pencil } from '@lucide/vue'
+import { ArrowUpRight, CalendarDays, FileText, Globe, MessageCircle } from '@lucide/vue'
 import type { TodoItem, TodoLink } from '../../../api/chatTasks'
 import { isSuggestedTodo, taskTimeLabel, todoDue } from '../../../utils/inboxTasks'
 import { capitalized } from '../../../utils/relativeTime'
@@ -183,8 +165,9 @@ const STEP_STATE_WORDS: Record<Exclude<StepState, 'todo'>, string> = {
 }
 
 /**
- * A task's brief, as Duet's task page lists it: the title and description, read as text with an
- * Edit action that makes them fields (taskBriefEditor.ts), when it was noticed, who follows it and when it is due, its steps (taskSteps.ts:
+ * A task's brief, as Duet's task page lists it: the title and description, read as text (the ⋯'s
+ * Rename renames it, and its note row makes the note a field: editNote, taskBriefEditor.ts), when
+ * it was noticed, who follows it and when it is due, its steps (taskSteps.ts:
  * suggested, then what Claude is doing and did, ticked as its chat goes), a wavy line, the
  * decisions and updates behind it, and the chats, files and links it came from. The task page shows it for a task not
  * started; a started task's conversation shows it under "Details".
@@ -201,9 +184,7 @@ const props = withDefaults(defineProps<{
   followedBy?: { threadId: string; title: string } | null
   /** The chat a task waits on or runs in, which its row doesn't name: "Queued by Everything". */
   byChat?: { words: string; threadId: string; title: string } | null
-  /** Show the editable title; a started task's header shows it instead. */
-  showTitle?: boolean
-}>(), { chat: null, plan: null, resources: () => [], followedBy: null, byChat: null, showTitle: true })
+}>(), { chat: null, plan: null, resources: () => [], followedBy: null, byChat: null })
 
 const emit = defineEmits<{
   (event: 'save', edit: TaskEdit): void
@@ -211,12 +192,10 @@ const emit = defineEmits<{
   (event: 'copyPath', path: string): void
 }>()
 
-const editor = createBriefEditor({ todo: () => props.todo, showTitle: () => props.showTitle, save: (edit) => emit('save', edit) })
+const editor = createBriefEditor({ todo: () => props.todo, save: (edit) => emit('save', edit) })
 const dueOpen = ref(false)
 const copiedKey = ref('')
-const titleField = ref<InstanceType<typeof DictationField> | null>(null)
 const noteField = ref<InstanceType<typeof DictationField> | null>(null)
-const titleBox = () => titleField.value?.field() as HTMLTextAreaElement | null | undefined
 const noteBox = () => noteField.value?.field() as HTMLTextAreaElement | null | undefined
 let copiedTimer: ReturnType<typeof setTimeout> | null = null
 
@@ -244,22 +223,21 @@ async function reset(): Promise<void> {
 
 watch(() => props.todo.id, () => void reset(), { immediate: true })
 
-/** Edit turns the title and note into fields, and puts the caret in the one asked for. */
-async function startEditing(field: 'title' | 'note'): Promise<void> {
+/** The ⋯'s "Edit note" (or "Add a note"): the note becomes a field with its mic, the caret at its end, until Done. */
+async function editNote(): Promise<void> {
   editor.edit()
   await nextTick()
-  fit(titleBox())
-  fit(noteBox())
-  const box = field === 'title' ? titleBox() : noteBox()
-  box?.focus({ preventScroll: true })
-  box?.setSelectionRange(box.value.length, box.value.length)
+  const box = noteBox()
+  if (!box) return
+  fit(box)
+  box.scrollIntoView({ block: 'center' })
+  box.focus({ preventScroll: true })
+  box.setSelectionRange(box.value.length, box.value.length)
 }
 
-// A chat or another device may change the text while it shows; taken unless it is being typed in.
-watch(() => props.todo.text, () => editor.take('title', document.activeElement === titleBox()))
-watch(() => props.todo.note, () => editor.take('note', document.activeElement === noteBox()))
-// Each field grows with its text, typed, dictated or changed elsewhere.
-watch(editor.title, () => void nextTick(() => fit(titleBox())))
+// A chat or another device may change the note while it shows; taken unless it is being typed in.
+watch(() => props.todo.note, () => editor.take(document.activeElement === noteBox()))
+// The field grows with its text, typed, dictated or changed elsewhere.
 watch(editor.note, () => void nextTick(() => fit(noteBox())))
 
 /** Words dictated with the field unfocused never blur it, so they save when the mic is done. */
@@ -267,13 +245,10 @@ function onDictation(busy: boolean): void {
   if (!busy) editor.save()
 }
 
-/** Text and description save when they lose focus, on Done, and when the page closes. */
+/** The note saves when it loses focus, on Done, and when the page closes. */
 function saveText(): void {
   editor.save()
 }
-
-/** The title as it reads or is typed, so Start can wait for one. */
-const typedTitle = editor.typedTitle
 
 function linkKey(link: TodoLink): string {
   return `${link.kind}:${link.target}`
@@ -311,7 +286,7 @@ onBeforeUnmount(() => {
   if (copiedTimer) clearTimeout(copiedTimer)
 })
 
-defineExpose({ saveText, reset, typedTitle })
+defineExpose({ saveText, reset, editNote })
 </script>
 
 <style scoped>
@@ -320,48 +295,25 @@ defineExpose({ saveText, reset, typedTitle })
   flex-direction: column;
 }
 
-/* Read: the title as Duet's page has it, with Edit (a pencil) where Duet keeps its refresh. */
+/* The title at Duet's size and weight, measured on its screenshots: 20 px, medium, 28 px a line. Done shows by it while the note is edited. */
 .task-title {
   display: flex;
   align-items: flex-start;
   gap: 6px;
 }
 
-.task-title > :deep(.dictation-field) {
-  min-width: 0;
-  flex: 1;
-}
-
 .task-title-text {
   min-width: 0;
   flex: 1;
   margin: 0;
-  padding: 7px 0;
+  padding: 4px 0;
   color: var(--text-primary);
-  font-size: 23px;
+  font-size: 20px;
   font-weight: 500;
-  line-height: 1.25;
+  line-height: 28px;
   letter-spacing: -0.01em;
   overflow-wrap: anywhere;
   user-select: text;
-}
-
-.task-edit {
-  display: inline-flex;
-  width: 44px;
-  height: 44px;
-  flex: none;
-  align-items: center;
-  justify-content: center;
-  margin: 0 -10px 0 0;
-  border-radius: var(--radius-pill);
-  color: var(--text-tertiary);
-  -webkit-tap-highlight-color: transparent;
-}
-
-.task-edit svg {
-  width: 19px;
-  height: 19px;
 }
 
 .task-edit-done {
@@ -369,7 +321,7 @@ defineExpose({ saveText, reset, typedTitle })
   min-height: 34px;
   flex: none;
   align-items: center;
-  margin-top: 5px;
+  margin-top: 1px;
   padding: 0 14px;
   border-radius: var(--radius-pill);
   background: var(--surface-inverse);
@@ -390,35 +342,12 @@ defineExpose({ saveText, reset, typedTitle })
   user-select: text;
 }
 
-.task-note-add {
-  display: inline-flex;
-  min-height: 36px;
-  align-items: center;
-  color: var(--text-tertiary);
-  font-size: 15px;
-  -webkit-tap-highlight-color: transparent;
-}
-
-.task-edit:focus-visible,
-.task-edit-done:focus-visible,
-.task-note-add:focus-visible {
+.task-edit-done:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
 
-@media (hover: hover) and (pointer: fine) {
-  .task-edit:hover {
-    background: var(--surface-hover);
-    color: var(--text-primary);
-  }
-
-  .task-note-add:hover {
-    color: var(--text-secondary);
-  }
-}
-
-/* Edit: the text becomes fields in place, with CodexUI's mic at the right of each. */
-.task-title :deep([data-dictation-target]),
+/* Edit: the note becomes a field in place, with CodexUI's mic at its right. */
 .task-note :deep([data-dictation-target]) {
   width: 100%;
   min-width: 0;
@@ -431,16 +360,6 @@ defineExpose({ saveText, reset, typedTitle })
   color: var(--text-primary);
   resize: none;
   overflow: hidden;
-}
-
-.task-title :deep([data-dictation-target]) {
-  min-height: 44px;
-  padding-top: 7px;
-  padding-bottom: 7px;
-  font-size: 23px;
-  font-weight: 500;
-  line-height: 1.25;
-  letter-spacing: -0.01em;
 }
 
 .task-note {
@@ -459,18 +378,15 @@ defineExpose({ saveText, reset, typedTitle })
   margin-top: 0;
 }
 
-.task-title :deep([data-dictation-target]::placeholder),
 .task-note :deep([data-dictation-target]::placeholder) {
   color: var(--text-faint);
 }
 
-.task-title :deep([data-dictation-target]:focus-visible),
 .task-note :deep([data-dictation-target]:focus-visible) {
   outline: none;
   box-shadow: 0 2px 0 var(--border-strong);
 }
 
-.task-title :deep(.dictation-field-mic),
 .task-note :deep(.dictation-field-mic) {
   top: 0;
   right: -6px;
@@ -480,7 +396,6 @@ defineExpose({ saveText, reset, typedTitle })
   color: var(--text-tertiary);
 }
 
-.task-title :deep(.dictation-field-mic svg),
 .task-note :deep(.dictation-field-mic svg) {
   width: 20px;
   height: 20px;
@@ -865,13 +780,6 @@ defineExpose({ saveText, reset, typedTitle })
   .task-due:hover {
     background: var(--surface-hover);
     color: var(--text-primary);
-  }
-}
-
-@media (min-width: 768px) {
-  .task-title :deep([data-dictation-target]),
-  .task-title-text {
-    font-size: 24px;
   }
 }
 

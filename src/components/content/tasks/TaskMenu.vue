@@ -25,8 +25,9 @@ import { taskMenuRows } from './taskMenu'
 
 /**
  * A task's ⋯, the same on every task page, as Duet's: what the task is and where it lives at the
- * top, then Rename (in the sheet, with the mic) and Move to another channel (TaskPageHost's sheet).
- * A page adds its own rows after these (`extra`), which come back as `select`: a started task's
+ * top, then Rename (in the sheet, with the mic), its note and Move to another channel (TaskPageHost's
+ * sheet). The note row comes back as `select('note')`, for the page to make its note a field. A page
+ * adds its own rows after these (`extra`), which come back as `select` too: a started task's
  * conversation adds Details, its chat on its own and Delete. Why a change couldn't save comes back
  * as `failed`, for the page to say.
  */
@@ -51,7 +52,7 @@ const { openTaskSheet } = useTaskPage()
 
 const heading = computed(() => props.todo ? { title: props.todo.text, detail: channelById(taskHome(props.todo, channels.value))?.name ?? '' } : null)
 
-const actions = computed(() => taskMenuRows({ channelCount: channels.value.length, extra: props.extra }))
+const actions = computed(() => taskMenuRows({ channelCount: channels.value.length, hasNote: Boolean(props.todo?.note?.trim()), extra: props.extra }))
 
 function choose(id: string): void {
   const todo = props.todo

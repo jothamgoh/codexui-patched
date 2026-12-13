@@ -403,6 +403,7 @@
                   <template v-if="isTaskRoute && routeTodo" #before="{ brief }">
                     <p v-if="shownTaskError" class="task-action-error is-page" role="alert">{{ shownTaskError }}</p>
                     <TaskDetails
+                      ref="taskDetailsRef"
                       :todo="routeTodo"
                       :now="clockNow"
                       :threads="notificationThreads"
@@ -917,6 +918,8 @@ const pipPlaceInChat = ref<HTMLElement | null>(null)
 const pipPlaceInNewChat = ref<HTMLElement | null>(null)
 watchEffect(() => { pipPlace.value = pipPlaceInChat.value ?? pipPlaceInNewChat.value })
 const taskMenuOpen = ref(false)
+/** The started task's brief at the top of its conversation, whose note the ⋯ edits. */
+const taskDetailsRef = ref<InstanceType<typeof TaskDetails> | null>(null)
 /** Why marking a task done, saving or deleting it failed, shown on that task's page. */
 const taskActionError = ref<{ todoId: string; message: string } | null>(null)
 const shownTaskError = computed(() => taskActionError.value?.todoId === routeTodoId.value ? taskActionError.value.message : '')
@@ -1671,7 +1674,8 @@ const routeTaskMenuRows = computed<MoreAction[]>(() => [
 ])
 
 function onTaskMenuAction(id: string): void {
-  if (id === 'details') openRouteTaskDetails()
+  if (id === 'note') taskDetailsRef.value?.editNote()
+  else if (id === 'details') openRouteTaskDetails()
   else if (id === 'chat') openRouteTaskAsChat()
   else if (id === 'delete') void deleteRouteTask()
 }

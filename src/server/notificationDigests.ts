@@ -64,7 +64,7 @@ function bodyOf(segments: Segment[]): string {
  * "While you were away · 3 chats finished: A, B, C · 1 chat failed: D · Claude sign-in expired"
  * for everything quiet hours held back, or null when nothing was. A chat counts
  * once, by its newest outcome; `titles` gives chats their current names. One held push opens
- * where it would have; more open the inbox.
+ * where it would have; more open Chats.
  */
 export function composeAwaySummary(held: HeldPush[], titles: Record<string, string> = {}): CustomNotification | null {
   const newestFirst = [...held].sort((left, right) => (Date.parse(right.atIso) || 0) - (Date.parse(left.atIso) || 0))
@@ -88,7 +88,7 @@ export function composeAwaySummary(held: HeldPush[], titles: Record<string, stri
   return {
     title: 'While you were away',
     body: bodyOf(segments),
-    url: pushes.length === 1 ? pushes[0].url : '/#/?activity=all',
+    url: pushes.length === 1 ? pushes[0].url : '/#/chats',
     tag: AWAY_SUMMARY_TAG,
   }
 }

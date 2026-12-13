@@ -48,7 +48,7 @@ async function loadModules(...paths) {
 }
 
 const {
-  createCheckIns, checkInRunsIn, createCheckInRoutes, DEFAULT_CHECK_IN_RULE, DIGEST_TTL_MS, USER_WROTE_WAIT_MS,
+  createCheckIns, checkInRunsIn, createCheckInRoutes, DEFAULT_CHECK_IN_RULE, DIGEST_TTL_MS, USER_WROTE_WAIT_MS, MORNING_BRIEF_TITLE,
   CHECK_IN_NOTHING_REPLY, checkInPushBody, isNothingReply, parseCheckIn, parseChatMail,
   Scheduler, ScheduleStore, createProcessLease, ChatMailbox, TodoStore, createTodoTool,
   InboxService, InboxStore, INBOX_ALERT_METHOD, ChannelStore, ChannelService, createChannelRoutes,
@@ -196,6 +196,9 @@ async function setUp(t, { retryIntervalMs = 60_000 } = {}) {
   }
   /** The cards as the check-ins read them; a test can make the read fail. */
   const cards = { read: () => inbox.read() }
+  /** Quiet hours as a test sets them, off at first; and the summary they hold back, which the brief takes. */
+  const quiet = { enabled: false, from: '23:00', to: '08:00' }
+  const away = { summary: null, taken: 0 }
   const checkIns = createCheckIns({
     scheduler,
     channels,
@@ -204,6 +207,13 @@ async function setUp(t, { retryIntervalMs = 60_000 } = {}) {
     inbox: { read: () => cards.read() },
     lastUserWrite: (threadId) => mailbox.lastUserWrite(threadId),
     timeZone: () => SINGAPORE,
+    quietHours: () => quiet,
+    takeAwaySummary: async () => {
+      const summary = away.summary
+      away.summary = null
+      if (summary) away.taken += 1
+      return summary
+    },
     now: () => clock.now,
   })
   holder.checkIns = checkIns
@@ -250,7 +260,7 @@ async function setUp(t, { retryIntervalMs = 60_000 } = {}) {
     return params
   }
   const alerts = () => published.filter((entry) => entry.method === INBOX_ALERT_METHOD).map((entry) => entry.params.item.title)
-  return { directory, files, clock, todos, channels, channelStore, mailbox, scheduler, inbox, inboxStore, cards, checkIns, follower, listeners, published, calls, replying, logs, cleanups, emit, tickAt, runs, sent, channel, finish, alerts }
+  return { directory, files, clock, todos, channels, channelStore, mailbox, scheduler, inbox, inboxStore, cards, checkIns, follower, quiet, away, listeners, published, calls, replying, logs, cleanups, emit, tickAt, runs, sent, channel, finish, alerts }
 }
 
 /**
@@ -506,7 +516,7 @@ test("\"Nothing needs you right now.\" sends nothing; quiet hours hold a check-i
   assert.equal(turnAlerts(nothing, 'completed'), false)
   await delay(40)
   assert.deepEqual(router.pushes(), [])
-  assert.deepEqual(await router.history(), [], 'not in the bell either')
+  assert.deepEqual(await router.history(), [], 'not in the push history either')
 
   // Overnight quiet hours hold it, as any finished reply.
   router.quiet.on = true
@@ -619,7 +629,7 @@ test('a check-in that comes due waits while the user writes in its channel, up t
 test('a check-in starts switched off and never runs by itself until it is on; switched on, it runs at its time', async (t) => {
   const env = await setUp(t)
   const work = await env.channel('Work')
-  assert.deepEqual(await env.checkIns.read(work.id), { channelId: work.id, scheduleId: null, enabled: false, rule: DEFAULT_CHECK_IN_RULE })
+  assert.deepEqual(await env.checkIns.read(work.id), { channelId: work.id, scheduleId: null, enabled: false, rule: DEFAULT_CHECK_IN_RULE, prompt: null, atQuietHoursEnd: false })
   const set = await env.checkIns.set(work.id, { rule: AT_7_30 })
   assert.equal(set.enabled, false, 'set for the first time without enabled, it is off')
   for (const day of ['14', '15', '16']) await env.tickAt(`2026-12-${day}T07:30:00.050`)
@@ -675,28 +685,30 @@ test("a channel's check-in is read and set over HTTP, its rule checked, and ever
   const call = await openRoutes(env, t)
   const path = `/codex-api/channels/${work.id}/check-in`
 
-  assert.deepEqual(await call('GET', path), { status: 200, body: { data: { channelId: work.id, scheduleId: null, enabled: false, rule: DEFAULT_CHECK_IN_RULE } } })
+  assert.deepEqual(await call('GET', path), { status: 200, body: { data: { channelId: work.id, scheduleId: null, enabled: false, rule: DEFAULT_CHECK_IN_RULE, prompt: null, atQuietHoursEnd: false } } })
   assert.deepEqual(await call('GET', '/codex-api/channels/ch_000000000000/check-in'), { status: 404, body: { error: 'This channel no longer exists.' } })
   assert.equal((await call('GET', '/codex-api/channels/everything/check-in')).body.data.enabled, false, 'Everything has one too')
   const refused = await call('PUT', path, { enabled: true, rule: { kind: 'repeat', rrule: 'FREQ=MINUTELY' } })
   assert.equal(refused.status, 400)
   assert.match(refused.body.error, /hour/u, 'checkNewRule says why')
-  assert.deepEqual(await call('PUT', path, {}), { status: 400, body: { error: 'Send enabled, rule, or both.' } })
-  assert.deepEqual(await call('PUT', path, 'not json'), { status: 400, body: { error: 'Send the check-in as a JSON object: { enabled, rule }.' } })
+  assert.deepEqual(await call('PUT', path, {}), { status: 400, body: { error: 'Send enabled, rule, prompt or atQuietHoursEnd.' } })
+  assert.deepEqual(await call('PUT', path, 'not json'), { status: 400, body: { error: 'Send the check-in as a JSON object: { enabled, rule, prompt, atQuietHoursEnd }.' } })
   assert.deepEqual(await call('PUT', path, { enabled: 'yes' }), { status: 400, body: { error: 'enabled is true or false.' } })
+  assert.deepEqual(await call('PUT', path, { atQuietHoursEnd: 'yes' }), { status: 400, body: { error: 'atQuietHoursEnd is true or false.' } })
+  assert.deepEqual(await call('PUT', path, { prompt: 42 }), { status: 400, body: { error: 'prompt is text, or null for the default.' } })
   assert.deepEqual((await env.scheduler.read()).schedules, [], 'nothing was saved')
 
   const on = await call('PUT', path, { enabled: true, rule: AT_7_30 })
   assert.equal(on.status, 200)
   const { scheduleId } = on.body.data
-  assert.deepEqual(on.body.data, { channelId: work.id, scheduleId, enabled: true, rule: AT_7_30 })
+  assert.deepEqual(on.body.data, { channelId: work.id, scheduleId, enabled: true, rule: AT_7_30, prompt: null, atQuietHoursEnd: false })
   const [schedule] = (await env.scheduler.read()).schedules
   assert.deepEqual([schedule.id, schedule.owner, schedule.chat, schedule.notify, schedule.effort], [scheduleId, { kind: 'checkIn', channelId: work.id }, 'same', 'always', null])
   const events = () => env.published.filter((entry) => entry.method === SCHEDULES_UPDATED_METHOD)
   assert.deepEqual(events().at(-1).params.snapshot, await env.scheduler.read(), 'open pages hear of it')
 
   const off = await call('PUT', path, { enabled: false })
-  assert.deepEqual(off.body.data, { channelId: work.id, scheduleId, enabled: false, rule: AT_7_30 }, 'the time stays')
+  assert.deepEqual(off.body.data, { channelId: work.id, scheduleId, enabled: false, rule: AT_7_30, prompt: null, atQuietHoursEnd: false }, 'the time stays')
   assert.equal(events().at(-1).params.snapshot.schedules[0].enabled, false)
   assert.equal((await env.scheduler.read()).schedules.length, 1, 'one check-in per channel')
   assert.deepEqual(await call('DELETE', path), { status: 404, body: { unhandled: true } })
@@ -711,7 +723,7 @@ test('Run now runs a check-in at once, switched off or never set, and refuses wh
   const first = await call('POST', `/codex-api/channels/${work.id}/check-in/run`)
   assert.equal(first.status, 200)
   assert.deepEqual([first.body.data.run.trigger, first.body.data.run.status, first.body.data.run.occurrenceIso], ['manual', 'waiting', sgtIso('2026-12-14T14:37:00')])
-  assert.deepEqual(first.body.data.checkIn, { channelId: work.id, scheduleId: first.body.data.run.scheduleId, enabled: false, rule: DEFAULT_CHECK_IN_RULE }, 'never set: it is made, off')
+  assert.deepEqual(first.body.data.checkIn, { channelId: work.id, scheduleId: first.body.data.run.scheduleId, enabled: false, rule: DEFAULT_CHECK_IN_RULE, prompt: null, atQuietHoursEnd: false }, 'never set: it is made, off')
   await eventually(() => assert.equal(env.sent().length, 1))
   assert.match(env.sent()[0].text, /^\[Check-in\] Mon 14 Dec, 2:37 PM\n/u)
   assert.deepEqual(await call('POST', `/codex-api/channels/${work.id}/check-in/run`), { status: 409, body: { error: 'Its last run is still going.' } })
@@ -768,6 +780,127 @@ test("a check-in whose channel went without it, as in another CodexUI process, i
   assert.deepEqual(env.sent(), [])
 })
 
+// ── The morning brief ───────────────────────────────────────────────────────
+
+const AT_6_45 = { kind: 'repeat', rrule: 'FREQ=DAILY;BYHOUR=6;BYMINUTE=45' }
+const BRIEF_CHAT = 'claude-everything-chat'
+
+test("the morning brief is switched on once: Everything's check-in, daily at 8:00 AM as quiet hours end; switching it off sticks", async (t) => {
+  const env = await setUp(t)
+  await env.channel('Everything')
+  const made = await env.checkIns.applyBriefDefault()
+  assert.deepEqual([made.owner, made.enabled, made.atQuietHoursEnd, made.rule], [{ kind: 'checkIn', channelId: 'everything' }, true, true, DEFAULT_CHECK_IN_RULE])
+  assert.deepEqual(await env.checkIns.read('everything'), { channelId: 'everything', scheduleId: made.id, enabled: true, rule: DEFAULT_CHECK_IN_RULE, prompt: null, atQuietHoursEnd: true })
+  await env.tickAt('2026-12-14T08:00:00.050')
+  await eventually(() => assert.equal(env.sent().length, 1))
+  assert.match(env.sent()[0].text, /^\[Check-in\] Mon 14 Dec, 8:00 AM\nThis is the scheduled check-in for “Everything”/u)
+  await env.finish(BRIEF_CHAT)
+
+  // Jo switches it off: the next start leaves it off, and it never runs by itself again.
+  await env.checkIns.set('everything', { enabled: false })
+  assert.equal(await env.checkIns.applyBriefDefault(), null)
+  assert.equal((await env.checkIns.read('everything')).enabled, false)
+  await env.tickAt('2026-12-15T08:00:00.050')
+  assert.equal((await env.runs()).length, 1)
+
+  // A brief Jo set before the default came stays as he set it.
+  const before = await setUp(t)
+  await before.checkIns.set('everything', { rule: AT_7_30 })
+  assert.equal(await before.checkIns.applyBriefDefault(), null)
+  assert.deepEqual(await before.checkIns.read('everything').then(({ enabled, rule, atQuietHoursEnd }) => [enabled, rule, atQuietHoursEnd]), [false, AT_7_30, false])
+})
+
+test('a check-in that comes when quiet hours end moves with them, at 8:00 AM while they are off; one at a set time stays', async (t) => {
+  const env = await setUp(t)
+  const rrule = async () => (await env.checkIns.read('everything')).rule.rrule
+  await env.checkIns.set('everything', { enabled: true, atQuietHoursEnd: true })
+  assert.equal(await rrule(), 'FREQ=DAILY;BYHOUR=8;BYMINUTE=0', 'quiet hours are off: 8:00 AM')
+
+  Object.assign(env.quiet, { enabled: true, from: '23:30', to: '07:15' })
+  await env.checkIns.quietHoursChanged()
+  assert.equal(await rrule(), 'FREQ=DAILY;BYHOUR=7;BYMINUTE=15')
+  // Days picked while it follows quiet hours keep their days and take quiet hours' time.
+  await env.checkIns.set('everything', { rule: { kind: 'repeat', rrule: 'FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR;BYHOUR=9;BYMINUTE=0' } })
+  assert.equal(await rrule(), 'FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR;BYHOUR=7;BYMINUTE=15')
+  env.quiet.enabled = false
+  await env.checkIns.quietHoursChanged()
+  assert.equal(await rrule(), 'FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR;BYHOUR=8;BYMINUTE=0')
+
+  // A set time stays where Jo put it whatever quiet hours do.
+  await env.checkIns.set('everything', { atQuietHoursEnd: false, rule: AT_6_45 })
+  Object.assign(env.quiet, { enabled: true, to: '09:00' })
+  await env.checkIns.quietHoursChanged()
+  assert.deepEqual(await env.checkIns.read('everything').then(({ rule, atQuietHoursEnd }) => [rule, atQuietHoursEnd]), [AT_6_45, false])
+  const refused = await env.checkIns.set('everything', { atQuietHoursEnd: true, rule: { kind: 'repeat', rrule: 'FREQ=MINUTELY' } }).catch((error) => error.message)
+  assert.match(refused, /hour/u, 'a rule the scheduler refuses is refused, not quietly replaced')
+})
+
+test("the user's own wishes for a check-in reach its [Check-in] part, which stays one part", async (t) => {
+  const env = await setUp(t)
+  const work = await env.channel('Work')
+  const set = await env.checkIns.set(work.id, { enabled: true, prompt: '  Include my calendar; skip job radar.  ' })
+  assert.equal(set.prompt, 'Include my calendar; skip job radar.')
+  await env.checkIns.runNow(work.id)
+  await eventually(() => assert.equal(env.sent().length, 1))
+  const { text } = env.sent()[0]
+  assert.ok(text.includes('No check-in has run before, so this covers the last 24 hours. The user\'s own wishes for this check-in, in their words: “Include my calendar; skip job radar.” Follow them over the steps below where the two differ.\n'), text)
+  assert.deepEqual(parseChatMail(text).map((part) => part.kind), ['checkIn'])
+  await env.finish(work.threadId)
+
+  assert.equal((await env.checkIns.set(work.id, { prompt: '' })).prompt, null, 'cleared')
+  env.clock.now = sgt('2026-12-13T10:00:00')
+  await env.checkIns.runNow(work.id)
+  await eventually(() => assert.equal(env.sent().length, 2))
+  assert.equal(env.sent()[1].text.includes('wishes'), false)
+})
+
+test("the morning brief tells what quiet hours held back in place of their summary, when it comes as they end", async (t) => {
+  const env = await setUp(t)
+  await env.channel('Everything')
+  const work = await env.channel('Work')
+  await env.checkIns.applyBriefDefault()
+  const summary = { title: 'While you were away', body: '3 chats finished: Blog post, Tax form, CPU check · 1 chat failed: Backup', url: '/#/chats', tag: 'codexui-away-summary' }
+
+  env.clock.now = sgt('2026-12-14T07:59:00')
+  assert.equal(await env.checkIns.takesAway(), true, 'due within two minutes')
+  env.clock.now = sgt('2026-12-14T12:00:00')
+  assert.equal(await env.checkIns.takesAway(), false, 'not due for hours: the summary goes out itself')
+
+  env.away.summary = summary
+  await env.tickAt('2026-12-15T08:00:00.050')
+  await eventually(() => assert.equal(env.sent().length, 1))
+  assert.ok(env.sent()[0].text.includes('The user\'s quiet hours just ended. Instead of a separate summary, this check-in tells them what happened while they were away: 3 chats finished: Blog post, Tax form, CPU check · 1 chat failed: Backup.'))
+  assert.ok(env.sent()[0].text.includes('- Mention what happened while they were away only where it needs them.\n'))
+  assert.equal(env.away.taken, 1)
+
+  // Another channel's check-in never takes it.
+  env.away.summary = summary
+  await env.checkIns.runNow(work.id)
+  await eventually(() => assert.equal(env.sent().length, 2))
+  assert.deepEqual([env.away.taken, env.sent()[1].text.includes('away')], [1, false])
+})
+
+test('the morning brief\'s push is its greeting with its first line, by the hour it was due; a failed one says Morning brief', async (t) => {
+  const env = await setUp(t)
+  await env.channel('Everything')
+  const router = await openRouter(env, t)
+  await env.checkIns.applyBriefDefault()
+  await env.tickAt('2026-12-14T08:00:00.050')
+  const morning = await env.finish(BRIEF_CHAT, { reply: 'Two things need you: the rental car and the insurance.\n\n- [Book the car](#/?todo=1): pick one.' })
+  assert.deepEqual(morning[RUN_TURN_TAG], { notify: 'always', title: 'Good morning', body: 'Two things need you: the rental car and the insurance.' })
+  await eventually(() => assert.deepEqual(router.pushes(), [['Good morning', 'Two things need you: the rental car and the insurance.']]))
+
+  env.clock.now = sgt('2026-12-14T14:37:00')
+  await env.checkIns.runNow('everything')
+  const afternoon = await env.finish(BRIEF_CHAT, { reply: 'One thing needs you: the visa form.' })
+  assert.equal(afternoon[RUN_TURN_TAG].title, 'Good afternoon', 'run by hand after lunch')
+
+  await env.tickAt('2026-12-15T08:00:00.050')
+  const failed = await env.finish(BRIEF_CHAT, { status: 'failed', error: 'Claude hit its usage limit.', reply: '' })
+  assert.equal(failed[RUN_TURN_TAG].title, MORNING_BRIEF_TITLE)
+  await eventually(() => assert.deepEqual(router.pushes().at(-1), ['Failed · Morning brief', 'Claude hit its usage limit.']))
+})
+
 // ── The words ───────────────────────────────────────────────────────────────
 
 test('a [Check-in] part reads back as a check-in with its time, alone or with other mail; one the user typed shows as typed', () => {
@@ -808,4 +941,12 @@ test('the bridge runs check-ins: their owner is added, start and card alerts ask
   assert.ok(shared.indexOf('scheduler.addOwner(checkIns.owner)') < shared.indexOf('scheduler.start()'), 'the owner is added before the scheduler starts')
   assert.match(source, /const handleCheckInRoute = createCheckInRoutes\(shared\.checkIns\)/u)
   assert.match(source, /if \(await handleCheckInRoute\(req, res, url\)\) return/u)
+  // The morning brief: quiet hours' times and summary reach it, and it is switched on once, after the scheduler starts.
+  assert.ok(call('createCheckIns({').includes('quietHours: () => readQuietHours(getCodexHomeDir()),'))
+  assert.ok(call('createCheckIns({').includes('takeAwaySummary: () => awaySummary.take(),'))
+  assert.ok(shared.indexOf('.then(() => checkIns.applyBriefDefault())') > shared.indexOf('.then(() => scheduler.start())'), 'the brief is switched on once the scheduler holds the schedules')
+  assert.match(source, /middleware\.morningBrief = shared\.morningBrief/u)
+  const quiet = await readFile(new URL('../src/server/notificationScheduler.ts', import.meta.url), 'utf8')
+  assert.match(quiet, /brief: bridge\.morningBrief,/u, 'quiet hours ask the brief before they send their summary')
+  assert.match(quiet, /bridge\.morningBrief\.useQuietHours\(scheduler\)/u, 'and hand it their summary to take')
 })

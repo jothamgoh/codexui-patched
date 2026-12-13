@@ -3,9 +3,9 @@ import { computed } from 'vue'
 import type { ChannelColor, ChannelIcon } from '../../../types/channels'
 
 /**
- * The top of a channel's first reply of the day, as Duet opens its morning message: a small
- * hand-drawn picture for the channel (a plane for a trip, a sun for Everything) in the channel's
- * colour, then the greeting in bold.
+ * The top of a check-in's reply, as Duet opens its morning brief: a small hand-drawn picture for
+ * the channel (a plane for a trip, a sun for Everything) in the channel's colour, then the greeting
+ * in bold (checkInGreetings).
  */
 const props = defineProps<{ greeting: string; icon: ChannelIcon; color: ChannelColor }>()
 

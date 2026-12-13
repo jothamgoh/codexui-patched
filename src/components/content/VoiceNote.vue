@@ -18,7 +18,7 @@ import VoiceCommandMic from './VoiceCommandMic.vue'
 
 /**
  * What a voice command heard, optionally with a mic to say it again. Shared by
- * the panel (whose header has its own mic) and the voice choosers.
+ * Chats (whose header has its own mic) and the voice choosers.
  */
 withDefaults(defineProps<{ lead?: string; heard?: string; note?: string; mic?: boolean }>(), { lead: '', heard: '', note: '', mic: true })
 const emit = defineEmits<{ (event: 'result', response: VoiceCommandResponse): void }>()

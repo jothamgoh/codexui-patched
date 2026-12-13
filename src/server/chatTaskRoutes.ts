@@ -1,7 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { MAX_THREAD_DONE_BATCH, THREAD_DONE_UPDATED_METHOD, TODOS_UPDATED_METHOD, type TodoItem } from '../api/chatTasks'
+import { TODOS_UPDATED_METHOD, type TodoItem } from '../api/chatTasks'
 import { EVERYTHING_CHANNEL_ID } from '../types/channels'
-import type { ThreadDoneStore } from './threadDoneStore'
 import { duplicateKey, parseNewTodo, parseTodoPatch, TodoInputError, type NewTodo, type TodoStore } from './todoStore'
 import type { StartedTask, StartTaskInput } from './todoTool'
 
@@ -21,7 +20,6 @@ export type PageTaskStarts = {
 }
 
 type ChatTaskRouteOptions = {
-  threadDone: ThreadDoneStore
   todos: TodoStore
   emitLocalNotification: (method: string, params: unknown) => void
   /** Whether a channel has this id, for a to-do added in a channel's Tasks view. */
@@ -53,29 +51,6 @@ function decodeTodoId(segment: string): string {
   } catch {
     return ''
   }
-}
-
-/**
- * A thread-done PATCH: `{ threadId, done }` for one chat or `{ threadIds, done }` for up to
- * MAX_THREAD_DONE_BATCH, as trimmed, distinct ids; or what is wrong with it.
- */
-function readThreadDonePatch(value: unknown): { threadIds: string[]; done: boolean } | { error: string } {
-  const body = asRecord(value)
-  const done = body?.done
-  if (body?.threadIds === undefined) {
-    const threadId = typeof body?.threadId === 'string' ? body.threadId.trim() : ''
-    if (!threadId || typeof done !== 'boolean') return { error: 'threadId and done (true or false) are required, or threadIds for several chats.' }
-    return { threadIds: [threadId], done }
-  }
-  if (body.threadId !== undefined) return { error: 'Send threadId or threadIds, not both.' }
-  const list = body.threadIds
-  if (!Array.isArray(list) || list.length === 0 || list.length > MAX_THREAD_DONE_BATCH) {
-    return { error: `threadIds must list 1 to ${MAX_THREAD_DONE_BATCH.toString()} chat ids.` }
-  }
-  const threadIds = list.map((entry: unknown) => typeof entry === 'string' ? entry.trim() : '')
-  if (threadIds.includes('')) return { error: 'Every entry of threadIds must be a chat id.' }
-  if (typeof done !== 'boolean') return { error: 'done must be true or false.' }
-  return { threadIds: [...new Set(threadIds)], done }
 }
 
 /** A new to-do's channel: null for Everything, else a channel that exists. */
@@ -114,7 +89,7 @@ async function readJsonBody(req: IncomingMessage): Promise<unknown> {
  * broadcasts it to open pages. Resolves false for any other request.
  */
 export function createChatTaskRoutes(options: ChatTaskRouteOptions) {
-  const { threadDone, todos, emitLocalNotification, channelExists, starts } = options
+  const { todos, emitLocalNotification, channelExists, starts } = options
 
   /**
    * POST /codex-api/todos/start: `{ todoId }` starts a task the user has, or `{ text, note?,
@@ -202,21 +177,6 @@ export function createChatTaskRoutes(options: ChatTaskRouteOptions) {
   }
 
   return async (req: IncomingMessage, res: ServerResponse, url: URL): Promise<boolean> => {
-    if (url.pathname === '/codex-api/thread-done' && req.method === 'GET') {
-      sendJson(res, 200, { data: await threadDone.read() })
-      return true
-    }
-    if (url.pathname === '/codex-api/thread-done' && req.method === 'PATCH') {
-      const patch = readThreadDonePatch(await readJsonBody(req))
-      if ('error' in patch) {
-        sendJson(res, 400, { error: patch.error })
-        return true
-      }
-      const state = await threadDone.setDone(patch.threadIds, patch.done)
-      emitLocalNotification(THREAD_DONE_UPDATED_METHOD, state)
-      sendJson(res, 200, { data: state })
-      return true
-    }
     try {
       return await handleTodoRoute(req, res, url)
     } catch (error) {

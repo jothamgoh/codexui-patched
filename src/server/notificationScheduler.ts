@@ -6,6 +6,7 @@ import { homedir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { NOTIFICATION_SCHEDULE_PATH, type NotificationSchedule } from '../api/notificationSettings'
 import { activityThreadTitle } from '../utils/notificationActivity'
+import type { MorningBriefLink } from './checkIns'
 import { composeAwaySummary, type HeldPush } from './notificationDigests'
 import { applySchedulePatch, isQuietAt, minuteOfDay, NOTIFICATION_SCHEDULE_STATE_FILE, readStoredSchedule, ScheduleInputError } from './notificationSchedule'
 import { flagThreads } from './voice/voiceContext'
@@ -26,6 +27,8 @@ const MINUTE_MS = 60_000
 const MINUTE_SLACK_MS = 50
 /** The first check waits for the chat backends to start, so a summary sent then names chats by their current titles. */
 const DEFAULT_START_DELAY_MS = 30_000
+/** How long quiet hours' summary waits for the morning brief that takes it over before it goes out anyway. */
+export const BRIEF_WAIT_MS = 15 * MINUTE_MS
 const HELD_KINDS: ReadonlySet<string> = new Set<HeldPush['kind']>(['finished', 'failed', 'alert'])
 
 type ScheduleState = {
@@ -45,6 +48,12 @@ export type NotificationSchedulerOptions = {
   startDelayMs?: number
   timers?: Timers
   log?: (line: string) => void
+  /**
+   * The morning brief. When it sends its message just as quiet hours end, it tells what they held
+   * back (it takes the summary with takeAwaySummary), so there is one push, not two; the summary
+   * waits up to BRIEF_WAIT_MS for it. It also hears quiet hours change, since it comes when they end.
+   */
+  brief?: { takesAway: () => Promise<boolean>; quietHoursChanged: () => Promise<void> }
 }
 
 export type NotificationScheduler = {
@@ -52,6 +61,11 @@ export type NotificationScheduler = {
   isQuiet: () => boolean
   /** Keeps a push quiet hours held back, for the one summary when they end. */
   hold: (push: HeldPush) => void
+  /**
+   * Once quiet hours are over, takes what they held back as their one summary, which then never
+   * goes out: the morning brief tells it instead. Null while quiet, or when nothing was held.
+   */
+  takeAwaySummary: () => Promise<CustomNotification | null>
   /** GET and PUT /codex-api/notifications/schedule. */
   handleRequest: (req: IncomingMessage, res: ServerResponse, next: () => void) => void
   /** One check of the clock; the timer runs it every minute. */
@@ -158,8 +172,10 @@ export function createNotificationScheduler(options: NotificationSchedulerOption
     return write
   }
 
-  const sendAwaySummary = async (): Promise<void> => {
+  /** Takes every held push, saved as taken, and words them as one summary; null when none were held. */
+  const takeHeld = async (): Promise<{ count: number; summary: CustomNotification | null }> => {
     const held = state.held
+    if (held.length === 0) return { count: 0, summary: null }
     state.held = []
     try {
       await persist()
@@ -169,16 +185,47 @@ export function createNotificationScheduler(options: NotificationSchedulerOption
       throw error
     }
     const titles = await options.readChatTitles().catch(() => ({}))
-    const summary = composeAwaySummary(held, titles)
+    return { count: held.length, summary: composeAwaySummary(held, titles) }
+  }
+
+  const pushes = (count: number): string => `${count.toString()} held push${count === 1 ? '' : 'es'}`
+
+  const sendAwaySummary = async (): Promise<void> => {
+    const { count, summary } = await takeHeld()
+    if (count === 0) return
     if (summary) await options.send(summary)
-    log(`[quiet-hours] Sent one summary for ${held.length.toString()} held push${held.length === 1 ? '' : 'es'}.`)
+    log(`[quiet-hours] Sent one summary for ${pushes(count)}.`)
   }
 
   const isQuiet = (): boolean => isQuietAt(minuteOfDay(now(), state.schedule.timeZone), state.schedule.quietHours)
 
+  /** Since when the summary has waited for the morning brief to take it; null while it isn't waiting. */
+  let briefWaitSince: number | null = null
+
+  /** Whether the morning brief takes the summary over now; after BRIEF_WAIT_MS of waiting, never. */
+  const briefTakesOver = async (): Promise<boolean> => {
+    if (!options.brief) return false
+    const nowMs = now()
+    if (briefWaitSince !== null && nowMs - briefWaitSince >= BRIEF_WAIT_MS) return false
+    const takes = await options.brief.takesAway().catch(() => false)
+    if (takes) briefWaitSince ??= nowMs
+    return takes
+  }
+
   const runCheck = async (): Promise<void> => {
-    if (disposed || state.held.length === 0 || isQuiet()) return
+    if (disposed || state.held.length === 0 || isQuiet()) {
+      briefWaitSince = null
+      return
+    }
+    if (await briefTakesOver()) return
     await sendAwaySummary().catch((error: unknown) => log(`[quiet-hours] Could not send the summary: ${errorMessage(error)}`))
+  }
+
+  const takeAwaySummary = async (): Promise<CustomNotification | null> => {
+    if (disposed || isQuiet()) return null
+    const { count, summary } = await takeHeld()
+    if (count > 0) log(`[quiet-hours] The morning brief tells ${pushes(count)} in place of the summary.`)
+    return summary
   }
 
   const check = (): Promise<void> => {
@@ -215,6 +262,8 @@ export function createNotificationScheduler(options: NotificationSchedulerOption
         const schedule = applySchedulePatch(state.schedule, await readJsonBody(req))
         state.schedule = schedule
         await persist()
+        // The morning brief comes when quiet hours end, so it moves with them.
+        await options.brief?.quietHoursChanged().catch((error: unknown) => log(`[quiet-hours] Could not move the morning brief: ${errorMessage(error)}`))
         sendJson(res, 200, { data: schedule })
         return
       }
@@ -231,6 +280,7 @@ export function createNotificationScheduler(options: NotificationSchedulerOption
   return {
     isQuiet,
     hold,
+    takeAwaySummary,
     handleRequest,
     check,
     dispose: () => {
@@ -242,7 +292,7 @@ export function createNotificationScheduler(options: NotificationSchedulerOption
 }
 
 export type ServerNotificationSchedulerSources = {
-  bridge: { voice: VoiceBridgeSources }
+  bridge: { voice: VoiceBridgeSources; morningBrief: MorningBriefLink }
   webPush: Pick<VoicePushSink, 'readHistory'> & { sendScheduledNotification: (push: CustomNotification) => Promise<void> }
   telegram: { sendScheduledMessage: (text: string, path: string) => Promise<void> }
 }
@@ -251,8 +301,9 @@ export type ServerNotificationSchedulerSources = {
 export function createServerNotificationScheduler({ bridge, webPush, telegram }: ServerNotificationSchedulerSources): NotificationScheduler {
   const codexHome = process.env.CODEX_HOME?.trim() || join(homedir(), '.codex')
   const warn = (label: string) => (error: unknown) => console.warn(`${label}: ${errorMessage(error)}`)
-  return createNotificationScheduler({
+  const scheduler = createNotificationScheduler({
     stateFilePath: join(codexHome, NOTIFICATION_SCHEDULE_STATE_FILE),
+    brief: bridge.morningBrief,
     readChatTitles: async () => {
       const snapshot = await collectVoiceSnapshot(bridge.voice, webPush)
       return Object.fromEntries(flagThreads(snapshot).map((thread) => [thread.id, activityThreadTitle(thread)]))
@@ -264,4 +315,6 @@ export function createServerNotificationScheduler({ bridge, webPush, telegram }:
       ])
     },
   })
+  bridge.morningBrief.useQuietHours(scheduler)
+  return scheduler
 }

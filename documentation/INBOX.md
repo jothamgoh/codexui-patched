@@ -8,7 +8,8 @@ message starting with `[Inbox]`, so the chat carries on.
 Tasks lists cards beside to-dos: decisions under Needs you (answered from the
 row, with a few seconds to undo), reviews and FYIs under Ready for review, and
 answered cards under Resolved. In a channel's Tasks, the channel's chat's cards
-and its tasks' chats' cards show. The bell lists chat activity only.
+and its tasks' chats' cards show. Chats lists the chats themselves: those that
+need the user, those at work, and the rest, each with only its live state.
 
 ## Cards
 

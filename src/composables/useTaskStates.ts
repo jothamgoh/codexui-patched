@@ -7,7 +7,6 @@ import type { ThreadSourceMap } from '../utils/threadHelpers'
 import { useChatActivityFeed } from './useChatActivityFeed'
 import { useInboxCards } from './useInboxCards'
 import { useRelativeTimeClock } from './useRelativeTimeClock'
-import { useThreadDone } from './useThreadDone'
 import { useTodos } from './useTodos'
 
 /**
@@ -46,7 +45,6 @@ export type TaskStatesSources = {
 export function provideTaskStates(sources: TaskStatesSources): TaskStates & { activity: ComputedRef<NotificationActivity> } {
   const feed = useChatActivityFeed()
   const { todos } = useTodos()
-  const { doneAtByThreadId } = useThreadDone()
   const inboxCards = useInboxCards()
   const now = useRelativeTimeClock()
   const activity = computed(() => selectNotificationActivity({
@@ -63,7 +61,6 @@ export function provideTaskStates(sources: TaskStatesSources): TaskStates & { ac
     activity: activity.value,
     threads: sources.threads.value,
     liveSteps: feed.liveSteps.value,
-    doneAtByThreadId: doneAtByThreadId.value,
     latestByThreadId: feed.latestByThreadId.value,
   }))
   // A started task's chat's open decision is the task's question, on its row and its page.

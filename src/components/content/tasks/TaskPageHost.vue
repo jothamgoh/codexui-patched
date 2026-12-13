@@ -43,7 +43,6 @@ import type { TodoItem } from '../../../api/chatTasks'
 import { useInboxCards } from '../../../composables/useInboxCards'
 import { useSchedules } from '../../../composables/useSchedules'
 import { useTaskPage } from '../../../composables/useTaskPage'
-import { useThreadDone } from '../../../composables/useThreadDone'
 import { useTodos } from '../../../composables/useTodos'
 import type { UiThread } from '../../../types/codex'
 import { taskRoute } from '../../../utils/appRoutes'
@@ -85,7 +84,6 @@ const route = useRoute()
 const router = useRouter()
 const { pageTodoId, startingTodoId, taskRequest, openTaskPage, closeTaskPage, startTask, closeStart } = useTaskPage()
 const { todos, loaded, updateTodo, removeTodo, refresh } = useTodos()
-const { doneAtByThreadId, setDone } = useThreadDone()
 const error = ref('')
 /** A task asked for before the to-dos loaded, opened once they have. */
 const waitingTodoId = ref('')
@@ -246,7 +244,7 @@ async function save(edit: TaskEdit): Promise<void> {
   }
 }
 
-/** Done also marks its chat done, and closes the page; bringing it back brings the chat back. */
+/** Done closes the page. */
 async function toggleDone(): Promise<void> {
   const item = page.todo.value
   if (!item) return
@@ -255,9 +253,6 @@ async function toggleDone(): Promise<void> {
   try {
     await updateTodo(item.id, { completed: completing })
     if (completing) closeTaskPage()
-    if (!item.threadId) return
-    if (completing) await setDone(item.threadId, true)
-    else if (doneAtByThreadId.value[item.threadId]) await setDone(item.threadId, false)
   } catch (cause) {
     failed(cause, completing ? 'Couldn’t mark the task done' : 'Couldn’t bring the task back')
   }

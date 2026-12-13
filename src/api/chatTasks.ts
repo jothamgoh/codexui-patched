@@ -1,16 +1,10 @@
 /**
- * Client for the two pieces of task state CodexUI keeps on the server, so the phone and the
- * desktop agree: which chats Jo has marked done, and the to-dos he captured before they became chats.
+ * Client for the tasks CodexUI keeps on the server, so the phone and the desktop agree: the
+ * to-dos Jo captured, the ideas chats suggest, and the tasks chats work on.
  *
  * Every mutation answers with the full new state, and the server also broadcasts it as an
- * in-page notification (see the *_UPDATED_METHOD constants) so other open tabs and devices follow.
+ * in-page notification (TODOS_UPDATED_METHOD) so other open tabs and devices follow.
  */
-
-/** A done chat leaves "Ready for review". New activity after `doneAt` makes it live again. */
-export type ThreadDoneState = {
-  /** ISO time each chat was marked done, by thread id. */
-  doneAtByThreadId: Record<string, string>
-}
 
 /** Where an update or a resource points: a web page, a file on the host, or a CodexUI chat (by id). */
 export type TodoLink = { kind: 'url' | 'file' | 'chat'; target: string }
@@ -212,11 +206,7 @@ export function todoPageHref(todoId: string): string {
 /** The tool Codex and Claude chats get for Jo's to-dos, and for tasks that repeat. */
 export const TODO_TOOL_NAME = 'todo_update'
 
-export const THREAD_DONE_UPDATED_METHOD = 'codexui/threadDone/updated'
 export const TODOS_UPDATED_METHOD = 'codexui/todos/updated'
-
-/** The most chats one `PATCH /codex-api/thread-done { threadIds }` may mark. */
-export const MAX_THREAD_DONE_BATCH = 200
 
 async function readData<T>(response: Response, action: string): Promise<T> {
   if (!response.ok) throw new Error(`Couldn’t ${action} (error ${String(response.status)})`)
@@ -231,26 +221,6 @@ function jsonRequest(method: string, body?: unknown): RequestInit {
     headers: { 'Content-Type': 'application/json' },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   }
-}
-
-/** GET /codex-api/thread-done → { data: ThreadDoneState } */
-export async function getThreadDoneState(): Promise<ThreadDoneState> {
-  return readData<ThreadDoneState>(await fetch('/codex-api/thread-done'), 'load done chats')
-}
-
-/** PATCH /codex-api/thread-done { threadId, done } → { data: ThreadDoneState } */
-export async function setThreadDone(threadId: string, done: boolean): Promise<ThreadDoneState> {
-  const response = await fetch('/codex-api/thread-done', jsonRequest('PATCH', { threadId, done }))
-  return readData<ThreadDoneState>(response, 'mark the chat done')
-}
-
-/**
- * PATCH /codex-api/thread-done { threadIds, done } → { data: ThreadDoneState }: up to
- * MAX_THREAD_DONE_BATCH chats in one write and one broadcast.
- */
-export async function setThreadsDone(threadIds: string[], done: boolean): Promise<ThreadDoneState> {
-  const response = await fetch('/codex-api/thread-done', jsonRequest('PATCH', { threadIds, done }))
-  return readData<ThreadDoneState>(response, done ? 'mark the chats done' : 'bring the chats back')
 }
 
 /** GET /codex-api/todos → { data: { todos } }, newest first. */

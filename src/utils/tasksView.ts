@@ -102,7 +102,7 @@ export type TaskRow = {
   unread: boolean
   todo?: TaskTodo
   card?: TaskCard
-  /** A started task's chat whose last reply is unknown: the screen looks it up, as the bell does. */
+  /** A started task's chat whose last reply is unknown: the screen looks it up. */
   lookupThreadId?: string
   /** When it was resolved: ticked off, its chat marked done, or its card answered. */
   resolvedAt?: string
@@ -316,9 +316,6 @@ export function todoRowFacts(todo: TodoItem, chat: ChatStatus | null, question: 
       return { state: status.state, stateLabel: INBOX_STATE_LABELS[status.state], update: status.update || line, at: status.at, unread: false }
     case 'working':
       return { state: 'working', stateLabel: INBOX_STATE_LABELS.working, update: working, at: status.at, unread: false }
-    case 'done':
-      // Its chat was marked done: the task is over too.
-      return { state: 'done', stateLabel: doneLine(todo), update: line, at: status.at, unread: false, resolvedAt: status.at }
     default:
       break
   }

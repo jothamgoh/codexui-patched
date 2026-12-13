@@ -1,5 +1,20 @@
 <template>
   <section ref="treeRootRef" class="thread-tree-root" :class="{ 'is-phone': isMobile }">
+    <div v-if="micStatus && micStatus.phase !== 'idle'" class="chats-mic-status" :class="`is-${micStatus.phase}`" role="status" aria-label="Voice mic">
+      <LoaderCircle v-if="micStatus.phase === 'working' || micStatus.phase === 'starting'" class="chats-mic-status-icon is-spinning" aria-hidden="true" />
+      <CircleAlert v-else-if="micStatus.phase === 'error'" class="chats-mic-status-icon" aria-hidden="true" />
+      <span v-else class="chats-mic-status-dot" aria-hidden="true" />
+      <span class="chats-mic-status-text">{{ micStatus.text }}</span>
+      <button v-if="micStatus.canRetry" class="chats-mic-status-retry" type="button" @click="emit('retry-voice')">Retry</button>
+    </div>
+    <VoiceNote
+      v-if="landing?.voice"
+      class="chats-landing-note"
+      :lead="landing.voice.lead"
+      :heard="landing.voice.heard"
+      :note="landingNoteShown ? landing.voice.note : ''"
+      :mic="false"
+    />
     <div v-if="threadStatusFilter !== 'all'" class="chats-filter" role="status">
       <span class="chats-filter-label">{{ filterLabel }}</span>
       <button class="chats-filter-clear" type="button" @click="setThreadStatusFilter('all')">Show all</button>
@@ -7,7 +22,7 @@
 
     <p v-if="isLoading && groups.length === 0" class="thread-tree-loading">Loading chats…</p>
 
-    <section v-else-if="threadStatusFilter !== 'all'" class="chats-section" data-section="filtered">
+    <section v-else-if="threadStatusFilter !== 'all'" class="chats-section" :class="{ 'is-landing-focus': landedSectionId === 'filtered' }" data-section="filtered">
       <ul v-if="filteredRows.length > 0" class="thread-list chats-section-list">
         <li v-for="row in filteredRows" :key="row.threadId" class="thread-row-item">
           <SidebarChatRow v-bind="rowProps(row, null)" />
@@ -17,7 +32,7 @@
     </section>
 
     <template v-else>
-      <section v-for="section in shownSections" :key="section.id" class="chats-section" :data-section="section.id">
+      <section v-for="section in shownSections" :key="section.id" class="chats-section" :class="{ 'is-landing-focus': landedSectionId === section.id }" :data-section="section.id">
         <header class="chats-section-header">
           <h2 class="chats-section-title">{{ section.title }}</h2>
           <!-- The list's options sit on its last section, which lists the rest: Folders, or Recent when newest first. -->
@@ -203,6 +218,10 @@
           <IconTablerArchive class="thread-row-menu-icon" />
           <span>{{ rowMenuArchiveConfirm ? 'Tap again to archive' : 'Archive' }}</span>
         </button>
+        <button type="button" class="thread-row-menu-item" data-danger="true" @click="onRowMenuDelete">
+          <Trash2 class="thread-row-menu-icon" />
+          <span>{{ rowMenuDeleteConfirm ? 'Tap again to delete for good' : 'Delete chat' }}</span>
+        </button>
       </div>
     </BottomSheet>
     <!-- Phones: a chat archived here can come back for a few seconds. -->
@@ -213,6 +232,10 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { ComponentPublicInstance } from 'vue'
+import { CircleAlert, LoaderCircle, Trash2 } from '@lucide/vue'
+import type { ChatsLanding } from '../../utils/voiceLanding'
+import type { VoiceMicStatus } from '../../utils/voiceMic'
+import VoiceNote from '../content/VoiceNote.vue'
 import { useMobile } from '../../composables/useMobile'
 import { useRelativeTimeClock } from '../../composables/useRelativeTimeClock'
 import { readThreadSummaryOnce } from '../../api/threadSummaryCache'
@@ -265,6 +288,13 @@ const props = defineProps<{
   selectedThreadId: string
   isLoading: boolean
   showShortcutHints: boolean
+  /**
+   * A link or a voice command opened Chats on a section (`?activity=`): brought into view, with what
+   * the voice command heard. `key` changes each time, so the same section can land twice.
+   */
+  landing?: (ChatsLanding & { key: number }) | null
+  /** What Chats' voice command mic is doing, said at the top while it records or works. */
+  micStatus?: VoiceMicStatus | null
 }>()
 
 const { isMobile } = useMobile()
@@ -284,6 +314,10 @@ const emit = defineEmits<{
   'remove-project': [projectName: string]
   'reorder-project': [payload: { projectName: string; toIndex: number }]
   'reorder-thread': [payload: { threadId: string; toIndex: number; projectName?: string; threadIds?: string[] }]
+  /** Delete a chat for good, from a phone's row menu after a second tap. */
+  delete: [threadId: string]
+  /** Send the Chats mic's last recording again, after it failed. */
+  'retry-voice': []
 }>()
 
 type PendingProjectDrag = {
@@ -816,19 +850,91 @@ function onArchiveClick(row: ChatRow): void {
   archiveThread(row)
 }
 
-/** Phones: a row's ⋯ (or a long press) opens Rename, Pin and Archive in a sheet; archiving takes a second tap there. */
+/**
+ * Phones: a row's ⋯ (or a long press) opens Rename, Pin, Archive and Delete in a sheet; archiving
+ * and deleting take a second tap there.
+ */
 const rowMenuRow = ref<ChatRow | null>(null)
 const rowMenuArchiveConfirm = ref(false)
+const rowMenuDeleteConfirm = ref(false)
 
 function openRowMenu(row: ChatRow): void {
   rowMenuArchiveConfirm.value = false
+  rowMenuDeleteConfirm.value = false
   rowMenuRow.value = row
 }
 
 function closeRowMenu(): void {
   rowMenuRow.value = null
   rowMenuArchiveConfirm.value = false
+  rowMenuDeleteConfirm.value = false
 }
+
+function onRowMenuDelete(): void {
+  const row = rowMenuRow.value
+  if (!row) return
+  if (!rowMenuDeleteConfirm.value) {
+    rowMenuDeleteConfirm.value = true
+    return
+  }
+  closeRowMenu()
+  if (isPinned(row.threadId)) emit('set-thread-pinned', { threadId: row.threadId, pinned: false })
+  emit('delete', row.threadId)
+}
+
+// ── Landing ─────────────────────────────────────────────────────────────
+
+/** The section a landing brings into view; unread chats show as the Unread filter's list instead. */
+const LANDING_SECTIONS = { needs_you: 'needs_you', running: 'running', recent: 'recent' } as const
+
+/** Whether the landing's section is empty, so a voice command's "Nothing needs you ✓" shows. */
+const landingNoteShown = computed(() => {
+  const focus = props.landing?.focus
+  if (focus === 'needs_you') return view.value.needsYou.length === 0
+  if (focus === 'running') return view.value.running.length === 0
+  if (focus === 'recent') return view.value.recent.length === 0
+  if (focus === 'unread') return filterChatRows(view.value, 'unread').length === 0
+  return true
+})
+
+/** The section the last landing brought into view, marked until the landing ends. */
+const landedSectionId = ref<string | null>(null)
+/** A landing whose section is still to be brought into view: Chats was still loading when it came. */
+let unscrolledLandingKey: number | null = null
+
+watch(() => props.landing?.key, async () => {
+  const landing = props.landing
+  unscrolledLandingKey = null
+  if (!landing) {
+    landedSectionId.value = null
+    return
+  }
+  setThreadStatusFilter(landing.focus === 'unread' ? 'unread' : 'all')
+  await nextTick()
+  // A phone's Chats page puts back where it was scrolled as it opens; land after that.
+  await new Promise<void>((resolve) => { requestAnimationFrame(() => resolve()) })
+  if (props.landing?.key !== landing.key) return
+  const section = landing.focus in LANDING_SECTIONS ? LANDING_SECTIONS[landing.focus as keyof typeof LANDING_SECTIONS] : null
+  landedSectionId.value = landing.focus === 'unread' ? 'filtered' : section
+  unscrolledLandingKey = landing.key
+  scrollToLanding()
+}, { immediate: true })
+
+/** Brings the landed section into view, or the top of Chats; waits while the section isn't shown yet. */
+function scrollToLanding(): void {
+  if (unscrolledLandingKey === null || props.landing?.key !== unscrolledLandingKey) return
+  const sectionId = landedSectionId.value
+  const target = sectionId ? treeRootRef.value?.querySelector<HTMLElement>(`[data-section="${sectionId}"]`) : null
+  if (sectionId && !target) return
+  unscrolledLandingKey = null
+  ;(target ?? treeRootRef.value)?.scrollIntoView({ block: 'start', behavior: 'smooth' })
+  target?.animate?.([{ boxShadow: '0 0 0 2px var(--accent)' }, { boxShadow: '0 0 0 2px transparent' }], { duration: 1800, easing: 'ease-out', delay: 250 })
+}
+
+// A link that came while the chats were loading lands once its section shows.
+watch(() => [props.isLoading, props.groups.length, shownSections.value.map((entry) => entry.id).join()], () => {
+  if (unscrolledLandingKey !== null) void nextTick(scrollToLanding)
+}, { flush: 'post' })
 
 function onRowMenuRename(): void {
   const row = rowMenuRow.value
@@ -1478,12 +1584,13 @@ function canShowFewer(folder: ChatsFolder): boolean {
   return visibleLimit(folder.projectName) > THREAD_PAGE_SIZE && folder.rows.length > THREAD_PAGE_SIZE
 }
 
-// A chat opened elsewhere (search, the bell, a link) shows in the list: its folder opens to the
+// A chat opened elsewhere (search, a push, a link) shows in the list: its folder opens to the
 // page that holds it, and a filter that hides it turns off. Its folder stays as Jo leaves it later.
+// A channel's chat lives in its channel, never in this list, so opening it changes nothing here.
 watch(
   () => props.selectedThreadId,
   (threadId) => {
-    if (!threadId) return
+    if (!threadId || props.channelNames[threadId] !== undefined) return
     if (isThreadFilterActive.value && !filteredRows.value.some((row) => row.threadId === threadId)) setThreadStatusFilter('all')
     const folder = view.value.folders.find((entry) => entry.rows.some((row) => row.threadId === threadId))
     if (folder) {
@@ -1586,6 +1693,91 @@ onBeforeUnmount(() => {
 .chats-section-title {
   @apply m-0 select-none text-[13px] font-medium leading-5;
   color: var(--text-tertiary);
+}
+
+.chats-mic-status,
+.chats-landing-note {
+  margin: 4px 6px 8px;
+}
+
+.chats-mic-status {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  padding: 4px 6px 4px 12px;
+  border-radius: 18px;
+  background: var(--surface-card);
+  color: var(--text-secondary);
+  font-size: 13px;
+  line-height: 18px;
+}
+
+.chats-mic-status-text {
+  min-width: 0;
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+
+.chats-mic-status-icon {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+
+.chats-mic-status-icon.is-spinning {
+  animation: chats-mic-spin 900ms linear infinite;
+}
+
+.chats-mic-status.is-error .chats-mic-status-icon {
+  color: var(--status-danger);
+}
+
+.chats-mic-status-dot {
+  width: 8px;
+  height: 8px;
+  flex: none;
+  border-radius: var(--radius-pill);
+  background: #e5484d;
+  animation: chats-mic-blink 1200ms ease-in-out infinite;
+}
+
+.chats-mic-status-retry {
+  min-height: 36px;
+  flex: none;
+  padding: 0 10px;
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+@keyframes chats-mic-spin {
+  to { transform: rotate(360deg); }
+}
+
+@keyframes chats-mic-blink {
+  50% { opacity: 0.25; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chats-mic-status-icon.is-spinning,
+  .chats-mic-status-dot {
+    animation: none;
+  }
+}
+
+/* A phone's 44 px targets. */
+.thread-tree-root.is-phone .chats-mic-status {
+  min-height: 44px;
+  margin: 4px 0 10px;
+  padding-left: 16px;
+  border-radius: 22px;
+  font-size: 15px;
+  line-height: 20px;
+}
+
+.thread-tree-root.is-phone .chats-mic-status-retry {
+  min-height: 44px;
 }
 
 .chats-filter {
@@ -1873,6 +2065,12 @@ onBeforeUnmount(() => {
  */
 .thread-tree-root.is-phone .chats-section-header {
   padding: 22px 14px 8px;
+}
+
+/* A section a link lands on stops below the floating header. */
+.thread-tree-root.is-phone,
+.thread-tree-root.is-phone .chats-section {
+  scroll-margin-top: 64px;
 }
 
 .thread-tree-root.is-phone .chats-section-title {

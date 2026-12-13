@@ -27,7 +27,9 @@ cards). Most of it is read on a phone, in passing.
 
 Lists run by what each thing needs from you, not by what kind of thing it is: Needs you first, then
 Working, then Ready for review, then the rest (your own to-dos, suggestions, Idle tasks, Earlier,
-Resolved). Each row says its own state.
+Resolved). Each row says its own state. A chat says only a live state, Needs you or Working, and
+otherwise when its last reply ended, with a dot while it has news. Ready for review and Done belong
+to tasks and cards, which you clear; a chat is never marked done.
 
 | Status word | Means |
 |---|---|
@@ -36,11 +38,12 @@ Resolved). Each row says its own state.
 | Needs your answer | A chat asked a question or a choice |
 | Working | Replying now, or working on a task |
 | Queued | A chat starts it once it can |
-| Ready for review | Finished; look it over or sign it off |
+| Ready for review | A task or card is finished; look it over or sign it off |
 | Idle | A started task at rest, with nothing new for you; it comes after the rest |
 | No reply needed | A note from a chat; read it, nothing to answer |
 | Failed | Stopped with an error |
-| Finished 2 h ago, Done | Over: the reply ended, or you marked it done |
+| Finished 2 h ago | A chat's reply ended |
+| Done | A task is over: you or its chat marked it done |
 | To do | Your own to-do; a chat's idea has a lightbulb and its why, and no word |
 
 ## Tasks are yours
@@ -78,7 +81,7 @@ never in new tasks.
 | task, for anything on the Tasks list | item, todo |
 | to-do, only for something you do yourself | task, when only you can do it |
 | card, for a question or result a chat posts for you | inbox item |
-| Notifications, for the bell | inbox, activity |
+| Notifications, for alerts and their settings | inbox, activity, the bell |
 | folder | cwd, workspace root, project path |
 | helper | subagent |
 | this computer, this Mac | host, server, bridge |

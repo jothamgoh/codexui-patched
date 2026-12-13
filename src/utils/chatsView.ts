@@ -27,7 +27,6 @@ export type ChatRowState =
   | 'working'
   | 'background'
   | 'failed'
-  | 'done'
   | 'finished'
 
 /** What a chat is beyond one of Jo's own: a started task's chat, a channel's, or another chat's helper. */
@@ -79,7 +78,7 @@ export type ChatsOrganize = 'folders' | 'newest'
 export type ChatsFilter = 'all' | 'running' | 'unread'
 
 export type ChatsViewInput = {
-  /** How each chat is doing, as the bell and the Tasks screen read it. */
+  /** How each chat is doing, as the Tasks screen reads it too. */
   chats: ChatActivityInput
   /** The folders and their chats, in the sidebar's order. */
   groups: UiProjectGroup[]
@@ -146,13 +145,13 @@ export function buildChatsView(input: ChatsViewInput): ChatsView {
       helpers: helpersByOwnerId[threadId] ?? [],
     }
   }
-  /** A chat that is not waiting on Jo or replying: finished, failed or marked done. */
+  /** A chat that is not waiting on Jo or replying: its last reply finished or failed. */
   const restingRows = new Map<string, ChatRow>()
   const restingRow = (thread: UiThread): ChatRow => {
     const known = restingRows.get(thread.id)
     if (known) return known
     const chatStatus = status(thread.id, titleOf(thread.id, ''))
-    const state: ChatRowState = chatStatus.state === 'done' ? 'done' : chatStatus.state === 'failed' ? 'failed' : 'finished'
+    const state: ChatRowState = chatStatus.state === 'failed' ? 'failed' : 'finished'
     const resting = row(thread.id, { state, detail: '', at: thread.updatedAtIso || thread.createdAtIso, unread: chatStatus.unread })
     restingRows.set(thread.id, resting)
     return resting
@@ -250,8 +249,6 @@ export function chatRowLine(row: Pick<ChatRow, 'state' | 'detail' | 'at'>, now: 
       return { state: row.detail || 'Background task running', tone: 'working', detail: '' }
     case 'failed':
       return { state: ago('Failed'), tone: 'danger', detail: '' }
-    case 'done':
-      return { state: ago('Done'), tone: 'quiet', detail: '' }
     case 'finished':
       return { state: ago('Finished'), tone: 'quiet', detail: '' }
   }
@@ -276,4 +273,23 @@ export function mergeSubsetOrder(full: readonly string[], subset: readonly strin
   const moved = new Set(subset)
   const queue = [...subset]
   return full.map((threadId) => moved.has(threadId) ? queue.shift() ?? threadId : threadId)
+}
+
+export type ChatsTabDot = 'attention' | 'unread'
+
+/**
+ * The Chats tab's dot, Duet's way: amber while a chat waits on Jo or the Mac can't run chats, orange
+ * while one of his chats has news; none otherwise. A channel's chat with news shows on the Chat tab.
+ */
+export function chatsTabDot(input: {
+  /** Chats waiting on Jo's OK, answer or decision. */
+  needsYou: readonly string[]
+  /** Chats with news since Jo last read them. */
+  unread: readonly string[]
+  channelThreadIds: ReadonlySet<string>
+  /** What stops Codex or Claude from running chats on the Mac. */
+  healthProblems: number
+}): ChatsTabDot | null {
+  if (input.needsYou.length > 0 || input.healthProblems > 0) return 'attention'
+  return input.unread.some((threadId) => !input.channelThreadIds.has(threadId)) ? 'unread' : null
 }

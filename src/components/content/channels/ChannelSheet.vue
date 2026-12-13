@@ -87,7 +87,8 @@
           {{ busy ? 'Saving…' : editing ? 'Save' : 'Create' }}
         </button>
       </div>
-      <ChannelCheckInControl v-if="editing && channel" :channel-id="channel.id" />
+      <MorningBriefSettings v-if="editing && channel?.id === EVERYTHING_CHANNEL_ID" class="channel-form-brief" />
+      <ChannelCheckInControl v-else-if="editing && channel" :channel-id="channel.id" />
       <button
         v-if="editing && channel && channel.id !== EVERYTHING_CHANNEL_ID"
         type="button"
@@ -114,6 +115,7 @@ import { useMobile } from '../../../composables/useMobile'
 import { CHANNEL_COLORS, CHANNEL_ICONS, EVERYTHING_CHANNEL_ID, type Channel, type ChannelColor, type ChannelIcon as ChannelIconName } from '../../../types/channels'
 import DictationField from '../DictationField.vue'
 import FolderField from '../chrome/FolderField.vue'
+import MorningBriefSettings from '../settings/MorningBriefSettings.vue'
 import ChannelCheckInControl from './ChannelCheckInControl.vue'
 import ChannelIcon from './ChannelIcon.vue'
 import ChannelMadeEntry from './ChannelMadeEntry.vue'
@@ -124,8 +126,8 @@ type FolderOption = { value: string; label: string }
  * New channel, as Duet's: an icon in the channel's colour ("Change icon" opens the icons and
  * colours), a name, a purpose Claude reads ("What should Claude know about this channel?"), and the
  * folder its chat and tasks work in, picked as Start task picks one. The same sheet edits a
- * channel, sets its check-in (ChannelCheckInControl, saved as it changes), and deletes one with a
- * second tap.
+ * channel, sets its check-in (ChannelCheckInControl, saved as it changes; Everything's is the
+ * morning brief, as Settings sets it), and deletes one with a second tap.
  */
 const props = defineProps<{
   open: boolean

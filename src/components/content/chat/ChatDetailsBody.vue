@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { nextTick, ref } from 'vue'
-import { AppWindow, Check, Copy, FileDiff, Globe, Monitor, MoreVertical, Pencil, RotateCcw, SquareTerminal, X } from '@lucide/vue'
+import { AppWindow, Check, Copy, FileDiff, Globe, Monitor, MoreVertical, Pencil, SquareTerminal, X } from '@lucide/vue'
 import { DropdownMenuContent, DropdownMenuItem, DropdownMenuPortal, DropdownMenuRoot, DropdownMenuTrigger } from 'reka-ui'
 import DictationField from '../DictationField.vue'
 import type { ChangedFile, Decision, WorkSummary } from './chatDetails'
@@ -21,16 +21,11 @@ export type ChatDetailsView = {
   session: Array<{ label: string; value: string }>
   helpers: Array<{ id: string; name: string; task: string; status: string }>
   backgroundTasks: Array<{ id: string; description: string }>
-  done: boolean
-  doneLabel: string
-  doneBusy: boolean
-  doneError: string
 }
 
 const props = defineProps<{ view: ChatDetailsView; canRename: boolean }>()
 const emit = defineEmits<{
   close: []
-  toggleDone: []
   rename: [name: string]
   openFile: [file: ChangedFile]
 }>()
@@ -105,10 +100,6 @@ function folderOf(path: string): string {
           </DropdownMenuTrigger>
           <DropdownMenuPortal>
             <DropdownMenuContent class="message-more-menu details-menu" align="end" :side-offset="4" :collision-padding="12">
-              <DropdownMenuItem v-if="view.done" class="message-more-item" @select="emit('toggleDone')">
-                <RotateCcw class="message-more-item-icon" aria-hidden="true" />
-                <span>Mark not done</span>
-              </DropdownMenuItem>
               <DropdownMenuItem v-if="canRename" class="message-more-item" @select="startRename">
                 <Pencil class="message-more-item-icon" aria-hidden="true" />
                 <span>Rename</span>
@@ -221,22 +212,6 @@ function folderOf(path: string): string {
         </ul>
       </template>
     </section>
-
-    <footer class="details-footer">
-      <p v-if="view.doneError" class="details-error" role="alert">{{ view.doneError }}</p>
-      <button
-        type="button"
-        class="details-done"
-        :class="{ 'is-done': view.done }"
-        :disabled="view.doneBusy"
-        data-mark-done
-        @click="emit('toggleDone')"
-      >
-        <Check v-if="!view.done" aria-hidden="true" />
-        <span>{{ view.done ? 'Mark as not done' : 'Mark done' }}</span>
-      </button>
-      <p v-if="view.doneLabel" class="details-done-note">{{ view.doneLabel }}</p>
-    </footer>
   </div>
 </template>
 
@@ -244,6 +219,7 @@ function folderOf(path: string): string {
 .details {
   display: flex;
   flex-direction: column;
+  padding-bottom: 12px;
   color: var(--text-primary);
 }
 
@@ -603,65 +579,5 @@ function folderOf(path: string): string {
   color: var(--text-tertiary);
   font-size: 0.8125rem;
   white-space: nowrap;
-}
-
-.details-footer {
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 8px;
-  margin-top: 28px;
-  padding-bottom: 4px;
-}
-
-.details-done {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  min-height: 48px;
-  border: 1px solid var(--surface-inverse);
-  border-radius: var(--radius-pill);
-  background: var(--surface-inverse);
-  color: var(--content-bg);
-  font-size: 1rem;
-  font-weight: 600;
-}
-
-.details-done :deep(svg) {
-  width: 18px;
-  height: 18px;
-  stroke-width: 2.5;
-}
-
-.details-done.is-done {
-  border-color: var(--border-strong);
-  background: transparent;
-  color: var(--text-primary);
-  font-weight: 500;
-}
-
-.details-done:disabled {
-  opacity: 0.6;
-}
-
-.details-done:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
-
-.details-done-note,
-.details-error {
-  margin: 0;
-  text-align: center;
-  font-size: 0.8125rem;
-}
-
-.details-done-note {
-  color: var(--text-tertiary);
-}
-
-.details-error {
-  color: var(--status-danger);
 }
 </style>

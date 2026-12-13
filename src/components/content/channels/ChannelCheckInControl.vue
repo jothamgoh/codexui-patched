@@ -55,19 +55,13 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed } from 'vue'
 import { Play } from '@lucide/vue'
-import { getChannelCheckIn, runChannelCheckIn, setChannelCheckIn } from '../../../api/schedules'
-import { useRelativeTimeClock } from '../../../composables/useRelativeTimeClock'
-import { useSchedules } from '../../../composables/useSchedules'
-import type { ChannelCheckIn } from '../../../types/checkIns'
-import type { ScheduleRule } from '../../../types/schedules'
+import { useCheckIn } from '../../../composables/useCheckIn'
 import { nextRunWords, ruleWords } from '../../../utils/scheduleParts'
 import {
   checkInFormOf,
   checkInRuleOf,
-  latestRun,
-  runViews,
   WEEK_DAY_NAMES,
   WEEK_DAYS,
   type CheckInForm,
@@ -77,30 +71,18 @@ import {
 /**
  * A channel's check-in, in its sheet: a switch, off until Jo switches it on; the days and the time
  * it runs; and the last check-in's time and how it went, with Run now, which runs it at once, on or
- * off. Each change saves at once, apart from the channel's own Save.
+ * off. Each change saves at once, apart from the channel's own Save. Everything's check-in is the
+ * morning brief, which has controls of its own (MorningBriefSettings).
  */
 const props = defineProps<{
   channelId: string
 }>()
 
-const schedules = useSchedules()
-const now = useRelativeTimeClock()
-/** The check-in as the server last answered, before it has a schedule: off, at the default time. */
-const answered = ref<ChannelCheckIn | null>(null)
-const saving = ref(false)
-const starting = ref(false)
-const error = ref('')
-
-const schedule = computed(() => schedules.checkInSchedule(props.channelId))
-const timeZone = computed(() => schedules.snapshot.value?.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone)
-const ready = computed(() => schedule.value !== null || answered.value !== null)
-const enabled = computed(() => schedule.value?.enabled ?? answered.value?.enabled ?? false)
-const rule = computed<ScheduleRule>(() => schedule.value?.rule ?? answered.value?.rule ?? { kind: 'repeat', rrule: 'FREQ=DAILY;BYHOUR=8;BYMINUTE=0' })
+const checkIn = useCheckIn(() => props.channelId)
+const { now, ready, enabled, rule, timeZone, nextIso, last, busy, starting, error, save, runNow } = checkIn
 const form = computed(() => checkInFormOf(rule.value))
 /** The choices shown: the rule's, or for one they can't show, every day at its time. */
 const shownForm = computed<CheckInForm>(() => form.value ?? { days: [...WEEK_DAYS], time: '08:00' })
-const busy = computed(() => saving.value || starting.value)
-const nextIso = computed(() => schedule.value ? schedules.snapshot.value?.nextRuns[schedule.value.id] ?? null : null)
 
 /** "Daily at 8:00 AM · next tomorrow", or plainly that it's off. */
 const statusLine = computed(() => {
@@ -110,39 +92,6 @@ const statusLine = computed(() => {
   const when = words.charAt(0).toUpperCase() + words.slice(1)
   return nextIso.value ? `${when} · next ${nextRunWords(nextIso.value, now.value, timeZone.value, words)}` : when
 })
-
-/** The last check-in, as a run list says it. */
-const last = computed(() => {
-  const current = schedule.value
-  const run = current ? latestRun(schedules.snapshot.value?.runs ?? [], current.id) : null
-  return run ? runViews([run], run.scheduleId, now.value, timeZone.value, 1)[0] ?? null : null
-})
-
-async function load(): Promise<void> {
-  answered.value = null
-  error.value = ''
-  try {
-    answered.value = await getChannelCheckIn(props.channelId)
-  } catch (cause) {
-    error.value = cause instanceof Error ? cause.message : 'Couldn’t load the check-in.'
-  }
-}
-
-watch(() => props.channelId, () => void load(), { immediate: true })
-
-async function save(patch: { enabled?: boolean; rule?: ScheduleRule }): Promise<void> {
-  if (busy.value) return
-  saving.value = true
-  error.value = ''
-  try {
-    answered.value = await setChannelCheckIn(props.channelId, patch)
-    await schedules.refresh()
-  } catch (cause) {
-    error.value = cause instanceof Error ? cause.message : 'Couldn’t save the check-in.'
-  } finally {
-    saving.value = false
-  }
-}
 
 function toggleDay(day: WeekDay): void {
   const days = shownForm.value.days.includes(day) ? shownForm.value.days.filter((entry) => entry !== day) : [...shownForm.value.days, day]
@@ -157,20 +106,6 @@ function changeTime(event: Event): void {
   const time = (event.target as HTMLInputElement).value
   if (!/^\d{2}:\d{2}$/u.test(time) || time === shownForm.value.time) return
   void save({ rule: checkInRuleOf({ ...shownForm.value, time }) })
-}
-
-async function runNow(): Promise<void> {
-  if (busy.value) return
-  starting.value = true
-  error.value = ''
-  try {
-    answered.value = (await runChannelCheckIn(props.channelId)).checkIn
-    await schedules.refresh()
-  } catch (cause) {
-    error.value = cause instanceof Error ? cause.message : 'Couldn’t start the check-in.'
-  } finally {
-    starting.value = false
-  }
 }
 </script>
 

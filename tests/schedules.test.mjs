@@ -26,6 +26,7 @@ const {
   applySchedulePatch,
   applySettingsPatch,
   addSchedule,
+  applyDefaultOnce,
   removeSchedules,
   claimRun,
   latestClaims,
@@ -82,7 +83,7 @@ test('with no file the state is empty, chat offers off; a change is written atom
   assert.equal((await stat(path)).mode & 0o777, 0o600)
   assert.deepEqual(await readdir(directory), ['codexui-schedules.json'], 'no temporary file is left behind')
   const saved = JSON.parse(await readFile(path, 'utf8'))
-  assert.deepEqual([saved.version, Object.keys(saved)], [1, ['version', 'settings', 'schedules', 'runs', 'daily']])
+  assert.deepEqual([saved.version, Object.keys(saved)], [1, ['version', 'settings', 'schedules', 'runs', 'daily', 'defaultsApplied']])
   assert.deepEqual((await store.read()).schedules, [schedule])
 })
 
@@ -100,10 +101,12 @@ test('a new schedule: its rule is checked and takes effect now; task repeats sta
     prompt: null,
     effort: null,
     notify: 'always',
+    atQuietHoursEnd: false,
     createdAtIso: NOW.toISOString(),
     updatedAtIso: NOW.toISOString(),
   })
   assert.equal(parseNewSchedule({ owner: CHECK_IN, rule: DAILY }, context).enabled, false, 'check-ins start switched off')
+  assert.equal(parseNewSchedule({ owner: CHECK_IN, rule: DAILY, atQuietHoursEnd: true }, context).atQuietHoursEnd, true, 'a check-in may come when quiet hours end')
   const fresh = parseNewSchedule({ owner: TASK, rule: DAILY, chat: 'fresh', effort: 'low', prompt: '  Check the boards.  ', notify: 'failure', enabled: false }, context)
   assert.deepEqual([fresh.chat, fresh.effort, fresh.prompt, fresh.notify, fresh.enabled], ['fresh', 'low', 'Check the boards.', 'failure', false])
 })
@@ -121,6 +124,8 @@ test('a new schedule is refused, saying why, when its fields do not fit', () => 
     [{ owner: TASK, rule: DAILY, notify: 'sometimes' }, 'notify is one of always, failure, never.'],
     [{ owner: TASK, rule: DAILY, prompt: 'x'.repeat(4001) }, 'prompt is longer than 4000 characters.'],
     [{ owner: TASK, rule: DAILY, enabled: 'yes' }, 'enabled is true or false.'],
+    [{ owner: TASK, rule: DAILY, atQuietHoursEnd: true }, 'Only a check-in comes when quiet hours end: atQuietHoursEnd is for check-ins.'],
+    [{ owner: CHECK_IN, rule: DAILY, atQuietHoursEnd: 'yes' }, 'atQuietHoursEnd is true or false.'],
     ['daily at nine', 'Send the schedule as a JSON object.'],
   ]
   for (const [input, message] of rows) {
@@ -165,6 +170,25 @@ test('an owner has one schedule; deleting a schedule deletes its runs; a claim i
   state = claimRun(claimed.state, { ...draft, scheduleId: other.id }, NOW.toISOString()).state
   const removed = removeSchedules(state, new Set([first.id]))
   assert.deepEqual([removed.schedules.map((schedule) => schedule.id), removed.runs.map((run) => run.scheduleId)], [[other.id], [other.id]])
+})
+
+test('a one-time default is added once and marked; turning it off later sticks, and a schedule set before is kept', async (t) => {
+  const { store } = await tempStore(t)
+  const brief = parseNewSchedule({ owner: CHECK_IN, rule: DAILY, enabled: true, atQuietHoursEnd: true }, context)
+  const added = await store.change((state) => applyDefaultOnce(state, 'morningBrief', brief))
+  assert.deepEqual([added.result, added.state.defaultsApplied], [brief, ['morningBrief']], 'added, switched on, and marked')
+
+  // The user switches it off; the default is not applied again, at the next start or any other.
+  await store.change((state) => ({ state: { ...state, schedules: state.schedules.map((entry) => applySchedulePatch(entry, { enabled: false }, context)) }, result: null }))
+  assert.equal(await store.change((state) => applyDefaultOnce(state, 'morningBrief', brief)), null, 'marked: nothing changes')
+  const saved = await store.read()
+  assert.deepEqual([saved.schedules.length, saved.schedules[0].enabled, saved.defaultsApplied], [1, false, ['morningBrief']], 'still off, after a read from the file')
+
+  // A check-in the user set before the default came stays as it was; the default is marked all the same.
+  const mine = parseNewSchedule({ owner: CHECK_IN, rule: DAILY }, context)
+  const kept = applyDefaultOnce(addSchedule(emptySchedulesState(), mine), 'morningBrief', brief)
+  assert.deepEqual([kept.result, kept.state.schedules, kept.state.defaultsApplied], [null, [mine], ['morningBrief']])
+  assert.deepEqual(snapshotOf(kept.state), { settings: { chatOffers: false }, schedules: [mine], runs: [] }, 'pages never see the marks')
 })
 
 test("each claim is numbered after its schedule's last, missed and skipped ones too, and the count outlives pruning", () => {

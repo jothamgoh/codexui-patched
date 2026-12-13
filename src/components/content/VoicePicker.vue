@@ -121,8 +121,8 @@ import VoiceNote from './VoiceNote.vue'
 /**
  * The voice choosers: which chat to open on a close call, which chat gets a
  * spoken message, what to open when nothing matched, or the steps of a command
- * that asked for several things. Lists and "didn't catch that" go to the
- * notification panel instead; this page uses its rows.
+ * that asked for several things. Lists and "didn't catch that" go to Chats
+ * instead; this page uses its rows.
  */
 
 const RECENT_ROWS = 10
@@ -139,7 +139,7 @@ const props = defineProps<{ code: string }>()
 const emit = defineEmits<{
   (event: 'select', payload: { threadId: string; code: string; carryMessage: boolean }): void
   (event: 'newChat', code: string): void
-  /** Lists and "didn't catch that" belong on the notification panel. */
+  /** Lists and "didn't catch that" belong in Chats. */
   (event: 'openActivity', payload: { focus: ActivityFocus; code: string }): void
   (event: 'navigate', path: string): void
   (event: 'openHome'): void

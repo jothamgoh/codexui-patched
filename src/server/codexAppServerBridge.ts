@@ -4,13 +4,12 @@ import { mkdtemp, readFile, readdir, rm, mkdir, stat } from 'node:fs/promises'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { request as httpsRequest } from 'node:https'
 import { randomUUID } from 'node:crypto'
-import { homedir } from 'node:os'
+import { homedir, hostname } from 'node:os'
 import { tmpdir } from 'node:os'
 import { basename, isAbsolute, join, resolve } from 'node:path'
 import { writeFile } from 'node:fs/promises'
 import { parseEventStreamOptions } from './eventStreamOptions'
 import { PinnedThreadsStore, type PinnedThreadsOrderResult } from './pinnedThreadsStore'
-import { ThreadDoneStore } from './threadDoneStore'
 import { TodoStore } from './todoStore'
 import { createChatTaskRoutes } from './chatTaskRoutes'
 import { createThreadOutcomeReader, createThreadOutcomeRoute, type ThreadOutcomeReader } from './threadOutcomes'
@@ -78,11 +77,13 @@ import { voiceChatModel } from './voice/voiceDelivery'
 import type { WatchBridgeSources } from './watch/watchRoutes'
 import { createMadeReader, madePlanOfChannel, madePlanOfTodo, repeatRunChats } from './madeFiles'
 import { createMadeRoutes } from './madeRoutes'
-import { readHomeTimeZone } from './notificationSchedule'
+import { readHomeTimeZone, readQuietHours } from './notificationSchedule'
 import { createProcessLease } from './processLease'
 import { Scheduler } from './scheduler'
 import { SCHEDULES_STATE_FILENAME, ScheduleStore } from './schedules'
-import { checkInRunsIn, createCheckIns, type CheckIns } from './checkIns'
+import { checkInRunsIn, createCheckIns, type CheckIns, type MorningBriefLink } from './checkIns'
+import { ruleWords } from '../utils/scheduleParts'
+import type { CustomNotification } from './webPushTurnNotifier'
 import { migrateAutomations } from './automationMigration'
 import { createCheckInRoutes } from './checkInRoutes'
 import { createScheduleRoutes } from './scheduleRoutes'
@@ -591,7 +592,6 @@ const PINNED_THREADS_STATE_FILENAME = 'codexui-pinned-threads.json'
 const THREAD_READ_STATE_KEY = 'codexui-thread-read-state'
 const VOICE_SETTINGS_STATE_KEY = 'codexui-voice-settings'
 const THREAD_METADATA_STATE_FILENAME = 'codexui-thread-metadata.json'
-const THREAD_DONE_STATE_FILENAME = 'codexui-thread-done.json'
 const TODOS_STATE_FILENAME = 'codexui-todos.json'
 const INBOX_STATE_FILENAME = 'codexui-inbox.json'
 const TASK_NOTES_STATE_FILENAME = 'codexui-task-notes.json'
@@ -665,10 +665,6 @@ const threadMetadataStore = new ThreadMetadataStore({
     const payload = await readCodexGlobalState()
     return payload[THREAD_READ_STATE_KEY]
   },
-})
-
-const threadDoneStore = new ThreadDoneStore({
-  stateFilePath: join(getCodexHomeDir(), THREAD_DONE_STATE_FILENAME),
 })
 
 const todoStore = new TodoStore({
@@ -1705,6 +1701,8 @@ type CodexBridgeMiddleware = ((req: IncomingMessage, res: ServerResponse, next: 
   subscribeNotifications: (listener: (value: { method: string; params: unknown; atIso: string }) => void) => () => void
   voice: VoiceBridgeSources
   watch: WatchBridgeSources
+  /** The morning brief, for quiet hours: it takes over their summary when both would come at once. */
+  morningBrief: MorningBriefLink
 }
 
 type SharedBridgeState = {
@@ -1729,6 +1727,8 @@ type SharedBridgeState = {
   checkIns: CheckIns
   /** Each task's repeat as the task page reads and sets it, as todo_update repeat does. */
   taskRepeats: TaskRepeatPage
+  /** The morning brief as quiet hours reach it (notificationScheduler.ts). */
+  morningBrief: MorningBriefLink
   /** Starts a task now in a new Claude chat, as todo_update start does, for Tasks' composer and Start. */
   startTask: TodoTool['startTask']
   /** Throws why unless Claude can run a task's chat now. */
@@ -1872,6 +1872,8 @@ function getSharedBridgeState(): SharedBridgeState {
   })
   scheduler.addOwner(taskSchedules.owner)
   todoTool.useRepeats(taskSchedules.repeats)
+  /** Quiet hours' summary, which the morning brief takes in its place once the notification scheduler is there. */
+  const awaySummary: { take: () => Promise<CustomNotification | null> } = { take: async () => null }
   const checkIns = createCheckIns({
     scheduler,
     channels,
@@ -1880,8 +1882,15 @@ function getSharedBridgeState(): SharedBridgeState {
     inbox,
     lastUserWrite: (threadId) => mailbox.lastUserWrite(threadId),
     timeZone: () => readHomeTimeZone(getCodexHomeDir()),
+    quietHours: () => readQuietHours(getCodexHomeDir()),
+    takeAwaySummary: () => awaySummary.take(),
   })
   scheduler.addOwner(checkIns.owner)
+  const morningBrief: MorningBriefLink = {
+    takesAway: () => checkIns.takesAway(),
+    quietHoursChanged: () => checkIns.quietHoursChanged(),
+    useQuietHours: (quietHours) => { awaySummary.take = () => quietHours.takeAwaySummary() },
+  }
   // First of all listeners: a scheduled run's reply gets its tag (codexuiRun) before anyone reads it.
   claude.onNotification((notification) => scheduler.handleNotification(notification))
   appServer.onNotification((notification) => scheduler.handleNotification(notification))
@@ -1902,6 +1911,12 @@ function getSharedBridgeState(): SharedBridgeState {
     .catch((error) => console.warn('[schedules] Could not move the old scheduled tasks; the next start tries again:', getErrorMessage(error, 'Unknown error')))
     .then(() => scheduler.start())
     .catch((error) => console.warn('[scheduler] Failed to start:', getErrorMessage(error, 'Unknown scheduler error')))
+    // The morning brief is on by default, once: switching it off later sticks.
+    .then(() => checkIns.applyBriefDefault())
+    .then((brief) => {
+      if (brief) console.log(`[schedules] The morning brief is on: Everything's check-in comes ${ruleWords(brief.rule, readHomeTimeZone(getCodexHomeDir()))}.`)
+    })
+    .catch((error) => console.warn('[schedules] Could not switch the morning brief on; the next start tries again:', getErrorMessage(error, 'Unknown error')))
   // Older Codex chats list the retired automation_update, and would wait for ever on a call nobody answers.
   appServer.registerDynamicToolHandler(RETIRED_AUTOMATION_TOOL_NAME, async () => answerRetiredAutomationTool())
   appServer.registerDynamicToolHandler(TODO_TOOL_NAME, (params) => todoTool.handleDynamicToolCall(params))
@@ -1952,6 +1967,7 @@ function getSharedBridgeState(): SharedBridgeState {
     scheduler,
     checkIns,
     taskRepeats: taskSchedules.page,
+    morningBrief,
     startTask: (input) => todoTool.startTask(input),
     claudeReady: () => claudeChats.ready(),
   }
@@ -1976,7 +1992,6 @@ export function createCodexBridgeMiddleware(): CodexBridgeMiddleware {
   }
 
   const handleChatTaskRoute = createChatTaskRoutes({
-    threadDone: threadDoneStore,
     todos: todoStore,
     emitLocalNotification,
     channelExists: async (channelId) => (await channelStore.read()).channels.some((channel) => channel.id === channelId),
@@ -2498,7 +2513,8 @@ export function createCodexBridgeMiddleware(): CodexBridgeMiddleware {
       }
 
       if (req.method === 'GET' && url.pathname === '/codex-api/home-directory') {
-        setJson(res, 200, { data: { path: homedir() } })
+        // The computer's own name, as This Mac in Chats shows it ("mac-mini"), without ".local".
+        setJson(res, 200, { data: { path: homedir(), hostName: hostname().replace(/\.local$/u, '') } })
         return
       }
 
@@ -2931,6 +2947,7 @@ export function createCodexBridgeMiddleware(): CodexBridgeMiddleware {
     includeTurns: false,
   })
   middleware.listPendingServerRequests = () => appServer.listPendingServerRequests()
+  middleware.morningBrief = shared.morningBrief
   middleware.publishLocalNotification = (method: string, params: unknown) => appServer.publishLocalNotification(method, params)
   middleware.voice = {
     listThreads: async () => {

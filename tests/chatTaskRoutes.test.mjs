@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { access, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -44,7 +44,6 @@ async function loadKit() {
 }
 
 const { createChatTaskRoutes, ClaudeUnavailableError, createTodoTool, TodoStore, TASK_BRIEF_LIFECYCLE } = await loadKit()
-const { ThreadDoneStore } = await loadModule('../src/server/threadDoneStore.ts')
 
 const NOW = '2026-12-12T09:00:00.000Z'
 
@@ -55,11 +54,10 @@ const NOW = '2026-12-12T09:00:00.000Z'
  */
 async function startServer(t, { channelIds, starts } = {}) {
   const directory = await mkdtemp(join(tmpdir(), 'codexui-chat-tasks-'))
-  const files = { threadDone: join(directory, 'codexui-thread-done.json'), todos: join(directory, 'codexui-todos.json') }
+  const files = { todos: join(directory, 'codexui-todos.json') }
   const events = []
   const todos = new TodoStore({ stateFilePath: files.todos, now: () => new Date(NOW) })
   const route = createChatTaskRoutes({
-    threadDone: new ThreadDoneStore({ stateFilePath: files.threadDone, now: () => new Date(NOW) }),
     todos,
     emitLocalNotification: (method, params) => events.push({ method, params }),
     ...(channelIds ? { channelExists: async (channelId) => channelIds.includes(channelId) } : {}),
@@ -127,92 +125,6 @@ function pageStarts(started, { claudeDown = '', folders = { everything: '/work/h
     }
   }
 }
-
-test('GET and PATCH /codex-api/thread-done answer and broadcast the whole state', async (t) => {
-  const { call, events } = await startServer(t)
-
-  assert.deepEqual(await call('GET', '/codex-api/thread-done'), { status: 200, body: { data: { doneAtByThreadId: {} } } })
-
-  const marked = await call('PATCH', '/codex-api/thread-done', { threadId: ' chat-a ', done: true })
-  assert.deepEqual(marked, { status: 200, body: { data: { doneAtByThreadId: { 'chat-a': NOW } } } })
-  await call('PATCH', '/codex-api/thread-done', { threadId: 'chat-b', done: true })
-  const cleared = await call('PATCH', '/codex-api/thread-done', { threadId: 'chat-a', done: false })
-  assert.deepEqual(cleared.body.data, { doneAtByThreadId: { 'chat-b': NOW } })
-
-  assert.deepEqual(events, [
-    { method: 'codexui/threadDone/updated', params: { doneAtByThreadId: { 'chat-a': NOW } } },
-    { method: 'codexui/threadDone/updated', params: { doneAtByThreadId: { 'chat-a': NOW, 'chat-b': NOW } } },
-    { method: 'codexui/threadDone/updated', params: { doneAtByThreadId: { 'chat-b': NOW } } },
-  ])
-  assert.deepEqual(await call('GET', '/codex-api/thread-done'), cleared)
-})
-
-test('PATCH /codex-api/thread-done rejects a bad body without saving or broadcasting', async (t) => {
-  const { call, events, files } = await startServer(t)
-
-  for (const body of [{}, { threadId: 'chat-a' }, { done: true }, { threadId: '  ', done: true }, { threadId: 7, done: true }, { threadId: 'chat-a', done: 'true' }, '[]', 'not json', '']) {
-    const response = await call('PATCH', '/codex-api/thread-done', body)
-    assert.equal(response.status, 400, JSON.stringify(body))
-    assert.match(response.body.error, /threadId and done/u)
-  }
-  assert.deepEqual(events, [])
-  await assert.rejects(access(files.threadDone), { code: 'ENOENT' })
-})
-
-test('PATCH /codex-api/thread-done with threadIds marks many chats in one write and one broadcast', async (t) => {
-  const { call, events } = await startServer(t)
-  await call('PATCH', '/codex-api/thread-done', { threadId: 'kept', done: true })
-  events.length = 0
-
-  const marked = await call('PATCH', '/codex-api/thread-done', { threadIds: [' chat-a ', 'chat-b', 'chat-a'], done: true })
-  assert.deepEqual(marked, { status: 200, body: { data: { doneAtByThreadId: { 'chat-a': NOW, 'chat-b': NOW, kept: NOW } } } })
-  assert.deepEqual(events, [{ method: 'codexui/threadDone/updated', params: marked.body.data }], 'one broadcast for the whole list')
-
-  const cleared = await call('PATCH', '/codex-api/thread-done', { threadIds: ['chat-a', 'chat-b', 'never-done'], done: false })
-  assert.deepEqual(cleared.body.data, { doneAtByThreadId: { kept: NOW } })
-  assert.equal(events.length, 2)
-  assert.deepEqual(await call('GET', '/codex-api/thread-done'), cleared)
-
-  const most = Array.from({ length: 200 }, (_, index) => `chat-${index.toString()}`)
-  const full = await call('PATCH', '/codex-api/thread-done', { threadIds: most, done: true })
-  assert.equal(full.status, 200, '200 ids is the limit, not past it')
-  assert.equal(Object.keys(full.body.data.doneAtByThreadId).length, 201)
-})
-
-test('PATCH /codex-api/thread-done rejects a bad list without saving or broadcasting', async (t) => {
-  const { call, events, files } = await startServer(t)
-  const tooMany = Array.from({ length: 201 }, (_, index) => `chat-${index.toString()}`)
-
-  for (const [body, error] of [
-    [{ threadIds: [], done: true }, /threadIds must list 1 to 200 chat ids/u],
-    [{ threadIds: tooMany, done: true }, /threadIds must list 1 to 200 chat ids/u],
-    [{ threadIds: 'chat-a', done: true }, /threadIds must list 1 to 200 chat ids/u],
-    [{ threadIds: null, done: true }, /threadIds must list 1 to 200 chat ids/u],
-    [{ threadIds: ['chat-a', 7], done: true }, /Every entry of threadIds must be a chat id/u],
-    [{ threadIds: ['chat-a', '  '], done: true }, /Every entry of threadIds must be a chat id/u],
-    [{ threadIds: ['chat-a'] }, /done must be true or false/u],
-    [{ threadIds: ['chat-a'], done: 'true' }, /done must be true or false/u],
-    [{ threadIds: ['chat-a'], threadId: 'chat-b', done: true }, /threadId or threadIds, not both/u],
-  ]) {
-    const response = await call('PATCH', '/codex-api/thread-done', body)
-    assert.equal(response.status, 400, JSON.stringify(body).slice(0, 80))
-    assert.match(response.body.error, error)
-  }
-  assert.deepEqual(events, [])
-  await assert.rejects(access(files.threadDone), { code: 'ENOENT' })
-})
-
-test('a corrupt done-chat file fails the request and stays as it was', async (t) => {
-  const { call, events, files } = await startServer(t)
-  await writeFile(files.threadDone, 'not json')
-
-  assert.equal((await call('GET', '/codex-api/thread-done')).status, 500)
-  const response = await call('PATCH', '/codex-api/thread-done', { threadId: 'chat-a', done: true })
-  assert.equal(response.status, 500)
-  assert.match(response.body.error, /codexui-thread-done\.json is not valid/u)
-  assert.equal(await readFile(files.threadDone, 'utf8'), 'not json')
-  assert.deepEqual(events, [])
-})
 
 test('GET, POST, PATCH and DELETE /codex-api/todos answer and broadcast the whole list', async (t) => {
   const { call, events } = await startServer(t)
@@ -344,10 +256,10 @@ test("POST /codex-api/todos puts a to-do in a channel that exists, or in Everyth
   assert.deepEqual(await callWithoutChannels('POST', '/codex-api/todos', { text: 'x', channelId: 'ch_0123456789ab' }), { status: 400, body: { error: 'This channel no longer exists.' } })
 })
 
-test('leaves every other request to the rest of the bridge', async (t) => {
+test('leaves every other request to the rest of the bridge, the retired done-chat list included', async (t) => {
   const { call } = await startServer(t)
 
-  for (const [method, path] of [['DELETE', '/codex-api/thread-done'], ['POST', '/codex-api/thread-done'], ['GET', '/codex-api/thread-done/chat-a'], ['GET', '/codex-api/pinned-threads'], ['PUT', '/codex-api/todos'], ['GET', '/codex-api/todos/some-id'], ['POST', '/codex-api/todos/some-id'], ['PATCH', '/codex-api/todos/some-id/extra']]) {
+  for (const [method, path] of [['GET', '/codex-api/thread-done'], ['PATCH', '/codex-api/thread-done'], ['POST', '/codex-api/thread-done'], ['GET', '/codex-api/pinned-threads'], ['PUT', '/codex-api/todos'], ['GET', '/codex-api/todos/some-id'], ['POST', '/codex-api/todos/some-id'], ['PATCH', '/codex-api/todos/some-id/extra']]) {
     assert.deepEqual(await call(method, path), { status: 404, body: { unhandled: true } }, `${method} ${path}`)
   }
 })

@@ -63,7 +63,7 @@ function approval(id, threadId, minutes = 0) {
   return { id, method: 'item/commandExecution/requestApproval', threadId, receivedAtIso: minutesAgo(minutes), params: { command: 'npm run build' } }
 }
 
-/** The floating card over the inbox's own live state, as NotificationSettingsButton wires it; Jo starts in `openChat`. */
+/** The floating card over the app's own live state, as App wires it; Jo starts in `openChat`. */
 function liveCard(openChat) {
   const threads = ref([])
   const history = ref([])

@@ -1,0 +1,230 @@
+<template>
+  <BottomSheet :open="open" :title="title" hide-header max-height="94dvh" width="520px" @update:open="setOpen">
+    <div class="settings-sheet" data-settings-sheet>
+      <header class="settings-sheet-head">
+        <button v-if="page !== 'main'" type="button" class="settings-sheet-back" aria-label="Back to Settings" @click="page = 'main'">
+          <ArrowLeft aria-hidden="true" />
+        </button>
+        <span v-else class="settings-sheet-back is-empty" aria-hidden="true" />
+        <h2 class="settings-sheet-title">{{ title }}</h2>
+        <button type="button" class="settings-sheet-done" @click="setOpen(false)">Done</button>
+      </header>
+
+      <div v-if="page === 'main'" class="settings-sheet-page">
+        <div class="settings-group">
+          <button type="button" class="settings-sheet-account" @click="emit('openAccounts')">
+            <span class="settings-sheet-avatar" aria-hidden="true">
+              <template v-if="initial">{{ initial }}</template>
+              <UserRound v-else />
+            </span>
+            <span class="settings-sheet-account-copy">
+              <span class="settings-sheet-account-title">{{ email || 'Not signed in' }}</span>
+              <span class="settings-sheet-account-line">Accounts and usage</span>
+            </span>
+            <ChevronRight class="settings-sheet-chevron" aria-hidden="true" />
+          </button>
+        </div>
+        <NotificationSettings @open="page = $event" />
+        <VoiceSettings />
+        <section class="settings-section" aria-labelledby="settings-general-title">
+          <p id="settings-general-title" class="settings-label">General</p>
+          <div class="settings-group settings-sheet-general">
+            <slot name="general" />
+          </div>
+        </section>
+      </div>
+      <QuietHoursPage v-else-if="page === 'quietHours'" class="settings-sheet-page" />
+      <MorningBriefSettings v-else class="settings-sheet-page" />
+    </div>
+  </BottomSheet>
+</template>
+
+<script setup lang="ts">
+import { computed, watch } from 'vue'
+import { ArrowLeft, ChevronRight, UserRound } from '@lucide/vue'
+import BottomSheet from '@/components/ui/sheet/BottomSheet.vue'
+import { refreshNotificationSettings } from '../../../composables/useNotificationSettings'
+import { refreshProviderHealth, useAccountIdentity } from '../../../composables/useProviderHealth'
+import { useSettingsSheet, type SettingsPage } from '../../../composables/useSettingsSheet'
+import { useWebPushNotifications } from '../../../composables/useWebPushNotifications'
+import MorningBriefSettings from './MorningBriefSettings.vue'
+import NotificationSettings from './NotificationSettings.vue'
+import QuietHoursPage from './QuietHoursPage.vue'
+import VoiceSettings from './VoiceSettings.vue'
+import './settings.css'
+
+/**
+ * Settings, as Claude Duet shows them from the round button with Jo's initial: who is signed in,
+ * Notifications (with Quiet hours and the Morning brief on pages of their own), voice commands,
+ * and the app's own settings, which App passes in as `general`. A sheet on a phone, a dialog on a
+ * wider screen.
+ */
+const emit = defineEmits<{
+  /** "Accounts and usage": the accounts card, where Codex and Claude sign in. */
+  (event: 'openAccounts'): void
+}>()
+
+const { open, page } = useSettingsSheet()
+const { email, initial } = useAccountIdentity()
+const { initializeWebPushNotifications } = useWebPushNotifications()
+
+const TITLES: Record<SettingsPage, string> = { main: 'Settings', quietHours: 'Quiet hours', morningBrief: 'Morning brief' }
+const title = computed(() => TITLES[page.value])
+
+function setOpen(value: boolean): void {
+  open.value = value
+}
+
+// Each time it opens, it reads this device's alerts and the server's settings again.
+watch(open, (isOpen) => {
+  if (!isOpen) return
+  void initializeWebPushNotifications(true)
+  void refreshNotificationSettings()
+  void refreshProviderHealth()
+})
+</script>
+
+<style scoped>
+.settings-sheet {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+/* A page of its own keeps the sheet's height, so moving between pages doesn't jump. */
+@media (max-width: 767px) {
+  .settings-sheet {
+    min-height: 78dvh;
+  }
+}
+
+.settings-sheet-head {
+  position: sticky;
+  z-index: 1;
+  top: -4px;
+  display: grid;
+  grid-template-columns: 72px 1fr 72px;
+  align-items: center;
+  margin: -4px -16px 0;
+  padding: 0 12px 10px;
+  background: var(--surface-sheet);
+}
+
+.settings-sheet-back {
+  display: inline-flex;
+  width: 40px;
+  height: 40px;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-pill);
+  color: var(--text-primary);
+}
+
+.settings-sheet-back :deep(svg) {
+  width: 22px;
+  height: 22px;
+}
+
+.settings-sheet-title {
+  margin: 0;
+  overflow: hidden;
+  color: var(--text-primary);
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1.3;
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.settings-sheet-done {
+  justify-self: end;
+  min-height: 40px;
+  padding: 0 16px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-pill);
+  background: var(--surface-card);
+  color: var(--text-primary);
+  font-size: 16px;
+  font-weight: 500;
+}
+
+.settings-sheet-back:focus-visible,
+.settings-sheet-done:focus-visible,
+.settings-sheet-account:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.settings-sheet-page {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  padding: 8px 0 12px;
+}
+
+.settings-sheet-account {
+  display: flex;
+  width: 100%;
+  min-height: 72px;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 16px;
+  background: var(--surface-card);
+  color: var(--text-primary);
+  text-align: left;
+}
+
+.settings-sheet-avatar {
+  display: inline-flex;
+  width: 46px;
+  height: 46px;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-pill);
+  background: var(--surface-hover);
+  font-size: 19px;
+  font-weight: 600;
+}
+
+.settings-sheet-avatar :deep(svg) {
+  width: 22px;
+  height: 22px;
+}
+
+.settings-sheet-account-copy {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.settings-sheet-account-title {
+  overflow: hidden;
+  font-size: 16px;
+  line-height: 22px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.settings-sheet-account-line {
+  color: var(--text-tertiary);
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.settings-sheet-chevron {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  color: var(--text-tertiary);
+}
+
+/* The app's own controls, each on a card row as the rows above are. */
+.settings-sheet-general > :deep(*) {
+  padding: 10px 16px;
+  background: var(--surface-card);
+}
+</style>

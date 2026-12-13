@@ -943,7 +943,7 @@ import { latestMessageRequest } from './chat/latestMessage'
 import { replyOptions } from './chat/replyOptions'
 import MadeFileCard from './chat/MadeFileCard.vue'
 import DayGreeting from './chat/DayGreeting.vue'
-import { greetingsByRowId } from './chat/dayGreeting'
+import { checkInGreetings } from './chat/dayGreeting'
 import { useChannels } from '../../composables/useChannels'
 import FilePreviewSheet, { type FilePreview } from './chat/FilePreviewSheet.vue'
 import InboxImageViewer from './inbox/InboxImageViewer.vue'
@@ -1586,10 +1586,10 @@ async function openReviewForFile(file: ChangedFile): Promise<void> {
 const agentName = computed(() => isClaudeThreadId(props.activeThreadId) ? 'Claude' : 'Codex')
 
 const turnTimes = computed(() => turnTimesFrom(sourceMessages.value))
-/** The channel whose chat this is: its first reply of each day opens with a greeting. */
+/** The channel whose chat this is: each check-in's reply opens with a greeting under its drawing. */
 const { channelForThread } = useChannels()
 const chatChannel = computed(() => channelForThread(props.activeThreadId))
-const greetings = computed(() => (chatChannel.value ? greetingsByRowId(streamMessages.value, turnTimes.value) : new Map<string, string>()))
+const greetings = computed(() => (chatChannel.value ? checkInGreetings(streamMessages.value) : new Map<string, string>()))
 const timeLabels = computed(() => timeLabelsByRowId(streamMessages.value, turnTimes.value))
 /** The row the orange "New" line goes above, fixed for this visit by what Jo had read when it began. */
 const newDividerRowId = computed(() => {

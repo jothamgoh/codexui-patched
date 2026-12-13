@@ -171,7 +171,6 @@ import { useInboxCards } from '../../../composables/useInboxCards'
 import { useSchedules } from '../../../composables/useSchedules'
 import { useTaskPage } from '../../../composables/useTaskPage'
 import { useTaskStates } from '../../../composables/useTaskStates'
-import { useThreadDone } from '../../../composables/useThreadDone'
 import { useThreadOutcomes } from '../../../composables/useThreadOutcomes'
 import { useTodos } from '../../../composables/useTodos'
 import type { TodoItem } from '../../../api/chatTasks'
@@ -232,7 +231,6 @@ const route = useRoute()
 const router = useRouter()
 const { todos, loaded: todosLoaded, arrivedIds, isSaving, isStarting, startTask: startTodoNow, updateTodo, removeTodo, refresh: refreshTodos } = useTodos()
 const inboxCards = useInboxCards()
-const { doneAtByThreadId, setDone } = useThreadDone()
 const { openTask, openTaskPage } = useTaskPage()
 const taskStates = useTaskStates()
 const channels = useChannels()
@@ -356,13 +354,12 @@ function onPreviewChat(result: MadeAskResult): void {
   if (result.todoId) openTask(result.todoId)
 }
 
-// Started tasks whose chat has no known reply get it looked up, as the bell does for chats.
+// Started tasks whose chat has no known reply get it looked up.
 watch(() => shownRows.value.flatMap((row) => row.lookupThreadId ? [{ threadId: row.lookupThreadId, activityAt: row.at }] : []), wantOutcomes, { immediate: true })
 
 /**
- * A started task's line is its chat's newest reply, from the push history, which the bell reads
- * again only while it is open. Tasks reads it as it shows, as the app comes back to the front,
- * and when a task's chat starts or finishes a reply.
+ * A started task's line is its chat's newest reply, from the push history. Tasks reads it as it
+ * shows, as the app comes back to the front, and when a task's chat starts or finishes a reply.
  */
 const feed = useChatActivityFeed()
 let repliesTimer: ReturnType<typeof setTimeout> | null = null
@@ -449,7 +446,7 @@ function undo(): void {
   if (waiting) inboxCards.undoWaitingAnswer(waiting.id)
 }
 
-/** Ticking a task off marks its chat done too; unticking brings the chat back. */
+/** Ticks a task off, or brings it back. Its chat stays as it is. */
 async function toggleTodo(row: TaskRow): Promise<void> {
   const todo = row.todo?.item
   if (!todo) return
@@ -457,9 +454,6 @@ async function toggleTodo(row: TaskRow): Promise<void> {
   error.value = ''
   try {
     await updateTodo(todo.id, { completed: completing })
-    if (!todo.threadId) return
-    if (completing) await setDone(todo.threadId, true)
-    else if (doneAtByThreadId.value[todo.threadId]) await setDone(todo.threadId, false)
   } catch (cause) {
     failed(cause, completing ? 'Couldn’t tick off the task' : 'Couldn’t bring the task back')
   }

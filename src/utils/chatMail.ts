@@ -67,7 +67,7 @@ const REPEAT_PREVIEW = /^\[Repeat\] “(.+?)” repeats .+?; this is run ([1-9]\
 const CHECK_IN_PREVIEW = /^\[Check-in\] ([A-Z][a-z]{2} \d{1,2} [A-Z][a-z]{2}, \d{1,2}:\d{2} [AP]M)(?:\s|$)/u
 
 /**
- * A chat's first message as its row says it, in the sidebar, the Chats tab and the bell: a run
+ * A chat's first message as its row says it, in the sidebar and the Chats tab: a run
  * CodexUI started as "Repeat run 3 · Check the job boards" or "Check-in · Mon 14 Dec, 8:00 AM",
  * rather than the head of what it sent the chat; any other message as it is. Previews come cut
  * short, and some with their lines run together, so only the head has to be there.

@@ -3,28 +3,25 @@ import { VOICE_LIST_TYPES, type VoiceListType, type VoiceStoredResult } from '..
 import { voiceCodeFromQuery } from './voicePrefill'
 
 /**
- * `/#/?activity=<focus>[&voice=<code>]` opens the notification panel on a
- * section. Voice lists and "didn't catch that" land there instead of a
- * separate page, because the panel already is the app's list of chats.
- * `&card=<id>` also opens that inbox card's sheet, as a card's push does.
+ * `/#/?activity=<focus>[&voice=<code>]` opens Chats on a section: the links pushes, Telegram and
+ * voice results carried while the bell listed chats, which keep working. Voice lists and "didn't
+ * catch that" land in Chats, the app's list of chats. `?activity=todos`, and `&card=<id>` from a
+ * card's push, open Tasks instead (appRoutes' landingRoute).
  */
 
 /**
- * A panel section to bring into view, or `all` for the top of the panel. `todos` is the
- * To do group, which a chat links to when it adds a to-do (`?activity=todos`).
+ * A Chats section to bring into view, or `all` for the top. `todos` is the old To do group, which
+ * opens Tasks.
  */
 export type ActivityFocus = VoiceListType | 'todos' | 'all'
 
 export type ActivityLink = { focus: ActivityFocus; code: string; card?: string }
 
-/** What the panel says about the voice command that opened it. */
+/** What Chats says about the voice command that opened it. */
 export type VoiceActivityNote = { lead: string; heard: string; note: string }
 
-/**
- * `inPanel`: said into the open panel's mic, so the panel keeps its size instead of becoming a sheet.
- * `card`: an inbox card whose sheet opens over the panel.
- */
-export type ActivityLanding = { focus: ActivityFocus; voice: VoiceActivityNote | null; inPanel?: boolean; card?: string }
+/** Chats opened on a section, with what a voice command heard when one opened it. */
+export type ChatsLanding = { focus: Exclude<ActivityFocus, 'todos'>; voice: VoiceActivityNote | null }
 
 const EMPTY_NOTES: Record<VoiceListType, string> = {
   needs_you: 'Nothing needs you ✓',
@@ -54,7 +51,7 @@ export function queryWithoutActivityLink(query: LocationQuery): LocationQueryRaw
   return next
 }
 
-/** The panel section a voice result belongs on, or null when it needs its own chooser. */
+/** The Chats section a voice result belongs on, or null when it needs its own chooser. */
 export function voiceActivityFocus(result: Pick<VoiceStoredResult, 'action' | 'outcome' | 'listType'>): ActivityFocus | null {
   if (result.outcome === 'steps') return null
   if (result.action === 'list_chats') return result.listType ?? 'all'
@@ -73,18 +70,18 @@ export function voiceActivityNote(result: Pick<VoiceStoredResult, 'heard' | 'out
 }
 
 /**
- * Where a command said into the panel's own mic lands. Lists and "didn't catch
- * that" stay in the panel (it is already the list of chats); everything else,
- * including a list with one chat, goes to the page the result's link opens.
+ * Where a command said into Chats' own mic lands. Lists and "didn't catch that" stay in Chats (it
+ * is already the list of chats); everything else, including a list with one chat, goes to the page
+ * the result's link opens.
  */
-export type PanelVoiceLanding = { kind: 'panel'; landing: ActivityLanding } | { kind: 'page'; url: string }
+export type ChatsVoiceLanding = { kind: 'chats'; landing: ChatsLanding } | { kind: 'page'; url: string }
 
-export function planPanelVoiceLanding(result: Pick<VoiceStoredResult, 'action' | 'outcome' | 'listType' | 'heard'>, url: string): PanelVoiceLanding {
-  const staysInPanel = result.outcome === 'not_understood' || (result.action === 'list_chats' && (result.outcome === 'picker' || result.outcome === 'empty'))
-  const focus = staysInPanel ? voiceActivityFocus(result) : null
-  if (!focus) return { kind: 'page', url }
+export function planChatsVoiceLanding(result: Pick<VoiceStoredResult, 'action' | 'outcome' | 'listType' | 'heard'>, url: string): ChatsVoiceLanding {
+  const staysInChats = result.outcome === 'not_understood' || (result.action === 'list_chats' && (result.outcome === 'picker' || result.outcome === 'empty'))
+  const focus = staysInChats ? voiceActivityFocus(result) : null
+  if (!focus || focus === 'todos') return { kind: 'page', url }
   const voice = voiceActivityNote(result)
-  // The panel's mic is right there; say how to try again.
+  // The mic is right there; say how to try again.
   if (result.outcome === 'not_understood') voice.note = 'Tap the mic to say it again.'
-  return { kind: 'panel', landing: { focus, voice, inPanel: true } }
+  return { kind: 'chats', landing: { focus, voice } }
 }

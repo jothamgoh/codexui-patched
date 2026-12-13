@@ -16,9 +16,8 @@ async function loadModule(path) {
   return import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].contents).toString('base64')}`)
 }
 
-const { selectNotificationActivity, isThreadInBackground, isThreadRunning, shortcutTargets } = await loadModule('../src/utils/notificationActivity.ts')
+const { selectNotificationActivity, isThreadInBackground, isThreadRunning } = await loadModule('../src/utils/notificationActivity.ts')
 const { legacyPanelSelection } = await loadModule('./fixtures/legacyNotificationPanel.ts')
-const panelSource = await readFile(new URL('../src/components/content/NotificationSettingsButton.vue', import.meta.url), 'utf8')
 
 const minutesAgo = (minutes) => new Date(Date.UTC(2026, 9, 11, 12, 0, 0) - minutes * 60_000).toISOString()
 
@@ -197,10 +196,12 @@ test('the shared selection matches the old panel logic on 300 random fixtures', 
   }
 })
 
-test('the panel reads its sections from the shared selection instead of its own copy', () => {
-  assert.match(panelSource, /selectNotificationActivity\(\{/u)
-  assert.doesNotMatch(panelSource, /collectThreadHelpers\(/u)
-  assert.doesNotMatch(panelSource, /candidates\.sort\(/u)
+test('the app and the voice route read chats from the one shared selection, not copies of their own', async () => {
+  for (const path of ['../src/composables/useTaskStates.ts', '../src/server/voice/voiceContext.ts']) {
+    const source = await readFile(new URL(path, import.meta.url), 'utf8')
+    assert.match(source, /selectNotificationActivity\(\{/u, path)
+    assert.doesNotMatch(source, /candidates\.sort\(/u, path)
+  }
 })
 
 test('a chat whose reply finished but whose background work runs is running, in the background', () => {
@@ -244,16 +245,4 @@ test('a notification counts as read once its chat was read at or after its reply
     'the chat was open when it finished: read, though its time is kept to the second')
   assert.deepEqual(select({ blender: '2026-10-11T11:37:43.000Z' }, [thread('blender', { unread: true })]), ['blender'],
     'a chat marked unread keeps its notification unread')
-})
-
-test('⌘1–9 shortcuts: Needs you rows lead, and a chat listed in two places keeps one number', () => {
-  assert.deepEqual(shortcutTargets({
-    waitingThreadIds: ['waiting'],
-    sections: [['pinned'], ['running'], ['waiting', 'unread'], ['recent', 'pinned']],
-  }), ['waiting', 'pinned', 'running', 'unread', 'recent'])
-})
-
-test('⌘1–9 shortcuts stop at nine', () => {
-  const sections = [Array.from({ length: 12 }, (_, index) => `chat-${index}`)]
-  assert.deepEqual(shortcutTargets({ waitingThreadIds: [], sections }), sections[0].slice(0, 9))
 })

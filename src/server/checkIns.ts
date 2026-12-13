@@ -6,6 +6,7 @@ import type { Schedule, ScheduleRule, ScheduleRun, SchedulesSnapshot } from '../
 import { CHECK_IN_NOTHING_REPLY, checkInDay, checkInPushBody, checkInTitle, checkInWhen, isNothingReply } from '../utils/checkIns'
 import { waitingInboxItems } from '../utils/inbox'
 import { isSuggestedTodo } from '../utils/inboxTasks'
+import { BRIEF_DEFAULT_NAME, greetingForHour, hourIn, quietHoursEnd, ruleAtTime, type QuietHours } from '../utils/morningBrief'
 import { todoMarkdownLink } from '../utils/taskLinks'
 import { taskNoteTitle } from '../utils/taskNotes'
 import { cardInScope, todoChannelId, todoInScope, type TaskScope } from '../utils/tasksView'
@@ -18,18 +19,28 @@ import type { Scheduler, ScheduleOwnerAdapter } from './scheduler'
 import { ScheduleRequestError } from './schedules'
 import type { TaskProgress } from './taskFollower'
 import type { TodoStore } from './todoStore'
+import type { CustomNotification } from './webPushTurnNotifier'
 
 /**
  * Check-ins, as in Claude Duet: each channel may have one, off until the user switches it on. At
  * its time the scheduler sends the channel's chat a [Check-in] message: a digest of what the
- * channel has now (its tasks by state, its open cards, what finished since the last check-in) and
- * how to answer. The chat replies with what needs the user, and its reply alerts once, titled
- * "Check-in · <channel>", with its first line; "Nothing needs you right now." alerts nobody.
- * While the reply runs, the chat can't start tasks and only its urgent cards alert.
+ * channel has now (its tasks by state, its open cards, what finished since the last check-in), the
+ * user's own wishes for it, and how to answer. The chat replies with what needs the user, and its
+ * reply alerts once, titled "Check-in · <channel>", with its first line; "Nothing needs you right
+ * now." alerts nobody. While the reply runs, the chat can't start tasks and only its urgent cards
+ * alert.
+ *
+ * Everything's check-in is the morning brief: on once by default (applyBriefDefault), daily when
+ * quiet hours end, its push titled with a greeting ("Good morning"), and telling what quiet hours
+ * held back in place of their own summary when both would come at once (takesAway).
  */
 
 /** A check-in never set is off, every day at 8:00 AM. */
 export const DEFAULT_CHECK_IN_RULE: ScheduleRule = { kind: 'repeat', rrule: 'FREQ=DAILY;BYHOUR=8;BYMINUTE=0' }
+/** What the morning brief's alerts are titled when they aren't its greeting, such as when it failed. */
+export const MORNING_BRIEF_TITLE = 'Morning brief'
+/** The brief stands in for quiet hours' summary when it sends its message within this long. */
+export const BRIEF_STAND_IN_MS = 2 * 60_000
 /** A check-in that is due waits while the user wrote in its channel this recently, up to its grace. */
 export const USER_WROTE_WAIT_MS = 10 * 60_000
 /** How long a waiting check-in's digest serves before it is built again: the mailbox asks often. */
@@ -41,7 +52,7 @@ const GROUP_ROWS = 8
 const REPLY_EXCERPT_LENGTH = 300
 
 export type CheckInsOptions = {
-  scheduler: Pick<Scheduler, 'read' | 'create' | 'update' | 'runNow' | 'deleteOwnedBy'>
+  scheduler: Pick<Scheduler, 'read' | 'create' | 'update' | 'runNow' | 'deleteOwnedBy' | 'addDefaultOnce' | 'runsSoon'>
   channels: Pick<ChannelService, 'read' | 'ensureChat'>
   todos: Pick<TodoStore, 'list'>
   /** How each task is going (taskFollower.progress). */
@@ -51,21 +62,42 @@ export type CheckInsOptions = {
   lastUserWrite: (threadId: string) => number | null
   /** The home time zone: the quiet-hours setting's. */
   timeZone: () => string
+  /** Quiet hours as set now: a check-in that comes when they end keeps its time with them. */
+  quietHours: () => QuietHours
+  /**
+   * Takes what quiet hours held back, as the one summary they would send, once they are over: the
+   * morning brief tells it instead. Null while quiet, or when nothing was held.
+   */
+  takeAwaySummary?: () => Promise<CustomNotification | null>
   now?: () => number
 }
 
 export type CheckIns = ReturnType<typeof createCheckIns>
+
+/**
+ * The morning brief as quiet hours reach it (notificationScheduler.ts): whether it takes over their
+ * summary now, and that they changed. The notification scheduler hands back its summary for the
+ * brief to take (useQuietHours).
+ */
+export type MorningBriefLink = {
+  takesAway: () => Promise<boolean>
+  quietHoursChanged: () => Promise<void>
+  useQuietHours: (quietHours: { takeAwaySummary: () => Promise<CustomNotification | null> }) => void
+}
 
 /** Whether a check-in's reply runs in the chat now: todo_update start refuses, and only urgent cards alert. */
 export function checkInRunsIn(scheduler: Pick<Scheduler, 'activeRun'>, threadId: string): boolean {
   return scheduler.activeRun(threadId)?.owner === 'checkIn'
 }
 
-/** A check-in's reply alerts with its first line; one saying nothing needs the user alerts only if it fails. */
-export function checkInReplyTag(tag: RunTurnTag, reply: string): RunTurnTag {
+/**
+ * A check-in's reply alerts with its first line, under `greeting` when it has one (the morning
+ * brief's "Good morning"); one saying nothing needs the user alerts only if it fails.
+ */
+export function checkInReplyTag(tag: RunTurnTag, reply: string, greeting = ''): RunTurnTag {
   if (isNothingReply(reply)) return { ...tag, notify: tag.notify === 'never' ? 'never' : 'failure' }
   const body = checkInPushBody(reply)
-  return body ? { ...tag, body } : tag
+  return { ...tag, ...(greeting ? { title: greeting } : {}), ...(body ? { body } : {}) }
 }
 
 // ── The digest ──────────────────────────────────────────────────────────
@@ -87,6 +119,10 @@ export type CheckInDigest = {
   cards: OpenInboxItem[]
   /** What CodexUI couldn't read, each a sentence saying so: "CodexUI couldn't read the cards (…), so none are listed." */
   gaps: string[]
+  /** The user's own wishes for the check-in, in their words; '' for none. */
+  wishes: string
+  /** What quiet hours held back, which this check-in tells in place of their summary; '' for nothing. */
+  away: string
 }
 
 const dayKeys = new Map<string, Intl.DateTimeFormat>()
@@ -234,6 +270,8 @@ export function checkInMessage(digest: CheckInDigest): string {
       : []),
     digest.lastCheckInMs === null ? 'No check-in has run before, so this covers the last 24 hours.' : `The last check-in ran ${when(digest.lastCheckInMs)}.`,
     ...digest.gaps,
+    ...(digest.wishes ? [`The user's own wishes for this check-in, in their words: “${oneLine(digest.wishes, 1000)}” Follow them over the steps below where the two differ.`] : []),
+    ...(digest.away ? [`The user's quiet hours just ended. Instead of a separate summary, this check-in tells them what happened while they were away: ${sentence(oneLine(digest.away, 400))}`] : []),
   ].join(' ')
   const have = sections.length > 0
     ? [`What the channel has now:`, ...sections]
@@ -244,6 +282,7 @@ export function checkInMessage(digest: CheckInDigest): string {
     '- Start with one line of at most 80 characters on what needs the user, such as "Two things need you: the hotel choice and the visa form."',
     "- Then at most 5 bullets, one task each, with the task's link as written above.",
     '- Say what each has ready or needs in plain words ("Your heat pump note is ready to read"), never its state on the list ("Ready for review") or how to clear it.',
+    ...(digest.away ? ['- Mention what happened while they were away only where it needs them.'] : []),
     "- Suggest at most 3 new ideas for the user with todo_update add, each about their own life or work, never your own steps or checks. You can't start tasks during a check-in.",
     '- Post a decision card with inbox_post only for a choice only the user can make.',
     '- If you have mail or calendar tools, use them to find what needs the user today.',
@@ -254,13 +293,24 @@ export function checkInMessage(digest: CheckInDigest): string {
 
 // ── The service ─────────────────────────────────────────────────────────
 
-/** Reads PUT's body: { enabled?, rule? }; the scheduler checks the rule (checkNewRule). */
-function readCheckInPatch(body: unknown): { enabled?: boolean; rule?: unknown } {
+type CheckInPatch = { enabled?: boolean; rule?: unknown; prompt?: unknown; atQuietHoursEnd?: boolean }
+
+const PATCH_FIELDS = ['enabled', 'rule', 'prompt', 'atQuietHoursEnd'] as const
+
+/** Reads PUT's body: { enabled?, rule?, prompt?, atQuietHoursEnd? }; the scheduler checks the rule (checkNewRule) and the prompt. */
+function readCheckInPatch(body: unknown): CheckInPatch {
   const record = body !== null && typeof body === 'object' && !Array.isArray(body) ? body as Record<string, unknown> : null
-  if (!record) throw new ScheduleRequestError('Send the check-in as a JSON object: { enabled, rule }.')
-  if (record.enabled === undefined && record.rule === undefined) throw new ScheduleRequestError('Send enabled, rule, or both.')
-  if (record.enabled !== undefined && typeof record.enabled !== 'boolean') throw new ScheduleRequestError('enabled is true or false.')
-  return { ...(record.enabled === undefined ? {} : { enabled: record.enabled }), ...(record.rule === undefined ? {} : { rule: record.rule }) }
+  if (!record) throw new ScheduleRequestError('Send the check-in as a JSON object: { enabled, rule, prompt, atQuietHoursEnd }.')
+  if (PATCH_FIELDS.every((field) => record[field] === undefined)) throw new ScheduleRequestError('Send enabled, rule, prompt or atQuietHoursEnd.')
+  for (const field of ['enabled', 'atQuietHoursEnd'] as const) {
+    if (record[field] !== undefined && typeof record[field] !== 'boolean') throw new ScheduleRequestError(`${field} is true or false.`)
+  }
+  return Object.fromEntries(PATCH_FIELDS.flatMap((field) => (record[field] === undefined ? [] : [[field, record[field]]]))) as CheckInPatch
+}
+
+function isRepeatRule(value: unknown): value is Extract<ScheduleRule, { kind: 'repeat' }> {
+  const record = value !== null && typeof value === 'object' ? value as Record<string, unknown> : null
+  return record?.kind === 'repeat' && typeof record.rrule === 'string'
 }
 
 function checkInOf(snapshot: SchedulesSnapshot, channelId: string): Schedule | null {
@@ -300,12 +350,36 @@ export function createCheckIns(options: CheckInsOptions) {
     return channel
   }
 
+  /** Each morning brief's greeting, by run, from when it was due: its push is titled with it. */
+  const greetings = new Map<string, string>()
+  /** What quiet hours held back, by the brief's run that tells it, kept while its digest is built again. */
+  const awayByRun = new Map<string, string>()
+  /** Keeps the newest few entries of a map kept by run, so a run that never replied isn't kept for good. */
+  const trim = (byRun: Map<string, string>): void => {
+    for (const runId of [...byRun.keys()].slice(0, Math.max(0, byRun.size - 20))) byRun.delete(runId)
+  }
+
   const view = (channelId: string, schedule: Schedule | null): ChannelCheckIn => ({
     channelId,
     scheduleId: schedule?.id ?? null,
     enabled: schedule?.enabled ?? false,
     rule: schedule?.rule ?? DEFAULT_CHECK_IN_RULE,
+    prompt: schedule?.prompt ?? null,
+    atQuietHoursEnd: schedule?.atQuietHoursEnd ?? false,
   })
+
+  /** When a check-in that comes when quiet hours end comes now: as they end, or 8:00 AM while they are off. */
+  const quietEnd = (): string => quietHoursEnd(options.quietHours())
+
+  /** What quiet hours held back, for the brief's run: taken once, then kept for the run's next digest. */
+  const awayFor = async (run: ScheduleRun): Promise<string> => {
+    const known = awayByRun.get(run.id)
+    if (known !== undefined) return known
+    const summary = await options.takeAwaySummary?.().catch(() => null)
+    trim(awayByRun)
+    awayByRun.set(run.id, summary?.body ?? '')
+    return summary?.body ?? ''
+  }
 
   const build = async (schedule: Schedule, run: ScheduleRun, nowMs: number): Promise<string> => {
     const channelId = channelIdOf(schedule)
@@ -345,6 +419,7 @@ export function createCheckIns(options: CheckInsOptions) {
     const cards = waitingInboxItems(items, nowMs).filter((card) => (
       cardInScope(card, scope, taskThreads) && !otherScopes.some((other) => cardInScope(card, other.scope, other.threads))
     ))
+    const away = channelId === EVERYTHING_CHANNEL_ID ? await awayFor(run) : ''
     return checkInMessage({
       channel,
       chatThreadId: run.threadId ?? '',
@@ -356,6 +431,8 @@ export function createCheckIns(options: CheckInsOptions) {
       tasks: shown.map((todo) => ({ todo, progress: progress.get(todo.id) ?? plainProgress(todo) })),
       cards,
       gaps,
+      wishes: schedule.prompt ?? '',
+      away,
     })
   }
 
@@ -378,8 +455,10 @@ export function createCheckIns(options: CheckInsOptions) {
     graceMs: CHECK_IN_GRACE_MS,
     describe: async (schedule) => {
       const channelId = channelIdOf(schedule)
+      const url = `/#/channel/${encodeURIComponent(channelId)}`
+      if (channelId === EVERYTHING_CHANNEL_ID) return { title: MORNING_BRIEF_TITLE, url }
       const channel = await findChannel(channelId).catch(() => null)
-      return { title: checkInTitle(channel?.name ?? ''), url: `/#/channel/${encodeURIComponent(channelId)}` }
+      return { title: checkInTitle(channel?.name ?? ''), url }
     },
     target: async (schedule) => {
       const channelId = channelIdOf(schedule)
@@ -394,9 +473,19 @@ export function createCheckIns(options: CheckInsOptions) {
       // A check-in that came due waits while the user writes in the channel; one they asked for doesn't.
       const wroteAt = run.trigger === 'schedule' && run.threadId ? options.lastUserWrite(run.threadId) : null
       if (wroteAt !== null && now() - wroteAt < USER_WROTE_WAIT_MS) return null
+      // The brief's push is greeted by the hour it was due, as its reply in the chat is (checkInGreetings).
+      if (channelIdOf(schedule) === EVERYTHING_CHANNEL_ID) {
+        trim(greetings)
+        greetings.set(run.id, greetingForHour(hourIn(Date.parse(run.occurrenceIso), options.timeZone())))
+      }
       return digestOf(schedule, run)
     },
-    replyTag: checkInReplyTag,
+    replyTag: (tag, reply, run) => {
+      const greeting = greetings.get(run.runId) ?? ''
+      greetings.delete(run.runId)
+      awayByRun.delete(run.runId)
+      return checkInReplyTag(tag, reply, run.status === 'failed' ? '' : greeting)
+    },
   }
 
   return {
@@ -409,17 +498,57 @@ export function createCheckIns(options: CheckInsOptions) {
     },
 
     /**
-     * Sets a channel's check-in from { enabled?, rule? }, making it off at the default time when it
-     * was never set. Throws ChannelRequestError or ScheduleRequestError.
+     * Sets a channel's check-in from { enabled?, rule?, prompt?, atQuietHoursEnd? }, making it off
+     * at the default time when it was never set. One that comes when quiet hours end takes their
+     * time, whatever time a rule names. Throws ChannelRequestError or ScheduleRequestError.
      */
     async set(channelId: string, body: unknown): Promise<ChannelCheckIn> {
       const patch = readCheckInPatch(body)
       await requireChannel(channelId)
       const current = checkInOf(await scheduler.read(), channelId)
+      const atEnd = patch.atQuietHoursEnd ?? current?.atQuietHoursEnd ?? false
+      // A rule the choices can't show, or a malformed one, goes on as it came, for the scheduler to check.
+      const base = patch.rule === undefined ? current?.rule ?? DEFAULT_CHECK_IN_RULE : patch.rule
+      const timed = atEnd && isRepeatRule(base) ? { rule: ruleAtTime(base, quietEnd()) } : {}
+      const changes = { ...patch, ...timed }
       const { schedule } = current
-        ? await scheduler.update(current.id, patch)
-        : await scheduler.create({ owner: { kind: 'checkIn', channelId }, rule: patch.rule ?? DEFAULT_CHECK_IN_RULE, enabled: patch.enabled ?? false })
+        ? await scheduler.update(current.id, changes)
+        : await scheduler.create({ owner: { kind: 'checkIn', channelId }, ...changes, rule: changes.rule ?? DEFAULT_CHECK_IN_RULE, enabled: changes.enabled ?? false })
       return view(channelId, schedule)
+    },
+
+    /** Quiet hours changed: each check-in that comes when they end moves with them. */
+    async quietHoursChanged(): Promise<void> {
+      const end = quietEnd()
+      for (const schedule of (await scheduler.read()).schedules) {
+        if (schedule.owner.kind !== 'checkIn' || !schedule.atQuietHoursEnd) continue
+        const rule = ruleAtTime(schedule.rule, end)
+        if (JSON.stringify(rule) !== JSON.stringify(schedule.rule)) await scheduler.update(schedule.id, { rule })
+      }
+    },
+
+    /**
+     * Switches the morning brief on, once: Everything's check-in, daily when quiet hours end. A
+     * brief set before stays as it was. Either way the default is marked applied, so the user
+     * switching it off later sticks. Answers the brief it made, or null.
+     */
+    applyBriefDefault(): Promise<Schedule | null> {
+      return scheduler.addDefaultOnce(BRIEF_DEFAULT_NAME, {
+        owner: { kind: 'checkIn', channelId: EVERYTHING_CHANNEL_ID },
+        rule: ruleAtTime(DEFAULT_CHECK_IN_RULE, quietEnd()),
+        enabled: true,
+        atQuietHoursEnd: true,
+      })
+    },
+
+    /**
+     * Whether the morning brief takes over what quiet hours held back, because it sends its message
+     * now (BRIEF_STAND_IN_MS): its digest then tells it, and quiet hours send no summary of their own.
+     */
+    async takesAway(): Promise<boolean> {
+      if (!options.takeAwaySummary) return false
+      const brief = checkInOf(await scheduler.read(), EVERYTHING_CHANNEL_ID)
+      return brief !== null && await scheduler.runsSoon(brief.id, BRIEF_STAND_IN_MS)
     },
 
     /** Runs a channel's check-in now, on or off, set before or not. Refused while its last run still goes. */

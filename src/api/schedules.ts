@@ -1,5 +1,5 @@
-import type { ChannelCheckIn } from '../types/checkIns'
-import type { ScheduleRule, ScheduleRun, ScheduleSettings, SchedulesSnapshot, TaskRepeat } from '../types/schedules'
+import type { ChannelCheckIn, ChannelCheckInPatch } from '../types/checkIns'
+import type { ScheduleRun, ScheduleSettings, SchedulesSnapshot, TaskRepeat } from '../types/schedules'
 
 /**
  * The schedules on the server (types/schedules.ts): the snapshot pages show, kept live by
@@ -95,8 +95,8 @@ export function getChannelCheckIn(channelId: string): Promise<ChannelCheckIn> {
   return request(checkInPath(channelId), undefined, readCheckIn, 'load the check-in')
 }
 
-/** PUT /codex-api/channels/:id/check-in `{ enabled?, rule? }` → `{ data: ChannelCheckIn }`. */
-export function setChannelCheckIn(channelId: string, patch: { enabled?: boolean; rule?: ScheduleRule }): Promise<ChannelCheckIn> {
+/** PUT /codex-api/channels/:id/check-in `{ enabled?, rule?, prompt?, atQuietHoursEnd? }` → `{ data: ChannelCheckIn }`. */
+export function setChannelCheckIn(channelId: string, patch: ChannelCheckInPatch): Promise<ChannelCheckIn> {
   return request(checkInPath(channelId), json('PUT', patch), readCheckIn, 'save the check-in')
 }
 

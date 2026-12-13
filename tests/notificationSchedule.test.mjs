@@ -64,7 +64,7 @@ test('held pushes fold into one summary; a chat counts once, by its newest outco
   ]
   const summary = composeAwaySummary(pushes, { b: 'Fix the login bug' })
   assert.equal(spoken(summary), 'While you were away · 3 chats finished: Fix the login bug, Deploy site, Update deps · 1 chat failed: Nightly export · Claude sign-in expired')
-  assert.equal(summary.url, '/#/?activity=all')
+  assert.equal(summary.url, '/#/chats', 'more than one opens Chats')
   assert.equal(summary.tag, 'codexui-away-summary')
 })
 

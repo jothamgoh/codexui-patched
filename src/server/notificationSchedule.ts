@@ -86,16 +86,23 @@ function readTime(section: Record<string, unknown>, name: string, field: string,
   return time
 }
 
-/**
- * The home time zone, which schedules run on: the quiet-hours setting's, read from `codexHome` each
- * time, so a change applies at once; the default when there is none.
- */
-export function readHomeTimeZone(codexHome: string): string {
+/** The saved settings, read from `codexHome` each time, so a change applies at once; the defaults when there are none. */
+function readSavedSchedule(codexHome: string): NotificationSchedule {
   try {
-    return readStoredSchedule(asRecord(JSON.parse(readFileSync(join(codexHome, NOTIFICATION_SCHEDULE_STATE_FILE), 'utf8')))?.schedule).timeZone
+    return readStoredSchedule(asRecord(JSON.parse(readFileSync(join(codexHome, NOTIFICATION_SCHEDULE_STATE_FILE), 'utf8')))?.schedule)
   } catch {
-    return DEFAULT_NOTIFICATION_SCHEDULE.timeZone
+    return DEFAULT_NOTIFICATION_SCHEDULE
   }
+}
+
+/** The home time zone, which schedules run on: the quiet-hours setting's. */
+export function readHomeTimeZone(codexHome: string): string {
+  return readSavedSchedule(codexHome).timeZone
+}
+
+/** Quiet hours as saved now: the morning brief comes when they end. */
+export function readQuietHours(codexHome: string): NotificationSchedule['quietHours'] {
+  return readSavedSchedule(codexHome).quietHours
 }
 
 /** The settings with a request's changes; fields it leaves out stay. Throws ScheduleInputError. */

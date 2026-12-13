@@ -22,7 +22,9 @@
           :show-new-thread-button="false"
           @toggle-sidebar="setSidebarCollapsed(!isSidebarCollapsed)"
           @start-new-thread="onStartNewThreadFromToolbar"
-        />
+        >
+          <VoiceCommandMic ref="chatsMicRef" v-model:status="chatsMicStatus" class="sidebar-voice-mic" size="compact" @result="onChatsVoiceResult" />
+        </SidebarThreadControls>
 
         <template v-if="!isSidebarCollapsed && !isMobile">
           <ChannelList
@@ -44,6 +46,10 @@
           <div class="sidebar-divider" aria-hidden="true" />
         </template>
 
+        <div v-if="showSidebarContent && macHealth.problems.value.length > 0" class="sidebar-health">
+          <MacHealthBanner v-for="problem in macHealth.problems.value" :key="problem.provider" :problem="problem" @open="showAccounts" />
+        </div>
+
         <nav v-if="showSidebarContent" class="sidebar-primary-nav" aria-label="Primary">
           <button class="sidebar-primary-link" :class="{ 'is-new-chat-card': isMobile }" type="button" @click="onStartNewThreadFromToolbar">
             <Plus v-if="isMobile" class="sidebar-primary-link-icon" aria-hidden="true" />
@@ -61,6 +67,10 @@
           :task-thread-ids="taskChatThreadIds"
           :selected-thread-id="selectedThreadId" :is-loading="isLoadingThreads"
           :show-shortcut-hints="isCommandKeyHeld"
+          :landing="chatsLanding"
+          :mic-status="chatsMicStatus"
+          @retry-voice="chatsMicRef?.retry()"
+          @delete="void deleteThreadById($event)"
           @select="onSelectThread"
           @shortcut-threads-change="onShortcutThreadsChange"
           @set-thread-pinned="updatePinnedThread"
@@ -68,6 +78,18 @@
           @archive="onArchiveThread" @unarchive="onUnarchiveThread" @rename-thread="onRenameThread" @start-new-thread="onStartNewThread" @rename-project="onRenameProject"
           @remove-project="onRemoveProject" @reorder-project="onReorderProject"
           @reorder-thread="onReorderThread" />
+
+        <MacStatus
+          v-if="showSidebarContent"
+          class="sidebar-mac"
+          :host-name="hostName"
+          :problems="macHealth.problems.value"
+          :needs-you="chatsNeedYouIds.length"
+          :checked-at="macHealth.checkedAt.value"
+          :checking="macHealth.checking.value"
+          @open="showAccounts"
+          @check-again="void macHealth.checkAgain()"
+        />
 
         <div v-if="showSidebarContent" class="sidebar-bottom-stack">
           <section class="sidebar-tools" aria-label="Sidebar tools">
@@ -124,23 +146,6 @@
                 <span>Plugins</span>
               </button>
 
-              <div class="sidebar-tools-settings">
-                <span class="sidebar-tools-settings-label">Settings</span>
-                <AppearanceSetting :model-value="themePreference" @update:model-value="setThemePreference" />
-                <UiFontSizeControl
-                  :model-value="uiFontSize"
-                  @update:model-value="setUiFontSize"
-                />
-                <SpeedSettingControl
-                  v-if="fastModeAvailable"
-                  :model-value="fastModeEnabled"
-                  :is-saving="isUpdatingFastMode"
-                  :error="fastModeError"
-                  @update:model-value="setFastModeEnabled"
-                />
-                <QuestionSettingControl />
-                <ChatOffersSettingControl />
-              </div>
             </div>
           </section>
 
@@ -232,17 +237,7 @@
               <HeaderRoundButton class="phone-header-more" title="More for this task" aria-label="More for this task" @click="taskMenuOpen = true; taskDeleteConfirming = false">
                 <Ellipsis :stroke-width="1.75" aria-hidden="true" />
               </HeaderRoundButton>
-              <button
-                type="button"
-                class="task-header-done chat-done-button"
-                :class="{ 'is-done': Boolean(routeTodo.completedAtIso) }"
-                :aria-pressed="Boolean(routeTodo.completedAtIso)"
-                :aria-label="routeTodo.completedAtIso ? 'Mark not done' : 'Mark as done'"
-                :title="routeTodo.completedAtIso ? 'Mark not done' : 'Mark as done'"
-                @click="void toggleRouteTaskDone()"
-              >
-                <Check aria-hidden="true" />
-              </button>
+              <TaskDoneButton :done="Boolean(routeTodo.completedAtIso)" @click="void toggleRouteTaskDone()" />
             </div>
             <div v-else class="content-header-tools" :class="{ 'is-phone': isMobile }">
             <!-- Phones reach the summary from a "⋯" sheet, to leave the title room. -->
@@ -273,27 +268,15 @@
               :last-turn-changes="latestTurnReviewChanges"
               @review-open-change="workspaceReviewOpen = $event"
             />
-            <ChatDoneButton v-if="isChatRoute && selectedThread && !selectedThread.inProgress" :thread-id="selectedThreadId" :done="isSelectedChatDone" />
-            </div>
-            <NotificationSettingsButton
-              ref="notificationSettingsRef"
-              :threads="notificationThreads"
-              :active-thread-id="selectedThreadId"
-              :thread-sources="threadSourceById"
-              :helpers-loading="helperActivity.loading.value"
-              :helpers-error="helperActivity.error.value"
-              :pending-requests="pendingServerRequests"
-              :pinned-thread-ids="pinnedThreadIds"
-              :read-at-by-thread-id="readStateByThreadId"
-              :delete-thread="deleteThreadById"
-              :hide-trigger="isMobile && isTaskRoute"
-              @respond-server-request="onRespondServerRequest"
-              @refresh-helpers="refreshHelperActivity"
-              @set-thread-pinned="updatePinnedThread"
-              @select-thread="onSelectThreadFromBell"
-              @open-voice-result="onNavigateVoiceResult"
-              @open-accounts="showAccounts"
+            <TaskDoneButton
+              v-if="isChatRoute && chatTask"
+              :done="Boolean(chatTask.completedAtIso)"
+              :error="taskActionError?.todoId === chatTask.id ? taskActionError.message : ''"
+              @click="void toggleChatTaskDone()"
             />
+            </div>
+            <VoiceCommandMic v-if="isMobile && isChatsRoute" ref="chatsMicRef" v-model:status="chatsMicStatus" class="phone-header-mic" @result="onChatsVoiceResult" />
+            <AccountButton v-if="!(isMobile && isTaskRoute)" @click="openSettings()" />
           </template>
         </ContentHeader>
 
@@ -529,6 +512,22 @@
     @open-thread="onSelectThread"
   />
   <InboxCardSheet :threads="notificationThreads" @open-chat="onSelectThread" />
+  <ChatPip :pip="shownPip" @open="openPip" @dismiss="chatPip.dismiss" />
+  <SettingsSheet @open-accounts="openAccountsFromSettings">
+    <template #general>
+      <AppearanceSetting :model-value="themePreference" @update:model-value="setThemePreference" />
+      <UiFontSizeControl :model-value="uiFontSize" @update:model-value="setUiFontSize" />
+      <SpeedSettingControl
+        v-if="fastModeAvailable"
+        :model-value="fastModeEnabled"
+        :is-saving="isUpdatingFastMode"
+        :error="fastModeError"
+        @update:model-value="setFastModeEnabled"
+      />
+      <QuestionSettingControl />
+      <ChatOffersSettingControl />
+    </template>
+  </SettingsSheet>
   <ChannelSheet
     :open="channelSheet.open"
     :channel="channelSheet.channel"
@@ -590,12 +589,12 @@
 
 <script setup lang="ts">
 import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch, watchEffect } from 'vue'
-import { ArrowLeft, Blocks, Check, ChevronDown, ChevronRight, Ellipsis, ListChecks, Menu, Plus, Search } from '@lucide/vue'
-import { useRoute, useRouter, type RouteLocationRaw } from 'vue-router'
+import { ArrowLeft, Blocks, ChevronDown, ChevronRight, Ellipsis, ListChecks, Menu, Plus, Search } from '@lucide/vue'
+import { useRoute, useRouter } from 'vue-router'
 import DesktopLayout from './components/layout/DesktopLayout.vue'
 import SidebarThreadTree from './components/sidebar/SidebarThreadTree.vue'
 import ContentHeader from './components/content/ContentHeader.vue'
-import ChatDoneButton from './components/content/chrome/ChatDoneButton.vue'
+import TaskDoneButton from './components/content/chrome/TaskDoneButton.vue'
 import ChatHeaderSubtitle from './components/content/chrome/ChatHeaderSubtitle.vue'
 import UsageLimitBanner from './components/content/chrome/UsageLimitBanner.vue'
 import HeaderRoundButton from './components/content/chrome/HeaderRoundButton.vue'
@@ -617,19 +616,21 @@ import { useTaskPage } from './composables/useTaskPage'
 import { provideTaskStates } from './composables/useTaskStates'
 import { useTodos } from './composables/useTodos'
 import { EVERYTHING_CHANNEL_ID, type Channel } from './types/channels'
-import { backAction, chatRoute, phoneTabFor, returnOverlayFrom, type PhoneTab } from './utils/appRoutes'
+import { activityLinkLanding, backAction, chatRoute, phoneTabFor, type PhoneTab } from './utils/appRoutes'
 import { headName, type TaskMessageSender } from './utils/taskMessages'
 import { buildTasks, EVERYTHING_SCOPE, restingRepeatLine, TASK_STATE_TONES, taskDoneByLabel, tasksNeedingYou } from './utils/tasksView'
 import { useSchedules } from './composables/useSchedules'
-import { useThreadDone } from './composables/useThreadDone'
 import { useInboxCards } from './composables/useInboxCards'
 import { useRelativeTimeClock } from './composables/useRelativeTimeClock'
 import { chatStatusReader, shownInboxCards } from './utils/notificationActivity'
-import { refreshProviderHealth } from './composables/useProviderHealth'
+import { refreshProviderHealth, useProviderHealth } from './composables/useProviderHealth'
+import MacHealthBanner from './components/sidebar/MacHealthBanner.vue'
+import MacStatus from './components/sidebar/MacStatus.vue'
+import { chatsTabDot } from './utils/chatsView'
 import BottomSheet from './components/ui/sheet/BottomSheet.vue'
 import { useChatDetailsSheet } from './composables/useChatDetailsSheet'
 import { chatHeaderStatus, isCalmChat } from './utils/phoneChrome'
-import { taskChatIds } from './utils/inboxTasks'
+import { taskChatIds, taskOfChat } from './utils/inboxTasks'
 import ThreadConversation from './components/content/ThreadConversation.vue'
 import ThreadComposer from './components/content/ThreadComposer.vue'
 import { useComposerDraftStore } from './stores/composerDrafts'
@@ -646,15 +647,24 @@ import { getVoiceResult, getVoiceSettings, sendVoiceResult } from './api/voice'
 import { isVoiceCode, type VoiceAgent, type VoiceProjectOption, type VoiceStoredResult } from './types/voice'
 import { isDeliveryActive } from './utils/voiceDelivery'
 import { modelForVoiceAgent, NEW_THREAD_DRAFT_KEY, planVoicePrefill, queryWithoutVoice, voiceCodeFromQuery, voiceQueryOnly } from './utils/voicePrefill'
-import { activityLinkFromQuery, EXPIRED_VOICE_NOTE, queryWithoutActivityLink, voiceActivityNote, voiceActivityQuery, type ActivityLanding, type ActivityLink, type VoiceActivityNote } from './utils/voiceLanding'
+import { activityLinkFromQuery, EXPIRED_VOICE_NOTE, planChatsVoiceLanding, voiceActivityNote, voiceActivityQuery, type ActivityLink, type ChatsLanding, type VoiceActivityNote } from './utils/voiceLanding'
+import { IDLE_MIC_STATUS, type VoiceMicStatus } from './utils/voiceMic'
+import type { VoiceCommandResponse } from './api/voice'
+import { useChatActivityFeed } from './composables/useChatActivityFeed'
+import { useWebPushNotifications } from './composables/useWebPushNotifications'
 import Button from './components/ui/button/Button.vue'
 import ChatSearchDialog from './components/content/ChatSearchDialog.vue'
 import UnifiedProviderStatus from './components/content/UnifiedProviderStatus.vue'
-import { providerForModelId, providerForThreadId, type ChatProvider } from './utils/chatProvider'
+import { isClaudeThreadId, providerForModelId, providerForThreadId, type ChatProvider } from './utils/chatProvider'
 import AppearanceSetting from './components/content/AppearanceSetting.vue'
 import UiFontSizeControl from './components/content/UiFontSizeControl.vue'
 import SpeedSettingControl from './components/content/SpeedSettingControl.vue'
-import NotificationSettingsButton from './components/content/NotificationSettingsButton.vue'
+import VoiceCommandMic from './components/content/VoiceCommandMic.vue'
+import ChatPip from './components/content/inbox/ChatPip.vue'
+import { useChatPip } from './components/content/inbox/useChatPip'
+import AccountButton from './components/content/settings/AccountButton.vue'
+import SettingsSheet from './components/content/settings/SettingsSheet.vue'
+import { openSettings, useSettingsSheet } from './composables/useSettingsSheet'
 import QuestionSettingControl from './components/content/QuestionSettingControl.vue'
 import ChatOffersSettingControl from './components/content/ChatOffersSettingControl.vue'
 import WorkspaceSummaryButton from './components/content/WorkspaceSummaryButton.vue'
@@ -674,6 +684,7 @@ import { useTheme } from './composables/useTheme'
 import { useUiFontSize } from './composables/useUiFontSize'
 import {
   getHomeDirectory,
+  getHostHome,
   getProjectRootSuggestion,
   openProjectRoot,
   getThreadSummary,
@@ -840,6 +851,8 @@ const isSidebarToolsOpen = ref(loadSidebarToolsOpen())
 const isChatSearchOpen = ref(false)
 const defaultNewProjectName = ref('New Project (1)')
 const homeDirectory = ref('')
+/** The computer's own name, for This Mac in Chats. */
+const hostName = ref('')
 const visibleThreadIdsForShortcuts = ref<string[]>([])
 const hasVisibleThreadShortcutOrder = ref(false)
 const isCommandKeyHeld = ref(false)
@@ -847,12 +860,6 @@ const threadComposerRef = ref<{
   toggleDictation: () => void
   addResponseAnnotation: (annotation: ResponseTextAnnotation) => void
   focusComposer: () => void
-} | null>(null)
-const notificationSettingsRef = ref<{
-  openActivityCenter: (landing: ActivityLanding) => void
-  toggleActivityCenter: () => boolean
-  isActivityCenterOpen: () => boolean
-  selectActivityShortcut: (index: number) => boolean
 } | null>(null)
 let lastAppResumeRefreshAt = 0
 const chatSearchShortcutLabel = /Mac|iPhone|iPad|iPod/u.test(navigator.platform) ? '⌘K' : 'Ctrl K'
@@ -1002,7 +1009,7 @@ function refreshHelperActivity() {
   void helperActivity.refresh(roots, pendingServerRequests.value.map((request) => request.threadId))
 }
 // The Chats tab lists the helpers of the chats at work under them: look them up as it opens (once
-// the chats are listed, so it knows which are at work), as the bell does.
+// the chats are listed, so it knows which are at work).
 watch(() => isChatsRoute.value && projectGroups.value.length > 0, (ready) => { if (ready) refreshHelperActivity() }, { immediate: true })
 const selectedHelperParentId = computed(() => {
   const parentId = threadHelpers.value.ownerByChildId[selectedThreadId.value]
@@ -1077,23 +1084,17 @@ const phoneHeaderOverlay = computed(() => isMobile.value && !selectedHelperParen
 const phoneHeaderBackThreadId = computed(() => route.name === 'thread' ? selectedHelperParentId.value : '')
 const isChatRoute = computed(() => route.name === 'thread' && Boolean(selectedThreadId.value))
 const { openChatDetails } = useChatDetailsSheet()
-const threadDone = useThreadDone()
-const isSelectedChatDone = computed(() => {
-  const thread = selectedThread.value
-  return Boolean(thread && threadDone.isDone(thread.id, thread.updatedAtIso))
-})
+/** The task whose own chat is open: its header's ✓ marks the task done. Null for every other chat. */
+const chatTask = computed(() => taskOfChat(selectedThreadId.value, todosForTasks.value))
+/** Under a chat's title, only a live state: Needs you or Working. */
 const chatStatus = computed(() => {
   const thread = selectedThread.value
   if ((route.name !== 'thread' && route.name !== 'channel') || !thread) return null
-  const status = chatHeaderStatus({
+  return chatHeaderStatus({
     needsInput: selectedThreadServerRequests.value.length > 0 || decisionCardThreadIds.value.includes(thread.id),
     inProgress: thread.inProgress,
     hasBackgroundTasks: thread.hasBackgroundTasks,
-    // Unknown until the server answers; the header then keeps saying "Done" for a finished chat.
-    done: threadDone.loaded.value ? isSelectedChatDone.value : undefined,
   })
-  // A channel's chat is never done: its header says only when it works or needs Jo.
-  return route.name === 'channel' && status.tone !== 'working' && status.tone !== 'attention' ? null : status
 })
 const taskSchedules = useSchedules()
 /** A repeating task between runs says its schedule, as its page does: "Repeats daily at 9:00 PM · next today". */
@@ -1160,12 +1161,34 @@ const tasksBase = computed(() => ({
 /** Everything's Tasks, for the tab's dot and the sidebar's count. */
 const everythingTasks = computed(() => buildTasks({ ...tasksBase.value, scope: EVERYTHING_SCOPE }))
 const tasksNeedYou = computed(() => tasksNeedingYou(everythingTasks.value))
+/** Chats waiting on Jo: an approval or a question, or a decision from a chat that has finished replying. */
+const chatsNeedYouIds = computed(() => [...new Set([
+  ...taskStates.activity.value.requestAttention.map((item) => item.threadId),
+  ...decisionCardThreadIds.value,
+])])
+/** Whether the chats show: a phone's Chats tab, or a wide screen's open sidebar. */
+const chatsShowing = computed(() => (isMobile.value ? isChatsRoute.value : !isSidebarCollapsed.value))
+/** Whether Codex and Claude can run chats: This Mac and its banner in Chats, read again while Chats shows. */
+const macHealth = useProviderHealth({
+  open: chatsShowing,
+  inUse: computed(() => ({
+    claude: notificationThreads.value.some((thread) => isClaudeThreadId(thread.id)),
+    codex: notificationThreads.value.some((thread) => !isClaudeThreadId(thread.id)),
+  })),
+})
 const tabDots = computed(() => {
   const dots: Partial<Record<PhoneTab, 'attention' | 'unread'>> = {}
   if (tasksNeedYou.value > 0) dots.tasks = 'attention'
   else if (everythingTasks.value.sections.some((section) => section.rows.some((row) => row.unread))) dots.tasks = 'unread'
   const channelThread = currentChannel.value.threadId ? notificationThreads.value.find((thread) => thread.id === currentChannel.value.threadId) : null
   if (channelThread?.unread && phoneTab.value !== 'chat') dots.chat = 'unread'
+  const chats = chatsTabDot({
+    needsYou: chatsNeedYouIds.value,
+    unread: taskStates.activity.value.unreadActivity.map((item) => item.threadId),
+    channelThreadIds: channelThreadIds.value,
+    healthProblems: macHealth.problems.value.length,
+  })
+  if (chats) dots.chats = chats
   return dots
 })
 const workspaceSummaryRef = ref<InstanceType<typeof WorkspaceSummaryButton> | null>(null)
@@ -1195,6 +1218,13 @@ function showUsage(): void {
 /** The inbox's health card: the Accounts card, where Codex and Claude sign in. */
 function showAccounts(): void {
   revealSidebarCard(['.provider-accounts', '.provider-status-stack'])
+}
+
+/** Settings' "Accounts and usage": Settings makes way for the Accounts card. */
+const settingsSheet = useSettingsSheet()
+function openAccountsFromSettings(): void {
+  settingsSheet.open.value = false
+  showAccounts()
 }
 
 // Phones reach the workspace summary from the chat's "⋯" sheet.
@@ -1318,6 +1348,7 @@ function onAppResume(): void {
   void refreshThreadReadState()
   void refreshFastModePreference()
   void refreshPinnedThreads()
+  void refreshProviderHealth()
 }
 
 function onSkillsChanged(): void {
@@ -1379,18 +1410,11 @@ function openPluginsHub(): void {
 }
 
 /** Opens a chat where it lives: a channel's chat in its Chat tab, any other chat full screen. */
-function onSelectThread(threadId: string, options: { fromBell?: boolean } = {}): void {
+function onSelectThread(threadId: string): void {
   if (!threadId) return
   if (isMobile.value) setSidebarCollapsed(true)
   if (routeTargetThreadId.value === threadId && (route.name === 'thread' || route.name === 'channel')) return
-  const target = chatRoute(threadId, channelList.value)
-  // Back from a chat the bell opened goes back to the bell.
-  void router.push(options.fromBell && isMobile.value ? { ...(target as object), state: { returnTo: 'bell' } } as RouteLocationRaw : target)
-}
-
-/** A chat the bell opened: from its list, Back reopens the bell; from the floating card, it does not. */
-function onSelectThreadFromBell(threadId: string, fromInbox: boolean): void {
-  onSelectThread(threadId, { fromBell: fromInbox })
+  void router.push(chatRoute(threadId, channelList.value))
 }
 
 /**
@@ -1478,19 +1502,15 @@ function openRelaySender(from: TaskMessageSender): void {
 }
 
 /**
- * The back button of a full-screen page: back where Jo came from in the app, reopening the bell
- * when that is where he opened the chat; with nothing to go back to, the tab the page belongs to.
+ * The back button of a full-screen page: back where Jo came from in the app; with nothing to go back
+ * to, the tab the page belongs to.
  */
 async function goBack(): Promise<void> {
-  const state = window.history.state as unknown
-  if (backAction(state) !== 'history') {
+  if (backAction(window.history.state as unknown) !== 'history') {
     await router.replace(isTaskRoute.value ? { name: 'tasks' } : { name: 'chats' })
     return
   }
-  const overlay = returnOverlayFrom(state)
   await backInHistory()
-  // After the bell's own route watcher, which closes it on any navigation, has run.
-  if (overlay === 'bell') notificationSettingsRef.value?.openActivityCenter({ focus: 'all', voice: null })
 }
 
 /** One step back in the app's history, resolved once that page shows (or after a second at most). */
@@ -1575,7 +1595,7 @@ function failTaskAction(todoId: string, cause: unknown, fallback: string): void 
   taskActionError.value = { todoId, message: cause instanceof Error ? cause.message : fallback }
 }
 
-/** ✓ in a started task's header: done, its chat done too; then back to where it was opened from. */
+/** ✓ in a started task's header: the task is done, then back to where it was opened from. */
 async function toggleRouteTaskDone(): Promise<void> {
   const todo = routeTodo.value
   if (!todo) return
@@ -1583,11 +1603,20 @@ async function toggleRouteTaskDone(): Promise<void> {
   taskActionError.value = null
   try {
     await updateTodoItem(todo.id, { completed: completing })
-    if (todo.threadId) {
-      if (completing) await threadDone.setDone(todo.threadId, true)
-      else if (threadDone.doneAtByThreadId.value[todo.threadId]) await threadDone.setDone(todo.threadId, false)
-    }
     if (completing) await goBack()
+  } catch (cause) {
+    failTaskAction(todo.id, cause, completing ? 'Couldn’t mark the task done' : 'Couldn’t bring the task back')
+  }
+}
+
+/** ✓ in the header of a task's own chat: the task is done, or back. The chat stays open. */
+async function toggleChatTaskDone(): Promise<void> {
+  const todo = chatTask.value
+  if (!todo) return
+  const completing = !todo.completedAtIso
+  taskActionError.value = null
+  try {
+    await updateTodoItem(todo.id, { completed: completing })
   } catch (cause) {
     failTaskAction(todo.id, cause, completing ? 'Couldn’t mark the task done' : 'Couldn’t bring the task back')
   }
@@ -1829,7 +1858,7 @@ async function applyVoiceLink(code: string, target: VoiceTarget): Promise<void> 
 watch(
   () => [route.name, voiceCodeFromQuery(route.query), routeTargetThreadId.value, selectedThreadId.value] as const,
   ([name, code, threadId, selectedId]) => {
-    // An ?activity= link shows its voice result in the notification panel instead.
+    // An ?activity= link shows its voice result in Chats instead.
     if (!code || route.query.activity !== undefined) return
     if (name === 'new-chat') void applyVoiceLink(code, { route: 'home' })
     // Wait until the chat is open (a channel's chat opens in its Chat tab); an unknown chat falls
@@ -1842,19 +1871,20 @@ watch(
 let openingActivityLink = ''
 
 /**
- * `?activity=<section>[&voice=<code>]` opens the bell on that section. The to-do list and cards
- * live in Tasks now: `?activity=todos` opens Tasks, and `&card=<id>` that card's sheet there.
+ * `?activity=<section>[&voice=<code>]`, from old pushes, Telegram and voice results, opens Chats on
+ * that section, with what a voice command heard. The to-do list and cards live in Tasks:
+ * `?activity=todos` opens Tasks, and `&card=<id>` that card's sheet there.
  */
 async function openActivityLink(link: ActivityLink): Promise<void> {
-  if (link.card || link.focus === 'todos') {
-    await router.replace({ name: 'tasks', query: link.card ? { card: link.card } : {} })
+  const landing = activityLinkLanding(link, route.query, isMobile.value)
+  if (landing.kind === 'tasks') {
+    await router.replace(landing.route)
     return
   }
-  const panel = notificationSettingsRef.value
-  if (!panel || openingActivityLink === route.fullPath) return
+  if (openingActivityLink === route.fullPath) return
   openingActivityLink = route.fullPath
   try {
-    await router.replace({ query: queryWithoutActivityLink(route.query) })
+    await router.replace(landing.route)
   } finally {
     openingActivityLink = ''
   }
@@ -1867,16 +1897,80 @@ async function openActivityLink(link: ActivityLink): Promise<void> {
       voice = EXPIRED_VOICE_NOTE
     }
   }
-  panel.openActivityCenter({ focus: link.focus, voice })
+  showChatsLanding({ focus: landing.focus, voice })
 }
 
 watch(
-  () => [activityLinkFromQuery(route.query), notificationSettingsRef.value] as const,
-  ([link, panel]) => {
-    if (link && panel) void openActivityLink(link)
+  () => activityLinkFromQuery(route.query),
+  (link) => {
+    if (link) void openActivityLink(link)
   },
   { immediate: true },
 )
+
+// --- Chats: where a link or a voice command lands, and its voice mic ---------------------------
+
+/** Chats opened on a section by a link or a voice command, until Jo leaves it. */
+const chatsLanding = ref<(ChatsLanding & { key: number }) | null>(null)
+let chatsLandingCount = 0
+/** What Chats' voice command mic is doing. */
+const chatsMicStatus = ref<VoiceMicStatus>(IDLE_MIC_STATUS)
+/** Chats' mic: the phone's header has it, the desktop sidebar's controls otherwise; never both at once. */
+const chatsMicRef = ref<{ retry: () => void } | null>(null)
+
+function showChatsLanding(landing: ChatsLanding): void {
+  chatsLanding.value = { ...landing, key: ++chatsLandingCount }
+  if (isMobile.value) openChats()
+  else setSidebarCollapsed(false)
+}
+
+// The landing note stays until Jo moves on: to another page, or into a chat.
+watch(() => route.fullPath, () => {
+  if (isMobile.value && route.name === 'chats') return
+  if (!openingActivityLink) chatsLanding.value = null
+})
+
+/** A command said into Chats' mic: lists and "didn't catch that" stay in Chats; the rest opens its page. */
+function onChatsVoiceResult(response: VoiceCommandResponse): void {
+  const plan = planChatsVoiceLanding(response.result, response.url)
+  if (plan.kind === 'chats') showChatsLanding(plan.landing)
+  else onNavigateVoiceResult(plan.url)
+}
+
+// --- The floating ask card, push alerts on this device, and what a chat's opening reads -----------
+
+/** Open decision cards, which need Jo as a waiting approval or question does. */
+const decisionCards = computed(() => shownInboxCards(inboxCards.items.value, clockNow.value, inboxCards.answeringIds.value).filter((card) => card.kind === 'decision'))
+const chatPip = useChatPip({ activity: taskStates.activity, activeThreadId: selectedThreadId, decisionCards })
+const PIP_ROUTES = new Set(['new-chat', 'thread', 'channel', 'task'])
+const shownPip = computed(() => (PIP_ROUTES.has(String(route.name)) ? chatPip.card.value : null))
+
+/** The floating card opens its chat, or the inbox card a decision stands for. */
+function openPip(threadId: string): void {
+  const cardId = shownPip.value?.threadId === threadId ? shownPip.value.cardId : ''
+  if (cardId) inboxCards.openCard(cardId)
+  else onSelectThread(threadId)
+}
+
+const { initializeWebPushNotifications } = useWebPushNotifications()
+void initializeWebPushNotifications()
+
+const activityFeed = useChatActivityFeed()
+// Opening a chat reads its alerts too.
+watch(selectedThreadId, (threadId) => { if (threadId) void activityFeed.markThreadHistoryRead(threadId) }, { immediate: true })
+
+/** Chats' unread marks come with the push history: read again while Chats shows, as chats start, finish and are read. */
+const threadActivitySignature = computed(() => notificationThreads.value.map((thread) => `${thread.id}:${thread.inProgress || thread.hasBackgroundTasks ? '1' : '0'}:${thread.unread ? '1' : '0'}`).join('|'))
+let historyRefreshTimer: ReturnType<typeof setTimeout> | null = null
+watch(() => [chatsShowing.value, threadActivitySignature.value] as const, ([showing]) => {
+  if (!showing) return
+  if (historyRefreshTimer) clearTimeout(historyRefreshTimer)
+  historyRefreshTimer = setTimeout(() => {
+    historyRefreshTimer = null
+    void activityFeed.refreshHistory()
+  }, 350)
+})
+onUnmounted(() => { if (historyRefreshTimer) clearTimeout(historyRefreshTimer) })
 
 function onChooseVoiceProject(projectId: string): void {
   onSelectNewThreadFolder(projectId)
@@ -1971,12 +2065,12 @@ function onWindowKeyDown(event: KeyboardEvent): void {
     return
   }
 
+  // ⌘J shows the chats: a phone's Chats tab, or a wide screen's sidebar, which it hides again.
   if (event.key.toLowerCase() === 'j') {
     event.preventDefault()
-    if (!event.repeat) {
-      const isOpen = notificationSettingsRef.value?.toggleActivityCenter()
-      if (isOpen === false) focusComposerSoon()
-    }
+    if (event.repeat) return
+    if (isMobile.value) openChats()
+    else setSidebarCollapsed(!isSidebarCollapsed.value)
     return
   }
 
@@ -1988,13 +2082,9 @@ function onWindowKeyDown(event: KeyboardEvent): void {
     return
   }
 
+  // ⌘1–9 open the chats in the order Chats numbers them.
   const shortcutIndex = getThreadShortcutIndex(event)
   if (shortcutIndex >= 0) {
-    if (notificationSettingsRef.value?.isActivityCenterOpen()) {
-      const selected = notificationSettingsRef.value.selectActivityShortcut(shortcutIndex)
-      if (selected) event.preventDefault()
-      return
-    }
     const threadId = shortcutThreadIds.value[shortcutIndex]
     if (!threadId) return
     event.preventDefault()
@@ -2170,7 +2260,9 @@ function getProjectBaseDirectory(): string {
 
 async function loadHomeDirectory(): Promise<void> {
   try {
-    homeDirectory.value = await getHomeDirectory()
+    const home = await getHostHome()
+    homeDirectory.value = home.path
+    hostName.value = home.hostName
   } catch {
     homeDirectory.value = ''
   }
@@ -2574,6 +2666,14 @@ async function submitFirstMessageForNewThread(
   color: var(--accent-strong);
 }
 
+.sidebar-health {
+  @apply flex flex-col gap-2;
+}
+
+.sidebar-mac {
+  @apply mt-3;
+}
+
 .sidebar-bottom-stack {
   @apply mt-auto flex flex-col gap-2 pt-2;
 }
@@ -2603,15 +2703,6 @@ async function submitFirstMessageForNewThread(
 
 .sidebar-tools-panel {
   @apply flex flex-col gap-1;
-}
-
-.sidebar-tools-settings {
-  @apply mt-2 flex flex-col gap-1;
-}
-
-.sidebar-tools-settings-label {
-  @apply px-2.5 pb-0.5 text-[13px] font-medium leading-5;
-  color: var(--text-tertiary);
 }
 
 .sidebar-rate-limits {
@@ -2712,6 +2803,31 @@ async function submitFirstMessageForNewThread(
     padding-top: calc(var(--phone-header-space) + 1.5rem);
   }
 
+  /* The Chats header's mic floats like the round buttons beside it, and turns red while it records. */
+  .voice-command-mic.phone-header-mic:not(.is-recording) {
+    width: 40px;
+    height: 40px;
+    border: 0;
+    background: var(--float-bg);
+    color: var(--text-primary);
+    box-shadow: 0 0 0 1px var(--float-border), var(--shadow-float);
+    -webkit-backdrop-filter: blur(16px);
+    backdrop-filter: blur(16px);
+  }
+
+  .voice-command-mic.phone-header-mic {
+    width: 40px;
+    height: 40px;
+  }
+
+  /* A 44 px target around the 40 px circle, as the round buttons have; recording draws its rings here instead. */
+  .voice-command-mic.phone-header-mic:not(.is-recording)::after {
+    content: '';
+    position: absolute;
+    inset: -2px;
+    border-radius: inherit;
+  }
+
   .new-thread-empty {
     gap: 20px;
     padding: 0 16px 8vh;
@@ -2776,7 +2892,7 @@ async function submitFirstMessageForNewThread(
 }
 
 .content-header-tools.is-phone :deep(.header-round-button),
-.content-header-tools.is-phone :deep(.chat-done-button) {
+.content-header-tools.is-phone :deep(.task-done-button) {
   width: 36px;
   height: 40px;
   border: 0;
@@ -2788,9 +2904,10 @@ async function submitFirstMessageForNewThread(
   backdrop-filter: none;
 }
 
-.content-header-tools.is-phone :deep(.chat-done-button.is-done) {
+.content-header-tools.is-phone :deep(.task-done-button.is-done) {
   padding: 4px 2px;
   background-color: var(--text-primary);
+  background-clip: content-box;
   color: var(--content-bg);
 }
 
@@ -3013,22 +3130,6 @@ async function submitFirstMessageForNewThread(
   color: var(--text-primary);
 }
 
-/* ✓ beside a started task's ⋯: a chat-done look, filled once the task is done. */
-.task-header-done {
-  display: inline-flex;
-  width: 36px;
-  height: 36px;
-  align-items: center;
-  justify-content: center;
-  border-radius: var(--radius-pill);
-  color: var(--text-secondary);
-}
-
-.task-header-done svg {
-  width: 19px;
-  height: 19px;
-}
-
 /* Wide screens: the task's ⋯ is a plain icon button like the chat's header tools. */
 .content-header-tools:not(.is-phone) .header-round-button {
   width: 36px;
@@ -3040,8 +3141,7 @@ async function submitFirstMessageForNewThread(
   backdrop-filter: none;
 }
 
-.content-header-tools:not(.is-phone) .header-round-button:hover,
-.task-header-done:hover {
+.content-header-tools:not(.is-phone) .header-round-button:hover {
   background: var(--surface-hover);
   color: var(--text-primary);
 }
@@ -3049,11 +3149,6 @@ async function submitFirstMessageForNewThread(
 .content-header-tools:not(.is-phone) .header-round-button :deep(svg) {
   width: 19px;
   height: 19px;
-}
-
-.task-header-done.is-done {
-  background: var(--status-ready);
-  color: #fff;
 }
 
 /* A new channel's chat before its first message: its icon, name and purpose. */

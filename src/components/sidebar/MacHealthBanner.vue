@@ -3,20 +3,20 @@
     <CircleAlert class="inbox-health-glyph" aria-hidden="true" />
     <span class="inbox-health-copy" :class="{ 'is-one-line': !problem.detail }">
       <span class="inbox-health-title">{{ problem.title }}</span>
-      <span class="inbox-health-line">{{ problem.detail }}<span class="inbox-health-sep"> · </span><span class="inbox-health-go">Accounts<ChevronRight aria-hidden="true" /></span></span>
+      <span class="inbox-health-line">{{ problem.detail }}<span v-if="problem.detail" class="inbox-health-sep"> · </span><span class="inbox-health-go">Accounts<ChevronRight aria-hidden="true" /></span></span>
     </span>
   </button>
 </template>
 
 <script setup lang="ts">
 import { ChevronRight, CircleAlert } from '@lucide/vue'
-import type { ProviderHealthProblem } from '../../../utils/providerHealth'
+import type { ProviderHealthProblem } from '../../utils/providerHealth'
 
 /**
- * A slim card at the top of the inbox when Codex or Claude cannot run chats, as Duet's
- * Computers card shows "mac-mini · On": what is wrong, then "<why> · Accounts ›", or all on
- * one line when there is no why. It only shows when something is wrong; a tap opens the
- * Accounts card in the sidebar.
+ * A quiet banner at the top of Chats while Codex or Claude can't run chats: what is wrong, then
+ * "<why> · Accounts ›", or "Accounts ›" beside it when there is no why, wrapping under it in the
+ * narrow desktop sidebar. It shows only when something is wrong; This Mac at the end of the list
+ * says how the Mac is either way. A tap opens the Accounts card, where Jo signs in again.
  */
 defineProps<{ problem: ProviderHealthProblem }>()
 
@@ -65,7 +65,7 @@ const emit = defineEmits<{ (event: 'open'): void }>()
   flex-direction: row;
   flex-wrap: wrap;
   align-items: baseline;
-  column-gap: 6px;
+  column-gap: 10px;
 }
 
 .inbox-health-title {

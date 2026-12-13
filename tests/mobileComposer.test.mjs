@@ -87,13 +87,11 @@ test('the chat header puts a chat waiting on the person before its running turn'
   assert.deepEqual(chatHeaderStatus({ needsInput: true, inProgress: true }), { label: 'Needs you', tone: 'attention' })
   assert.deepEqual(chatHeaderStatus({ needsInput: false, inProgress: true }), { label: 'Working', tone: 'working' })
   assert.deepEqual(chatHeaderStatus({ needsInput: false, inProgress: false, hasBackgroundTasks: true }), { label: 'Working', tone: 'working' })
-  assert.deepEqual(chatHeaderStatus({ needsInput: false, inProgress: false }), { label: 'Done', tone: 'done' }, 'without done state the header keeps saying Done')
 })
 
-test('a finished chat is ready for review until it is marked done', () => {
-  assert.deepEqual(chatHeaderStatus({ needsInput: false, inProgress: false, done: false }), { label: 'Ready for review', tone: 'ready' })
-  assert.deepEqual(chatHeaderStatus({ needsInput: false, inProgress: false, done: true }), { label: 'Done', tone: 'done' })
-  assert.deepEqual(chatHeaderStatus({ needsInput: false, inProgress: true, done: true }), { label: 'Working', tone: 'working' }, 'a running chat is working whatever its mark says')
+test('a chat at rest says nothing under its title: never Ready for review, never Done', () => {
+  assert.equal(chatHeaderStatus({ needsInput: false, inProgress: false }), null)
+  assert.equal(chatHeaderStatus({ needsInput: false, inProgress: false, hasBackgroundTasks: false }), null)
 })
 
 test('the usage line names the most used limit once it passes 80%', () => {

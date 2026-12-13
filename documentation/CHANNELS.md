@@ -27,6 +27,16 @@ A channel's chat lives under its channel: the chat list shows it only while it
 needs the user or is replying (under Needs you or Running, marked Channel), and
 opening it, or a link to it, opens the channel.
 
+A started task's page, as in Duet, opens with the task's brief (title, note,
+steps, decisions and updates, resources, what it made), and its chat goes on
+below. The message that carried the brief into the chat (the chat's first,
+found by the task's chat and its first reply, never by its words) stays out of
+the feed there, behind "What Claude was asked"; the same chat opened from Chats
+shows it as a small "Task brief" marker. A channel's chat and a task's own chat
+get Duet's calm composer, with the model and effort in its + sheet, and in a
+task's own chat a changes card whose files all show as Made cards folds into
+the reply's work log.
+
 ## The channel's chat
 
 Opening a channel calls `POST /codex-api/channels/<id>/chat`. The first call
@@ -74,7 +84,11 @@ chats do not have them.
 - `start` runs a task now: give `todoId`, or the fields `add` takes to create
   the task first. Its chat is always a new Claude chat, in the task's folder,
   else the channel's, else the calling chat's. Its first message is the task's
-  brief, as Start task writes it. The chat that starts a task follows it and
+  brief, as Start task writes it: the user's part (title, note, steps,
+  decisions and updates, resources), then what only its chat is told (the
+  `instructions` the task was given, and how a chat runs a task to the end).
+  The task's page never shows its instructions; Start task's sheet lets the
+  user edit their part and adds the rest. The chat that starts a task follows it and
   gets its `[Task]` notes; a chat that suggested it before stays linked from
   its page. A task started by an ordinary chat stays in Everything. One reply
   can start at most 3 tasks; past that, `start` refuses and says to suggest
@@ -108,6 +122,10 @@ run work the user asked for itself, in its own chat, here, or queued with a
 reason, and to add an idea only for work nobody asked for, or what needs the
 user's explicit permission (spending money, sending messages for them, anything
 that can't be undone), saying why in its note or asking in a decision card.
+The user reads a task's title, note and steps as written: `add`, `start` and
+`update` refuse ones that name CodexUI's tools or their arguments or talk about
+"the user", and a title with a file name or path, saying how to write them
+(`src/server/taskVoice.ts`); guidance for the task's chat goes in `instructions`.
 While a chat works on a task (its own, or one it took on here), `add` and
 `start` refuse a new task unless the call passes `separate: true`, and the
 refusal steers that work's steps, checks and follow-ups into the task's steps
@@ -130,7 +148,9 @@ chat's newest open decision card folds into its row), a queued one why it waits.
 ## Finishing a task
 
 A task a chat suggested or started ends its brief by asking that chat to finish
-it with `todo_update complete` (its own task needs no `todoId`). From the chat
+it with `todo_update complete` (its own task needs no `todoId`), and to reply
+with the result itself, never the list's bookkeeping; `complete` answers
+"Finished …" and says nothing of the list. From the chat
 working on the task, that leaves it Ready for review, with a line saying what's
 ready, until the user clears it with ✓ or a swipe; `review: false` closes a
 chore with nothing to look at at once, as `complete` from any other chat does.

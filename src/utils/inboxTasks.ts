@@ -162,6 +162,20 @@ export function isSuggestedTodo(todo: Pick<TodoItem, 'suggestedByThreadId'> & Pa
   return Boolean(todo.suggestedByThreadId) && !todo.userDoes
 }
 
+/**
+ * The task whose own chat this is: the chat it was started as, whether it is working, waiting for
+ * review or done. A chat that took a task on itself among its other work (runHere) is no task's
+ * own chat. Null for every other chat.
+ */
+export function taskOfChat<T extends Pick<TodoItem, 'threadId' | 'runHere'>>(threadId: string, todos: readonly T[]): T | null {
+  return threadId ? todos.find((todo) => todo.threadId === threadId && !todo.runHere) ?? null : null
+}
+
+/** Every task's own chat (taskOfChat), whatever its task's state. */
+export function taskChatIds(todos: readonly Pick<TodoItem, 'threadId' | 'runHere'>[]): Set<string> {
+  return new Set(todos.flatMap((todo) => todo.threadId && !todo.runHere ? [todo.threadId] : []))
+}
+
 /** A chat's name in a brief: its title, cut short when a chat never got a short one. */
 const BRIEF_CHAT_NAME_LENGTH = 60
 
@@ -172,14 +186,28 @@ function linkMarkdown(link: TodoLink, label: string): string {
   return link.kind === 'chat' ? `[${name || 'chat'}](${chatPageHref(link.target)})` : link.target
 }
 
-type TodoBrief = Pick<TodoItem, 'text' | 'note'> & Partial<Pick<TodoItem, 'suggestedByThreadId' | 'steps' | 'updates' | 'resources'>>
+type TodoBrief = Pick<TodoItem, 'text' | 'note'> & Partial<Pick<TodoItem, 'suggestedByThreadId' | 'steps' | 'updates' | 'resources' | 'instructions'>>
 
 /**
- * The first message of a chat started from a to-do: its whole brief, so the chat picks up where
- * the suggestion left off. A plain to-do is its text, then its note. `chatTitle` names the chats
- * the brief links to.
+ * A task's brief in its two parts. `shown` is what the user reads on the task's page, and may edit
+ * before starting it from there: its text, note, steps, decisions and updates, and resources.
+ * `told` is for its chat only: the instructions the chat that wrote the task left, and, for a task
+ * a chat suggested, how a chat runs a task to the end. '' when there is none.
+ */
+export type TodoBriefParts = { shown: string; told: string }
+
+/**
+ * The first message of a chat started from a to-do: its whole brief, the user's part and then its
+ * chat's, so the chat picks up where the suggestion left off. A plain to-do is its text, then its
+ * note. `chatTitle` names the chats the brief links to.
  */
 export function todoChatMessage(todo: TodoBrief, chatTitle: (threadId: string) => string = () => ''): string {
+  const { shown, told } = todoBriefParts(todo, chatTitle)
+  return told ? `${shown}\n\n${told}` : shown
+}
+
+/** A task's brief, as the user reads it and as only its chat is told it (TodoBriefParts). */
+export function todoBriefParts(todo: TodoBrief, chatTitle: (threadId: string) => string = () => ''): TodoBriefParts {
   const text = todo.text.trim()
   const note = (todo.note ?? '').trim()
   const parts = [note && note !== text ? `${text}\n\n${note}` : text]
@@ -201,17 +229,26 @@ export function todoChatMessage(todo: TodoBrief, chatTitle: (threadId: string) =
       return `- ${label ? `${label}: ` : ''}${resource.link.target}`
     })].join('\n'))
   }
-  if (isSuggestedTodo({ suggestedByThreadId: todo.suggestedByThreadId ?? null })) parts.push(TASK_BRIEF_LIFECYCLE)
-  return parts.join('\n\n')
+  const instructions = (todo.instructions ?? '').trim()
+  const told = [
+    instructions ? `Instructions:\n${instructions}` : '',
+    isSuggestedTodo({ suggestedByThreadId: todo.suggestedByThreadId ?? null }) ? TASK_BRIEF_LIFECYCLE : '',
+  ].filter(Boolean)
+  return { shown: parts.join('\n\n'), told: told.join('\n\n') }
 }
 
-/** How a chat started as a task runs it to the end: the brief's last lines. */
+/**
+ * How a chat started as a task runs it to the end: the brief's last lines. Its replies give the
+ * result itself: models echo what they are told about the list, so this says how to finish, not
+ * what the user's list then shows.
+ */
 export const TASK_BRIEF_LIFECYCLE = [
-  "This task is the user's, and you run it. Each time where it stands changes, set its headline with todo_update update: one line for their Tasks list, in their words, on what you're doing, what you need from them, or what's ready.",
+  "This task is the user's, and you run it. Each time where it stands changes, set its headline with todo_update update: one line in their words on what you're doing, what you need from them, or what's ready.",
   'Add decisions and updates as you go; your own steps, checks and follow-ups go there, not in new tasks.',
-  "Report as you would to someone reading on a phone: lead with the outcome, give the real numbers and dates, and say what's left for the user and what you didn't do.",
-  "When the work is done, finish with todo_update complete (your own task needs no todoId) and a headline saying what's ready: it waits as Ready for review until the user clears it. A chore with nothing for them to see completes with review: false and leaves their list.",
+  "When the work is done, finish with todo_update complete (your own task needs no todoId) and a headline saying what's ready; a chore with nothing for them to see completes with review: false.",
   "If they must sign off on something that can't be undone, such as a draft to send or a purchase, also post a review card with inbox_post: approving it marks the task done.",
+  "Reply with the result itself, as you would to someone reading on a phone: lead with it, give the real numbers and dates, and say what you didn't do and any step left for them, such as sending a draft.",
+  'Never describe the Tasks list, the task\'s state (Working, Ready for review, Done) or clearing it.',
 ].join(' ')
 
 /** What a task page lists under Resources: the chat that suggested it first, then its own, each link once. */

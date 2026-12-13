@@ -105,8 +105,9 @@ import { useRowGestures } from '../inbox/useRowGestures'
  * - Started: its state's glyph, its state word and its line ("Ready for review · Your unsubscribe
  *   reply to Citibank is ready to send").
  * - Done: who ticked it off when it was Jo ("Done by you"), else "Done".
- * - Repeating, between runs: a repeat glyph, its last run's line, and when it runs next under it;
- *   while a run is live or its result waits for review, its state's row with a small repeat mark.
+ * - Repeating, between runs: a repeat glyph, its last run's line, and when it runs next under it
+ *   (only that, before its first result); while a run is live or its result waits for review, its
+ *   state's row with a small repeat mark.
  * Rows name no chat: who and which chat are on the task's page. A tap or a long press opens the
  * task; a swipe to the left deletes it (dismisses an idea), a swipe to the right ticks it off, which
  * clears a result waiting for review.
@@ -145,7 +146,7 @@ const live = computed(() => todo.value.started && !completed.value)
 
 type LinePart = { text: string; tone?: InboxTone | 'overdue' }
 const lineParts = computed<LinePart[]>(() => {
-  // Its last run's line, or what its repeat is; when it runs next goes under it.
+  // Its last run's line, if one has run with a result; when it runs next goes under it.
   if (resting.value) return props.row.update ? [{ text: props.row.update }] : []
   // "Done by you", or "Done".
   if (completed.value) return props.row.update ? [{ text: props.row.update }] : []

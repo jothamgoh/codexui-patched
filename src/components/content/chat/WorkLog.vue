@@ -2,7 +2,7 @@
 import { computed } from 'vue'
 import { RouterLink } from 'vue-router'
 import {
-  AppWindow, Ban, Bot, Check, ChevronRight, CircleX, FileText, Globe, History, List, ListChecks, ListTodo, ListTree,
+  AppWindow, Ban, Bot, Check, ChevronRight, CircleX, FilePen, FileText, Globe, History, List, ListChecks, ListTodo, ListTree,
   MessageCircleQuestion, Monitor, Search, SquareTerminal, TriangleAlert, Wrench,
 } from '@lucide/vue'
 import type { UiMessage } from '../../../types/codex'
@@ -39,6 +39,7 @@ const CATEGORY_ICONS: Record<WorkStepCategory, unknown> = {
   plan: ListChecks,
   task: ListTodo,
   tool: Wrench,
+  edit: FilePen,
   other: ListTree,
 }
 

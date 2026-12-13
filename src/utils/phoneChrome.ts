@@ -21,8 +21,17 @@ export function composerPlaceholder(provider: ComposerProvider | undefined): str
   return provider === 'anthropic' ? 'Message Claude' : 'Message Codex'
 }
 
-/** How full a channel's context gets before its "+" sheet mentions it. */
+/** How full a calm chat's context gets before its "+" sheet mentions it. */
 export const CONTEXT_NOTE_PERCENT = 70
+
+/**
+ * Whether a chat gets Claude Duet's calm composer: a channel's chat, or a task's own chat, whether
+ * its task is working, waiting for review or done (inboxTasks' taskChatIds). Every other chat keeps
+ * its chips, including one that took a task on itself among its other work.
+ */
+export function isCalmChat(threadId: string, known: { channelThreadIds: ReadonlySet<string>; taskThreadIds: ReadonlySet<string> }): boolean {
+  return Boolean(threadId) && (known.channelThreadIds.has(threadId) || known.taskThreadIds.has(threadId))
+}
 
 export type ComposerSettingsLayout = {
   /**
@@ -35,16 +44,17 @@ export type ComposerSettingsLayout = {
 }
 
 /**
- * Where the composer offers the model, effort and context use. A channel's chat gets Claude
- * Duet's calm composer, just "+", the field and the mic: the model and effort move into the "+"
- * sheet, and context use shows there once it passes 70%. Every other chat keeps its chips and ring.
+ * Where the composer offers the model, effort and context use. A calm chat (isCalmChat) gets
+ * Claude Duet's calm composer, just "+", the field and the mic: the model and effort move into the
+ * "+" sheet, and context use shows there once it passes 70%. Every other chat keeps its chips and
+ * ring.
  */
-export function composerSettingsLayout(chat: { isChannel: boolean; contextPercent: number | null }): ComposerSettingsLayout {
-  if (!chat.isChannel) return { chips: true, contextNote: false }
+export function composerSettingsLayout(chat: { calm: boolean; contextPercent: number | null }): ComposerSettingsLayout {
+  if (!chat.calm) return { chips: true, contextNote: false }
   return { chips: false, contextNote: (chat.contextPercent ?? 0) >= CONTEXT_NOTE_PERCENT }
 }
 
-/** The note a channel's "+" sheet shows once its context fills up: how full, and what happens next. */
+/** The note a calm chat's "+" sheet shows once its context fills up: how full, and what happens next. */
 export function contextNote(percent: number): string {
   return percent >= 100
     ? 'Context full. Claude sums up older messages to make room.'

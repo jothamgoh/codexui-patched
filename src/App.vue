@@ -418,6 +418,7 @@
                   :model-options="availableModels"
                   :thread-has-worktree="selectedThread?.hasWorktree === true"
                   :pin-requests-to="isTaskRoute && taskThreadId ? '#task-pinned-requests' : ''"
+                  :brief-above="isTaskRoute"
                   @update-scroll-state="onUpdateThreadScrollState"
                   @load-earlier="loadEarlierMessages()"
                   @respond-server-request="onRespondServerRequest"
@@ -425,14 +426,14 @@
                   @fork="onForkThread"
                   @rollback="onRollback"
                 >
-                  <template v-if="isTaskRoute && routeTodo" #before>
+                  <template v-if="isTaskRoute && routeTodo" #before="{ brief }">
                     <p v-if="shownTaskError" class="task-action-error is-page" role="alert">{{ shownTaskError }}</p>
                     <TaskDetails
-                      v-model:open="taskDetailsOpen"
                       :todo="routeTodo"
                       :now="clockNow"
                       :threads="notificationThreads"
                       :home-directory="homeDirectory"
+                      :asked="brief?.text ?? ''"
                       @save="void saveRouteTask($event)"
                       @open-thread="onSelectThread"
                       @copy-path="void copyText($event)"
@@ -497,7 +498,7 @@
                   :turn-activity-label="composerTurnActivityLabel"
                   :is-turn-in-progress="isSelectedThreadInProgress" :is-interrupting-turn="isInterruptingTurn"
                   :placeholder="isTaskRoute ? 'Add a reply' : isChannelRoute && routeChannel ? `Message ${routeChannel.name}` : undefined"
-                  :channel-chat="Boolean(channelForThread(composerThreadContextId))"
+                  :calm="composerCalm"
                   new-chat-available
                   @new-chat="onStartNewThreadFromToolbar"
                   @submit="onSubmitThreadMessage" @update:selected-model="onSelectModel"
@@ -627,7 +628,8 @@ import { chatStatusReader, INBOX_STATE_TONES, shownInboxCards } from './utils/no
 import { refreshProviderHealth } from './composables/useProviderHealth'
 import BottomSheet from './components/ui/sheet/BottomSheet.vue'
 import { useChatDetailsSheet } from './composables/useChatDetailsSheet'
-import { chatHeaderStatus } from './utils/phoneChrome'
+import { chatHeaderStatus, isCalmChat } from './utils/phoneChrome'
+import { taskChatIds } from './utils/inboxTasks'
 import ThreadConversation from './components/content/ThreadConversation.vue'
 import ThreadComposer from './components/content/ThreadComposer.vue'
 import { useComposerDraftStore } from './stores/composerDrafts'
@@ -811,10 +813,13 @@ const decisionCardThreadIds = computed(() => {
 /** Channels' chats, by the channel's name. */
 const channelNameByThreadId = computed(() => Object.fromEntries(channelList.value.flatMap((channel) => channel.threadId ? [[channel.threadId, channel.name]] : [])))
 /** Started tasks' chats; a chat that took a task on itself (runHere) stays one of Jo's chats. */
-const taskChatThreadIds = computed(() => todosForTasks.value.flatMap((todo) => todo.threadId && !todo.runHere ? [todo.threadId] : []))
+const taskChatThreadIdSet = computed(() => taskChatIds(todosForTasks.value))
+const taskChatThreadIds = computed(() => [...taskChatThreadIdSet.value])
 // A chat blocked on the user's answer is not working.
 // A channel's chat lives under Channels, not among the chats; a deleted channel's chat comes back here.
 const channelThreadIds = computed(() => new Set(Object.keys(channelNameByThreadId.value)))
+/** Duet's calm composer, without the model and effort chips: a channel's chat, or a task's own chat. */
+const composerCalm = computed(() => isCalmChat(composerThreadContextId.value, { channelThreadIds: channelThreadIds.value, taskThreadIds: taskChatThreadIdSet.value }))
 const sidebarProjectGroups = computed<UiProjectGroup[]>(() => projectGroups.value.map((group) => ({
   ...group,
   threads: group.threads
@@ -920,7 +925,6 @@ const channelSheet = ref<{ open: boolean; channel: Channel | null }>({ open: fal
 const pipPlaceInChat = ref<HTMLElement | null>(null)
 const pipPlaceInNewChat = ref<HTMLElement | null>(null)
 watchEffect(() => { pipPlace.value = pipPlaceInChat.value ?? pipPlaceInNewChat.value })
-const taskDetailsOpen = ref(false)
 const taskMenuOpen = ref(false)
 const taskDeleteConfirming = ref(false)
 /** Why marking a task done, saving or deleting it failed, shown on that task's page. */
@@ -942,9 +946,8 @@ watch([routeChannelId, channelsLoaded, routeChannelKnown], ([channelId, loaded])
   void openChannelChat(channelId)
 }, { immediate: true })
 
-// Each task's page opens with its details folded, and without another task's error.
+// Each task's page opens without another task's error.
 watch(routeTodoId, (todoId) => {
-  taskDetailsOpen.value = false
   if (taskActionError.value?.todoId !== todoId) taskActionError.value = null
 })
 
@@ -1628,9 +1631,9 @@ function openRouteTaskAsChat(): void {
   if (taskThreadId.value) void router.push({ name: 'thread', params: { threadId: taskThreadId.value } })
 }
 
+/** The task's brief heads its page: Details, and a tap on the title, scroll back up to it. */
 function openRouteTaskDetails(): void {
   taskMenuOpen.value = false
-  taskDetailsOpen.value = true
   void nextTick(() => document.querySelector('.task-details')?.scrollIntoView({ block: 'start', behavior: 'smooth' }))
 }
 

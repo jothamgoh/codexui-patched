@@ -15,7 +15,7 @@ async function loadModule(path) {
 }
 
 const { summarizeShellCommand, describeFinishedCommand } = await loadModule('../src/api/toolCallPresentation.ts')
-const { buildFoldedConversation, liveActivityLabel, recoveredFailureIds, segmentSummary, stepGroupTitle, workStepFor } = await loadModule('../src/components/content/chat/workLog.ts')
+const { buildFoldedConversation, fileChangesLabel, foldChangesIntoWorkLog, liveActivityLabel, recoveredFailureIds, segmentSummary, stepGroupTitle, workStepFor } = await loadModule('../src/components/content/chat/workLog.ts')
 const { normalizeThreadMessagesV2 } = await loadModule('../src/api/normalizers/v2.ts')
 
 const user = (id, turnId, text = 'Fix the finance job') => ({ id, role: 'user', text, messageType: 'userMessage', turnId, turnIndex: 0 })
@@ -349,6 +349,8 @@ test("a chat's own task bookkeeping folds into its work log; only a task it adde
     todoCall('update', 't1', 'update', 'completed', 'Updated: "Book the rental car".'),
     todoCall('ready', 't1', 'complete', 'completed', '"Book the rental car" is Ready for review on the user\'s list, with the line "Your car shortlist is ready".'),
     todoCall('closed', 't1', 'complete', 'completed', 'Marked done: "Restart the sync". It left the user\'s open tasks.'),
+    todoCall('ready-now', 't1', 'complete', 'completed', 'Finished "Explain how a heat pump works" for the user to look over. Now reply with the result itself in plain words.'),
+    todoCall('closed-now', 't1', 'complete', 'completed', 'Finished "Delete the heat pump note". Now reply with the result itself in plain words.'),
     todoCall('reopen', 't1', 'reopen', 'completed', 'Reopened: "Book the rental car".'),
     todoCall('repeat', 't1', 'repeat', 'completed', '"Daily todo" repeats daily at 8:45 AM, in its own chat.'),
     todoCall('message', 't1', 'message', 'completed', 'Sent to the chat of "Book the hotel".'),
@@ -363,6 +365,8 @@ test("a chat's own task bookkeeping folds into its work log; only a task it adde
     ['update', 'Updated the task'],
     ['ready', 'Marked the task ready for review'],
     ['closed', 'Marked the task done'],
+    ['ready-now', 'Marked the task ready for review'],
+    ['closed-now', 'Marked the task done'],
     ['reopen', 'Reopened the task'],
     ['repeat', 'Set when the task repeats'],
     ['message', 'Sent the task a follow-up'],
@@ -436,4 +440,42 @@ test("a started task pins its chat's approvals and questions above the reply bar
   assert.deepEqual(placeRequests([], true), { pinned: [], feed: [] })
   assert.deepEqual(requests.map((entry) => isApprovalRequest(entry)), [false, false, true, true])
   assert.equal(isApprovalRequest({ method: 'item/permissions/requestApproval' }), true)
+})
+
+const changesCard = (turnId, files) => ({
+  id: `${turnId}:turn-diff`, role: 'system', text: '', messageType: 'turnDiff', turnId, turnIndex: 0,
+  reviewChanges: { files: files.map(([path, kind, additions = 3]) => ({ path, kind, additions, deletions: 0, lines: [], totalLines: additions, isTruncated: false })), fileCount: files.length, additions: 3, deletions: 0, changeCount: files.length, patchBatches: [] },
+})
+
+test("a folded changes card becomes one step at the end of its turn's work log, and leaves the feed", () => {
+  const folded = conversation([
+    user('u1', 't1', 'Explain how a heat pump works'),
+    tool('read', 't1', { label: 'Read file', detail: '/w/notes.md' }),
+    command('c1', 't1'),
+    say('a1', 't1', 'Here is how a heat pump works.', 'final_answer'),
+    changesCard('t1', [['/w/heat-pump.md', 'add']]),
+    worked('t1', 'Worked for 4s'),
+  ])
+  assert.deepEqual(folded.rows.map((row) => row.id), ['u1', 'work:read', 'a1', 't1:turn-diff'])
+  const after = foldChangesIntoWorkLog(folded, new Set(['t1:turn-diff']))
+  assert.deepEqual(after.rows.map((row) => row.id), ['u1', 'work:read', 'a1'], 'no changes card under the reply')
+  const [segment] = after.runs.get('work:read').parts.map((part) => part.segment)
+  assert.equal(segmentSummary(segment), 'Worked for 4s · 3 steps')
+  const step = segment.entries.at(-1).steps[0]
+  assert.deepEqual([step.category, step.label, step.status], ['edit', 'Created heat-pump.md', 'done'])
+  assert.equal(step.message.text, '/w/heat-pump.md: added, +3 −0', 'its sheet lists the files it changed')
+  assert.deepEqual(folded.rows.map((row) => row.id), ['u1', 'work:read', 'a1', 't1:turn-diff'], 'the conversation it was given is left as it was')
+  assert.equal(foldChangesIntoWorkLog(folded, new Set()), folded)
+})
+
+test("a folded changes card whose turn did no other work gets a work log of its own, before the turn's reply", () => {
+  const folded = conversation([
+    user('u1', 't1', 'Write it down'),
+    say('a1', 't1', 'Written.', 'final_answer'),
+    changesCard('t1', [['/w/heat-pump.md', 'add'], ['/w/more.md', 'add']]),
+  ])
+  const after = foldChangesIntoWorkLog(folded, new Set(['t1:turn-diff']))
+  assert.deepEqual(after.rows.map((row) => row.id), ['u1', 'work:t1:turn-diff', 'a1'])
+  assert.equal(stepGroupTitle('edit', after.runs.get('work:t1:turn-diff').parts[0].segment.entries[0].steps), 'Created 2 files')
+  assert.equal(fileChangesLabel({ files: [{ path: 'a/notes.md', kind: 'update' }], fileCount: 1 }), 'Edited notes.md')
 })

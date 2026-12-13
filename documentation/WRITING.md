@@ -48,16 +48,25 @@ A task is something you asked for, something only you can do, or an idea you'd w
 own steps, fixes, checks and follow-ups go in the steps and updates of the task it works on,
 never in new tasks.
 
-- Title: your outcome as one action that names the real thing: "Book the Nagano rental car", not
-  "Car booking" or "Run the car search".
-- Note: why it matters now, what the chat will do, and what stays yours: "Your Madarao stay runs
-  23 to 30 Jan. Once you start, I'll compare winter cars and leave the booking to you."
+- Title: your outcome as one action that names the real thing, with no file names or paths: "Book
+  the Nagano rental car", not "Car booking", "Run the car search" or "Explain heat pumps in
+  heat-pump.md".
+- Note: shown on the task's page as written, so it speaks to you, never about you: why it matters
+  now, what the chat will do, and what stays yours: "Your Madarao stay runs 23 to 30 Jan. Once you
+  start, I'll compare winter cars and leave the booking to you." Not "The user wants…".
+- Instructions: how the task's chat should do the work (files to write, how to finish) go in its
+  instructions, which only that chat reads. `todo_update` refuses a title, note or step that names
+  CodexUI's tools or their arguments or talks about "the user", and a title with a file name or path.
 - Line: one line on the row about what matters now, which the chat keeps current: what it's doing
   ("Comparing winter cars for 23 to 30 Jan"), what it needs ("Which car should I book?"), or what's
   ready ("Your unsubscribe reply to Citibank is ready to send"). Rows never name a chat or a tool.
 - Finishing: work that leaves you something to look at waits as Ready for review until you clear
   it; a chore with nothing to see leaves the list. A repeat shows its latest result, never its
   schedule.
+- Replies: a chat's reply gives the result itself ("Here's how a heat pump works, in two
+  sentences: …"), never the bookkeeping around it ("It's on your Tasks list as Ready for review",
+  "All that's left is to clear the task"). The tool's answers, the brief and every chat's
+  instructions say so, and say nothing of the list's states themselves, since chats echo them.
 
 ## Words to use
 

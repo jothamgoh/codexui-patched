@@ -309,7 +309,7 @@ test("a done task reopens for each run in its own chat, and the run's chat close
     // The run's reply: its chat does the chore, closes the task (nothing for the user to look at), and ends.
     const { turnId } = (await env.runs()).at(-1)
     env.chats.replying.add('claude-plants')
-    assert.match(await env.tool.run('claude-plants', { action: 'complete', review: false }, turnId), /^Marked done: "Water the plants"/u)
+    assert.match(await env.tool.run('claude-plants', { action: 'complete', review: false }, turnId), /^Finished "Water the plants"\. Now reply/u)
     env.chats.replying.delete('claude-plants')
     env.emit(completed('claude-plants', turnId, `Watered all six (day ${String(run)}).`))
     await env.scheduler.settled()
@@ -332,7 +332,7 @@ test("a run's result waits as Ready for review with its line, until the next run
   await eventually(async () => assert.equal((await env.runs()).at(-1).status, 'started'))
   const { turnId } = (await env.runs()).at(-1)
   env.chats.replying.add('claude-radar')
-  assert.match(await env.tool.run('claude-radar', { action: 'complete', headline: 'Your job list for Mon 14 Dec: 6 new roles' }, turnId), /^"Job radar daily summary" is Ready for review/u)
+  assert.match(await env.tool.run('claude-radar', { action: 'complete', headline: 'Your job list for Mon 14 Dec: 6 new roles' }, turnId), /^Finished "Job radar daily summary" for the user to look over\./u)
   env.chats.replying.delete('claude-radar')
   env.emit(completed('claude-radar', turnId, 'Six new roles came in.'))
   await env.scheduler.settled()
@@ -398,9 +398,9 @@ test("a run that can't start leaves its task as it was, and the task's Repeating
   assert.deepEqual([row.title, row.stateLabel, row.update, row.todo.repeat.failed], [
     'Job radar daily summary',
     '',
-    'Repeats daily at 8:45 AM',
+    '',
     `its chat could not start: ${env.control.startFailure}`,
-  ], 'quiet, with why its last run failed under its line')
+  ], 'quiet, with why its last run failed where its next run would be, and not its schedule')
   assert.deepEqual(view.resolved, [], 'it waits in Repeating, not in Resolved')
 
   // Signed in again: the next run starts, and only then does the task open again.

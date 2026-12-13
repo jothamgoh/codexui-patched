@@ -24,11 +24,11 @@
       <div class="review-card-actions">
         <button type="button" class="review-card-button" @click="openReview()">Review</button>
         <button
+          v-if="showUndo"
           type="button"
           class="review-card-button review-card-button-icon"
-          :disabled="actionBusy || !canApply"
+          :disabled="actionBusy"
           :aria-label="patchActionLabel"
-          :aria-describedby="actionDisabledReason ? actionDescriptionId : undefined"
           :title="patchActionLabel"
           @click="onPatchAction"
         >
@@ -38,10 +38,6 @@
         </button>
       </div>
     </div>
-
-    <p v-if="actionDisabledReason" :id="actionDescriptionId" class="review-disabled-reason">
-      {{ actionDisabledReason }}
-    </p>
 
     <ul class="review-card-files">
       <li v-for="file in visibleFiles" :key="file.path">
@@ -117,11 +113,11 @@
               <span>Wrap</span>
             </button>
             <button
+              v-if="showUndo"
               type="button"
               class="review-toolbar-button"
-              :disabled="actionBusy || !canApply"
+              :disabled="actionBusy"
               :aria-label="patchActionLabel"
-              :aria-describedby="actionDisabledReason ? panelActionDescriptionId : undefined"
               :title="patchActionLabel"
               @click="onPatchAction"
             >
@@ -135,14 +131,6 @@
             </button>
           </div>
         </header>
-
-        <p
-          v-if="actionDisabledReason"
-          :id="panelActionDescriptionId"
-          class="review-panel-notice review-disabled-reason"
-        >
-          {{ actionDisabledReason }}
-        </p>
 
         <nav class="review-file-nav" aria-label="Changed files">
           <button
@@ -175,8 +163,7 @@
 
         <div class="review-panel-body" :class="{ 'is-wrapped': wrapLines }">
           <p v-if="changes.files.length === 0" class="review-empty-state">
-            The changed-file list is too large to preview here.
-            {{ actionDisabledReason || 'Undo remains available for the complete patch.' }}
+            The changed-file list is too large to preview here.{{ canApply ? ' Undo still works for all of it.' : '' }}
           </p>
           <section
             v-for="(file, fileIndex) in changes.files"
@@ -303,6 +290,10 @@ const actionTone = ref<'success' | 'error' | ''>('')
 const confirmCancelRef = ref<HTMLButtonElement | null>(null)
 
 const domIdSuffix = computed(() => (props.turnId || 'turn').replace(/[^a-zA-Z0-9_-]/g, '-'))
+/**
+ * Undo is offered only where it works now: changes it can reverse, from a reply that has finished.
+ * Where it can't, the card says nothing about why; it just offers no undo.
+ */
 const canApply = computed(() => Boolean(
   !props.disabled
   && !props.changes.actionUnavailableReason
@@ -310,6 +301,8 @@ const canApply = computed(() => Boolean(
   && props.turnId
   && props.changes.patchBatches.length > 0,
 ))
+/** The undo button shows while undo works, and while one it started is still running. */
+const showUndo = computed(() => canApply.value || actionBusy.value)
 const visibleFiles = computed(() => filesExpanded.value ? props.changes.files : props.changes.files.slice(0, 3))
 const expandableHiddenFileCount = computed(() => Math.max(0, props.changes.files.length - visibleFiles.value.length))
 const unlistedFileCount = computed(() => Math.max(0, props.changes.fileCount - props.changes.files.length))
@@ -341,21 +334,8 @@ const filesTruncationMessage = computed(() => {
   }
   return 'Some changed files aren’t shown.'
 })
-const actionDisabledReason = computed(() => {
-  if (actionBusy.value) return ''
-  if (props.disabled) {
-    return `Wait for the reply to finish before ${isUndone.value ? 'reapplying' : 'undoing'} changes.`
-  }
-  if (!props.threadId || !props.turnId) return 'Undo isn’t available, because this change no longer belongs to a reply.'
-  if (props.changes.patchBatches.length === 0) return 'Undo is unavailable because no reversible patch was provided.'
-  if (props.changes.actionUnavailableReason) return props.changes.actionUnavailableReason
-  return ''
-})
-const actionDescriptionId = computed(() => `review-action-disabled-${domIdSuffix.value}`)
-const panelActionDescriptionId = computed(() => `review-panel-action-disabled-${domIdSuffix.value}`)
 const patchActionLabel = computed(() => {
   if (actionBusy.value) return isUndone.value ? 'Reapplying changes' : 'Reverting changes'
-  if (actionDisabledReason.value) return actionDisabledReason.value
   return isUndone.value ? 'Reapply changes' : 'Undo changes'
 })
 
@@ -753,14 +733,9 @@ async function runPatchAction(reverse: boolean): Promise<void> {
   color: var(--text-muted);
 }
 
-.review-disabled-reason,
 .review-truncation-note {
   @apply m-0 px-3 pb-2 text-xs leading-5;
   color: var(--text-muted);
-}
-
-.review-disabled-reason {
-  overflow-wrap: anywhere;
 }
 
 .review-action-status[data-tone='success'],

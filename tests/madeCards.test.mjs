@@ -15,7 +15,7 @@ async function loadModule(path) {
   return import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].contents).toString('base64')}`)
 }
 
-const { madeCardsByMessage, madeFileType, madeItemForPath, madeItemLine } = await loadModule('../src/components/content/chat/madeFiles.ts')
+const { changesShownAsMade, madeCardsByMessage, madeFileType, madeItemForPath, madeItemLine } = await loadModule('../src/components/content/chat/madeFiles.ts')
 
 const DIR = '/Users/you/trip'
 const made = (label, preview, kind = 'made') => ({ id: `id-${label}`, kind, label, path: `${DIR}/${label}`, threadId: 'claude-1', atIso: null, preview })
@@ -77,4 +77,25 @@ test("a listed file says what it is from its own name, a page online names its s
   assert.equal(madeItemLine(item({}), now), 'Document · MD · 2 h ago')
   assert.equal(madeItemLine(item({ detail: 'PDF, 3 pages', atIso: '2026-12-11T09:00:00.000Z' }), now), 'PDF, 3 pages · yesterday', "a chat's own words replace the type")
   assert.equal(madeItemLine(item({ atIso: null }), now), 'Document · MD', 'no time when the chat did not say')
+})
+
+test("a task chat's changes card folds away only when every file it lists shows as a Made card under the same reply", () => {
+  const items = [made('heat-pump.md', 'markdown'), made('notes.md', 'markdown'), made('edited.md', 'markdown', 'changed'), made('runner.sh', 'code')]
+  const rows = [
+    { id: 'u1', role: 'user', text: 'Explain how a heat pump works', turnId: 't1' },
+    reply('a1', 't1', 'Here is how a heat pump works.'),
+    changes('t1', [['heat-pump.md', 'add']]),
+    { id: 'u2', role: 'user', text: 'Add notes, and fix the old file', turnId: 't2' },
+    reply('a2', 't2', 'Added notes and fixed the old file.'),
+    changes('t2', [['notes.md', 'add'], ['edited.md', 'update']]),
+    { id: 'u3', role: 'user', text: 'Write a script', turnId: 't3' },
+    reply('a3', 't3', 'Done.'),
+    changes('t3', [['runner.sh', 'add']]),
+    { id: 'u4', role: 'user', text: 'Make lots of files', turnId: 't4' },
+    reply('a4', 't4', 'I made heat-pump.md and more.'),
+    { ...changes('t4', [['heat-pump.md', 'add']]), reviewChanges: { ...changes('t4', [['heat-pump.md', 'add']]).reviewChanges, fileCount: 40, filesTruncated: true } },
+  ]
+  const cards = madeCardsByMessage(rows, items)
+  assert.deepEqual([...changesShownAsMade(rows, cards)], ['t1:turn-diff'], 'only the card whose one file has its Made card above')
+  assert.deepEqual([...changesShownAsMade(rows, new Map())], [], 'no Made cards, nothing folds')
 })

@@ -90,13 +90,13 @@ type TaskSchedulesOptions = {
 const AGAIN = "It's time to do this task again, as its brief describes."
 
 /**
- * How every run finishes, closing its [Repeat] part: what the user reads on their list is this
- * run's result, never a schedule.
+ * How every run finishes, closing its [Repeat] part: its line and its reply give this run's result,
+ * never the list's bookkeeping or the schedule, which models echo when told about them.
  */
 export const REPEAT_RUN_FINISH = [
-  "This run's result replaces the last one on the user's Tasks list.",
-  "When it's done, finish with todo_update complete and a headline saying what's new for them, such as \"6 new roles today; 2 are worth applying to\": it waits as Ready for review until they clear it.",
-  'If nothing is new for them, complete with review: false and a headline saying so, such as "No new roles today": the task rests quietly until the next run.',
+  "When it's done, finish with todo_update complete and a headline saying what's new for them, such as \"6 new roles today; 2 are worth applying to\".",
+  'If nothing is new for them, complete with review: false and a headline saying so, such as "No new roles today".',
+  "Reply with this run's result itself in plain words; never describe the Tasks list, the task's state, clearing it or when it runs next.",
 ].join(' ')
 
 function asRecord(value: unknown): Record<string, unknown> | null {

@@ -30,17 +30,18 @@
 import { computed, ref, watch } from 'vue'
 import type { TodoItem } from '../../../api/chatTasks'
 import BottomSheet from '@/components/ui/sheet/BottomSheet.vue'
-import { todoChatMessage } from '../../../utils/inboxTasks'
+import { todoBriefParts } from '../../../utils/inboxTasks'
 import DictationField from '../DictationField.vue'
 import FolderField from '../chrome/FolderField.vue'
 
 type FolderOption = { value: string; label: string }
 
 /**
- * "Start as a chat", for a to-do: the first message (its whole brief: text, description, steps,
- * updates and resources, editable), where the chat starts (the to-do's folder, else the last one
- * used), and Start. The chat starts the way the new-chat screen starts one; `startChat` answers
- * with its id.
+ * "Start as a chat", for a to-do: the first message (the part of its brief the user reads: text,
+ * description, steps, updates and resources, editable), where the chat starts (the to-do's folder,
+ * else the last one used), and Start. The part only its chat is told (instructions, and how a
+ * chat runs a task) joins the message as it starts. The chat starts the way the new-chat screen
+ * starts one; `startChat` answers with its id.
  */
 const props = defineProps<{
   todo: TodoItem | null
@@ -59,6 +60,8 @@ const emit = defineEmits<{
 }>()
 
 const message = ref('')
+/** The brief's part for the chat alone, added to the message on start. */
+const told = ref('')
 const cwd = ref('')
 const busy = ref(false)
 const dictating = ref(false)
@@ -66,7 +69,9 @@ const error = ref('')
 
 watch(() => props.todo?.id, () => {
   const todo = props.todo
-  message.value = todo ? todoChatMessage(todo, props.chatTitle) : ''
+  const brief = todo ? todoBriefParts(todo, props.chatTitle) : { shown: '', told: '' }
+  message.value = brief.shown
+  told.value = brief.told
   cwd.value = todo?.cwd?.trim() || props.defaultCwd.trim()
   error.value = ''
 }, { immediate: true })
@@ -85,7 +90,7 @@ async function start(): Promise<void> {
   busy.value = true
   error.value = ''
   try {
-    const threadId = await props.startChat(message.value.trim(), cwd.value)
+    const threadId = await props.startChat([message.value.trim(), told.value].filter(Boolean).join('\n\n'), cwd.value)
     if (!threadId) throw new Error('The chat didn’t start. Try again.')
     emit('started', { todo, threadId, cwd: cwd.value })
   } catch (cause) {

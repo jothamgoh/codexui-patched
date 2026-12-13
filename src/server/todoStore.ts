@@ -16,6 +16,8 @@ export const MAX_TODOS = 500
 export const MAX_TODO_TEXT_LENGTH = 2000
 /** Room for a suggested task's description: why it matters now and what the chat will do. */
 export const MAX_TODO_NOTE_LENGTH = 1000
+/** Instructions for a task's chat are refused past this rather than cut, which could drop one. */
+export const MAX_TODO_INSTRUCTIONS_LENGTH = 4000
 /** A task's line for the user is one line on a phone's row: longer ones are cut at a word. */
 export const MAX_TODO_HEADLINE_LENGTH = 200
 /** A list keeps its first steps past this. */
@@ -53,6 +55,8 @@ export type NewTodo = Pick<TodoItem, 'text' | 'note' | 'cwd' | 'dueAtIso'> & {
   made?: TodoMadeDraft[]
   /** Its line for the user from the start (TodoItem.headline), from a chat's todo_update only. */
   headline?: string
+  /** Guidance for its chat only (TodoItem.instructions), from a chat's todo_update only. */
+  instructions?: string | null
 }
 /** A to-do moved from elsewhere (TodoStore.importTodo), such as a scheduled task of the old Scheduled tasks screen. */
 export type ImportedTodo = NewTodo & Pick<TodoItem, 'id' | 'createdAtIso' | 'completedAtIso' | 'threadId'>
@@ -73,7 +77,8 @@ export type TodoStoreChange = {
  * a task for the chat that will start it, marks a task worked on here (with its threadId), and
  * keeps what chats list as made for it (the whole list, which replaces the to-do's own). Chats
  * also write a task's line for the user (headline: text, or null to clear it), mark it ready for
- * review (ready), and say it is the user's own to-do (userDoes).
+ * review (ready), say it is the user's own to-do (userDoes), and leave instructions for its chat
+ * (null clears them).
  */
 export type TodoStorePatch = TodoPatch & {
   channelId?: string | null
@@ -84,6 +89,7 @@ export type TodoStorePatch = TodoPatch & {
   headline?: string | null
   ready?: boolean
   userDoes?: boolean
+  instructions?: string | null
 }
 /** A patch, or one worked out from the to-do as it is now: how additions append without a race. */
 export type TodoPatchInput = TodoStorePatch | ((current: TodoItem) => TodoStorePatch)
@@ -163,6 +169,20 @@ export function parseHeadline(value: unknown, shortened: Shortening[] = []): str
   if (typeof value !== 'string') throw new TodoInputError('headline must be a string.')
   const line = value.replace(/\s+/gu, ' ').trim()
   return line ? fitText(line, 'headline', MAX_TODO_HEADLINE_LENGTH, shortened) : null
+}
+
+/**
+ * Instructions for a task's chat (TodoItem.instructions): trimmed, and refused past
+ * MAX_TODO_INSTRUCTIONS_LENGTH rather than cut; null for null or a blank string, which clears them.
+ */
+export function parseInstructions(value: unknown): string | null {
+  if (value === undefined || value === null) return null
+  if (typeof value !== 'string') throw new TodoInputError('instructions must be a string.')
+  const text = value.trim()
+  if (text.length > MAX_TODO_INSTRUCTIONS_LENGTH) {
+    throw new TodoInputError(`instructions are longer than ${MAX_TODO_INSTRUCTIONS_LENGTH.toString()} characters; give the task's chat the rest with message once it has started.`)
+  }
+  return text || null
 }
 
 function readList(value: unknown, name: string): unknown[] {
@@ -443,10 +463,13 @@ function normalizeTodo(value: unknown): TodoItem | null {
   const made = storedEntries(record.made, storedMade).slice(-MAX_TODO_MADE)
   const headline = storedHeadline(record.headline)
   const readyAtIso = completedAtIso ? null : storedString(record.readyAtIso)
+  const instructions = storedString(record.instructions)
   return {
     id,
     text,
     note: storedString(record.note),
+    // Left out unless a chat left some, as on to-dos saved before instructions.
+    ...(instructions ? { instructions } : {}),
     createdAtIso,
     updatedAtIso: storedString(record.updatedAtIso) ?? createdAtIso,
     completedAtIso,
@@ -597,6 +620,7 @@ export class TodoStore {
       id: input.id ?? randomUUID(),
       text: input.text,
       note: input.note,
+      ...(input.instructions ? { instructions: input.instructions } : {}),
       createdAtIso: input.createdAtIso ?? nowIso,
       updatedAtIso: nowIso,
       completedAtIso: input.completedAtIso ?? null,
@@ -632,11 +656,13 @@ export class TodoStore {
       const patch = typeof input === 'function' ? input(existing) : input
       const nowIso = this.now().toISOString()
       const suggestedByThreadId = patch.suggestedByThreadId === undefined ? existing.suggestedByThreadId : patch.suggestedByThreadId
-      const { userDoes: _userDoes, ...kept } = existing
+      const { userDoes: _userDoes, instructions: _instructions, ...kept } = existing
       const userDoes = patch.userDoes ?? existing.userDoes === true
+      const instructions = patch.instructions === undefined ? existing.instructions : patch.instructions
       const edited: TodoItem = {
         ...kept,
         ...(userDoes ? { userDoes: true as const } : {}),
+        ...(instructions ? { instructions } : {}),
         ...(patch.text === undefined ? {} : { text: patch.text }),
         ...(patch.note === undefined ? {} : { note: patch.note }),
         ...(patch.threadId === undefined ? {} : { threadId: patch.threadId }),

@@ -81,6 +81,24 @@ export function madeCardsByMessage(rows: readonly UiMessage[], items: readonly M
   return cards
 }
 
+/**
+ * The changes cards (turnDiff rows) whose every file shows as a Made card under the same reply
+ * (`cards`, from madeCardsByMessage): there the card would only repeat them. A card that leaves
+ * files unlisted, or has a file with no Made card, such as an edit or a deletion, is not one.
+ */
+export function changesShownAsMade(rows: readonly UiMessage[], cards: ReadonlyMap<string, readonly MadeItem[]>): Set<string> {
+  const ids = new Set<string>()
+  for (const row of rows) {
+    const changes = row.reviewChanges
+    if (row.messageType !== 'turnDiff' || !row.turnId || !changes) continue
+    if (changes.filesTruncated || changes.files.length === 0 || changes.files.length !== changes.fileCount) continue
+    const answer = rows.filter((candidate) => candidate.turnId === row.turnId && candidate.role === 'assistant' && candidate.text.trim()).at(-1)
+    const shown = answer ? cards.get(answer.id) ?? [] : []
+    if (changes.files.every((file) => shown.some((item) => samePath(item.path, file.path)))) ids.add(row.id)
+  }
+  return ids
+}
+
 /** The file of the chat's list a link names: by its path, or by its end when the link is relative. */
 export function madeItemForPath(items: readonly MadeItem[], path: string): MadeItem | null {
   const plain = path.replace(/^file:\/\//u, '').replace(/[?#].*$/u, '')

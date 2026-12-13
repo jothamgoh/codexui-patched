@@ -56,13 +56,26 @@
         </header>
 
         <template v-if="section.id !== 'folders'">
-          <ul v-if="section.rows.length > 0" class="thread-list chats-section-list">
+          <ul v-if="section.rows.length > 0" class="thread-list chats-section-list" :class="{ 'has-paging-row': section.id === 'recent' && showsRecentPaging }">
             <li v-for="(row, index) in section.rows" :key="row.threadId" class="thread-row-item">
               <SidebarChatRow v-bind="rowProps(row, section.id === 'pinned' ? 'pinned' : null, '', index)" />
               <ThreadHelpers v-if="row.helpers.length > 0" class="chat-row-helpers" :helpers="row.helpers" :waiting-thread-ids="waitingThreadIdSet" @select-thread="onSelect" />
             </li>
           </ul>
           <p v-else class="thread-tree-no-results">No other chats</p>
+          <SidebarMenuRow v-if="section.id === 'recent' && showsRecentPaging" class="thread-show-more-row recent-paging-row" data-recent-paging>
+            <template #left>
+              <span class="thread-show-more-spacer" />
+            </template>
+            <div class="thread-show-more-actions">
+              <button v-if="view.recentPaging.more > 0" class="thread-show-more-button" type="button" @click="pageRecent('more', $event)">
+                Show more
+              </button>
+              <button v-if="view.recentPaging.fewer" class="thread-show-more-button" type="button" @click="pageRecent('fewer', $event)">
+                Show fewer
+              </button>
+            </div>
+          </SidebarMenuRow>
         </template>
 
         <p v-else-if="view.folders.length === 0" class="thread-tree-no-results">No chats yet</p>
@@ -229,6 +242,17 @@
   </section>
 </template>
 
+<script lang="ts">
+import { shallowRef } from 'vue'
+import { RECENT_CHAT_LIMIT } from '../../utils/chatsView'
+
+/**
+ * How many chats Recent lists. It lives outside the list, which closes each time Jo opens a chat,
+ * so Show more holds until the app reloads, and the Chats page reopens where it was scrolled.
+ */
+const recentLimit = shallowRef(RECENT_CHAT_LIMIT)
+</script>
+
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { ComponentPublicInstance } from 'vue'
@@ -248,9 +272,11 @@ import {
   filterChatRows,
   folderCountParts,
   mergeSubsetOrder,
+  nextRecentLimit,
   type ChatRow,
   type ChatsFilter,
   type ChatsFolder,
+  type RecentStep,
 } from '../../utils/chatsView'
 import IconTablerArchive from '../icons/IconTablerArchive.vue'
 import IconTablerChevronDown from '../icons/IconTablerChevronDown.vue'
@@ -500,7 +526,37 @@ const view = computed(() => buildChatsView({
   channelNames: props.channelNames,
   taskThreadIds: props.taskThreadIds,
   organize: isChronologicalView.value ? 'newest' : 'folders',
+  recentLimit: recentLimit.value,
 }))
+
+const showsRecentPaging = computed(() => view.value.recentPaging.more > 0 || view.value.recentPaging.fewer)
+
+/**
+ * Show more lists the next 10 chats under Recent. Show fewer folds it back to 6 and keeps its row
+ * where it was on screen, instead of leaving Jo far down the page. When the button pressed had
+ * the focus and goes away, the focus moves to the row's other button.
+ */
+async function pageRecent(step: RecentStep, event: MouseEvent): Promise<void> {
+  const button = event.currentTarget as HTMLElement
+  const row = button.closest<HTMLElement>('[data-recent-paging]')
+  const hadFocus = document.activeElement === button
+  const top = row?.getBoundingClientRect().top ?? 0
+  recentLimit.value = nextRecentLimit(recentLimit.value, step)
+  await nextTick()
+  if (!row?.isConnected) return
+  const column = step === 'fewer' ? scrollingColumnOf(row) : null
+  if (column) column.scrollTop += row.getBoundingClientRect().top - top
+  if (hadFocus && !button.isConnected) row.querySelector('button')?.focus()
+}
+
+/** The column the list scrolls in: the phone's Chats page, or the desktop sidebar. */
+function scrollingColumnOf(element: HTMLElement): HTMLElement | null {
+  for (let at = element.parentElement; at; at = at.parentElement) {
+    const { overflowY } = getComputedStyle(at)
+    if (overflowY === 'auto' || overflowY === 'scroll') return at
+  }
+  return null
+}
 
 type ShownSection = { id: 'needs_you' | 'running' | 'pinned' | 'recent' | 'folders'; title: string; rows: ChatRow[] }
 
@@ -2181,6 +2237,43 @@ onBeforeUnmount(() => {
 .thread-tree-root.is-phone .thread-show-more-button {
   min-height: 36px;
   font-size: 15px;
+}
+
+/* Recent's Show more closes its card: the card's last row, under a hairline, with 44 px buttons. */
+.thread-tree-root.is-phone .chats-section-list.has-paging-row {
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+.thread-tree-root.is-phone .recent-paging-row {
+  gap: 14px;
+  margin-top: 0;
+  padding-top: 0;
+  padding-bottom: 0;
+  border-top: 1px solid var(--border-subtle);
+  border-radius: 0 0 18px 18px;
+  background: var(--surface-card);
+}
+
+/* "Show more" lines up with the chat titles above it; the button's padding hangs to its left. */
+.thread-tree-root.is-phone .recent-paging-row .thread-show-more-actions {
+  margin-left: -8px;
+}
+
+.thread-tree-root.is-phone .recent-paging-row .thread-show-more-button {
+  min-height: 44px;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* A tap leaves no hover behind on a phone; the press shows instead. */
+.thread-tree-root.is-phone .recent-paging-row .thread-show-more-button:hover {
+  background: transparent;
+  color: var(--text-tertiary);
+}
+
+.thread-tree-root.is-phone .recent-paging-row .thread-show-more-button:active {
+  background: var(--surface-hover);
+  color: var(--text-primary);
 }
 
 /* The Undo note floats above the tab bar, as the Tasks tab's does. */

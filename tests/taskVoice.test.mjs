@@ -213,3 +213,16 @@ test("no answer of todo_update describes the user's list, a task's state or clea
   assert.match(answers[10], /^Finished "Delete the heat pump note" for the user to look over\. Lead your reply with what's ready/u)
   assert.match(answers[10], /Now reply with the result itself in plain words\.$/u, 'it asks for the result, right before the reply is written')
 })
+
+test('starting a suggested task by id briefs its chat with its instructions, or with new ones given as it starts', async (t) => {
+  const { store, tool, started } = await setUp(t)
+  await tool.run(CHANNEL_CHAT, { action: 'add', text: 'Explain how a heat pump works', note: DUET_NOTES[6], instructions: 'Write it to heat-pump.md.' })
+  await tool.run(CHANNEL_CHAT, { action: 'add', text: 'Delete the heat pump note', note: 'Once you start, I’ll delete that one file and nothing else.', instructions: 'Delete only heat-pump.md.' })
+  const byText = new Map((await store.list()).map((todo) => [todo.text, todo]))
+  await tool.run(CHANNEL_CHAT, { action: 'start', todoId: byText.get('Explain how a heat pump works').id }, 'turn-1')
+  assert.match(started[0].message, /\n\nInstructions:\nWrite it to heat-pump\.md\.\n\n/u, 'the instructions it was added with')
+  await tool.run(CHANNEL_CHAT, { action: 'start', todoId: byText.get('Delete the heat pump note').id, instructions: 'Delete only heat-pump.md, then check it is gone.' }, 'turn-1')
+  assert.match(started[1].message, /\n\nInstructions:\nDelete only heat-pump\.md, then check it is gone\.\n\n/u, 'new ones given as it starts')
+  assert.doesNotMatch(started[1].message, /Delete only heat-pump\.md\.\n/u)
+  assert.equal((await store.list()).find((todo) => todo.text === 'Delete the heat pump note').instructions, 'Delete only heat-pump.md, then check it is gone.')
+})

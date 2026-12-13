@@ -231,6 +231,8 @@ export type StartTaskInput = ({ todoId: string } | { create: NewTodo }) & {
   effort?: ReasoningEffort
   /** What the new chat's first message opens with, before the brief: a scheduled run's [Repeat] part. */
   lead?: string
+  /** Instructions for the new chat that replace the task's own (null clears them), kept on the task as it starts. */
+  instructions?: string | null
 }
 
 /**
@@ -502,7 +504,9 @@ export function createTodoTool(options: TodoToolOptions) {
       const resources: TodoResource[] = before && threadId && before !== threadId && !todo.resources.some((resource) => resource.link.kind === 'chat' && resource.link.target === before)
         ? [...todo.resources, { label: null, detail: null, link: { kind: 'chat', target: before } }]
         : todo.resources
-      const brief: TodoItem = { ...todo, suggestedByThreadId: threadId ?? before, resources }
+      const { instructions: _kept, ...rest } = todo
+      const instructions = input.instructions === undefined ? todo.instructions : input.instructions ?? undefined
+      const brief: TodoItem = { ...rest, ...(instructions ? { instructions } : {}), suggestedByThreadId: threadId ?? before, resources }
       const titles = new Map(await Promise.all(linkedChatIds(brief).map(async (id) => [id, await taskChats.chatTitle(id).catch(() => '')] as const)))
       let chat: StartedChat
       try {
@@ -521,6 +525,7 @@ export function createTodoTool(options: TodoToolOptions) {
       const change = await store.update(todo.id, (current) => ({
         threadId: chat.threadId,
         cwd,
+        ...(input.instructions === undefined ? {} : { instructions: input.instructions }),
         ...(threadId ? { suggestedByThreadId: threadId, follow: true } : {}),
         ...(input.reopen ? { completed: false } : {}),
         resources,
@@ -581,7 +586,9 @@ export function createTodoTool(options: TodoToolOptions) {
     const todoId = readTodoId(args)
     const shortened: Shortening[] = []
     if (!todoId) await checkNewTask(threadId, args)
-    const { todo, threadId: chatId, duplicate } = await startTask({ threadId, ...(todoId ? { todoId } : { create: newTodoFrom(args, shortened) }), toolCall: { turnId } })
+    // A task started by id may get its chat's instructions as it starts; a new one takes them with its fields.
+    const given = todoId && args.instructions !== undefined ? { instructions: parseInstructions(args.instructions) } : {}
+    const { todo, threadId: chatId, duplicate } = await startTask({ threadId, ...(todoId ? { todoId } : { create: newTodoFrom(args, shortened) }), toolCall: { turnId }, ...given })
     return (duplicate ? `"${todo.text}" was open already (to-do id ${todo.id}), so no new task was added: that one started. ` : '')
       + `Started "${todo.text}" in a new Claude chat, ${chatId}, with its brief as the first message.${shortenedNote(shortened)} You follow it: a [Task] note comes each time its chat finishes a reply. Send it follow-ups with message. `
       + `Its task page is ${todoPageHref(todo.id)}; link it in your reply as ${todoMarkdownLink(todo.text, todo.id)}`

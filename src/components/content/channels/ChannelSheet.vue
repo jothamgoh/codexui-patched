@@ -39,6 +39,10 @@
           </button>
         </div>
       </div>
+      <p v-if="parent" class="channel-form-parent">
+        <ChannelIcon :icon="parent.icon" :color="parent.color" size="small" />
+        <span>Under {{ parent.name }}, your main channel</span>
+      </p>
       <ChannelMadeEntry v-if="editing && channel" :channel="channel" @leave="emit('close')" />
 
       <label class="channel-form-field">
@@ -113,6 +117,7 @@ import BottomSheet from '@/components/ui/sheet/BottomSheet.vue'
 import { useChannels } from '../../../composables/useChannels'
 import { useMobile } from '../../../composables/useMobile'
 import { CHANNEL_COLORS, CHANNEL_ICONS, EVERYTHING_CHANNEL_ID, type Channel, type ChannelColor, type ChannelIcon as ChannelIconName } from '../../../types/channels'
+import { isRootChannel } from '../../../utils/channelTree'
 import DictationField from '../DictationField.vue'
 import FolderField from '../chrome/FolderField.vue'
 import MorningBriefSettings from '../settings/MorningBriefSettings.vue'
@@ -125,7 +130,8 @@ type FolderOption = { value: string; label: string }
 /**
  * New channel, as Duet's: an icon in the channel's colour ("Change icon" opens the icons and
  * colours), a name, a purpose Claude reads ("What should Claude know about this channel?"), and the
- * folder its chat and tasks work in, picked as Start task picks one. The same sheet edits a
+ * folder its chat and tasks work in, picked as Start task picks one, Everything's until Jo picks
+ * another. It sits under Everything, as every channel but Everything does, and says so. The same sheet edits a
  * channel, sets its check-in (ChannelCheckInControl, saved as it changes; Everything's is the
  * morning brief, as Settings sets it), and deletes one with a second tap.
  */
@@ -134,7 +140,7 @@ const props = defineProps<{
   /** The channel to edit; null makes a new one. */
   channel: Channel | null
   folders: FolderOption[]
-  /** A new channel's folder until Jo picks another: the one the last chat started in. */
+  /** A new channel's folder until Jo picks another: Everything's, the channel it goes under. */
   defaultCwd: string
   homeDirectory: string
 }>()
@@ -167,6 +173,8 @@ const nameDictating = ref(false)
 const purposeDictating = ref(false)
 
 const editing = computed(() => props.channel !== null)
+/** Everything, which a new channel and every channel but Everything sits under; null for Everything itself. */
+const parent = computed(() => (props.channel && isRootChannel(props.channel) ? null : channels.value.find(isRootChannel) ?? null))
 const canSave = computed(() => !busy.value && !nameDictating.value && !purposeDictating.value && name.value.trim() !== '')
 
 /** A new channel gets the next icon and colour along, so two in a row do not look the same. */
@@ -251,6 +259,17 @@ async function remove(): Promise<void> {
   align-items: center;
   gap: 12px;
   padding-top: 4px;
+}
+
+.channel-form-parent {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin: -4px 0 0;
+  color: var(--text-tertiary);
+  font-size: 13px;
+  line-height: 18px;
 }
 
 .channel-form-change {

@@ -11,6 +11,7 @@ import {
   orderedInboxOptions,
   type InboxOptionView,
 } from './inboxCards'
+import { cardHome, homesByChat, isRootChannel, taskHome } from './channelTree'
 import { dueDateLabel, isSuggestedTodo, matchesSearch, searchText, sortOpenTodos, todoDue, type TodoDue } from './inboxTasks'
 import {
   INBOX_STATE_LABELS,
@@ -586,6 +587,31 @@ export function buildTasks(input: TasksInput): TasksView {
 /** How many open rows need Jo: a channel's badge, the Tasks tab's dot. */
 export function tasksNeedingYou(view: TasksView): number {
   return view.sections.reduce((count, section) => count + section.rows.filter((row) => row.state === 'needs_ok' || row.state === 'needs_answer' || row.state === 'failed').length, 0)
+}
+
+/** A channel's mark in the channels drawer, as Duet marks one: something in it needs Jo, or it has news. */
+export type ChannelDot = 'attention' | 'unread'
+
+/**
+ * Each channel's dot in the channels drawer, by id: `attention` when one of its tasks or cards needs
+ * Jo, else `unread` when its chat (`unreadChats`) or one of its rows has news; none for a channel
+ * with neither. Each task and card counts in the one channel it lives in (taskHome, cardHome), so
+ * Everything is marked for what is its own, never again for a channel under it.
+ */
+export function channelDots(input: Omit<TasksInput, 'scope' | 'channels'>, channels: readonly Channel[], unreadChats: ReadonlySet<string>): Record<string, ChannelDot> {
+  const homes = homesByChat(channels, input.todos)
+  const dots: Record<string, ChannelDot> = {}
+  for (const channel of channels) {
+    const view = buildTasks({
+      ...input,
+      todos: input.todos.filter((todo) => taskHome(todo, channels) === channel.id),
+      cards: input.cards.filter((card) => cardHome(card, homes) === channel.id),
+      scope: isRootChannel(channel) ? EVERYTHING_SCOPE : { channelId: channel.id, channelThreadId: channel.threadId },
+    })
+    if (tasksNeedingYou(view) > 0) dots[channel.id] = 'attention'
+    else if ((channel.threadId !== null && unreadChats.has(channel.threadId)) || view.sections.some((section) => section.rows.some((row) => row.unread))) dots[channel.id] = 'unread'
+  }
+  return dots
 }
 
 /** Resolved rows by the day they were resolved, newest day first: "Today", "Yesterday", "Wed 9 Dec". */

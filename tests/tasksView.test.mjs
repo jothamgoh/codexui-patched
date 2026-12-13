@@ -18,6 +18,7 @@ async function loadModule(path) {
 const {
   buildTasks,
   cardInScope,
+  channelDots,
   EVERYTHING_SCOPE,
   resolvedByDay,
   restingRepeatLine,
@@ -819,4 +820,26 @@ test("a started task's open question is its row's: its chat's newest decision ca
 
   const rows = taskRowsByTodoId(view.sections.flatMap((section) => section.rows).flatMap((row) => row.todo ? [row.todo.item] : []), chatStatusFor({ threads }), NOW, [card('newer', { title: 'Which car should I book for 23 to 30 Jan?', threadId: 'rental-chat' })])
   assert.equal(rows.get('rental').update, 'Which car should I book for 23 to 30 Jan?', 'its page and its chat say the same')
+})
+
+test("each channel's dot in the drawer: needs you over news, and Everything marked only for what is its own", () => {
+  const channels = [
+    { id: 'everything', name: 'Everything', icon: 'layers', color: 'orange', purpose: '', cwd: '/w', threadId: 'main-chat', createdAtIso: '', updatedAtIso: '' },
+    { id: TRIP, name: 'Trip', icon: 'plane', color: 'pink', purpose: 'Japan', cwd: '/w', threadId: 'trip-chat', createdAtIso: '', updatedAtIso: '' },
+    { id: WORK, name: 'Work', icon: 'briefcase', color: 'grey', purpose: '', cwd: '/w', threadId: 'work-chat', createdAtIso: '', updatedAtIso: '' },
+  ]
+  const input = (overrides = {}) => ({
+    todos: [todo('car', { text: 'Book the car', channelId: TRIP, threadId: 'car-chat' }), todo('bill', { text: 'Pay the bill' })],
+    cards: [card('pick', { threadId: 'car-chat', title: 'Which car?' })],
+    openedCardIds: new Set(['pick']),
+    chatStatus: chatStatusFor({}),
+    chatTitle: () => '',
+    filter: 'all',
+    now: NOW,
+    ...overrides,
+  })
+  assert.deepEqual(channelDots(input(), channels, new Set()), { [TRIP]: 'attention' }, "the car's open question needs Jo in Trip; Everything isn't marked for it again")
+  assert.deepEqual(channelDots(input(), channels, new Set(['work-chat', 'trip-chat'])), { [TRIP]: 'attention', [WORK]: 'unread' }, "a chat with news marks its channel, unless something there needs Jo")
+  assert.deepEqual(channelDots(input({ cards: [card('rain', { kind: 'fyi', threadId: 'main-chat', title: 'Rain on Saturday' })], openedCardIds: new Set() }), channels, new Set()), { everything: 'unread' }, "an unread note of Everything's own marks Everything")
+  assert.deepEqual(channelDots(input({ cards: [], todos: [] }), channels, new Set()), {})
 })

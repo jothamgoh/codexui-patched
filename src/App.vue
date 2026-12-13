@@ -6,7 +6,7 @@
         <ChannelList
           :channels="channelList"
           :selected-id="currentChannel.id"
-          :badges="channelBadges"
+          :dots="channelDots"
           @select="openChannel"
           @edit="editChannel"
           @create="createChannelSheet"
@@ -31,7 +31,7 @@
             variant="sidebar"
             :channels="channelList"
             :selected-id="routeChannelId"
-            :badges="channelBadges"
+            :dots="channelDots"
             @select="openChannel($event, { fromSidebar: true })"
             @edit="editChannel"
             @create="createChannelSheet"
@@ -532,7 +532,7 @@
     :open="channelSheet.open"
     :channel="channelSheet.channel"
     :folders="newThreadFolderOptions"
-    :default-cwd="currentChannel.cwd || newThreadCwd"
+    :default-cwd="channelById(EVERYTHING_CHANNEL_ID)?.cwd || newThreadCwd"
     :home-directory="homeDirectory"
     @close="channelSheet = { open: false, channel: null }"
     @saved="onChannelSaved"
@@ -543,7 +543,7 @@
       variant="sheet"
       :channels="channelList"
       :selected-id="currentChannel.id"
-      :badges="channelBadges"
+      :dots="channelDots"
       @select="openChannel"
       @edit="editChannel"
       @create="createChannelSheet"
@@ -618,7 +618,7 @@ import { useTodos } from './composables/useTodos'
 import { EVERYTHING_CHANNEL_ID, type Channel } from './types/channels'
 import { activityLinkLanding, backAction, chatRoute, phoneTabFor, type PhoneTab } from './utils/appRoutes'
 import { headName, type TaskMessageSender } from './utils/taskMessages'
-import { buildTasks, EVERYTHING_SCOPE, restingRepeatLine, TASK_STATE_TONES, taskDoneByLabel, tasksNeedingYou } from './utils/tasksView'
+import { buildTasks, channelDots as channelDotsFor, EVERYTHING_SCOPE, restingRepeatLine, TASK_STATE_TONES, taskDoneByLabel, tasksNeedingYou } from './utils/tasksView'
 import { useSchedules } from './composables/useSchedules'
 import { useInboxCards } from './composables/useInboxCards'
 import { useRelativeTimeClock } from './composables/useRelativeTimeClock'
@@ -1137,16 +1137,12 @@ function onTitleClick(): void {
 function chatTitleFor(threadId: string): string {
   return notificationThreads.value.find((thread) => thread.id === threadId)?.title.trim() || channelForThread(threadId)?.name || ''
 }
-/** Each channel's tasks that need Jo, for the badge beside it. */
-const channelBadges = computed<Record<string, number>>(() => {
-  const counts: Record<string, number> = {}
-  for (const channel of channelList.value) {
-    if (channel.id === EVERYTHING_CHANNEL_ID) continue
-    const needsYou = tasksNeedingYou(buildTasks({ ...tasksBase.value, scope: { channelId: channel.id, channelThreadId: channel.threadId } }))
-    if (needsYou > 0) counts[channel.id] = needsYou
-  }
-  return counts
-})
+/** Each channel's dot in the channels drawer and sidebar: something in it needs Jo, or its chat or a row has news. */
+const channelDots = computed(() => channelDotsFor(
+  tasksBase.value,
+  channelList.value,
+  new Set(notificationThreads.value.filter((thread) => thread.unread).map((thread) => thread.id)),
+))
 const chatStatusForTasks = computed(() => chatStatusReader(taskStates.chatActivity.value))
 const tasksBase = computed(() => ({
   todos: todosForTasks.value,

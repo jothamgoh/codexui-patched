@@ -2,57 +2,101 @@
   <nav class="channel-list" :class="`is-${variant}`" aria-label="Channels">
     <p v-if="variant === 'sidebar'" class="channel-list-label">Channels</p>
     <ul class="channel-list-rows">
-      <li v-for="channel in channels" :key="channel.id" class="channel-list-item">
-        <button
-          type="button"
-          class="channel-list-row"
-          :class="{ 'is-selected': channel.id === selectedId }"
-          :aria-current="channel.id === selectedId ? 'page' : undefined"
-          @click="emit('select', channel.id)"
-        >
-          <ChannelIcon :icon="channel.icon" :color="channel.color" :size="variant === 'sidebar' ? 'small' : 'medium'" :tile="variant !== 'sidebar'" />
-          <span class="channel-list-text">
-            <span class="channel-list-name">{{ channel.name }}</span>
-            <span v-if="variant !== 'sidebar'" class="channel-list-note">{{ noteFor(channel) }}</span>
-          </span>
-          <span v-if="(badges[channel.id] ?? 0) > 0" class="channel-list-badge" :aria-label="`${badges[channel.id]} need you`">{{ badges[channel.id] }}</span>
-        </button>
-        <button
-          type="button"
-          class="channel-list-more"
-          :aria-label="`Edit ${channel.name}`"
-          :title="`Edit ${channel.name}`"
-          @click="emit('edit', channel)"
-        >
-          <Ellipsis aria-hidden="true" />
-        </button>
+      <li v-if="root" class="channel-list-item is-root">
+        <div class="channel-list-entry">
+          <button
+            type="button"
+            class="channel-list-row"
+            :class="{ 'is-selected': root.id === selectedId }"
+            :aria-current="root.id === selectedId ? 'page' : undefined"
+            @click="emit('select', root.id)"
+          >
+            <ChannelIcon :icon="root.icon" :color="root.color" :size="variant === 'sidebar' ? 'small' : 'medium'" :tile="variant !== 'sidebar'" />
+            <span class="channel-list-text">
+              <span class="channel-list-name">{{ root.name }}</span>
+              <span class="channel-list-note">Your main channel</span>
+            </span>
+            <span v-if="dots[root.id]" class="channel-list-dot" :class="`is-${dots[root.id]}`" role="img" :aria-label="DOT_LABELS[dots[root.id]!]" />
+          </button>
+          <button
+            type="button"
+            class="channel-list-more"
+            :aria-label="`Edit ${root.name}`"
+            :title="`Edit ${root.name}`"
+            @click="emit('edit', root)"
+          >
+            <Ellipsis aria-hidden="true" />
+          </button>
+        </div>
+        <!-- Duet's tree: the channels under Everything, each on its thin └ line, then New channel. -->
+        <ul class="channel-list-subs" :aria-label="`Under ${root.name}`">
+          <li
+            v-for="(channel, index) in subs"
+            :key="channel.id"
+            class="channel-list-item is-sub"
+            :class="{ 'is-last': index === subs.length - 1 }"
+          >
+            <span class="channel-list-branch" aria-hidden="true" />
+            <div class="channel-list-entry">
+              <button
+                type="button"
+                class="channel-list-row"
+                :class="{ 'is-selected': channel.id === selectedId }"
+                :aria-current="channel.id === selectedId ? 'page' : undefined"
+                @click="emit('select', channel.id)"
+              >
+                <ChannelIcon :icon="channel.icon" :color="channel.color" :size="variant === 'sidebar' ? 'small' : 'medium'" :tile="variant !== 'sidebar'" />
+                <span class="channel-list-text">
+                  <span class="channel-list-name">{{ channel.name }}</span>
+                  <span v-if="purposeOf(channel)" class="channel-list-note">{{ purposeOf(channel) }}</span>
+                </span>
+                <span v-if="dots[channel.id]" class="channel-list-dot" :class="`is-${dots[channel.id]}`" role="img" :aria-label="DOT_LABELS[dots[channel.id]!]" />
+              </button>
+              <button
+                type="button"
+                class="channel-list-more"
+                :aria-label="`Edit ${channel.name}`"
+                :title="`Edit ${channel.name}`"
+                @click="emit('edit', channel)"
+              >
+                <Ellipsis aria-hidden="true" />
+              </button>
+            </div>
+          </li>
+          <li class="channel-list-item is-new">
+            <button type="button" class="channel-list-new" @click="emit('create')">
+              <span class="channel-list-new-icon" aria-hidden="true"><Plus /></span>
+              <span>New channel</span>
+            </button>
+          </li>
+        </ul>
       </li>
     </ul>
-    <button type="button" class="channel-list-new" @click="emit('create')">
-      <Plus aria-hidden="true" />
-      <span>New channel</span>
-    </button>
   </nav>
 </template>
 
 <script setup lang="ts">
+import { computed } from 'vue'
 import { Ellipsis, Plus } from '@lucide/vue'
-import { EVERYTHING_CHANNEL_ID, type Channel } from '../../../types/channels'
+import type { Channel } from '../../../types/channels'
+import { isRootChannel, subChannels } from '../../../utils/channelTree'
+import type { ChannelDot } from '../../../utils/tasksView'
 import ChannelIcon from './ChannelIcon.vue'
 
 /**
- * The channels, as Duet's drawer lists them: "Everything" (your main channel) first, then the
- * others with the start of their purpose, and "New channel". Each one can be edited, or deleted
- * from its edit sheet. The phone drawer, the desktop sidebar and the desktop picker use it.
+ * The channels as Duet's drawer draws them: Everything on top, "Your main channel", and every other
+ * channel under it on a thin └ line, with its purpose and a dot when something there needs Jo or
+ * has news, then "New channel", which makes one under Everything. Each one can be edited, or
+ * deleted from its edit sheet. The phone drawer, the desktop sidebar and the desktop picker use it.
  */
-withDefaults(defineProps<{
+const props = withDefaults(defineProps<{
   channels: Channel[]
   /** The channel on show, if one is. */
   selectedId: string
   variant?: 'drawer' | 'sidebar' | 'sheet'
-  /** How many tasks need Jo in each channel, by id; a channel with none shows no badge. */
-  badges?: Record<string, number>
-}>(), { variant: 'drawer', badges: () => ({}) })
+  /** Each channel's dot, by id: something in it needs Jo, or it has news; a channel with neither has none. */
+  dots?: Record<string, ChannelDot>
+}>(), { variant: 'drawer', dots: () => ({}) })
 
 const emit = defineEmits<{
   (event: 'select', channelId: string): void
@@ -60,14 +104,27 @@ const emit = defineEmits<{
   (event: 'create'): void
 }>()
 
-function noteFor(channel: Channel): string {
-  if (channel.id === EVERYTHING_CHANNEL_ID) return 'Your main channel'
-  return channel.purpose.replace(/\s+/gu, ' ').trim() || 'A channel'
+const DOT_LABELS: Record<ChannelDot, string> = { attention: 'Needs you', unread: 'New' }
+
+const root = computed(() => props.channels.find(isRootChannel) ?? null)
+const subs = computed(() => subChannels(props.channels))
+
+function purposeOf(channel: Channel): string {
+  return channel.purpose.replace(/\s+/gu, ' ').trim()
 }
 </script>
 
 <style scoped>
 .channel-list {
+  /* The tree's geometry: where its line runs (under Everything's icon), how far a channel under it
+     sits in, and the gap between rows, which the line bridges. */
+  --tree-x: 30px;
+  --tree-indent: 48px;
+  --tree-gap: 6px;
+  /* Opaque, so where two pieces of the line meet it shows no seam. */
+  --tree-line: color-mix(in srgb, var(--text-tertiary) 45%, var(--sidebar-bg));
+  --row-pad: 12px;
+  --icon-box: 36px;
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -81,16 +138,54 @@ function noteFor(channel: Channel): string {
   font-weight: 500;
 }
 
-.channel-list-rows {
+.channel-list-rows,
+.channel-list-subs {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--tree-gap);
   margin: 0;
   padding: 0;
   list-style: none;
 }
 
+.channel-list-subs {
+  margin-top: var(--tree-gap);
+}
+
 .channel-list-item {
+  position: relative;
+}
+
+.channel-list-item.is-sub,
+.channel-list-item.is-new {
+  padding-left: var(--tree-indent);
+}
+
+/* The └ from the line under Everything's icon into the row; it bridges the gap above it. */
+.channel-list-branch {
+  position: absolute;
+  top: calc(var(--tree-gap) * -1);
+  left: var(--tree-x);
+  width: calc(var(--tree-indent) - var(--tree-x) - 2px);
+  height: calc(50% + var(--tree-gap));
+  border-bottom: 1.5px solid var(--tree-line);
+  border-left: 1.5px solid var(--tree-line);
+  border-bottom-left-radius: 12px;
+  pointer-events: none;
+}
+
+/* A channel with more below it carries the line straight on past its └ to the next one's, which spans the gap (├). */
+.channel-list-item.is-sub:not(.is-last)::after {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: var(--tree-x);
+  border-left: 1.5px solid var(--tree-line);
+  content: '';
+  pointer-events: none;
+}
+
+.channel-list-entry {
   position: relative;
   display: flex;
   align-items: center;
@@ -103,7 +198,7 @@ function noteFor(channel: Channel): string {
   flex: 1;
   align-items: center;
   gap: 12px;
-  padding: 8px 52px 8px 12px;
+  padding: 8px 52px 8px var(--row-pad);
   border-radius: 18px;
   color: var(--text-primary);
   text-align: left;
@@ -144,17 +239,20 @@ function noteFor(channel: Channel): string {
   white-space: nowrap;
 }
 
-.channel-list-badge {
-  min-width: 22px;
+/* Duet's dot: its orange for news, the attention colour for something that needs Jo. */
+.channel-list-dot {
+  width: 9px;
+  height: 9px;
   flex: none;
-  padding: 2px 7px;
   border-radius: var(--radius-pill);
-  background: color-mix(in srgb, var(--status-attention) 18%, transparent);
-  color: var(--status-attention);
-  font-size: 12px;
-  font-weight: 600;
-  text-align: center;
-  font-variant-numeric: tabular-nums;
+}
+
+.channel-list-dot.is-unread {
+  background: var(--status-unread, var(--brand));
+}
+
+.channel-list-dot.is-attention {
+  background: var(--status-attention);
 }
 
 .channel-list-more {
@@ -176,14 +274,23 @@ function noteFor(channel: Channel): string {
 
 .channel-list-new {
   display: flex;
+  width: 100%;
   min-height: 52px;
   align-items: center;
-  gap: 14px;
-  padding: 0 22px;
+  gap: 12px;
+  padding: 0 var(--row-pad);
   border-radius: 18px;
   color: var(--text-primary);
   font-size: 17px;
   -webkit-tap-highlight-color: transparent;
+}
+
+/* The + sits where a channel's icon does, and the words where its name does. */
+.channel-list-new-icon {
+  display: inline-flex;
+  width: var(--icon-box);
+  flex: none;
+  justify-content: center;
 }
 
 .channel-list-new svg {
@@ -206,17 +313,18 @@ function noteFor(channel: Channel): string {
 
 /* The desktop sidebar: compact rows like its other links, the edit button on hover. */
 .channel-list.is-sidebar {
-  gap: 2px;
-}
-
-.channel-list.is-sidebar .channel-list-rows {
+  --tree-x: 19px;
+  --tree-indent: 26px;
+  --tree-gap: 2px;
+  --row-pad: 10px;
+  --icon-box: 18px;
   gap: 2px;
 }
 
 .channel-list.is-sidebar .channel-list-row {
   min-height: 38px;
   gap: 10px;
-  padding: 0 40px 0 10px;
+  padding: 4px 40px 4px var(--row-pad);
   border-radius: 12px;
 }
 
@@ -235,6 +343,20 @@ function noteFor(channel: Channel): string {
   line-height: 20px;
 }
 
+.channel-list.is-sidebar .channel-list-note {
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.channel-list.is-sidebar .channel-list-branch {
+  border-bottom-left-radius: 8px;
+}
+
+.channel-list.is-sidebar .channel-list-dot {
+  width: 8px;
+  height: 8px;
+}
+
 .channel-list.is-sidebar .channel-list-more {
   right: 2px;
   width: 32px;
@@ -242,7 +364,7 @@ function noteFor(channel: Channel): string {
   opacity: 0;
 }
 
-.channel-list.is-sidebar .channel-list-item:hover .channel-list-more,
+.channel-list.is-sidebar .channel-list-entry:hover .channel-list-more,
 .channel-list.is-sidebar .channel-list-more:focus-visible {
   opacity: 1;
 }
@@ -255,7 +377,6 @@ function noteFor(channel: Channel): string {
 .channel-list.is-sidebar .channel-list-new {
   min-height: 38px;
   gap: 10px;
-  padding: 0 10px;
   border-radius: 12px;
   color: var(--text-secondary);
   font-size: 14px;

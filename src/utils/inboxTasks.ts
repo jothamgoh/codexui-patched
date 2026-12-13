@@ -152,13 +152,14 @@ export function sortOpenTodos(todos: TodoItem[]): TodoItem[] {
 }
 
 /**
- * A to-do with a brief from the chat that suggested or started it, rather than one Jo jotted down.
- * Once started, its chat runs it to the end: the chat marks it done when the work is complete,
- * approving a review that chat posts marks it done, and Jo writing into the chat after it is done
- * opens it again. Jo's own to-dos are ticked off by him, or by a chat he asks.
+ * A to-do with a brief from the chat that suggested or started it, rather than one Jo jotted down
+ * or a chat wrote down as his own (userDoes). Once started, its chat runs it to the end: the chat
+ * finishes it when the work is complete, approving a review that chat posts marks it done, and Jo
+ * writing into the chat after it is done opens it again. Jo's own to-dos are ticked off by him, or
+ * by a chat he asks.
  */
-export function isSuggestedTodo(todo: Pick<TodoItem, 'suggestedByThreadId'>): boolean {
-  return Boolean(todo.suggestedByThreadId)
+export function isSuggestedTodo(todo: Pick<TodoItem, 'suggestedByThreadId'> & Partial<Pick<TodoItem, 'userDoes'>>): boolean {
+  return Boolean(todo.suggestedByThreadId) && !todo.userDoes
 }
 
 /** A chat's name in a brief: its title, cut short when a chat never got a short one. */
@@ -206,10 +207,11 @@ export function todoChatMessage(todo: TodoBrief, chatTitle: (threadId: string) =
 
 /** How a chat started as a task runs it to the end: the brief's last lines. */
 export const TASK_BRIEF_LIFECYCLE = [
-  'As you go, add decisions and updates to this task with todo_update.',
+  "This task is the user's, and you run it. Each time where it stands changes, set its headline with todo_update update: one line for their Tasks list, in their words, on what you're doing, what you need from them, or what's ready.",
+  'Add decisions and updates as you go; your own steps, checks and follow-ups go there, not in new tasks.',
   "Report as you would to someone reading on a phone: lead with the outcome, give the real numbers and dates, and say what's left for the user and what you didn't do.",
-  'When its work is complete and nothing needs the user, mark the task done with todo_update complete; your own task needs no todoId.',
-  "If the user should check the result first, such as a draft to approve, a purchase or anything that can't be undone, post a review card with inbox_post and leave the task open: approving the card marks it done.",
+  "When the work is done, finish with todo_update complete (your own task needs no todoId) and a headline saying what's ready: it waits as Ready for review until the user clears it. A chore with nothing for them to see completes with review: false and leaves their list.",
+  "If they must sign off on something that can't be undone, such as a draft to send or a purchase, also post a review card with inbox_post: approving it marks the task done.",
 ].join(' ')
 
 /** What a task page lists under Resources: the chat that suggested it first, then its own, each link once. */

@@ -1,5 +1,6 @@
 import { isFollowedTodo, type TodoItem } from '../api/chatTasks'
 import type { ThreadOutcome } from '../api/threadOutcomes'
+import { isSuggestedTodo } from '../utils/inboxTasks'
 import { compactNotificationText, replySummary } from '../utils/notificationText'
 import { taskNoteExcerpt, taskNoteText, taskNoteTitle } from '../utils/taskNotes'
 import { isFollowUpTurn } from '../utils/turnAlerts'
@@ -37,13 +38,13 @@ type Finish = { status: 'completed' | 'failed'; text: string; atIso: string }
 type ChatRun = { pending: Finish | null; timer: ReturnType<typeof setTimeout> | null }
 
 /** How a task is going, as todo_update list reports it to a chat. */
-export type TaskState = 'suggested' | 'queued' | 'not started' | 'working' | 'working here' | 'waiting on the user' | 'started' | 'finished' | 'failed' | 'done'
+export type TaskState = 'suggested' | 'queued' | 'not started' | 'working' | 'working here' | 'waiting on the user' | 'started' | 'finished' | 'ready for review' | 'failed' | 'done'
 
 export type TaskProgress = {
   state: TaskState
   /** When it finished, failed or was done. */
   atIso: string | null
-  /** For finished and failed: the reply's first sentence or two, or the error. */
+  /** For finished and failed: the reply's first sentence or two, or the error; for ready for review, the task's line. */
   outcome: string
 }
 
@@ -311,11 +312,13 @@ export class TaskFollower {
       const finish = chatId ? this.lastFinishes.get(chatId) : undefined
       if (todo.completedAtIso) set('done', todo.completedAtIso)
       else if (todo.queued) set('queued')
-      else if (!chatId) set(todo.suggestedByThreadId ? 'suggested' : 'not started')
+      else if (!chatId) set(isSuggestedTodo(todo) ? 'suggested' : 'not started')
       // Its chat works on it among other things: how that chat's replies go says nothing about it.
       else if (todo.runHere) set('working here')
       else if (this.isWorking(chatId)) set('working')
       else if (waiting.has(chatId)) set('waiting on the user')
+      // Its chat finished the work: what is ready waits for the user, whatever that reply said.
+      else if (todo.readyAtIso) set('ready for review', todo.readyAtIso, todo.headline?.text ?? '')
       else if (finish?.status === 'failed') set('failed', finish.atIso, compactNotificationText(finish.text, 'It stopped with an error.', 200))
       else if (finish) set('finished', finish.atIso, replySummary(finish.text))
       else unseen.push({ todoId: todo.id, chatId })

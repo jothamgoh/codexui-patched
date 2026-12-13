@@ -155,12 +155,13 @@ test("a chat started from a suggested task gets its whole brief, its chats as in
     ].join('\n'),
     ['Resources:', `- [Mac Mini \\[workspace\\] review](#/thread/${REVIEW_CHAT})`, '- Trip plan: /work/trip/plan.md', '- Tabirai [JP]: https://example.com/cars'].join('\n'),
     [
-      'As you go, add decisions and updates to this task with todo_update.',
+      "This task is the user's, and you run it. Each time where it stands changes, set its headline with todo_update update: one line for their Tasks list, in their words, on what you're doing, what you need from them, or what's ready.",
+      'Add decisions and updates as you go; your own steps, checks and follow-ups go there, not in new tasks.',
       "Report as you would to someone reading on a phone: lead with the outcome, give the real numbers and dates, and say what's left for the user and what you didn't do.",
-      'When its work is complete and nothing needs the user, mark the task done with todo_update complete; your own task needs no todoId.',
-      "If the user should check the result first, such as a draft to approve, a purchase or anything that can't be undone, post a review card with inbox_post and leave the task open: approving the card marks it done.",
+      "When the work is done, finish with todo_update complete (your own task needs no todoId) and a headline saying what's ready: it waits as Ready for review until the user clears it. A chore with nothing for them to see completes with review: false and leaves their list.",
+      "If they must sign off on something that can't be undone, such as a draft to send or a purchase, also post a review card with inbox_post: approving it marks the task done.",
     ].join(' '),
-  ].join('\n\n'), 'a task a chat runs ends saying how the chat finishes it: done when nothing needs the user, else a review card')
+  ].join('\n\n'), 'a task a chat runs ends saying how the chat finishes it: its line, Ready for review with a result, closed for a chore')
   assert.match(todoChatMessage(suggestedTask), new RegExp(`- \\[chat\\]\\(#/thread/${REVIEW_CHAT}\\)`, 'u'), 'an unknown chat is still a link')
   const untitled = todoChatMessage(suggestedTask, () => `I'm going to Madarao from 23 to 30 Jan, and my notes are in trip-plan.md here`)
   assert.match(untitled, new RegExp(`- \\[I'm going to Madarao from 23 to 30 Jan, and my notes are in…\\]\\(#/thread/${REVIEW_CHAT}\\)`, 'u'), 'a chat named by its whole first message is cut short')
@@ -174,6 +175,7 @@ test('Resources lead with the chat that suggested the task, listed once', () => 
   assert.deepEqual(todoResources({ suggestedByThreadId: null, resources: [] }), [])
   assert.equal(isSuggestedTodo({ suggestedByThreadId: REVIEW_CHAT }), true)
   assert.equal(isSuggestedTodo({ suggestedByThreadId: null }), false)
+  assert.equal(isSuggestedTodo({ suggestedByThreadId: REVIEW_CHAT, userDoes: true }), false, "the user's own to-do a chat wrote down is no chat's idea")
 })
 
 test("task pages say when things happened as Duet does, and name a chat's agent and day", () => {

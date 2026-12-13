@@ -38,7 +38,7 @@ const {
   TaskFollower,
   TaskNoteStore,
   parseChatMail,
-  TASK_BRIEF_LIFECYCLE,
+  REPEAT_RUN_FINISH,
   buildTasks,
   EVERYTHING_SCOPE,
   repeatTimings,
@@ -311,7 +311,7 @@ test('nothing runs at the move for what the job "missed"; at 8:45 AM its run sta
   const [part] = parseChatMail(start.message)
   assert.equal(part.kind, 'repeat')
   assert.deepEqual([part.repeat.todoId, part.repeat.when, part.repeat.run], ['job-radar', 'daily at 8:45 AM', 1])
-  assert.ok(part.repeat.text.startsWith(`${RADAR_PROMPT}\n\n${TASK_BRIEF_LIFECYCLE}`), 'its prompt, then how its chat finishes the task')
+  assert.ok(part.repeat.text.startsWith(`${RADAR_PROMPT}\n\n${REPEAT_RUN_FINISH}`), 'its prompt, then how its run finishes')
   const radar = byId(await env.todos.list()).get('job-radar')
   assert.deepEqual([radar.threadId, radar.suggestedByThreadId, radar.follow, radar.completedAtIso], ['claude-run-1', null, false, null], 'started, followed by nobody')
 

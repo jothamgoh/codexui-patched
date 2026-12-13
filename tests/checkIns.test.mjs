@@ -313,7 +313,7 @@ const REPLY_RULES = `How to reply:
 - Make any tool calls first, then write your reply.
 - Start with one line of at most 80 characters on what needs the user, such as "Two things need you: the hotel choice and the visa form."
 - Then at most 5 bullets, one task each, with the task's link as written above.
-- Suggest at most 3 new tasks, with todo_update add. You can't start tasks during a check-in.
+- Suggest at most 3 new ideas for the user with todo_update add, each about their own life or work, never your own steps or checks. You can't start tasks during a check-in.
 - Post a decision card with inbox_post only for a choice only the user can make.
 - If you have mail or calendar tools, use them to find what needs the user today.
 - If nothing needs the user, reply exactly: Nothing needs you right now.`
@@ -356,8 +356,8 @@ Finished or failed since the last check-in (2):
 Working or queued (1):
 - ${link(ids.newsletter)}: its chat is working on it.
 
-Suggested, not started (1):
-- ${link(ids.tyres)}: suggested, waiting for the user to start it.
+Ideas, not started (1):
+- ${link(ids.tyres)}: an idea, waiting for the user to start it.
 
 ${REPLY_RULES}`)
   // The page reads it back as one check-in, however many blank lines it holds.

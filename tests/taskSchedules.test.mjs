@@ -39,6 +39,7 @@ const {
   TaskNoteStore,
   parseChatMail,
   TASK_BRIEF_LIFECYCLE,
+  REPEAT_RUN_FINISH,
   TODOS_UPDATED_METHOD,
   buildTasks,
   EVERYTHING_SCOPE,
@@ -253,7 +254,7 @@ test("a same-chat run waits for a busy chat, then goes to the task's chat as a [
     title: 'Water the plants',
     when: 'daily at 9:00 AM',
     run: 1,
-    text: `${AGAIN}\n\n${TASK_BRIEF_LIFECYCLE}`,
+    text: `${AGAIN}\n\n${REPEAT_RUN_FINISH}`,
   })
   assert.equal(env.chatStarts.length, 0, 'no new chat')
 })
@@ -270,24 +271,26 @@ test("a fresh run starts a new chat each time: the task's chat is the newest, an
   assert.equal(env.chatStarts[0].effort, 'low', "a new chat starts at the schedule's effort")
   const opening = repeatOf(env.chatStarts[0].message)
   assert.deepEqual({ ...opening, text: '' }, { todoId: jobs.id, title: 'Check the job boards', when: 'daily at 8:45 AM', run: 1, text: '' })
-  assert.ok(opening.text.startsWith(`${prompt}\n\nCheck the job boards\n\n`), 'the prompt, then the brief')
-  assert.ok(opening.text.endsWith(TASK_BRIEF_LIFECYCLE), "the brief ends saying the chat marks the task done")
+  assert.ok(opening.text.startsWith(`${prompt}\n\n${REPEAT_RUN_FINISH}\n\nCheck the job boards\n\n`), 'the prompt, how the run finishes, then the brief')
+  assert.ok(opening.text.endsWith(TASK_BRIEF_LIFECYCLE), 'the brief ends saying how the chat finishes the task')
   const ended = env.emit(completed('claude-run-1', 'turn-run-1', 'Two new roles.'))
   assert.deepEqual(ended.codexuiRun, { notify: 'always', title: 'Repeat · Check the job boards' })
   await env.scheduler.settled()
-  // The run's chat finishes the task, as a task's chat does.
-  await env.tool.run('claude-run-1', { action: 'complete' }, 'turn-run-1')
+  // The run's chat finishes the task, as a task's chat does: its result waits for the user.
+  await env.tool.run('claude-run-1', { action: 'complete', headline: 'Two new roles' }, 'turn-run-1')
+  assert.equal((await env.todo(jobs.id)).readyAtIso !== undefined, true)
 
   await env.tickAt('2026-12-15T08:45:00.050')
   const runs = await env.runs()
   assert.deepEqual(runs.map((run) => [run.status, run.threadId]), [['finished', 'claude-run-1'], ['started', 'claude-run-2']], 'the earlier chat stays in the log')
   const task = await env.todo(jobs.id)
   assert.deepEqual([task.threadId, task.completedAtIso], ['claude-run-2', null], 'the newest chat is the task\'s, and the task is open again')
+  assert.deepEqual([task.readyAtIso, task.headline], [undefined, undefined], "the last run's result gives way to this run's")
   assert.equal(repeatOf(env.chatStarts[1].message).run, 2)
   assert.deepEqual(env.chatStarts.map((start) => start.effort), ['low', 'low'])
 })
 
-test("a done task reopens for each run in its own chat, and the run's chat marks it done; its follower hears both as [Task] notes", async (t) => {
+test("a done task reopens for each run in its own chat, and the run's chat closes a chore; its follower hears both as [Task] notes", async (t) => {
   const env = await setUp(t)
   const plants = await env.task('Water the plants', { suggestedByThreadId: EVERYTHING_CHAT })
   // Done by the chat that follows it, which hears no note about what it did itself.
@@ -303,10 +306,10 @@ test("a done task reopens for each run in its own chat, and the run's chat marks
     assert.ok(env.published.slice(published).some((entry) => entry.method === TODOS_UPDATED_METHOD && entry.params.todos.some((todo) => todo.id === plants.id && !todo.completedAtIso)), 'open pages hear it')
     assert.equal(repeatOf(env.sentTo('claude-plants').at(-1).text).run, run)
 
-    // The run's reply: its chat does the work, marks the task done, and ends.
+    // The run's reply: its chat does the chore, closes the task (nothing for the user to look at), and ends.
     const { turnId } = (await env.runs()).at(-1)
     env.chats.replying.add('claude-plants')
-    assert.match(await env.tool.run('claude-plants', { action: 'complete' }, turnId), /^Marked done: "Water the plants"/u)
+    assert.match(await env.tool.run('claude-plants', { action: 'complete', review: false }, turnId), /^Marked done: "Water the plants"/u)
     env.chats.replying.delete('claude-plants')
     env.emit(completed('claude-plants', turnId, `Watered all six (day ${String(run)}).`))
     await env.scheduler.settled()
@@ -317,6 +320,31 @@ test("a done task reopens for each run in its own chat, and the run's chat marks
     const notes = parseChatMail(env.sentTo(EVERYTHING_CHAT).at(-1).text)
     assert.deepEqual(notes.map((part) => [part.note.event, part.note.excerpt]), [['finished', `Watered all six (day ${String(run)}).`], ['done', '']])
   }
+})
+
+test("a run's result waits as Ready for review with its line, until the next run's takes its place", async (t) => {
+  const env = await setUp(t)
+  const radar = await env.task('Job radar daily summary', { suggestedByThreadId: EVERYTHING_CHAT })
+  await env.todos.update(radar.id, { threadId: 'claude-radar' })
+  await env.scheduler.create({ owner: owned(radar), rule: DAILY_0900 })
+
+  await env.tickAt('2026-12-14T09:00:00.050')
+  await eventually(async () => assert.equal((await env.runs()).at(-1).status, 'started'))
+  const { turnId } = (await env.runs()).at(-1)
+  env.chats.replying.add('claude-radar')
+  assert.match(await env.tool.run('claude-radar', { action: 'complete', headline: 'Your job list for Mon 14 Dec: 6 new roles' }, turnId), /^"Job radar daily summary" is Ready for review/u)
+  env.chats.replying.delete('claude-radar')
+  env.emit(completed('claude-radar', turnId, 'Six new roles came in.'))
+  await env.scheduler.settled()
+  const ready = await env.todo(radar.id)
+  assert.deepEqual([ready.completedAtIso, ready.headline.text, Boolean(ready.readyAtIso)], [null, 'Your job list for Mon 14 Dec: 6 new roles', true], 'the result waits for the user, open')
+
+  // The user hasn't cleared it when the next run reaches the chat: the old result gives way.
+  await env.tickAt('2026-12-15T09:00:00.050')
+  await eventually(async () => assert.equal((await env.runs()).at(-1).status, 'started'))
+  await env.scheduler.settled()
+  const next = await env.todo(radar.id)
+  assert.deepEqual([next.completedAtIso, next.headline, next.readyAtIso], [null, undefined, undefined])
 })
 
 test("a run keeps the follower's notes as the user left them; a task nobody follows runs with no follower, no channel chat and no notes", async (t) => {
@@ -339,7 +367,7 @@ test("a run keeps the follower's notes as the user left them; a task nobody foll
   assert.deepEqual(after.map((task) => [task.suggestedByThreadId, task.follow]), [[EVERYTHING_CHAT, false], [EVERYTHING_CHAT, true], [null, false], [null, false]])
   assert.deepEqual(env.chatStarts.map((start) => start.name), ['Check the job boards', 'Check the exchange rate', 'Water the plants', 'Job radar daily summary'], 'each run starts its own chat, and no other chat starts')
   const radarStart = env.chatStarts[3]
-  assert.equal(repeatOf(radarStart.message).text.startsWith(`Summarise the new roles.\n\n${TASK_BRIEF_LIFECYCLE}`), true, "a task nobody suggested hears in its [Repeat] part how its chat finishes it")
+  assert.equal(repeatOf(radarStart.message).text.startsWith(`Summarise the new roles.\n\n${REPEAT_RUN_FINISH}`), true, "a task nobody suggested hears in its [Repeat] part how its chat finishes it")
 
   for (const task of after) env.emit(completed(task.threadId, `turn-run-${task.threadId.slice('claude-run-'.length)}`, `Done: ${task.text}.`))
   await eventually(() => assert.equal(env.sentTo(EVERYTHING_CHAT).length, 1))

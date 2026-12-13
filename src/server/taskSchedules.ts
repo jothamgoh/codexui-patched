@@ -1,6 +1,5 @@
 import { todoPageHref, type TodoItem } from '../api/chatTasks'
 import { SCHEDULE_CHAT_MODES, type Schedule, type ScheduleChatMode, type ScheduleRun, type SchedulesSnapshot, type TaskRepeat } from '../types/schedules'
-import { isSuggestedTodo, TASK_BRIEF_LIFECYCLE } from '../utils/inboxTasks'
 import { dayTimeWords, repeatPartBody, repeatPartText, ruleWords, type RepeatNote } from '../utils/scheduleParts'
 import { taskNoteTitle } from '../utils/taskNotes'
 import type { ScheduleOwnerAdapter, Scheduler } from './scheduler'
@@ -14,9 +13,10 @@ import type { TodoStore } from './todoStore'
  * once its reply has started: a run that can't start leaves the task as it was. A run in the task's
  * own chat ("same") reaches that chat as a [Repeat] part through the chat mailbox, once the chat is
  * not replying; the first run, before the task has a chat, starts it. A "fresh" run starts a new
- * chat each time, and the run log keeps the earlier ones. The run's chat marks the task done when
- * its work is complete, as every task's chat does. A chat that follows the task hears how it went as
- * [Task] notes; a task nobody follows runs without one.
+ * chat each time, and the run log keeps the earlier ones. The run's chat finishes the task as every
+ * task's chat does: a result for the user waits as Ready for review with its line, replacing the
+ * last run's, and a run with nothing new for them leaves the task resting with a line saying so. A
+ * chat that follows the task hears how it went as [Task] notes; a task nobody follows runs without one.
  */
 
 export const REPEAT_EVERY = ['day', 'weekday', 'week', 'hour'] as const
@@ -88,6 +88,16 @@ type TaskSchedulesOptions = {
 
 /** What a run in the task's own chat asks when its schedule has no prompt of its own. */
 const AGAIN = "It's time to do this task again, as its brief describes."
+
+/**
+ * How every run finishes, closing its [Repeat] part: what the user reads on their list is this
+ * run's result, never a schedule.
+ */
+export const REPEAT_RUN_FINISH = [
+  "This run's result replaces the last one on the user's Tasks list.",
+  "When it's done, finish with todo_update complete and a headline saying what's new for them, such as \"6 new roles today; 2 are worth applying to\": it waits as Ready for review until they clear it.",
+  'If nothing is new for them, complete with review: false and a headline saying so, such as "No new roles today": the task rests quietly until the next run.',
+].join(' ')
 
 function asRecord(value: unknown): Record<string, unknown> | null {
   return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : null
@@ -271,9 +281,7 @@ export function createTaskSchedules(options: TaskSchedulesOptions): { owner: Sch
       if (!todo) throw new Error(`No to-do has the id ${todoId}.`)
       if (schedule.chat === 'same' && todo.threadId) return { kind: 'chat', threadId: todo.threadId }
       // No chat starts it: the chat that suggested the task, if any, keeps following it as the user
-      // left it. The brief says how its chat finishes the task only for a task a chat suggested
-      // (todoChatMessage); for the rest, the [Repeat] part says it, as a run in the task's own chat does.
-      const finish = isSuggestedTodo(todo) ? '' : TASK_BRIEF_LIFECYCLE
+      // left it. Every run's [Repeat] part says how the run finishes, whoever added the task.
       return {
         kind: 'newChat',
         start: {
@@ -282,7 +290,7 @@ export function createTaskSchedules(options: TaskSchedulesOptions): { owner: Sch
           reopen: true,
           ...(schedule.chat === 'fresh' ? { fresh: true } : {}),
           ...(schedule.effort ? { effort: schedule.effort } : {}),
-          lead: repeatPartText(noteFor(schedule, run, todo, [schedule.prompt ?? '', finish].filter(Boolean).join('\n\n'))),
+          lead: repeatPartText(noteFor(schedule, run, todo, [schedule.prompt ?? '', REPEAT_RUN_FINISH].filter(Boolean).join('\n\n'))),
         },
       }
     },
@@ -290,14 +298,16 @@ export function createTaskSchedules(options: TaskSchedulesOptions): { owner: Sch
       const todo = await findTodo(todoIdOf(schedule))
       // A deleted task's schedule goes with it.
       if (!todo) return null
-      return repeatPartBody(noteFor(schedule, run, todo, `${schedule.prompt ?? AGAIN}\n\n${TASK_BRIEF_LIFECYCLE}`))
+      return repeatPartBody(noteFor(schedule, run, todo, `${schedule.prompt ?? AGAIN}\n\n${REPEAT_RUN_FINISH}`))
     },
-    // A run in the task's chat opens the task again once that chat took its message; a run in a new
-    // chat did so as the chat started (StartTaskInput.reopen). Done since the run began, it stays done.
+    // A run in the task's chat opens the task again once that chat took its message, and its last
+    // result gives way to this run's; a run in a new chat did so as the chat started
+    // (StartTaskInput.reopen). Done or ready since the run began, it stays so.
     started: async (schedule, run) => {
       const todo = await findTodo(todoIdOf(schedule))
-      if (!todo?.completedAtIso || todo.completedAtIso > run.createdAtIso) return
-      const change = await todos.update(todo.id, { completed: false })
+      const settledAt = todo?.completedAtIso ?? todo?.readyAtIso
+      if (!todo || !settledAt || settledAt > run.createdAtIso) return
+      const change = await todos.update(todo.id, { completed: false, ready: false, headline: null })
       if (change) publishTodos(change.todos)
     },
   }

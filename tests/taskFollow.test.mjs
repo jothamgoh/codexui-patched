@@ -488,6 +488,7 @@ test("a chat ending its own followed task through todo_update hears nothing abou
   const unfollowedByC = await startTask('Unfollowed by the chat that suggested it', { threadId: 'chat-3' })
   const doneByT = await startTask('Done by its own chat', { threadId: 'chat-4' })
   const doneByUser = await startTask('Done by the user', { threadId: 'chat-5' })
+  const readyByT = await startTask('Ready from its own chat', { threadId: 'chat-6' })
 
   await tool.run('chat-c', { action: 'complete', todoId: doneByC.id })
   await tool.run('chat-c', { action: 'delete', todoId: deletedByC.id })
@@ -496,7 +497,9 @@ test("a chat ending its own followed task through todo_update hears nothing abou
   assert.deepEqual(await storedNotes(), [], 'no note about what chat-c did itself')
   assert.deepEqual(chats.sent(), [])
 
-  await tool.run('chat-4', { action: 'complete', todoId: doneByT.id })
+  // A chore its own chat closes is done; work it finished with a result waits for the user, not done.
+  await tool.run('chat-4', { action: 'complete', todoId: doneByT.id, review: false })
+  await tool.run('chat-6', { action: 'complete', todoId: readyByT.id, headline: 'Your draft is ready' })
   await todos.update(doneByUser.id, { completed: true })
   await eventually(async () => assert.deepEqual(
     (await storedNotes()).map((note) => [note.title, note.event, note.threadId]),

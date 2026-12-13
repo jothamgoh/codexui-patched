@@ -28,9 +28,9 @@ rejects evidence files that do not exist.
 One chat can have at most 20 open cards. To change a card, the chat posts a new
 one with `replacesItemId`; the old card is marked as replaced.
 
-Cards are not to-dos: `todo_update` keeps things the user does themselves, while
-a card asks for an answer that comes back to the chat. To propose new work, a
-chat adds a suggested task with `todo_update` instead of posting a card. A chat
+Cards are not tasks: `todo_update` keeps the user's tasks, while a card asks
+for an answer that comes back to the chat. To propose new work, a chat adds it
+to the user's Tasks list with `todo_update` instead of posting a card. A chat
 the user is talking to right now asks in its reply instead.
 
 ## Who gets the tool

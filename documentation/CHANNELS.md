@@ -80,12 +80,14 @@ chats do not have them.
   can start at most 3 tasks; past that, `start` refuses and says to suggest
   the rest.
 - `start` with `here: true` works on the task in the calling chat instead: the
-  task's chat becomes that chat (`runHere`), and the task shows as "Working ·
-  in <chat>" until the chat marks it done, whatever else it does meanwhile. It
-  makes no chat, takes nothing from the reply's allowance, and sends no notes.
+  task's chat becomes that chat (`runHere`), and the task shows as Working with
+  its line until the chat finishes it, whatever else it does meanwhile; its page
+  names the chat. It makes no chat, takes nothing from the reply's allowance,
+  and sends no notes.
 - `add` (or `update`) with `queue: true` and a `queueReason` queues the task for
-  the calling chat to start itself later ("Queued · <chat> starts it · <why>");
-  the queue goes once the task starts, runs here or is done.
+  the calling chat to start itself later ("Queued · Starts once the rental car
+  is booked"; its page names the chat); the queue goes once the task starts,
+  runs here or is done.
 - `message` sends text to a started task's chat through the chat mailbox: it
   waits while that chat replies, retries, and survives a restart. A done task
   is reopened first. A task nobody follows is followed from then on by the
@@ -99,27 +101,48 @@ apart from what the user typed there:
 [From chat “Fix the build”] Skip the flaky test and rerun.
 ```
 
-The tool descriptions tell every chat to run work the user asked for itself,
-in its own chat, here, or queued with a reason, and to suggest with `add` only
-work nobody asked for, or what needs the user's explicit permission (spending
-money, sending messages for them, anything that can't be undone), saying why
-in its note or asking in a decision card. `add` and `start` return an open task
-with the same text in the same channel, ignoring case and spaces, instead of
-adding another.
+Every task is the user's: work they asked for (one task per ask), something
+only they can do (`add` with `userDoes: true`, a tick box on their list), or an
+idea they'd want (`add`, a lightbulb). The tool descriptions tell every chat to
+run work the user asked for itself, in its own chat, here, or queued with a
+reason, and to add an idea only for work nobody asked for, or what needs the
+user's explicit permission (spending money, sending messages for them, anything
+that can't be undone), saying why in its note or asking in a decision card.
+While a chat works on a task (its own, or one it took on here), `add` and
+`start` refuse a new task unless the call passes `separate: true`, and the
+refusal steers that work's steps, checks and follow-ups into the task's steps
+and updates; a check-in may still suggest. `add` and `start` return an open
+task with the same text in the same channel, ignoring case and spaces, instead
+of adding another.
+
+## A task's line
+
+Each task keeps one line for the user (`headline`), which its row, its page and
+its alerts show. The chat working on it sets it with `update` or `complete`
+whenever where it stands changes: what it's doing, what it needs, what's ready.
+A new reply in the task's chat starts the line afresh; a reply that ends
+without writing one leaves its first plain sentence, skipping headings, labels,
+code and list markers; a reply that wrote one alerts with it on Web Push and
+Telegram. Rows never name a chat or a tool: a working task says its line or its
+latest update, one waiting on the user says the exact question or approval (its
+chat's newest open decision card folds into its row), a queued one why it waits.
 
 ## Finishing a task
 
-A task a chat suggested or started ends its brief by asking that chat to mark
-it done with `todo_update complete` once the work is complete and nothing needs
-the user (its own task needs no `todoId`), or to post a review card and leave
-the task open when the user should check first. Approving that review marks the
-task done; asking for changes or rejecting leaves it open. A done task records
-who ticked it off, which its Resolved row shows ("Done by the task's chat",
-"Done by you", "Done by Everything"). The user writing into a done task's chat
-opens it again, so the chat marks it done again once that is handled; notes
-and `[From …]` messages do not. A task that repeats opens again as each run's
-reply starts (see [Schedules](SCHEDULES.md)). Otherwise the user's own to-dos,
-and tasks a chat works on here, change only when ticked.
+A task a chat suggested or started ends its brief by asking that chat to finish
+it with `todo_update complete` (its own task needs no `todoId`). From the chat
+working on the task, that leaves it Ready for review, with a line saying what's
+ready, until the user clears it with ✓ or a swipe; `review: false` closes a
+chore with nothing to look at at once, as `complete` from any other chat does.
+When the user must sign off on something that can't be undone, the chat also
+posts a review card: approving it marks the task done; asking for changes or
+rejecting leaves it open. A done task records who ticked it off: its Resolved
+row says "Done by you" or "Done", and its page names the chat ("Done by
+Everything"). The user writing into a done task's chat opens it again, so the
+chat finishes it again once that is handled; notes and `[From …]` messages do
+not. A task that repeats opens again as each run's reply starts (see
+[Schedules](SCHEDULES.md)). Otherwise the user's own to-dos, and tasks a chat
+works on here, change only when ticked or finished by their chat.
 
 ## Storage and API
 

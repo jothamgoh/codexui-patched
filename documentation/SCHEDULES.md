@@ -16,16 +16,22 @@ an RRULE, such as `FREQ=MONTHLY;BYMONTHDAY=1;BYHOUR=9;BYMINUTE=0`.
   task. `fresh` starts a new Claude chat for every run, at the repeat's effort;
   the run log keeps the earlier chats.
 - **The task opens again once the run starts.** A run's reply that has started
-  reopens a done task, and its chat marks it done when the work is complete. A
-  run that can't start leaves the task as it was, and its row says why:
-  "Repeats daily at 8:45 AM · last run failed: Claude isn't signed in…".
+  reopens a done task, or one whose last result still waits for review, and
+  the run's chat finishes it as any task's chat does: a result waits as Ready
+  for review with its line, replacing the last run's; a run with nothing new
+  completes with `review: false` and a line saying so. A run that can't start
+  leaves the task as it was, and its row says why under its line: "Last run
+  failed: Claude isn't signed in…".
 - **Who hears about it.** The run's reply alerts under "Repeat · <task>" as the
   repeat's notify setting says (always, failure or never). A chat that follows
   the task also gets the usual `[Task]` notes; a task nobody follows, such as
   Jo's own to-do, runs with no follower and no channel chat.
-- **In Tasks.** Between runs a repeating task waits in the Repeating group,
-  after Ready for review, saying when it runs next. While a run is going, the
-  task shows in its chat's group with a small repeat mark.
+- **In Tasks.** A repeating task's row shows results, not its schedule. A new
+  result is Ready for review with a small repeat mark. Between runs the task
+  rests quietly in the Repeating group, after Ready for review, with its last
+  run's line and "Next run tomorrow 8:45 AM" under it. While a run is going,
+  the task shows in its state's group with the repeat mark. Its schedule
+  ("Repeats daily at 8:45 AM · next tomorrow") is on its page.
 
 Chats offer to repeat work ("Should I send you a list like this every
 morning?") only while Settings → "Let chats offer to repeat work" is on. It

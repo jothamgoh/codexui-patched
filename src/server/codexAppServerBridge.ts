@@ -77,11 +77,13 @@ import { voiceChatModel } from './voice/voiceDelivery'
 import type { WatchBridgeSources } from './watch/watchRoutes'
 import { createMadeReader, madePlanOfChannel, madePlanOfTodo, repeatRunChats } from './madeFiles'
 import { createMadeRoutes } from './madeRoutes'
-import { readHomeTimeZone } from './notificationSchedule'
+import { readHomeTimeZone, readQuietHours } from './notificationSchedule'
 import { createProcessLease } from './processLease'
 import { Scheduler } from './scheduler'
 import { SCHEDULES_STATE_FILENAME, ScheduleStore } from './schedules'
-import { checkInRunsIn, createCheckIns, type CheckIns } from './checkIns'
+import { checkInRunsIn, createCheckIns, type CheckIns, type MorningBriefLink } from './checkIns'
+import { ruleWords } from '../utils/scheduleParts'
+import type { CustomNotification } from './webPushTurnNotifier'
 import { migrateAutomations } from './automationMigration'
 import { createCheckInRoutes } from './checkInRoutes'
 import { createScheduleRoutes } from './scheduleRoutes'
@@ -1704,6 +1706,8 @@ type CodexBridgeMiddleware = ((req: IncomingMessage, res: ServerResponse, next: 
   subscribeNotifications: (listener: (value: { method: string; params: unknown; atIso: string }) => void) => () => void
   voice: VoiceBridgeSources
   watch: WatchBridgeSources
+  /** The morning brief, for quiet hours: it takes over their summary when both would come at once. */
+  morningBrief: MorningBriefLink
 }
 
 type SharedBridgeState = {
@@ -1728,6 +1732,8 @@ type SharedBridgeState = {
   checkIns: CheckIns
   /** Each task's repeat as the task page reads and sets it, as todo_update repeat does. */
   taskRepeats: TaskRepeatPage
+  /** The morning brief as quiet hours reach it (notificationScheduler.ts). */
+  morningBrief: MorningBriefLink
 }
 
 /** Chats mid-reply at shutdown, continued once after the next start. */
@@ -1867,6 +1873,8 @@ function getSharedBridgeState(): SharedBridgeState {
   })
   scheduler.addOwner(taskSchedules.owner)
   todoTool.useRepeats(taskSchedules.repeats)
+  /** Quiet hours' summary, which the morning brief takes in its place once the notification scheduler is there. */
+  const awaySummary: { take: () => Promise<CustomNotification | null> } = { take: async () => null }
   const checkIns = createCheckIns({
     scheduler,
     channels,
@@ -1875,8 +1883,15 @@ function getSharedBridgeState(): SharedBridgeState {
     inbox,
     lastUserWrite: (threadId) => mailbox.lastUserWrite(threadId),
     timeZone: () => readHomeTimeZone(getCodexHomeDir()),
+    quietHours: () => readQuietHours(getCodexHomeDir()),
+    takeAwaySummary: () => awaySummary.take(),
   })
   scheduler.addOwner(checkIns.owner)
+  const morningBrief: MorningBriefLink = {
+    takesAway: () => checkIns.takesAway(),
+    quietHoursChanged: () => checkIns.quietHoursChanged(),
+    useQuietHours: (quietHours) => { awaySummary.take = () => quietHours.takeAwaySummary() },
+  }
   // First of all listeners: a scheduled run's reply gets its tag (codexuiRun) before anyone reads it.
   claude.onNotification((notification) => scheduler.handleNotification(notification))
   appServer.onNotification((notification) => scheduler.handleNotification(notification))
@@ -1897,6 +1912,12 @@ function getSharedBridgeState(): SharedBridgeState {
     .catch((error) => console.warn('[schedules] Could not move the old scheduled tasks; the next start tries again:', getErrorMessage(error, 'Unknown error')))
     .then(() => scheduler.start())
     .catch((error) => console.warn('[scheduler] Failed to start:', getErrorMessage(error, 'Unknown scheduler error')))
+    // The morning brief is on by default, once: switching it off later sticks.
+    .then(() => checkIns.applyBriefDefault())
+    .then((brief) => {
+      if (brief) console.log(`[schedules] The morning brief is on: Everything's check-in comes ${ruleWords(brief.rule, readHomeTimeZone(getCodexHomeDir()))}.`)
+    })
+    .catch((error) => console.warn('[schedules] Could not switch the morning brief on; the next start tries again:', getErrorMessage(error, 'Unknown error')))
   // Older Codex chats list the retired automation_update, and would wait for ever on a call nobody answers.
   appServer.registerDynamicToolHandler(RETIRED_AUTOMATION_TOOL_NAME, async () => answerRetiredAutomationTool())
   appServer.registerDynamicToolHandler(TODO_TOOL_NAME, (params) => todoTool.handleDynamicToolCall(params))
@@ -1947,6 +1968,7 @@ function getSharedBridgeState(): SharedBridgeState {
     scheduler,
     checkIns,
     taskRepeats: taskSchedules.page,
+    morningBrief,
   }
   globalScope[SHARED_BRIDGE_KEY] = created
   return created
@@ -2913,6 +2935,7 @@ export function createCodexBridgeMiddleware(): CodexBridgeMiddleware {
     includeTurns: false,
   })
   middleware.listPendingServerRequests = () => appServer.listPendingServerRequests()
+  middleware.morningBrief = shared.morningBrief
   middleware.publishLocalNotification = (method: string, params: unknown) => appServer.publishLocalNotification(method, params)
   middleware.voice = {
     listThreads: async () => {

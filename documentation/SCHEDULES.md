@@ -42,7 +42,31 @@ ships off.
 A channel's check-in sends its chat a digest of the channel's tasks and cards
 at the times set in the channel's sheet, and the chat says in one line what
 needs Jo. It ships off; Run now works either way. A check-in that finds
-nothing sends no push.
+nothing sends no push. Jo's own words on what it should cover ("Include my
+calendar; skip job radar") are its prompt, and its digest passes them on as
+his wishes.
+
+## The morning brief
+
+Everything's check-in is the morning brief, as in Duet. It is set in
+Settings → Notifications → Morning brief and in Everything's sheet: on or
+off, when quiet hours end or at a set time, every day, weekdays or chosen
+days, and what it should cover.
+
+- **On by default, once.** The first start of this version switches it on,
+  daily when quiet hours end, unless Everything's check-in was set before.
+  The schedules file marks the default as applied (`defaultsApplied`), so
+  turning it off later sticks.
+- **When quiet hours end.** A check-in with `atQuietHoursEnd` keeps its
+  rule's time with quiet hours: at their end, or at 8:00 AM while they are
+  off. Changing quiet hours moves it.
+- **One push, not two.** Quiet hours hold its push like any other. When it
+  comes just as they end, it tells what they held back, and they send no
+  summary of their own; the summary waits up to 15 minutes for it, then goes
+  out anyway.
+- **Its greeting.** Its push is titled with a greeting by the hour it was
+  due, "Good morning", with its first line under it; a failed one says
+  "Failed · Morning brief".
 
 ## Rules every schedule follows
 
@@ -69,7 +93,7 @@ Schedules and their run log live in `$CODEX_HOME/codexui-schedules.json` (mode
 | `GET`, `PUT /codex-api/schedules/settings` `{ chatOffers }` | `{ data: settings }` |
 | `GET`, `PUT /codex-api/todos/<id>/repeat` | `{ data: repeat }`; PUT takes what `todo_update repeat` takes |
 | `POST /codex-api/todos/<id>/repeat/run` | `{ data: { run, repeat } }`; 409 while a run is going |
-| `GET`, `PUT /codex-api/channels/<id>/check-in` | `{ data: checkIn }`; the first PUT makes it, off unless `enabled` |
+| `GET`, `PUT /codex-api/channels/<id>/check-in` `{ enabled?, rule?, prompt?, atQuietHoursEnd? }` | `{ data: checkIn }`; the first PUT makes it, off unless `enabled` |
 | `POST /codex-api/channels/<id>/check-in/run` | `{ data: { run, checkIn } }`; 409 while a run is going |
 
 Every change publishes `codexui/schedules/updated` with `{ snapshot }`. The

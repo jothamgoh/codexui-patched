@@ -66,7 +66,7 @@ function manualTimers() {
  * Schedulers on one state file in a temporary folder, with a settable clock, recorded sends and
  * timers that never fire on their own. `open()` again is a server restart.
  */
-async function setUp(t, { titles = {}, state } = {}) {
+async function setUp(t, { titles = {}, state, brief } = {}) {
   const directory = await mkdtemp(join(tmpdir(), 'codexui-schedule-'))
   const stateFilePath = join(directory, 'codexui-notification-schedule.json')
   if (state) await writeFile(stateFilePath, JSON.stringify(state))
@@ -87,6 +87,7 @@ async function setUp(t, { titles = {}, state } = {}) {
         now: () => harness.now,
         timers: harness.timers,
         log: (line) => harness.logs.push(line),
+        ...(brief ? { brief } : {}),
       })
       return harness.scheduler
     },
@@ -174,6 +175,75 @@ test('turning quiet hours off sends what they held at the next check', async (t)
   assert.equal(harness.scheduler.isQuiet(), false)
   await harness.checkAt(sgt('01:01'))
   assert.equal(harness.sent.length, 1)
+})
+
+// --- The morning brief ------------------------------------------------------------------------------
+
+/** The morning brief as quiet hours ask it: whether it takes their summary over now, and that they changed. */
+function briefStub() {
+  const brief = { takes: true, asked: 0, moved: 0, failMove: false }
+  return Object.assign(brief, {
+    takesAway: async () => { brief.asked += 1; return brief.takes },
+    quietHoursChanged: async () => {
+      brief.moved += 1
+      if (brief.failMove) throw new Error('another process runs the schedules')
+    },
+  })
+}
+
+test('the morning brief that comes as quiet hours end tells what they held instead of their summary: one push, not two', async (t) => {
+  const brief = briefStub()
+  const harness = await setUp(t, { state: quietState, titles: { b: 'Fix the login bug' }, brief })
+  harness.now = sgt('01:00')
+  harness.scheduler.hold(chatPush('a'))
+  harness.scheduler.hold(chatPush('b', 'failed', '2026-12-12T18:00:00Z'))
+  assert.equal(await harness.scheduler.takeAwaySummary(), null, 'while quiet, the brief gets nothing')
+  await harness.checkAt(sgt('07:59'))
+  assert.equal(brief.asked, 0, 'still quiet: nothing is due to go out')
+
+  await harness.checkAt(sgt('08:00'))
+  assert.deepEqual([harness.sent, brief.asked], [[], 1], 'the brief is about to come: the summary waits for it')
+  assert.deepEqual(await harness.scheduler.takeAwaySummary(), {
+    title: 'While you were away',
+    body: '1 chat finished: Chat a · 1 chat failed: Fix the login bug',
+    url: '/#/?activity=all',
+    tag: 'codexui-away-summary',
+  })
+  assert.deepEqual((await harness.saved()).held, [], 'taken for good')
+  await harness.checkAt(sgt('08:01'))
+  assert.deepEqual(harness.sent, [], 'one push: the brief')
+  assert.equal(await harness.scheduler.takeAwaySummary(), null)
+
+  // A brief that doesn't come as they end leaves the summary to go out as always.
+  brief.takes = false
+  harness.now = sgt('23:30')
+  harness.scheduler.hold(chatPush('c', 'finished', '2026-12-13T15:30:00Z'))
+  await harness.checkAt(sgt('08:00', '2026-12-14'))
+  assert.deepEqual(harness.sent.map((push) => push.body), ['1 chat finished: Chat c'])
+})
+
+test('the summary waits for the morning brief at most 15 minutes, then goes out by itself', async (t) => {
+  const brief = briefStub()
+  const harness = await setUp(t, { state: quietState, brief })
+  harness.now = sgt('01:00')
+  harness.scheduler.hold(chatPush('a'))
+  await harness.checkAt(sgt('08:00'))
+  await harness.checkAt(sgt('08:14'))
+  assert.deepEqual(harness.sent, [], 'still waiting for the brief')
+  await harness.checkAt(sgt('08:15'))
+  assert.deepEqual(harness.sent.map((push) => push.body), ['1 chat finished: Chat a'], 'the brief never came for it')
+})
+
+test('changing quiet hours moves the morning brief; a brief that cannot move leaves the change saved', async (t) => {
+  const brief = briefStub()
+  const harness = await setUp(t, { brief })
+  const server = await serve(t, harness.scheduler)
+  assert.equal((await server.put({ quietHours: { enabled: true, to: '07:30' } })).status, 200)
+  assert.equal(brief.moved, 1)
+  brief.failMove = true
+  const answer = await server.put({ quietHours: { to: '07:00' } })
+  assert.deepEqual([answer.status, answer.body.data.quietHours.to, brief.moved], [200, '07:00', 2])
+  assert.ok(harness.logs.some((line) => line.includes('Could not move the morning brief: another process runs the schedules')))
 })
 
 // --- The settings endpoints -------------------------------------------------------------------------

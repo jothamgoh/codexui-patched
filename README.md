@@ -255,7 +255,7 @@ cd codexui-patched
 npm ci
 npm test
 npm run build
-node dist-cli/index.js --no-tunnel --port 5999
+node dist-cli/index.js --port 5999
 ```
 
 Then open [http://localhost:5999](http://localhost:5999).
@@ -327,7 +327,7 @@ npm ci
 npm test
 npm run build
 codex login
-node dist-cli/index.js --no-tunnel --no-open-browser --port 5999
+node dist-cli/index.js --no-open-browser --port 5999
 ```
 
 For a server without a convenient local browser, Codex also supports its
@@ -341,7 +341,9 @@ gateway and HTTPS.
 
 CodexUI is a website, so there is no separate mobile app to install.
 
-- On the same trusted network, open the host's private address and port.
+- On the same trusted network, start CodexUI with `--host 0.0.0.0`, which
+  needs its password, and open the host's private address and port. By
+  default it listens only on the host itself.
 - Away from home, open the hostname protected by your authenticated gateway.
 - On iPhone or Android, you can add the page to the home screen for app-like
   access.
@@ -389,7 +391,9 @@ skills.
 Common settings in `~/.config/codexui/.env` include:
 
 - the default reasoning effort
-- the public address used in notification links
+- the public address used in notification links, which browsers may also use
+  to reach CodexUI
+- other host names that reach CodexUI in a browser (`CODEXUI_ALLOWED_HOSTS`)
 - optional Telegram notification details
 - browser push notification keys and state
 - a custom Codex location or command
@@ -417,6 +421,11 @@ authorized.
 CodexUI is powerful because it can control Codex on the host computer. Anyone
 who can use your CodexUI can potentially ask Codex to read files, change files,
 or run commands with that user's permissions.
+
+CodexUI listens only on the host itself unless you pass `--host`, and it won't
+listen on a network, or open its quick tunnel (`--tunnel`), without a password.
+It refuses anything another website's page sends it, and browser requests for
+host names it doesn't know.
 
 The built-in password is useful for a direct connection, but it is not enough
 by itself when CodexUI sits behind a local reverse proxy. For a public hostname,

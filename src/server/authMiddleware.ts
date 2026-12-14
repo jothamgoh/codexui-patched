@@ -4,16 +4,6 @@ import type { RequestHandler, Request, Response, NextFunction } from 'express'
 
 const TOKEN_COOKIE = 'codex_web_local_token'
 
-function isLocalhostRequest(req: Request): boolean {
-  const remote = req.socket.remoteAddress ?? ''
-  if (remote === '127.0.0.1' || remote === '::1' || remote === '::ffff:127.0.0.1') {
-    return true
-  }
-
-  const host = (req.headers.host ?? '').toLowerCase()
-  return host.startsWith('localhost:') || host === 'localhost' || host.startsWith('127.0.0.1:')
-}
-
 function constantTimeCompare(a: string, b: string): boolean {
   const bufA = Buffer.from(a)
   const bufB = Buffer.from(b)
@@ -38,25 +28,25 @@ function isLocalhostRemote(remote: string): boolean {
   return remote === '127.0.0.1' || remote === '::1' || remote === '::ffff:127.0.0.1'
 }
 
-function isLocalhostHost(host: string): boolean {
-  const normalized = host.toLowerCase()
-  return normalized.startsWith('localhost:') || normalized === 'localhost' || normalized.startsWith('127.0.0.1:')
-}
-
 function isAuthorizedByRequestLike(
   remoteAddress: string | undefined,
-  hostHeader: string | undefined,
   cookieHeader: string | undefined,
   validTokens: Set<string>,
+  trustLoopback: boolean,
 ): boolean {
-  const remote = remoteAddress ?? ''
-  if (isLocalhostRemote(remote) || isLocalhostHost(hostHeader ?? '')) {
+  if (trustLoopback && isLocalhostRemote(remoteAddress ?? '')) {
     return true
   }
 
   const cookies = parseCookies(cookieHeader)
   const token = cookies[TOKEN_COOKIE]
   return Boolean(token && validTokens.has(token))
+}
+
+function cameOverHttps(req: Request): boolean {
+  const forwardedProto = req.headers['x-forwarded-proto']
+  const proto = Array.isArray(forwardedProto) ? forwardedProto[0] : forwardedProto
+  return req.secure || proto?.split(',')[0]?.trim() === 'https'
 }
 
 const LOGIN_PAGE_HTML = `<!DOCTYPE html>
@@ -101,20 +91,26 @@ form.addEventListener('submit',async e=>{
 </body>
 </html>`
 
-export function createAuthMiddleware(password: string): RequestHandler {
-  return createAuthSession(password).middleware
-}
-
 export type AuthSession = {
   middleware: RequestHandler
   isRequestAuthorized: (req: IncomingMessage) => boolean
 }
 
-export function createAuthSession(password: string): AuthSession {
+export type AuthSessionOptions = {
+  /**
+   * Count connections from this computer as signed in. Turn it off when something on this
+   * computer forwards other people's requests, such as the built-in tunnel: they arrive
+   * from 127.0.0.1 too.
+   */
+  trustLoopback?: boolean
+}
+
+export function createAuthSession(password: string, options: AuthSessionOptions = {}): AuthSession {
+  const trustLoopback = options.trustLoopback ?? true
   const validTokens = new Set<string>()
 
   const middleware: RequestHandler = (req: Request, res: Response, next: NextFunction): void => {
-    if (isAuthorizedByRequestLike(req.socket.remoteAddress, req.headers.host, req.headers.cookie, validTokens)) {
+    if (isAuthorizedByRequestLike(req.socket.remoteAddress, req.headers.cookie, validTokens, trustLoopback)) {
       next()
       return
     }
@@ -137,7 +133,8 @@ export function createAuthSession(password: string): AuthSession {
           const token = randomBytes(32).toString('hex')
           validTokens.add(token)
 
-          res.setHeader('Set-Cookie', `${TOKEN_COOKIE}=${token}; Path=/; HttpOnly; SameSite=Strict`)
+          const secure = cameOverHttps(req) ? '; Secure' : ''
+          res.setHeader('Set-Cookie', `${TOKEN_COOKIE}=${token}; Path=/; HttpOnly; SameSite=Strict${secure}`)
           res.json({ ok: true })
         } catch {
           res.status(400).json({ error: 'Invalid request body' })
@@ -154,7 +151,7 @@ export function createAuthSession(password: string): AuthSession {
   return {
     middleware,
     isRequestAuthorized: (req: IncomingMessage) => (
-      isAuthorizedByRequestLike(req.socket.remoteAddress, req.headers.host, req.headers.cookie, validTokens)
+      isAuthorizedByRequestLike(req.socket.remoteAddress, req.headers.cookie, validTokens, trustLoopback)
     ),
   }
 }

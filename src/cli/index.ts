@@ -9,6 +9,7 @@ import { dirname } from 'node:path'
 import { Command } from 'commander'
 import qrcode from 'qrcode-terminal'
 import { createServer as createApp } from '../server/httpServer.js'
+import { startupRefusal } from '../server/requestGuard.js'
 import { generatePassword } from '../server/password.js'
 import { getCodexUiChildEnv, loadCodexUiEnv } from '../server/envFile.js'
 import { startClaudeProcessHost } from '../server/claudeProcessHost.js'
@@ -260,6 +261,13 @@ async function startServer(options: {
   if (loadedEnv) {
     console.log(`\n[config] Loaded environment from ${loadedEnv.path}`)
   }
+  const host = options.host ?? '127.0.0.1'
+  const password = resolvePassword(options.password)
+  const refusal = startupRefusal({ host, password, tunnel: options.tunnel })
+  if (refusal) {
+    console.error(`\n${refusal}\n`)
+    process.exit(1)
+  }
   const version = await readCliVersion()
   const codexCommand = ensureCodexInstalled() ?? resolveCodexCommand()
   if (!hasCodexAuth() && codexCommand) {
@@ -267,11 +275,11 @@ async function startServer(options: {
     runOrFail(codexCommand, ['login'], 'Codex login')
   }
   const requestedPort = parseInt(options.port, 10)
-  const password = resolvePassword(options.password)
-  const { app, dispose, attachWebSocket } = createApp({ password })
+  // The tunnel reaches this server from 127.0.0.1, so while it runs nothing counts as local.
+  const { app, dispose, attachWebSocket, allowHost } = createApp({ password, trustLoopback: !options.tunnel })
   const server = createServer(app)
   attachWebSocket(server)
-  const port = await listenWithFallback(server, requestedPort, options.host)
+  const port = await listenWithFallback(server, requestedPort, host)
   let tunnelChild: ReturnType<typeof spawn> | null = null
   let tunnelUrl: string | null = null
 
@@ -280,6 +288,7 @@ async function startServer(options: {
       const tunnel = await startCloudflaredTunnel(port)
       tunnelChild = tunnel.process
       tunnelUrl = tunnel.url
+      allowHost(tunnel.url)
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
       console.warn(`\n[cloudflared] Tunnel not started: ${message}`)
@@ -350,14 +359,14 @@ async function runLogin() {
 
 program
   .option('-p, --port <port>', 'port to listen on', '5999')
-  .option('--host <host>', 'address to listen on (default: all interfaces)')
+  .option('--host <host>', 'address to listen on; 0.0.0.0 reaches your network and needs a password', '127.0.0.1')
   .option('--env-file <path>', 'load runtime configuration and secrets from an env file')
   .option('--password <pass>', 'set a specific password')
   .option('--no-password', 'disable password protection')
   .option('--open-browser', 'open the local URL after startup', true)
   .option('--no-open-browser', 'do not open a browser after startup')
-  .option('--tunnel', 'start cloudflared tunnel', true)
-  .option('--no-tunnel', 'disable cloudflared tunnel startup')
+  .option('--tunnel', 'open a public cloudflared quick tunnel; needs a password', false)
+  .option('--no-tunnel', 'do not open a tunnel (the default)')
   .action(async (opts: {
     envFile?: string
     openBrowser: boolean

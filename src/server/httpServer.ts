@@ -4,6 +4,7 @@ import type { Server as HttpServer, IncomingMessage } from 'node:http'
 import express, { type Express } from 'express'
 import { createCodexBridgeMiddleware } from './codexAppServerBridge.js'
 import { createAuthSession } from './authMiddleware.js'
+import { allowedHostsFromEnv, createRequestGuard } from './requestGuard.js'
 import { createServerNotificationScheduler } from './notificationScheduler.js'
 import { createTelegramTurnNotifier } from './telegramTurnNotifier.js'
 import { createTurnNotificationRouter } from './turnNotificationRouter.js'
@@ -19,12 +20,18 @@ const distDir = join(__dirname, '..', 'dist')
 
 export type ServerOptions = {
   password?: string
+  /** Count connections from this computer as signed in (default true). Off while a tunnel forwards strangers' requests. */
+  trustLoopback?: boolean
+  /** Names this server answers to besides localhost, IP addresses, this computer's name and the env settings. */
+  allowedHosts?: readonly string[]
 }
 
 export type ServerInstance = {
   app: Express
   dispose: () => void
   attachWebSocket: (server: HttpServer) => void
+  /** Answer browsers that use this name too, such as a tunnel's address. */
+  allowHost: (host: string) => void
 }
 
 export function createServer(options: ServerOptions = {}): ServerInstance {
@@ -39,7 +46,12 @@ export function createServer(options: ServerOptions = {}): ServerInstance {
     webPushTurnNotifier,
     quietHours: notificationScheduler,
   })
-  const authSession = options.password ? createAuthSession(options.password) : null
+  const authSession = options.password
+    ? createAuthSession(options.password, { trustLoopback: options.trustLoopback })
+    : null
+  const requestGuard = createRequestGuard({
+    allowedHosts: [...allowedHostsFromEnv(), ...(options.allowedHosts ?? [])],
+  })
 
   if (telegramTurnNotifier.statusMessage) {
     console.log(`[telegram] ${telegramTurnNotifier.statusMessage}`)
@@ -48,7 +60,10 @@ export function createServer(options: ServerOptions = {}): ServerInstance {
     console.log(`[web-push] ${webPushTurnNotifier.statusMessage}`)
   }
 
-  // 0. Gzip for clients that accept it (never the live event stream)
+  // 0. Refuse what another website's page sends, and names this server doesn't answer to
+  app.use(requestGuard.middleware)
+
+  // 0b. Gzip for clients that accept it (never the live event stream)
   app.use(createResponseCompression())
 
   // 1. Auth middleware (if password is set)
@@ -101,6 +116,12 @@ export function createServer(options: ServerOptions = {}): ServerInstance {
           return
         }
 
+        if (requestGuard.refusal(req, true)) {
+          socket.write('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n')
+          socket.destroy()
+          return
+        }
+
         if (authSession && !authSession.isRequestAuthorized(req)) {
           socket.write('HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n')
           socket.destroy()
@@ -123,5 +144,6 @@ export function createServer(options: ServerOptions = {}): ServerInstance {
         ws.on('error', unsubscribe)
       })
     },
+    allowHost: requestGuard.allowHost,
   }
 }

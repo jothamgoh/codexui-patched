@@ -17,7 +17,7 @@ import { formatDayTime, formatWhen } from './relativeTime'
  * - todo: Jo's own to-do: one he added, one a chat added that only he can do, or an idea he kept.
  * - suggested: a chat's idea, for Jo to start or dismiss.
  * - queued: a chat queued it and starts it itself.
- * - working: its chat is at work (for a task worked on here, until that chat finishes it).
+ * - working: its chat is at work (for a task worked on here, the chat that works on it).
  * - paused: its Claude chat stopped at a usage limit, and goes on once usage is back.
  * - needs_input: its chat waits for Jo's OK or answer, or asked with a decision card.
  * - failed: its chat's reply ended in an error, an answer couldn't reach its chat, or a repeat's run
@@ -137,9 +137,10 @@ export const DUE_SOON_DAYS = 7
 export const JUST_STARTED_MS = 2 * 60 * 1000
 
 /**
- * What a started task's own chat is doing now, as the app (chatStatusReader) or the server
+ * What a started task's chat is doing now, as the app (chatStatusReader) or the server
  * (taskFollower) tells it: waiting on Jo's OK or answer, at work, stopped at a usage limit, its last
- * reply failed, at rest, or not known yet (the chat list hasn't caught up).
+ * reply failed, at rest, or not known yet (the chat list hasn't caught up). For a task worked on
+ * here, it is the chat that works on it, which may be doing other work too.
  */
 export type TaskChatPhase = 'asking' | 'working' | 'paused' | 'failed' | 'resting' | 'unknown'
 
@@ -178,17 +179,21 @@ function justStarted(todo: TaskStateTodo, now: number): boolean {
 
 /**
  * The state of an open task as its chat and its question make it, leaving its repeat and Not yet
- * aside: queued, Jo's own, an idea, a task worked on here, then by its chat: an OK or a question,
- * at work, an open decision card, paused, failed; then a result waiting for review, a chat just
- * started, and otherwise Idle.
+ * aside: queued, Jo's own, an idea; then by its chat: an OK or a question, at work, an open decision
+ * card, paused, failed; then a result waiting for review, a chat just started, and otherwise Idle.
+ *
+ * A task worked on here follows the chat that works on it the same way, so a project worked on in a
+ * chat for days says Idle while nothing runs, with two differences, since that chat does other work
+ * too: a result it finished waits as Ready for review whatever the chat does next, and the chat's
+ * decision cards are not this task's question.
  */
 export function liveTaskState(todo: TaskStateTodo, chat: TaskChatPhase | null, context: TaskStateContext): TaskState {
   if (todo.queued) return 'queued'
   if (!todo.threadId) return isSuggestedTodo(todo) ? 'suggested' : 'todo'
-  if (todo.runHere) return todo.readyAtIso ? 'ready' : 'working'
+  if (todo.runHere && todo.readyAtIso) return 'ready'
   if (chat === 'asking') return 'needs_input'
   if (chat === 'working') return 'working'
-  if (context.question) return 'needs_input'
+  if (context.question && !todo.runHere) return 'needs_input'
   if (chat === 'paused') return 'paused'
   if (chat === 'failed') return 'failed'
   if (todo.readyAtIso) return 'ready'
@@ -199,7 +204,7 @@ export function liveTaskState(todo: TaskStateTodo, chat: TaskChatPhase | null, c
 /**
  * A task's one state, in this order: Done, or Repeating while it rests between runs (Failed when
  * its last run failed); then Not yet, while Jo has put it off and it waits on him; then its live
- * state (liveTaskState). A task worked on here has no chat of its own: pass null for `chat`.
+ * state (liveTaskState). `chat` is what its chat is doing: its own, or the one it is worked on in.
  */
 export function taskState(todo: TaskStateTodo, chat: TaskChatPhase | null, context: TaskStateContext): TaskState {
   const live = todo.completedAtIso ? 'done' : liveTaskState(todo, chat, context)

@@ -1,14 +1,16 @@
 import type { TodoStep } from '../../../api/chatTasks'
 import { dueDateLabel, todoDue, type ChecklistProgress } from '../../../utils/inboxTasks'
 import type { InboxTone } from '../../../utils/notificationActivity'
+import { formatDay } from '../../../utils/relativeTime'
 import type { TaskState } from '../../../utils/taskStates'
 import { planProgress, type ChatPlan } from '../chat/plan'
 
 /**
  * A task's steps on its page, as Duet draws them: "Suggested steps" before it starts, "What Claude
  * is doing" while it runs, and "What Claude did" once it is over, each step ticked with a grey
- * result line as it finishes and the one at work spinning blue. Steps nobody ticked on a task that
- * is over never read as done: they fold into "What Claude was asked" (stepsFolded). Kept free of
+ * result line as it finishes, with the day it landed beside it, and the one at work spinning blue.
+ * Steps nobody ticked on a task that is over never read as done: they fold into "What Claude was
+ * asked" (stepsFolded). A long project's milestones keep the page calm (calmSteps). Kept free of
  * Vue so the tests load it.
  */
 
@@ -21,7 +23,8 @@ export type StepsPhase = 'suggested' | 'doing' | 'did'
  */
 export type StepState = 'todo' | 'working' | 'waiting' | 'current' | 'done' | 'skipped'
 
-export type StepView = { key: string; text: string; result: string; state: StepState }
+/** `landedAtIso`: when a done step of the task's own landed (TodoStep.doneAtIso); '' for any other. */
+export type StepView = { key: string; text: string; result: string; state: StepState; landedAtIso: string }
 
 /**
  * Before the task starts, or for one ticked off without starting, its steps are suggestions. Once
@@ -41,7 +44,8 @@ export function stepsHeading(phase: StepsPhase, agent = 'Claude'): string {
 
 /**
  * Each step as the page draws it:
- * - the task's own steps, once its chat ticks them with todo_update, each with its result;
+ * - the task's own steps, once its chat ticks them with todo_update, each with its result and,
+ *   done, when it landed;
  * - failing that, once started, its chat's plan (TodoWrite): mapped onto the task's steps, in the
  *   words Jo reads, when it has as many; else the plan's own steps;
  * - else the task's steps, still to do.
@@ -50,12 +54,16 @@ export function stepsHeading(phase: StepsPhase, agent = 'Claude'): string {
  */
 export function stepViews(input: { steps: readonly TodoStep[]; plan: ChatPlan | null; phase: StepsPhase; tone: InboxTone | null }): StepView[] {
   const current: StepState = input.tone === 'working' ? 'working' : input.tone === 'attention' ? 'waiting' : 'current'
-  const own = (state: (step: TodoStep, index: number) => StepState) => input.steps.map((step, index) => ({
-    key: `step:${index.toString()}`,
-    text: step.text,
-    result: state(step, index) === 'done' ? step.result ?? '' : '',
-    state: state(step, index),
-  }))
+  const own = (state: (step: TodoStep, index: number) => StepState) => input.steps.map((step, index) => {
+    const done = state(step, index) === 'done'
+    return {
+      key: `step:${index.toString()}`,
+      text: step.text,
+      result: done ? step.result ?? '' : '',
+      state: state(step, index),
+      landedAtIso: done && step.status === 'done' ? step.doneAtIso ?? '' : '',
+    }
+  })
   if (input.phase === 'suggested') return own(() => 'todo')
   if (input.steps.some((step) => step.status !== 'todo')) return own((step) => (step.status === 'doing' ? current : step.status))
   const plan = input.plan?.steps.length ? input.plan : null
@@ -68,7 +76,37 @@ export function stepViews(input: { steps: readonly TodoStep[]; plan: ChatPlan | 
     text: step.status === 'inProgress' && step.activeText ? step.activeText : step.text,
     result: '',
     state: planState(index),
+    landedAtIso: '',
   }))
+}
+
+/** The day a done step landed, as the page writes it beside its result: "Mon 14 Dec"; '' for none. */
+export function stepLandedLabel(landedAtIso: string, now: number): string {
+  return landedAtIso ? formatDay(landedAtIso, { nowMs: now }) : ''
+}
+
+/** A list of steps up to this long always shows whole. */
+export const STEPS_SHOWN_WHOLE = 8
+/** A longer one shows its open steps and this many of the latest done ones, then "Show all N". */
+export const LATEST_DONE_SHOWN = 3
+
+/**
+ * A long project's milestones as the page first shows them, calm: every step still open (to do,
+ * at work, next) and the latest few done or skipped ones, by when they landed, else by their place,
+ * in the list's order. `hidden` is how many wait behind "Show all N"; a list of up to
+ * STEPS_SHOWN_WHOLE steps, or one that would hide only one, shows whole.
+ */
+export function calmSteps(views: readonly StepView[]): { shown: StepView[]; hidden: number } {
+  const over = (view: StepView) => view.state === 'done' || view.state === 'skipped'
+  const latest = views
+    .map((view, index) => ({ view, index }))
+    .filter(({ view }) => over(view))
+    .sort((left, right) => ((Date.parse(left.view.landedAtIso) || 0) - (Date.parse(right.view.landedAtIso) || 0)) || left.index - right.index)
+    .slice(-LATEST_DONE_SHOWN)
+  const kept = new Set(latest.map(({ index }) => index))
+  const shown = views.filter((view, index) => !over(view) || kept.has(index))
+  const hidden = views.length - shown.length
+  return views.length <= STEPS_SHOWN_WHOLE || hidden < 2 ? { shown: [...views], hidden: 0 } : { shown, hidden }
 }
 
 /**

@@ -230,10 +230,16 @@ chats do not have them.
   can start at most 3 tasks; past that, `start` refuses and says to suggest
   the rest.
 - `start` with `here: true` works on the task in the calling chat instead: the
-  task's chat becomes that chat (`runHere`), and the task shows as Working with
-  its line until the chat finishes it, whatever else it does meanwhile; its page
-  names the chat. It makes no chat, takes nothing from the reply's allowance,
-  and sends no notes.
+  task's chat becomes that chat (`runHere`), and until the chat finishes it, the
+  task takes that chat's live state, as a started task takes its own chat's:
+  Working while it replies, Needs input while it waits on the user (with its
+  question), Paused at a usage limit, Failed when its last reply failed, and
+  otherwise Idle with its line, so a project worked on for days never says
+  Working while nothing runs. Two things differ, since that chat does other
+  work too: a result it finished stays Ready for review whatever the chat does
+  next, and the chat's decision cards and last reply aren't the task's. Its
+  page names the chat. It makes no chat, takes nothing from the reply's
+  allowance, and sends no notes.
 - `add` (or `update`) with `queue: true` and a `queueReason` queues the task for
   the calling chat to start itself later ("Queued · Starts once the rental car
   is booked"; its page names the chat); the queue goes once the task starts,
@@ -324,16 +330,30 @@ mailbox, headed `[From task "<title>"]`.
 
 ## A task's steps
 
-A task has up to 8 steps, each its words, where it stands (to do, doing, done
-or skipped) and, once done, a short result (`TodoStep` in
+A task has up to 30 steps, each its words, where it stands (to do, doing, done
+or skipped) and, once done, a short result and when it landed (`TodoStep` in
 `src/api/chatTasks.ts`). The task's chat ticks them with `update` as each
 starts and ends: steps it already has, given alone, change alone, and any
-other list replaces them, each keeping the status of a step with the same
-words. Steps saved as words alone read as still to do. The task's page says
-"Suggested steps" before it starts, "What Claude is doing" while it runs, with
-the step at work spinning, and "What Claude did" once it is over, done steps
-ticked with their result in grey. A chat that never ticks them has its
-TodoWrite plan mapped onto them.
+other list replaces them, each keeping the status, result and dates of a step
+with the same words. The store stamps when a step landed (`doneAtIso`, in
+`mergeSteps`) as it turns done, keeps that while it stays done, and drops it
+once the step is anything else; no chat or page sends it. Steps saved as words
+alone read as still to do. The task's page says "Suggested steps" before it
+starts, "What Claude is doing" while it runs, with the step at work spinning,
+and "What Claude did" once it is over, done steps ticked with their result in
+grey and the day each landed beside it ("Mon 14 Dec"). A list longer than 8
+shows its open steps and the latest 3 done, then "Show all 24"
+(`calmSteps`). A chat that never ticks them has its TodoWrite plan mapped onto
+them.
+
+Every chat's tool instructions (`MILESTONES_RULE`) ask it to track a piece of
+work it does over more than a reply or two (a feature, a round of fixes,
+research) as one task, worked on here with `start` and `here: true`, named for
+the user's outcome. Its steps are milestones the user would recognise (built,
+checked, live), each ticked done with a plain result as it lands, with more
+added as the work grows and the line on the latest. A later ask toward the same
+outcome is a new milestone on it; a different outcome is its own task
+(`separate: true`). Never a task per message, step or quick question.
 
 ## Finishing a task
 

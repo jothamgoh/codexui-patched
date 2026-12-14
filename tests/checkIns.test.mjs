@@ -1166,3 +1166,116 @@ test('the brief leaves out what the user put off until later, and lists what is 
   assert.doesNotMatch(text, /Find newsletters you no longer read/u, 'put off until later: left out')
   assert.match(text, /\nBack today \(1\):\n- \[Compare ski passes\]\(#\/\?todo=back\): back today, put off until 7:00 AM; an idea, waiting for the user to start it\.\n/u)
 })
+
+test("the brief's words for a task worked on here stay right in each state its chat is in: this chat's own, or another chat's at work, waiting, paused, failed or at rest", () => {
+  const at = Date.parse('2026-12-14T00:00:00.000Z')
+  const ME = 'claude-everything-chat'
+  const OTHER = 'claude-gp-ai-chat'
+  const todo = (id, threadId) => ({ id, text: `Task ${id}`, note: null, createdAtIso: '2026-12-10T01:00:00.000Z', updatedAtIso: '2026-12-10T01:00:00.000Z', completedAtIso: null, threadId, runHere: true, cwd: null, dueAtIso: null, suggestedByThreadId: threadId, follow: true, steps: [], updates: [], resources: [] })
+  const progress = (state, atIso = null, outcome = '') => ({ state, atIso, outcome })
+  const text = checkInMessage({
+    channel: { id: 'everything', name: 'Everything' }, chatThreadId: ME, subChannels: [], atMs: at, nowMs: at, timeZone: SINGAPORE,
+    lastCheckInMs: at - 24 * 3600_000, cards: [], gaps: [], wishes: '', away: '',
+    tasks: [
+      { todo: todo('mine-working', ME), progress: progress('working') },
+      { todo: todo('mine-resting', ME), progress: progress('idle') },
+      { todo: todo('working', OTHER), progress: progress('working') },
+      { todo: todo('resting', OTHER), progress: progress('idle') },
+      { todo: todo('asking', OTHER), progress: progress('needs_input') },
+      { todo: todo('paused', OTHER), progress: progress('paused') },
+      { todo: todo('failed', OTHER), progress: progress('failed', '2026-12-13T22:00:00.000Z', 'Claude is overloaded.') },
+    ],
+  })
+  const lineOf = (id) => text.split('\n').find((line) => line.includes(`(#/?todo=${id})`))
+  assert.equal(lineOf('mine-working'), '- [Task mine-working](#/?todo=mine-working): you work on it in this chat.')
+  assert.equal(lineOf('mine-resting'), '- [Task mine-resting](#/?todo=mine-resting): you work on it in this chat.', "at rest it is still this chat's, never \"its chat finished\" or \"hasn't reported back yet\"")
+  assert.equal(lineOf('working'), '- [Task working](#/?todo=working): a chat works on it itself.')
+  assert.equal(lineOf('resting'), '- [Task resting](#/?todo=resting): a chat works on it itself, at rest now.')
+  assert.equal(lineOf('asking'), "- [Task asking](#/?todo=asking): a chat works on it itself, and that chat waits for the user's input: an answer, an OK or a decision.")
+  assert.equal(lineOf('paused'), '- [Task paused](#/?todo=paused): a chat works on it itself; that chat stopped at a usage limit and goes on once usage is back.')
+  assert.equal(lineOf('failed'), '- [Task failed](#/?todo=failed): a chat works on it itself; stopped with an error at 6:00 AM: “Claude is overloaded.”')
+  assert.match(text, /\nNeeds input \(2\):\n/u, 'waiting on the user, and failed, need the user')
+  assert.match(text, /\nIn progress \(5\):\n/u, 'the rest are in progress, Idle ones too')
+})
+
+test("the brief lists the milestones each task reached since the last check-in, whatever its state, with when and what came of each; the reply tells them as what got built or launched", () => {
+  const at = Date.parse('2026-12-14T00:00:00.000Z')
+  const lastMs = Date.parse('2026-12-13T04:00:00.000Z')
+  const landed = (text, wall, result) => ({ text, status: 'done', ...(result ? { result } : {}), doneAtIso: sgtIso(wall) })
+  const open = (text) => ({ text, status: 'todo' })
+  const todo = (id, text, steps, fields = {}) => ({ id, text, note: null, createdAtIso: '2026-12-10T01:00:00.000Z', updatedAtIso: '2026-12-13T12:00:00.000Z', completedAtIso: null, threadId: `claude-${id}`, cwd: null, dueAtIso: null, suggestedByThreadId: 'claude-everything-chat', follow: true, steps, updates: [], resources: [], ...fields })
+  const progress = (state, atIso = null) => ({ state, atIso, outcome: '' })
+  const dark = todo('dark', 'Add a dark mode to gp-ai', [
+    landed('Pick the colours', '2026-12-12T11:05:00', 'Matched the soft greys you liked'),
+    landed('Run every test', '2026-12-13T17:50:00', 'All 412 pass'),
+    landed('Put it on staging', '2026-12-14T07:40:00', 'Live on staging for you to try'),
+    { text: 'Check staging with you', status: 'doing' },
+    open('Put it live'),
+  ], { runHere: true, threadId: 'claude-gp-ai-chat', suggestedByThreadId: 'claude-gp-ai-chat' })
+  const cars = todo('cars', 'Book the Nagano rental car', [landed('Compare winter cars', '2026-12-13T20:10:00', 'The JR Fit is cheapest, S$419'), open('Book the car')], { completedAtIso: '2026-12-13T21:00:00.000Z' })
+  const long = todo('long', 'Move the notes site to the new host', Array.from({ length: 7 }, (_, index) => landed(`Move part ${String(index + 1)}`, `2026-12-13T1${String(index + 3)}:00:00`)))
+  const japan = todo('japan', 'Get ready for Japan', [landed('Book the rental car', '2026-12-13T19:00:00'), open('Pack the skis')], { threadId: null, suggestedByThreadId: null, userDoes: true, follow: false })
+  const quiet = todo('quiet', 'Compare ski passes', [landed('Compare the passes', '2026-12-12T09:00:00', 'Madarao is cheapest')])
+  const party = todo('party', "Plan Mum's dinner", [landed('Book the room', '2026-12-13T15:00:00', 'Imperial Treasure, 7 PM')], { channelId: 'ch_family' })
+  const digest = (lastCheckInMs) => checkInMessage({
+    channel: { id: 'everything', name: 'Everything' }, chatThreadId: 'claude-everything-chat', atMs: at, nowMs: at, timeZone: SINGAPORE,
+    lastCheckInMs, cards: [], gaps: [], wishes: '', away: '',
+    tasks: [{ todo: dark, progress: progress('idle') }, { todo: cars, progress: progress('done', cars.completedAtIso) }, { todo: long, progress: progress('working') }, { todo: japan, progress: progress('todo') }, { todo: quiet, progress: progress('idle') }],
+    subChannels: [{ channel: { id: 'ch_family', name: 'Family', threadId: 'claude-family-chat' }, checksIn: null, tasks: [{ todo: party, progress: progress('idle') }], cards: [] }],
+  })
+  const text = digest(lastMs)
+  assert.ok(text.includes(`\nMilestones done since the last check-in (3):
+- [Add a dark mode to gp-ai](#/?todo=dark): “Run every test”, done on Sun 13 Dec at 5:50 PM: “All 412 pass”; “Put it on staging”, done at 7:40 AM: “Live on staging for you to try”
+- [Book the Nagano rental car](#/?todo=cars): “Compare winter cars”, done on Sun 13 Dec at 8:10 PM: “The JR Fit is cheapest, S$419”
+- [Move the notes site to the new host](#/?todo=long): “Move part 3”, done on Sun 13 Dec at 3:00 PM; “Move part 4”, done on Sun 13 Dec at 4:00 PM; “Move part 5”, done on Sun 13 Dec at 5:00 PM; “Move part 6”, done on Sun 13 Dec at 6:00 PM; “Move part 7”, done on Sun 13 Dec at 7:00 PM; and 2 earlier ones.
+`), 'the latest milestone first; each told oldest first, the latest 5 of a busy one; a task done since too, idle or at work')
+  assert.ok(text.includes(`Channel “Family”, linked as [Family](#/thread/claude-family-chat):
+
+Milestones done since the last check-in (1):
+- [Plan Mum's dinner](#/?todo=party): “Book the room”, done on Sun 13 Dec at 3:00 PM: “Imperial Treasure, 7 PM”`), "a channel's tasks under that channel")
+  assert.doesNotMatch(text, /Pick the colours|Compare the passes/u, 'what landed before the last check-in was told then')
+  assert.doesNotMatch(text, /“Book the rental car”/u, "the user's own checklist is theirs to tick, not a chat's milestone")
+  assert.ok(text.includes("\n- Then say in a line or two what got built or launched since the last check-in, from the milestones above, in plain words with each task's link, such as \"Dark mode for gp-ai is on staging for you to try.\" Never a state or the list's bookkeeping. When nothing needs the user, lead with it.\n"))
+  assert.doesNotMatch(text, /reply exactly: Nothing needs you right now/u, 'milestones are news: never that nothing needs the user')
+  assert.match(digest(null), /\nMilestones done in the last 24 hours \(3\):\n/u, 'the first brief looks back 24 hours')
+  assert.match(digest(null), /what got built or launched in the last 24 hours/u)
+  const none = checkInMessage({ channel: { id: 'everything', name: 'Everything' }, chatThreadId: 'claude-everything-chat', subChannels: [], atMs: at, nowMs: at, timeZone: SINGAPORE, lastCheckInMs: at - 3600_000, tasks: [{ todo: quiet, progress: progress('idle') }], cards: [], gaps: [], wishes: '', away: '' })
+  assert.doesNotMatch(none, /Milestones done|got built or launched/u, 'none since: no section and no rule')
+  assert.match(none, /reply exactly: Nothing needs you right now\.$/u)
+})
+
+test("Everything's brief tells the milestones of a task a coding chat works on, which has no channel; a channel's own check-in tells its own tasks', stamped as each landed", async (t) => {
+  const env = await setUp(t)
+  await env.channel('Everything')
+  const work = await env.channel('Work')
+  env.clock.now = sgt('2026-12-13T09:00:00')
+  const { todo: dark } = await env.todos.create({ text: 'Add a dark mode to gp-ai', note: null, cwd: null, dueAtIso: null, suggestedByThreadId: 'claude-gp-ai-chat', steps: [{ text: 'Pick the colours' }, { text: 'Put it on staging' }, { text: 'Put it live' }] })
+  await env.todos.update(dark.id, { threadId: 'claude-gp-ai-chat', runHere: true }, 'claude-gp-ai-chat')
+  const { todo: report } = await env.todos.create({ text: 'Write the quarterly report', note: null, cwd: null, dueAtIso: null, channelId: work.id, suggestedByThreadId: work.threadId, steps: [{ text: 'Draft it' }, { text: 'Check the numbers' }] })
+  await env.todos.update(report.id, { threadId: 'claude-task-report' })
+  env.clock.now = sgt('2026-12-13T10:00:00')
+  await env.todos.update(dark.id, { steps: [{ text: 'Pick the colours', status: 'done', result: 'Soft greys' }] }, 'claude-gp-ai-chat')
+  // The last brief ran at noon, and told what landed before it.
+  env.clock.now = sgt('2026-12-13T12:00:00')
+  await env.checkIns.runNow('everything')
+  await env.finish(BRIEF_CHAT)
+  env.clock.now = sgt('2026-12-13T18:40:00')
+  await env.todos.update(dark.id, { steps: [{ text: 'Put it on staging', status: 'done', result: 'Live on staging for you to try' }] }, 'claude-gp-ai-chat')
+  await env.todos.update(report.id, { steps: [{ text: 'Draft it', status: 'done', result: 'Four pages' }] }, 'claude-task-report')
+
+  env.clock.now = sgt('2026-12-14T08:00:00')
+  await env.checkIns.runNow('everything')
+  await eventually(() => assert.equal(env.sent().length, 2))
+  const brief = env.sent()[1].text
+  assert.ok(brief.includes(`Channel “Everything”, the main channel, this chat:\n\nMilestones done since the last check-in (1):\n- ${link(dark)}: “Put it on staging”, done on Sun 13 Dec at 6:40 PM: “Live on staging for you to try”\n`), brief)
+  assert.ok(brief.includes(`Channel “Work”, linked as [Work](#/thread/${work.threadId}):\n\nMilestones done since the last check-in (1):\n- ${link(report)}: “Draft it”, done on Sun 13 Dec at 6:40 PM: “Four pages”\n`), brief)
+  assert.doesNotMatch(brief, /Pick the colours/u, 'told by the brief before')
+  await env.finish(BRIEF_CHAT)
+
+  await env.checkIns.runNow(work.id)
+  await eventually(() => assert.equal(env.sent().length, 3))
+  const own = env.sent()[2]
+  assert.equal(own.threadId, work.threadId)
+  assert.ok(own.text.includes(`\nMilestones done in the last 24 hours (1):\n- ${link(report)}: “Draft it”, done on Sun 13 Dec at 6:40 PM: “Four pages”\n`), "its first check-in: the last 24 hours of its own tasks'")
+  assert.doesNotMatch(own.text, /Add a dark mode/u, "Everything's task isn't Work's")
+})

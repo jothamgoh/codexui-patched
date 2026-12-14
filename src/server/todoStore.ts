@@ -220,7 +220,8 @@ function readStepStatus(value: unknown, name: string): TodoStepStatus | undefine
  * Each step one short line, as its words or as { text, status?, result?, dueAtIso? }: blank ones are
  * dropped, and the first MAX_TODO_STEPS kept. A result past MAX_TODO_STEP_RESULT_LENGTH is cut at a
  * word; an empty one clears the step's result, and one left out keeps it. dueAtIso, the date a
- * checklist item is due by, reads as a to-do's does; null or an empty string clears it.
+ * checklist item is due by, reads as a to-do's does; null or an empty string clears it. When a step
+ * landed (doneAtIso) is the store's own stamp: a chat or a page that sends one has it ignored.
  */
 export function parseSteps(value: unknown, shortened: Shortening[] = []): TodoStepDraft[] {
   const steps = readList(value, 'steps').flatMap((entry, index): TodoStepDraft[] => {
@@ -586,7 +587,7 @@ function normalizeTodo(value: unknown): TodoItem | null {
     // Suggested to-dos saved before following existed are followed, as new ones are.
     follow: storedString(record.suggestedByThreadId) !== null && record.follow !== false,
     // Steps saved before they had a status, or with one this version doesn't know, are still to do;
-    // those saved before they had dates have none.
+    // those saved before they had dates have none, and only a done step keeps when it landed.
     steps: readSteps(record.steps).slice(0, MAX_TODO_STEPS),
     updates: storedEntries(record.updates, storedUpdate).slice(-MAX_TODO_UPDATES),
     resources: storedEntries(record.resources, (entry) => parseResources([entry])).slice(-MAX_TODO_RESOURCES),
@@ -736,7 +737,8 @@ export class TodoStore {
       ...(input.userDoes ? { userDoes: true as const } : {}),
       ...(input.headline ? { headline: { text: input.headline, atIso: nowIso } } : {}),
       follow: Boolean(input.suggestedByThreadId) && input.follow !== false,
-      steps: mergeSteps([], input.steps ?? []),
+      // A step given done is stamped as landed now.
+      steps: mergeSteps([], input.steps ?? [], nowIso),
       updates: stampUpdates(input.updates ?? [], nowIso),
       resources: input.resources ?? [],
       ...(input.channelId ? { channelId: input.channelId } : {}),
@@ -775,7 +777,8 @@ export class TodoStore {
         ...(patch.dueAtIso === undefined ? {} : { dueAtIso: patch.dueAtIso }),
         suggestedByThreadId,
         follow: Boolean(suggestedByThreadId) && (patch.follow ?? existing.follow),
-        ...(patch.steps === undefined ? {} : { steps: mergeSteps(existing.steps, patch.steps).slice(0, MAX_TODO_STEPS) }),
+        // A step that turns done is stamped as landed now, and keeps that while it stays done.
+        ...(patch.steps === undefined ? {} : { steps: mergeSteps(existing.steps, patch.steps, nowIso).slice(0, MAX_TODO_STEPS) }),
         ...(patch.updates === undefined ? {} : { updates: stampUpdates(patch.updates, nowIso).slice(-MAX_TODO_UPDATES) }),
         ...(patch.resources === undefined ? {} : { resources: patch.resources.slice(-MAX_TODO_RESOURCES) }),
       }

@@ -91,10 +91,18 @@ export const STEP_DUE_DESCRIPTION = "For an item of the user's own checklist: wh
  */
 export const BRIEF_RULE = "When you add or start a task the user didn't dictate word for word, fill it as a brief: the note (why now, with the real facts; what you'll do once it starts; what stays theirs or needs their yes), 2 to 5 steps, updates with what you already know, each a dated fact with its source (\"Gmail\", \"Calendar\", a chat's name), so the task's chat doesn't redo the research, and resources for the mail (its Gmail link), files and pages it came from, each with a plain label (\"Booking mail from 30 Jul\"). The user's own quick to-dos and the items they dictate need none of that."
 
+/**
+ * One task per piece of work the user asks for, tracked by the chat that does it, with milestones
+ * they'd recognise as its steps: the user reads on their list what got built and launched, and the
+ * morning brief tells them what landed (checkIns.ts). The work is usually asked for in the chat
+ * that does it, which Everything can't see, so every chat reads this in the tool's instructions.
+ */
+export const MILESTONES_RULE = "When the user asks for a piece of work you'll do in this chat over more than a reply or two, such as a feature, a round of fixes or research, track it as one task: start it with here: true, named for their outcome in plain words. Its steps are milestones they'd recognise, such as built, checked and live, not your working steps: tick each done with a plain result as it lands, add milestones as the work grows, and keep the headline on the latest. A later ask toward the same outcome is a new milestone on that task, reopened first if it was ready or done; a different outcome is its own task, with separate: true. Mark it ready with complete only when there's something to try or sign off. Never add a task per message, step or quick question."
+
 export const TODO_DYNAMIC_TOOL_SPEC = {
   name: TODO_TOOL_NAME,
   description:
-    "Manage the user's Tasks list in CodexUI. Every task is the user's: work they asked for (one task per ask), something only they can do, or an idea they'd want for their own life or work. Never add one for your own steps, fixes, tests, checks or follow-ups: those go in the steps and updates of the task you're working on. "
+    "Manage the user's Tasks list in CodexUI. Every task is the user's: work they asked for (one task per piece of work), something only they can do, or an idea they'd want for their own life or work. Never add one for your own steps, fixes, tests, checks or follow-ups: those go in the steps and updates of the task you're working on. "
     + "Write to the user in plain words, with the real numbers and dates: they read text, note and steps as written. text is their outcome as one plain action, with no file names or paths (\"Book the Nagano rental car\", not \"Car booking\" or \"Run the car search\"); the note speaks to them about why it matters now, what you'll do, and what stays theirs (\"Your Madarao stay runs 23 to 30 Jan. Once you start, I'll compare winter cars and pickup points, and leave the booking to you.\"). How the task's chat should do the work, such as files to write or how to finish, goes in instructions, which only that chat reads. "
     + 'add puts an idea on their list for them to start, or with userDoes: true their own to-do (paying a bill, signing in on their phone, a reminder they asked for). start runs work the user asked for in a new Claude chat whose first message is the task\'s brief; with here: true, you work on it in this chat; add with queue: true and a queueReason starts it later. message sends a follow-up to a started task\'s chat once it is not replying. repeat runs a task again on a schedule the user asks for. '
     + `${BRIEF_RULE} `
@@ -216,7 +224,7 @@ export const TODO_DYNAMIC_TOOL_SPEC = {
       reason: { type: 'string', description: 'Same as queueReason.' },
       here: {
         type: 'boolean',
-        description: 'For start: true works on the task in this chat, with your own tools or helpers, instead of a new chat. It shows as Working until you finish it with complete.',
+        description: "For start: true works on the task in this chat, with your own tools or helpers, instead of a new chat. Until you finish it with complete, it shows this chat's state: Working while you reply, Idle between replies.",
       },
       follow: {
         type: 'boolean',
@@ -260,6 +268,7 @@ export function todoToolDescription(chatOffers: boolean): string {
 export const TODO_TOOL_INSTRUCTIONS =
   "You can manage the user's tasks with todo_update. Tasks are the user's, not yours: add one only for work they asked for that's worth tracking, something only they can do, or an idea they'd want. While this chat works on a task, its steps, checks and follow-ups go in that task's steps and updates; todo_update refuses a new task then unless you pass separate: true for something of the user's beyond it. "
   + "Run work the user asked for yourself, don't suggest it: start it in a chat of its own (at most 3 in one reply), work on it here with start and here: true, or queue it with add, queue: true and a queueReason, and start it once it can go. When something needs the user's explicit permission (spending money, sending messages for them, anything that can't be undone), suggest it and say why in its note, or post a decision card. Before add or start, list the tasks: when an open task already covers the work, update it or message its chat instead of adding a near-duplicate. Send a follow-up that belongs to a started task to its chat with message. "
+  + `${MILESTONES_RULE} `
   + `${CURATE_RULE} `
   + "When this chat was started as a task, or works on one here, finish it yourself with complete, which needs no todoId for your own task: give a headline saying what's ready, or review: false for a chore with nothing to see. If the user writes to you after it is ready or done, it opens again: complete it again once that is handled. A message headed [From task “…”] is the user's comment on the page of a task you work on here: act on it as their ask about that task. Reply with the result itself in plain words, never with the task's state on their list or how to clear it. "
   + 'Dates are Singapore time (Asia/Singapore, GMT+8); when a date was ambiguous, pick one and tell the user which date you chose.'
@@ -801,8 +810,9 @@ export function createTodoTool(options: TodoToolOptions) {
 
   /**
    * start with here: the calling chat takes the task on itself, with its own tools, instead of a
-   * new chat: the task's chat becomes the caller, Working until it marks the task done. It makes
-   * no chat, so it takes nothing from the reply's allowance, and sends no [Task] notes.
+   * new chat: the task's chat becomes the caller, whose live state it takes until it marks the
+   * task done. It makes no chat, so it takes nothing from the reply's allowance, and sends no
+   * [Task] notes.
    */
   const workHere = async (threadId: string, args: Record<string, unknown>): Promise<string> => {
     const todoId = readTodoId(args)

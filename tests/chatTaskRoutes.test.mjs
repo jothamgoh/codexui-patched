@@ -364,13 +364,13 @@ test("PATCH /codex-api/todos/:id/steps/:index ticks one item of a checklist, or 
   assert.deepEqual(ticked.body.data.todo.steps, [
     { text: 'Book the car', status: 'todo', dueAtIso: '2026-12-20T12:00:00.000Z' },
     { text: 'Milk', status: 'todo' },
-    { text: 'Milk', status: 'done' },
-  ], 'only the item ticked, its date and the rest as they were')
+    { text: 'Milk', status: 'done', doneAtIso: ticked.body.data.todo.updatedAtIso },
+  ], 'only the item ticked, landed as it was ticked; its date and the rest as they were')
   assert.deepEqual(events.map((event) => event.method), ['codexui/todos/updated'], 'every open page follows')
   assert.equal(events[0].params.todos[0].steps[2].status, 'done')
 
   const unticked = await call('PATCH', `/codex-api/todos/${id}/steps/2`, { done: false })
-  assert.equal(unticked.body.data.todo.steps[2].status, 'todo', 'unticked, it is still to do')
+  assert.deepEqual(unticked.body.data.todo.steps[2], { text: 'Milk', status: 'todo' }, 'unticked, it is still to do, and no longer landed')
 
   for (const index of [0, 1, 2]) await call('PATCH', `/codex-api/todos/${id}/steps/${String(index)}`, { done: true })
   const list = await call('GET', '/codex-api/todos')

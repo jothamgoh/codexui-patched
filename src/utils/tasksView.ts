@@ -379,13 +379,16 @@ type TodoRowFacts = Pick<TaskRow, 'state' | 'stateLabel' | 'update' | 'at' | 'un
  * - not yet: when it comes back ("Back Mon 21 Dec, 9:00 AM"); back, it is as it was, with a dot until
  *   Jo opens it;
  * - done: "Done by you", "Done" or "Dismissed", then the line it ended with, as Duet's "Resolved · <line>".
+ * A task worked on in a chat among its other work (runHere) takes its state from that chat, and the
+ * chat's question or error when it waits or failed, but never that chat's last reply or its dot:
+ * those are about more than this task, so at rest it says its own line.
  */
 export function todoRowFacts(todo: TodoItem, chat: ChatStatus | null, question: TaskQuestion | null, now: number, seen: ReadonlySet<string> = new Set()): TodoRowFacts {
   const line = todo.headline?.text ?? ''
   const working = line || todo.updates.at(-1)?.text || ''
   const ownChat = Boolean(todo.threadId) && !todo.runHere
   const status: ChatStatus = chat ?? { state: 'started', update: '', unread: false, at: '' }
-  const state = taskState(todo, ownChat ? chatPhase(status) : null, { question: Boolean(question), now })
+  const state = taskState(todo, todo.threadId ? chatPhase(status) : null, { question: Boolean(question), now })
   const label = TASK_STATE_LABELS[state]
   const looked = (shown: string) => (!shown && status.lookupThreadId ? { lookupThreadId: status.lookupThreadId } : {})
   const back = taskNewsKeys(todo, now).filter((key) => key.includes('@back:') && !seen.has(key)).length > 0
@@ -407,9 +410,10 @@ export function todoRowFacts(todo: TodoItem, chat: ChatStatus | null, question: 
     case 'paused':
       return { state, stateLabel: label, update: resumesLine(status.resumesAtIso, now), at: status.at, unread: false }
     case 'needs_input':
-      if (ownChat && (status.state === 'needs_ok' || status.state === 'needs_answer')) return { state, stateLabel: label, update: status.update || line, at: status.at, unread: back }
+      if (todo.threadId && (status.state === 'needs_ok' || status.state === 'needs_answer')) return { state, stateLabel: label, update: status.update || line, at: status.at, unread: back }
       return { state, stateLabel: label, update: question?.title ?? line, at: question?.at ?? '', unread: Boolean(question?.unread) || back }
     case 'failed':
+      if (!ownChat) return { state, stateLabel: label, update: status.update || working, at: status.at, unread: back }
       return { state, stateLabel: label, update: status.update, at: status.at, unread: status.unread || back, ...looked(status.update) }
     case 'ready': {
       const update = line || (ownChat ? status.update : '')
@@ -419,6 +423,7 @@ export function todoRowFacts(todo: TodoItem, chat: ChatStatus | null, question: 
     default: {
       // Its chat finished a reply, or isn't loaded, and flagged nothing new: Idle, with its line.
       // (Repeating comes from its repeat, which buildTasks weighs apart; Note is a card's.)
+      if (!ownChat) return { state: 'idle', stateLabel: TASK_STATE_LABELS.idle, update: working, at: todo.updatedAtIso, unread: back }
       const update = line || status.update
       return { state: 'idle', stateLabel: TASK_STATE_LABELS.idle, update, at: status.at || todo.updatedAtIso, unread: status.unread || back, ...looked(update) }
     }
@@ -429,7 +434,8 @@ export function todoRowFacts(todo: TodoItem, chat: ChatStatus | null, question: 
 function taskTodoRow(todo: TodoItem, chatStatus: TasksInput['chatStatus'], now: number, question: TaskQuestion | null = null, seen?: ReadonlySet<string>): TaskRow & { todo: TaskTodo } {
   const title = normalizeActivityLabel(todo.text) || 'Untitled task'
   const stage = taskStage(todo)
-  const chat = stage === 'chat' && todo.threadId ? chatStatus(todo.threadId, title) : null
+  // Started: in a chat of its own, or worked on in another, whose live state it takes.
+  const chat = (stage === 'chat' || stage === 'here') && todo.threadId ? chatStatus(todo.threadId, title) : null
   const facts = todoRowFacts(todo, chat, question, now, seen)
   const checklist = stage === 'todo' && todo.steps.length > 0 && stepsAreChecklist(todo) ? checklistProgress(todo.steps) : null
   return {
@@ -686,7 +692,7 @@ export function buildTasks(input: TasksInput): TasksView {
     const question = questionOf(item)
     const row = taskTodoRow(item, input.chatStatus, now, question, seen)
     const timing = input.repeats?.get(item.id)
-    const phase = item.threadId && !item.runHere ? chatPhase(input.chatStatus(item.threadId, row.title)) : null
+    const phase = item.threadId ? chatPhase(input.chatStatus(item.threadId, row.title)) : null
     if (timing && taskState(item, phase, { question: Boolean(question), repeat: { failed: false }, now }) === 'repeating') {
       resting(item, row, timing)
       continue

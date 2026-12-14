@@ -64,7 +64,7 @@ test('every state comes from the facts that make it, and only those', () => {
     ['queued', todo({ suggestedByThreadId: 'claude-everything', queued: { byThreadId: 'claude-everything', reason: null } }), null, {}, 'a chat starts it itself'],
     ['working', started(), 'working', {}, 'its chat is at work'],
     ['working', started({ updatedAtIso: minutesAgo(1) }), 'unknown', {}, 'just started: nobody has heard from its chat yet'],
-    ['working', started({ runHere: true }), null, {}, 'worked on here, until that chat finishes it'],
+    ['working', started({ runHere: true }), 'working', {}, 'worked on here, while the chat that works on it is at work'],
     ['paused', started(), 'paused', {}, 'its chat stopped at a usage limit'],
     ['needs_input', started(), 'asking', {}, "its chat waits for Jo's OK or answer"],
     ['needs_input', started(), 'resting', { question: true }, 'its chat asked with a decision card'],
@@ -111,7 +111,19 @@ test('the chat decides a started task in order: an OK or a question, at work, a 
   assert.equal(state(started({ readyAtIso: minutesAgo(5) }), 'paused'), 'paused')
   assert.equal(state(started({ readyAtIso: minutesAgo(5), updatedAtIso: minutesAgo(1) }), 'unknown'), 'ready', 'a result beats "just started"')
   assert.equal(state(started({ headline: { text: 'Comparing cars', atIso: minutesAgo(1) }, updatedAtIso: minutesAgo(1) }), 'unknown'), 'idle', 'a chat that wrote a line is no longer just started')
-  assert.equal(state(started({ runHere: true }), 'failed'), 'working', "a task worked on here is Working whatever its chat's replies do")
+})
+
+test("a task worked on here takes the live state of the chat that works on it, but a result it finished waits for review whatever that chat does, and that chat's decision cards aren't its question", () => {
+  const here = (overrides = {}) => started({ runHere: true, threadId: 'claude-coding-chat', suggestedByThreadId: 'claude-coding-chat', ...overrides })
+  assert.deepEqual(['asking', 'working', 'paused', 'failed', 'resting'].map((chat) => state(here(), chat)), ['needs_input', 'working', 'paused', 'failed', 'idle'], 'a project worked on for days says Idle while nothing runs, never Working')
+  assert.equal(state(here({ updatedAtIso: minutesAgo(1) }), 'unknown'), 'working', 'just taken on, its chat not heard from yet')
+  assert.equal(state(here(), 'unknown'), 'idle', 'its chat not known, a while after')
+  for (const chat of ['asking', 'working', 'paused', 'failed', 'resting', 'unknown']) {
+    assert.equal(state(here({ readyAtIso: minutesAgo(5) }), chat), 'ready', `${chat}: what it finished waits for review, whatever else that chat does next`)
+  }
+  assert.equal(state(here(), 'resting', { question: true }), 'idle', "that chat's open decision card may be about anything else it does")
+  assert.equal(state(here({ snoozedUntilIso: minutesFromNow(60) }), 'resting'), 'not_yet', 'resting, it can be put off as any idle task can')
+  assert.equal(state(here({ completedAtIso: minutesAgo(1) }), 'working'), 'done')
 })
 
 test('Not yet puts off only what waits on Jo, until its time, and then the task is back as it was', () => {

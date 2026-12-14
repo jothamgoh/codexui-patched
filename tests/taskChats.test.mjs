@@ -546,7 +546,7 @@ test('a chat queues work the user asked for to start itself later; the queue goe
   await assert.rejects(tool.run(TRAVEL_CHAT, { action: 'update', todoId: todo.id, queue: true }), { message: '"Book the lodge" has started already, so it can\'t be queued.' })
 })
 
-test('a chat works on a task here: Working in that chat until it marks it done, with no new chat and no notes', async (t) => {
+test("a chat works on a task here: no new chat and no notes, and the task takes that chat's state until it marks it done", async (t) => {
   const { store, tool, started, chats, mailbox, files, cleanups } = await setUp(t)
   const notes = new TaskNoteStore({ stateFilePath: files.notes })
   const replying = new Set()
@@ -564,7 +564,13 @@ test('a chat works on a task here: Working in that chat until it marks it done, 
   assert.deepEqual([here.threadId, here.runHere, here.suggestedByThreadId, 'queued' in here, here.channelId, started.length], [TRAVEL_CHAT, true, TRAVEL_CHAT, false, TRAVEL, 0], 'no chat started; this chat runs it')
   assert.deepEqual(here.resources, [{ label: null, detail: null, link: { kind: 'chat', target: 'chat-old' } }], 'the chat that suggested it stays linked')
   assert.match(await tool.run(TRAVEL_CHAT, { action: 'start', todoId: idea.id, here: true }, 'turn-1'), /^You work on "Compare ski passes" here already\./u)
-  assert.equal(JSON.parse(await tool.run(MAIN_CHAT, { action: 'list' })).todos[0].state, 'working', "worked on here, it is Working, as its row says")
+  // list tells its state as its row does: the state of the chat that works on it.
+  const listing = createTodoTool({ store, publish() {}, readThreadCwd: async () => null, readProgress: (todos) => follower.progress(todos) })
+  const stateOf = async () => JSON.parse(await listing.run(MAIN_CHAT, { action: 'list' })).todos.find((todo) => todo.text === 'Compare ski passes').state
+  replying.add(TRAVEL_CHAT)
+  assert.equal(await stateOf(), 'working', 'Working while that chat replies')
+  replying.delete(TRAVEL_CHAT)
+  assert.equal(await stateOf(), 'idle', 'Idle once it rests, never Working while nothing runs')
 
   // Each is something else the user asked for, so the chat says so (separate) as it works on one already.
   for (const text of ['One', 'Two', 'Three']) await tool.run(TRAVEL_CHAT, { action: 'start', text, here: true, separate: true }, 'turn-2')

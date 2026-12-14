@@ -122,10 +122,15 @@
           </span>
           <span class="task-step-body">
             <span class="task-step-text">{{ step.text }}<span v-if="step.state !== 'todo'" class="sr-only"> ({{ STEP_STATE_WORDS[step.state] }})</span></span>
-            <span v-if="step.result" class="task-step-result">{{ step.result }}</span>
+            <!-- What came of it, then the day it landed, small and grey: "Built and checked · Mon 14 Dec". -->
+            <span v-if="step.result || step.landedAtIso" class="task-step-result">{{ step.result }}<span v-if="step.landedAtIso" class="task-step-landed" data-step-landed><span v-if="step.result" aria-hidden="true"> · </span>{{ stepLandedLabel(step.landedAtIso, now) }}</span></span>
           </span>
         </li>
       </ol>
+      <!-- A long project: its open milestones and the latest few done, then the rest on a tap. -->
+      <button v-if="calm.hidden > 0" type="button" class="task-steps-more" :aria-expanded="allSteps" data-task-steps-more @click="allSteps = !allSteps">
+        {{ allSteps ? 'Show fewer' : `Show all ${steps.length.toString()}` }}
+      </button>
     </section>
 
     <div v-if="(checklist ? todo.steps.length > 0 : shownSteps.length > 0) && (decisions.length > 0 || resources.length > 0)" class="task-wave" aria-hidden="true" />
@@ -244,7 +249,7 @@ import { renderChatMarkdown } from '../chat/chatMarkdown'
 import type { ChatPlan } from '../chat/plan'
 import DictationField from '../DictationField.vue'
 import { createBriefEditor, type TaskEdit as BriefEdit } from './taskBriefEditor'
-import { checklistCountWords, checklistItemViews, stepsFolded, stepsHeading, stepsPhase, stepViews, type ChecklistItemView, type StepState } from './taskSteps'
+import { calmSteps, checklistCountWords, checklistItemViews, stepLandedLabel, stepsFolded, stepsHeading, stepsPhase, stepViews, type ChecklistItemView, type StepState } from './taskSteps'
 import TaskMadeSection from './TaskMadeSection.vue'
 
 export type TaskChatState = { label: string; state: TaskState; tone: InboxTone; update: string; agent: 'Claude' | 'Codex' }
@@ -321,7 +326,10 @@ const stepsTitle = computed(() => stepsHeading(phase.value, props.chat?.agent ??
 const steps = computed(() => stepViews({ steps: props.todo.steps, plan: started.value ? props.plan : null, phase: phase.value, tone: props.chat?.tone ?? null }))
 /** Steps nobody ticked on a task that is over: in "What Claude was asked", not a section of their own. */
 const folded = computed(() => stepsFolded(phase.value, steps.value))
-const shownSteps = computed(() => (folded.value ? [] : steps.value))
+/** A long project's milestones: the open ones and the latest few done, until "Show all". */
+const calm = computed(() => calmSteps(steps.value))
+const allSteps = ref(false)
+const shownSteps = computed(() => (folded.value ? [] : allSteps.value ? steps.value : calm.value.shown))
 const askedOpen = ref(false)
 const { todos, tickStep, isSaving, deleteComment } = useTodos()
 
@@ -425,6 +433,7 @@ async function reset(): Promise<void> {
   editor.reset()
   copiedKey.value = ''
   askedOpen.value = false
+  allSteps.value = false
   checklistError.value = ''
   newItem.value = ''
   addingItem.value = false
@@ -826,6 +835,38 @@ defineExpose({ saveText, reset, editNote })
   font-weight: 400;
   line-height: 1.38;
   overflow-wrap: anywhere;
+}
+
+/* The day it landed, after its result and smaller, kept on one line. */
+.task-step-landed {
+  color: var(--text-tertiary);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* "Show all 24": a quiet line under the steps, its words in line with theirs. */
+.task-steps-more {
+  display: inline-flex;
+  min-height: 44px;
+  align-items: center;
+  margin: 2px 0 -10px 32px;
+  color: var(--text-secondary);
+  font-size: 15px;
+  font-weight: 500;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.task-steps-more:focus-visible {
+  border-radius: 8px;
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .task-steps-more:hover {
+    color: var(--text-primary);
+  }
 }
 
 /* Jo's checklist: a rounded box he ticks, as his to-do's row has, then the item and its date. */

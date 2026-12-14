@@ -62,8 +62,11 @@ export type TodoStepStatus = (typeof TODO_STEP_STATUSES)[number]
  * On Jo's own to-do the steps are his checklist instead (stepsAreChecklist), each item ticked by
  * him and due by its date, if it has one. Steps saved before they had a status read as still to
  * do; those saved before they had dates have none.
+ *
+ * `doneAtIso` is when a done step landed: the store stamps it as the step turns done and keeps it
+ * while it stays done (mergeSteps); nobody sends it. Steps done before it was kept have none.
  */
-export type TodoStep = { text: string; status: TodoStepStatus; result?: string; dueAtIso?: string }
+export type TodoStep = { text: string; status: TodoStepStatus; result?: string; dueAtIso?: string; doneAtIso?: string }
 
 /**
  * A step as a chat or a page sends it: its words alone, as steps were before they had a status, or
@@ -134,8 +137,9 @@ export type TodoItem = {
   queued?: TodoQueue
   /**
    * Worked on here: its chat (threadId) is a chat that took the task on itself, with its own
-   * tools, instead of a chat of its own. It is Working until that chat finishes it, whatever else
-   * that chat does meanwhile, and nobody gets [Task] notes about it.
+   * tools, instead of a chat of its own. Until that chat finishes it, it takes that chat's live
+   * state (Working, Needs input, Paused, Failed or Idle; taskStates.ts), and nobody gets [Task]
+   * notes about it.
    */
   runHere?: true
   /** The folder its chat should start in, if one was picked. */

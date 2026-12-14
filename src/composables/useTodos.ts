@@ -282,7 +282,7 @@ function patched(todo: TodoItem, patch: TodoPatch): TodoItem {
     delete next.readyAtIso
     if (!patch.completed && todo.completedAtIso) delete next.headline
   }
-  if (patch.steps !== undefined) next.steps = mergeSteps(todo.steps, patch.steps.map((step) => typeof step === 'string' ? { text: step } : step))
+  if (patch.steps !== undefined) next.steps = mergeSteps(todo.steps, patch.steps.map((step) => typeof step === 'string' ? { text: step } : step), next.updatedAtIso)
   if (patch.updates !== undefined) next.updates = patch.updates.map((update) => ({ ...update, atIso: update.atIso ?? next.updatedAtIso }))
   if (patch.resources !== undefined) next.resources = patch.resources
   if (patch.dismissed) {

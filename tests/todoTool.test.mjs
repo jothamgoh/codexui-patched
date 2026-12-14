@@ -141,10 +141,10 @@ test("a task's chat ticks its steps with update: one alone, with a short result 
 
   assert.equal(await call({ action: 'update', steps: [{ text: 'Compare winter cars for 23 to 30 Jan', status: 'done', result: 'The JR Fit is cheapest, S$419' }, { text: 'Pick the pickup point', status: 'doing' }] }, 'chat-work'), 'Updated: "Book the rental car".')
   assert.deepEqual((await store.list())[0].steps, [
-    { text: 'Compare winter cars for 23 to 30 Jan', status: 'done', result: 'The JR Fit is cheapest, S$419' },
+    { text: 'Compare winter cars for 23 to 30 Jan', status: 'done', result: 'The JR Fit is cheapest, S$419', doneAtIso: '2026-12-12T09:00:00.000Z' },
     { text: 'Pick the pickup point', status: 'doing' },
     { text: 'Book the car once you choose one', status: 'todo' },
-  ], 'the steps it gave changed; the one it left out stays')
+  ], 'the steps it gave changed, the one done landed now; the one it left out stays')
   assert.deepEqual(JSON.parse(await call({ action: 'list' })).todos.map(({ steps, stepsDone }) => [steps, stepsDone]), [[3, 1]])
 
   const refusal = await createTodoTool({ store, publish() {}, readThreadCwd: async () => '/work/app' }).run('chat-work', { action: 'update', steps: [{ text: 'Pick the pickup point', status: 'done', result: 'Listed it with todo_update made' }] }).catch((error) => error.message)
@@ -585,7 +585,7 @@ test('complete saves every field it takes in the same change: the steps ticked o
     made: [{ link: '/work/app/beach-list.md', label: 'Beach day list' }],
   })
   const ready = (await store.list())[0]
-  assert.deepEqual(ready.steps, [{ text: 'Pick the three things you need most', status: 'done', result: 'Sunscreen, water, towel' }])
+  assert.deepEqual(ready.steps, [{ text: 'Pick the three things you need most', status: 'done', result: 'Sunscreen, water, towel', doneAtIso: '2026-12-12T09:00:00.000Z' }])
   assert.deepEqual(ready.updates.map((update) => update.text), ['You asked for three items (chat, 13 Dec)'])
   assert.deepEqual(ready.made.map((entry) => [entry.label, entry.link.target]), [['Beach day list', '/work/app/beach-list.md']])
   assert.equal(ready.headline.text, 'Your three-item beach list is ready')

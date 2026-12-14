@@ -62,8 +62,11 @@ export type TodoStepStatus = (typeof TODO_STEP_STATUSES)[number]
  * On Jo's own to-do the steps are his checklist instead (stepsAreChecklist), each item ticked by
  * him and due by its date, if it has one. Steps saved before they had a status read as still to
  * do; those saved before they had dates have none.
+ *
+ * `doneAtIso` is when a done step landed: the store stamps it as the step turns done and keeps it
+ * while it stays done (mergeSteps); nobody sends it. Steps done before it was kept have none.
  */
-export type TodoStep = { text: string; status: TodoStepStatus; result?: string; dueAtIso?: string }
+export type TodoStep = { text: string; status: TodoStepStatus; result?: string; dueAtIso?: string; doneAtIso?: string }
 
 /**
  * A step as a chat or a page sends it: its words alone, as steps were before they had a status, or

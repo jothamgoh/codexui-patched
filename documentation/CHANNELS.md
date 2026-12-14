@@ -324,16 +324,21 @@ mailbox, headed `[From task "<title>"]`.
 
 ## A task's steps
 
-A task has up to 8 steps, each its words, where it stands (to do, doing, done
-or skipped) and, once done, a short result (`TodoStep` in
+A task has up to 30 steps, each its words, where it stands (to do, doing, done
+or skipped) and, once done, a short result and when it landed (`TodoStep` in
 `src/api/chatTasks.ts`). The task's chat ticks them with `update` as each
 starts and ends: steps it already has, given alone, change alone, and any
-other list replaces them, each keeping the status of a step with the same
-words. Steps saved as words alone read as still to do. The task's page says
-"Suggested steps" before it starts, "What Claude is doing" while it runs, with
-the step at work spinning, and "What Claude did" once it is over, done steps
-ticked with their result in grey. A chat that never ticks them has its
-TodoWrite plan mapped onto them.
+other list replaces them, each keeping the status, result and dates of a step
+with the same words. The store stamps when a step landed (`doneAtIso`, in
+`mergeSteps`) as it turns done, keeps that while it stays done, and drops it
+once the step is anything else; no chat or page sends it. Steps saved as words
+alone read as still to do. The task's page says "Suggested steps" before it
+starts, "What Claude is doing" while it runs, with the step at work spinning,
+and "What Claude did" once it is over, done steps ticked with their result in
+grey and the day each landed beside it ("Mon 14 Dec"). A list longer than 8
+shows its open steps and the latest 3 done, then "Show all 24"
+(`calmSteps`). A chat that never ticks them has its TodoWrite plan mapped onto
+them.
 
 Every chat's tool instructions (`MILESTONES_RULE`) ask it to track a piece of
 work it does over more than a reply or two (a feature, a round of fixes,

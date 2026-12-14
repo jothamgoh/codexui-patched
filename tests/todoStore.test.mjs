@@ -336,15 +336,15 @@ test("a task's steps are live: each has a status and, once done, a result; old s
   // A chat ticks one step off alone: the rest stay as they were.
   const ticked = (await store.update('car', { steps: parseTodoPatch({ steps: [{ text: 'compare  winter cars', status: 'done', result: 'The JR Fit is cheapest, S$419' }] }).steps })).todo
   assert.deepEqual(ticked.steps, [
-    { text: 'Compare winter cars', status: 'done', result: 'The JR Fit is cheapest, S$419' },
+    { text: 'Compare winter cars', status: 'done', result: 'The JR Fit is cheapest, S$419', doneAtIso: ticked.updatedAtIso },
     { text: 'Pick the pickup point', status: 'doing' },
     { text: 'Book the car', status: 'todo' },
-  ], 'matched by its words, whatever the case and spacing')
+  ], 'matched by its words, whatever the case and spacing, and landed as it was ticked')
 
   // A new list replaces the steps; a step with the same words keeps its status and result.
   const replaced = (await store.update('car', { steps: parseTodoPatch({ steps: ['Compare winter cars', 'Book the car at Iiyama'] }).steps })).todo
   assert.deepEqual(replaced.steps, [
-    { text: 'Compare winter cars', status: 'done', result: 'The JR Fit is cheapest, S$419' },
+    { text: 'Compare winter cars', status: 'done', result: 'The JR Fit is cheapest, S$419', doneAtIso: ticked.updatedAtIso },
     { text: 'Book the car at Iiyama', status: 'todo' },
   ])
   const cleared = (await store.update('car', { steps: parseTodoPatch({ steps: [{ text: 'Compare winter cars', status: 'doing', result: '' }] }).steps })).todo
@@ -362,6 +362,58 @@ test("a task's steps are live: each has a status and, once done, a result; old s
   ]) {
     assert.throws(() => parseTodoPatch({ steps }), (error) => error instanceof TodoInputError && message.test(error.message), JSON.stringify(steps))
   }
+})
+
+test('a step says when it landed: stamped as it turns done, kept while it stays done, gone once it is not; no chat or page sets it', async (t) => {
+  const { stateFilePath } = await scratchFile(t)
+  let clock = Date.parse('2026-12-12T01:00:00.000Z')
+  const store = new TodoStore({ stateFilePath, now: () => new Date(clock) })
+  const steps = (todo) => todo.steps.map((step) => [step.text, step.status, step.doneAtIso ?? null])
+  /** Steps as a chat's todo_update or a page sends them, read as the server reads them. */
+  const sent = (list) => parseTodoPatch({ steps: list }).steps
+  const { todo } = await store.create({
+    ...draft('Build the milestones'),
+    suggestedByThreadId: 'chat-1',
+    steps: sent([{ text: 'Write the rule', status: 'done', result: 'Every chat reads it', doneAtIso: '2020-01-01T00:00:00.000Z' }, 'Date each milestone', 'Put it live']),
+  })
+  assert.deepEqual(steps(todo), [['Write the rule', 'done', '2026-12-12T01:00:00.000Z'], ['Date each milestone', 'todo', null], ['Put it live', 'todo', null]], 'done as it was added: landed then, whatever date a chat sent')
+
+  clock = Date.parse('2026-12-13T12:30:00.000Z')
+  const working = (await store.update(todo.id, { steps: sent([{ text: 'Date each milestone', status: 'doing' }]) })).todo
+  assert.deepEqual(steps(working)[1], ['Date each milestone', 'doing', null], 'at work: not landed yet')
+  clock = Date.parse('2026-12-14T02:00:00.000Z')
+  const landed = (await store.update(todo.id, { steps: sent([{ text: 'Date each milestone', status: 'done', result: 'Dates show beside each result' }]) })).todo
+  assert.deepEqual(steps(landed).slice(0, 2), [['Write the rule', 'done', '2026-12-12T01:00:00.000Z'], ['Date each milestone', 'done', '2026-12-14T02:00:00.000Z']])
+
+  clock = Date.parse('2026-12-14T03:00:00.000Z')
+  const again = (await store.update(todo.id, { steps: sent([{ text: 'Date each milestone', status: 'done', result: 'Dates show on the phone' }, { text: 'Write the rule', status: 'done' }]) })).todo
+  assert.deepEqual(steps(again).slice(0, 2), [['Write the rule', 'done', '2026-12-12T01:00:00.000Z'], ['Date each milestone', 'done', '2026-12-14T02:00:00.000Z']], 'ticked again, or given a new result: the first stamp stays')
+  const grown = (await store.update(todo.id, { steps: sent(['Write the rule', 'Date each milestone', 'Check it on the phone', 'Put it live']) })).todo
+  assert.deepEqual(steps(grown).map(([, , doneAtIso]) => doneAtIso), ['2026-12-12T01:00:00.000Z', '2026-12-14T02:00:00.000Z', null, null], 'a milestone added replaces the list, and each landed step keeps its day')
+  assert.deepEqual((await new TodoStore({ stateFilePath }).list())[0].steps, grown.steps, 'kept across a reload')
+
+  const undone = (await store.update(todo.id, { steps: sent([{ text: 'Write the rule', status: 'doing' }, { text: 'Date each milestone', status: 'skipped' }]) })).todo
+  assert.deepEqual(steps(undone).slice(0, 2), [['Write the rule', 'doing', null], ['Date each milestone', 'skipped', null]], 'back at work, or skipped: it has not landed')
+  clock = Date.parse('2026-12-14T05:00:00.000Z')
+  const redone = (await store.update(todo.id, { steps: sent([{ text: 'Write the rule', status: 'done' }]) })).todo
+  assert.equal(redone.steps[0].doneAtIso, '2026-12-14T05:00:00.000Z', 'done again: it landed again, now')
+
+  // Read back from the file: an instant on a done step, nothing on any other.
+  await writeFile(stateFilePath, JSON.stringify({ todos: [storedTodo('stored', {
+    suggestedByThreadId: 'chat-1',
+    steps: [
+      { text: 'Landed', status: 'done', doneAtIso: '2026-12-10T09:00:00+08:00' },
+      { text: 'Still to do', status: 'todo', doneAtIso: '2026-12-10T01:00:00.000Z' },
+      { text: 'Not a date', status: 'done', doneAtIso: 'yesterday' },
+      { text: 'Done before stamps', status: 'done' },
+    ],
+  })] }))
+  assert.deepEqual(steps((await new TodoStore({ stateFilePath }).list())[0]), [
+    ['Landed', 'done', '2026-12-10T01:00:00.000Z'],
+    ['Still to do', 'todo', null],
+    ['Not a date', 'done', null],
+    ['Done before stamps', 'done', null],
+  ])
 })
 
 test('stored briefs drop entries that no longer parse, one by one', async (t) => {

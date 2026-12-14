@@ -1,9 +1,19 @@
 <template>
-  <div class="todo-row" :class="{ 'is-swiping': offset !== 0, 'is-arriving': arriving, 'is-completed': completed && !resting }" :data-repeat="todo.repeat ? (resting ? 'resting' : 'live') : undefined">
-    <div class="todo-row-swipe is-left" :class="{ 'is-shown': offset < 0 }" aria-hidden="true">
-      <X v-if="idea" />
-      <Trash2 v-else />
-      <span>{{ idea ? 'Dismiss' : 'Delete' }}</span>
+  <div ref="rowRef" class="todo-row" :class="{ 'is-swiping': offset !== 0, 'is-arriving': arriving, 'is-completed': completed && !resting }" :data-repeat="todo.repeat ? (resting ? 'resting' : 'live') : undefined">
+    <!-- A left swipe opens the row on Delete, or Dismiss on an idea, as iOS Mail does: only a tap on it acts. -->
+    <div class="todo-row-swipe is-left" :class="[idea ? 'is-dismiss' : 'is-delete', { 'is-shown': offset < 0 }]">
+      <button
+        class="todo-row-action"
+        type="button"
+        :inert="opened !== 'left'"
+        :aria-label="`${idea ? 'Dismiss' : 'Delete'}: ${row.title}`"
+        :data-todo-action="idea ? 'dismiss' : 'delete'"
+        @click="act"
+      >
+        <X v-if="idea" aria-hidden="true" />
+        <Trash2 v-else aria-hidden="true" />
+        <span>{{ idea ? 'Dismiss' : 'Delete' }}</span>
+      </button>
     </div>
     <div class="todo-row-swipe is-right" :class="[completed ? 'is-undone' : 'is-done', { 'is-shown': offset > 0 }]" aria-hidden="true">
       <RotateCcw v-if="completed" />
@@ -12,7 +22,7 @@
     </div>
     <div
       class="todo-row-face"
-      :style="offset !== 0 ? { transform: `translateX(${offset}px)`, transition: 'none' } : undefined"
+      :style="offset !== 0 ? { transform: `translateX(${offset}px)`, transition: dragging ? 'none' : undefined } : undefined"
       @touchstart="gestures.onTouchStart"
       @touchmove="gestures.onTouchMove"
       @touchend="gestures.onTouchEnd"
@@ -107,7 +117,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { Check, FileText, Globe, Hourglass, Image, Lightbulb, Mail, Repeat, RotateCcw, Trash2, X } from '@lucide/vue'
 import type { Channel } from '../../../types/channels'
 import type { MadeItem } from '../../../types/made'
@@ -143,8 +153,9 @@ import TaskChannelTag from './TaskChannelTag.vue'
  * Jo's own jotted to-do have a Start pill that starts it at once; and the newest thing a task made
  * shows as a small card under the row, joined to its glyph by a thread, that opens its preview.
  * Rows name no chat: who and which chat are on the task's page. A tap or a long press opens the
- * task; a swipe to the left deletes it, or dismisses an idea, which resolves it as Dismissed with
- * Undo; a swipe to the right ticks it off, which clears a result waiting for review.
+ * task. A swipe to the right ticks it off at once, which clears a result waiting for review. A swipe
+ * to the left never acts by itself: it opens the row on Delete, or Dismiss on an idea, and only a
+ * tap on that button deletes it, or resolves the idea as Dismissed with Undo.
  */
 const props = withDefaults(defineProps<{
   row: Pick<TaskRow, 'title' | 'state' | 'stateLabel' | 'update' | 'unread'>
@@ -169,8 +180,9 @@ const emit = defineEmits<{
   (event: 'details'): void
   (event: 'toggle'): void
   (event: 'start'): void
+  /** Delete, tapped on a row a left swipe opened. */
   (event: 'delete'): void
-  /** A left swipe on an idea: it is dismissed, not deleted. */
+  /** Dismiss, in Delete's place on an idea: it is dismissed, not deleted. */
   (event: 'dismiss'): void
   (event: 'openMade'): void
 }>()
@@ -251,18 +263,25 @@ const madeIcon = computed(() => {
   return preview === 'image' || preview === 'svg' ? Image : FileText
 })
 
+const rowRef = ref<HTMLElement | null>(null)
 const gestures = useRowGestures({
   canLongPress: () => !props.saving,
   // Between runs a repeating task has nothing to tick off: its runs reopen it and its chat finishes it.
   canSwipe: (direction) => !props.saving && !(resting.value && direction === 'right'),
   onLongPress: () => emit('details'),
-  onSwipe: (direction) => {
-    if (direction === 'right') emit('toggle')
-    else if (idea.value) emit('dismiss')
-    else emit('delete')
-  },
+  // Done or Not done at once: frequent, and as easily undone.
+  onSwipe: (direction) => { if (direction === 'right') emit('toggle') },
+  // A slip of the thumb must never delete a task, and with it stop its chat: the left swipe only opens the row.
+  holdOpen: { ways: ['left'], row: rowRef },
 })
-const offset = gestures.offset
+const { offset, dragging, opened } = gestures
+
+/** The button a left swipe shows: Delete, or Dismiss on an idea. */
+function act(): void {
+  gestures.reset()
+  if (idea.value) emit('dismiss')
+  else emit('delete')
+}
 
 function onClick(): void {
   if (gestures.swallowsClick()) return
@@ -300,6 +319,7 @@ function onClick(): void {
   }
 }
 
+/* Both ways' backgrounds fill the row, so neither takes a touch: only the Delete button does. */
 .todo-row-swipe {
   position: absolute;
   inset: 0;
@@ -309,6 +329,7 @@ function onClick(): void {
   font-size: 15px;
   font-weight: 600;
   opacity: 0;
+  pointer-events: none;
   transition: opacity 120ms ease;
 }
 
@@ -316,11 +337,50 @@ function onClick(): void {
   opacity: 1;
 }
 
+/* Behind the row as a left swipe opens it: Delete in red, or Dismiss in grey, at the edge it opens from. */
 .todo-row-swipe.is-left {
   justify-content: flex-end;
-  padding-right: 20px;
-  background: color-mix(in srgb, var(--status-danger) 22%, var(--inbox-bg, var(--content-bg)));
-  color: var(--status-danger);
+}
+
+.todo-row-swipe.is-delete {
+  background: var(--status-danger);
+  color: #fff;
+}
+
+.todo-row-swipe.is-dismiss {
+  background: var(--surface-active);
+  color: var(--text-primary);
+}
+
+/* Full height, as wide as the row opens (OPEN_WIDTH in rowGesture.ts). */
+.todo-row-action {
+  display: inline-flex;
+  width: 88px;
+  flex: none;
+  flex-direction: column;
+  align-items: center;
+  align-self: stretch;
+  justify-content: center;
+  gap: 4px;
+  color: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  pointer-events: auto;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.todo-row-action:active {
+  background: rgba(0, 0, 0, 0.12);
+}
+
+.todo-row-action:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -5px;
+}
+
+.todo-row-swipe .todo-row-action svg {
+  width: 20px;
+  height: 20px;
 }
 
 .todo-row-swipe.is-right {

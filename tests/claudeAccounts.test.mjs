@@ -854,6 +854,25 @@ test('another chat\'s switch does not count as recovery when it landed on a used
   f.manager.dispose()
 })
 
+test('a stopped chat moves to an account past the switching threshold rather than wait beside it', async () => {
+  const f = await fixture()
+  const used = (number, fiveHour, sevenDay) => ({ ...rows(1)[number - 1], usage: { fiveHour: { pct: fiveHour }, sevenDay: { pct: sevenDay } } })
+  // Account 2 was left at 96% by the switch at 90%; account 3 has a fresh 5-hour window and 92% of its week used.
+  f.setRows([used(1, 100, 40), used(2, 96, 30), used(3, 0, 92)])
+  assert.deepEqual(await f.manager.recoverFromLimit(1, [1]), { kind: 'ready', accountNumber: 3 }, 'the one with the most room')
+  f.manager.dispose()
+
+  const g = await fixture()
+  g.setRows([used(1, 100, 40), used(2, 96, 30), used(3, 20, 50)])
+  assert.deepEqual(await g.manager.recoverFromLimit(1, [1]), { kind: 'ready', accountNumber: 3 }, 'an account under the threshold still comes first')
+  g.manager.dispose()
+
+  const h = await fixture()
+  h.setRows([used(1, 100, 40), used(2, 100, 30), used(3, 0, 100)])
+  assert.equal((await h.manager.recoverFromLimit(1, [1])).reason, 'no-account', 'a used-up account is never a target')
+  h.manager.dispose()
+})
+
 test('recovery says why no account could take over, without naming an email', async () => {
   const f = await fixture()
   const resetsAt = new Date(f.now() + 60 * 60_000).toISOString()
@@ -867,7 +886,7 @@ test('recovery says why no account could take over, without naming an email', as
   const recovery = await f.manager.recoverFromLimit(1, [1])
   assert.equal(recovery.kind, 'blocked')
   assert.equal(recovery.reason, 'no-account')
-  assert.equal(recovery.detail, `no account below 90%: account 2 100% used, resets ${resetsAt}; account 3 needs sign-in; account 4 switched off; account 5 no usable reading (unavailable, http-429)`)
+  assert.equal(recovery.detail, `no other account has room: account 2 100% used, resets ${resetsAt}; account 3 needs sign-in; account 4 switched off; account 5 no usable reading (unavailable, http-429)`)
   assert.doesNotMatch(recovery.detail, /@/u)
   f.manager.dispose()
 })
@@ -959,7 +978,7 @@ test('the log says why a chat waits at a usage limit, and when', { timeout: 15_0
   await until(() => logged.length > 0)
   const line = logged[0]
   assert.match(line, new RegExp(`^\\[claude-backend\\] Claude session ${session} stopped at a usage limit on account 1 at `, 'u'))
-  assert.match(line, /and waits: no account below 90%: account 2 switched off; account 3 switched off\. CodexUI continues it once an account has usage\.$/u)
+  assert.match(line, /and waits: no other account has room: account 2 switched off; account 3 switched off\. CodexUI continues it once an account has usage\.$/u)
   const stoppedAt = Date.parse(/ at (\S+) and waits/u.exec(line)[1])
   assert.ok(stoppedAt >= before && stoppedAt <= Date.now(), 'the service log has no times of its own')
   await f.done()

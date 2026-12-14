@@ -186,8 +186,8 @@ Control replies stay marked as running here while they are busy or waiting for
 input. A manual selection takes priority and holds for at least five minutes. If
 every account is unavailable, the UI says so. Failed replies are never
 automatically replayed, except when Claude returns its explicit session-limit
-error. CodexUI then selects the enabled account with the most available quota
-and switches at once, without waiting for other Claude work such as background
+error. CodexUI then selects the enabled account with the most available quota,
+even one past the Auto switch threshold, and switches at once, without waiting for other Claude work such as background
 tasks: every Claude process shares the exhausted login, so waiting cannot help.
 Only an in-progress Claude sign-in delays the switch. The same immediate switch
 happens when fresh usage shows the active account at 100%, even if no reply has

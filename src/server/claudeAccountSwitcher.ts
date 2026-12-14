@@ -335,11 +335,16 @@ export class ClaudeAccountSwitcher {
     return active && (this.bindingUsedPercent(active) ?? 0) >= 100 ? active.number : null
   }
 
+  /**
+   * The account a stopped chat moves to: the emptiest one with any room, even past the switching
+   * threshold. The threshold is for leaving an account early; with a chat already stopped, the
+   * other choice is waiting hours beside an account at 92%.
+   */
   private bestRecoveryAccount(excludedAccountNumbers: ReadonlySet<number>): ClaudeSavedAccount | null {
     const candidates = (this.cached?.accounts ?? []).flatMap((account) => {
       if (account.active || account.disabled || excludedAccountNumbers.has(account.number)) return []
       const bindingUsedPercent = this.bindingUsedPercent(account)
-      return bindingUsedPercent !== null && bindingUsedPercent < this.threshold ? [{ account, bindingUsedPercent }] : []
+      return bindingUsedPercent !== null && bindingUsedPercent < 100 ? [{ account, bindingUsedPercent }] : []
     })
     candidates.sort((left, right) => left.bindingUsedPercent - right.bindingUsedPercent || left.account.number - right.account.number)
     return candidates[0]?.account ?? null
@@ -418,11 +423,11 @@ export class ClaudeAccountSwitcher {
     if (activeAccountNumber !== null) excludedAccountNumbers.add(activeAccountNumber)
     const target = this.bestRecoveryAccount(excludedAccountNumbers)
     if (!target) {
-      this.notice = 'Claude reached its limit, but no enabled saved account below the switching threshold is ready.'
+      this.notice = 'Claude reached its limit, and no other enabled saved account has usage left.'
       this.resolveLimitRecoveries({
         kind: 'blocked',
         reason: 'no-account',
-        detail: `no account below ${String(this.threshold)}%: ${this.describeOtherAccounts(excludedAccountNumbers)}`,
+        detail: `no other account has room: ${this.describeOtherAccounts(excludedAccountNumbers)}`,
       })
       return
     }

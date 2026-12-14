@@ -286,7 +286,7 @@ test('Claude chats get the same tool, with the instructions in its description',
   const claudeTool = createClaudeTodoTool(tool)
 
   assert.equal(claudeTool.name, 'todo_update')
-  assert.match(claudeTool.description, /Every task is the user's: work they asked for \(one task per ask\), something only they can do, or an idea they'd want for their own life or work\./u)
+  assert.match(claudeTool.description, /Every task is the user's: work they asked for \(one task per piece of work\), something only they can do, or an idea they'd want for their own life or work\./u)
   assert.match(claudeTool.description, /Never add one for your own steps, fixes, tests, checks or follow-ups/u)
   assert.match(claudeTool.description, /tell the user which date you chose/u)
   assert.match(claudeTool.description, /add puts an idea on their list for them to start, or with userDoes: true their own to-do/u)
@@ -440,6 +440,27 @@ test("the tool tells chats to list before adding, that tasks are the user's, and
   }
   assert.match(TODO_DYNAMIC_TOOL_SPEC.inputSchema.properties.todoId.description, /complete, reopen, update and repeat can leave it out to act on the task this chat was started as/u)
   assert.match(TODO_DYNAMIC_TOOL_SPEC.description, /message sends a follow-up to a started task's chat once it is not replying/u)
+})
+
+test("every chat, Claude or Codex, reads the milestone rule: one task per piece of work it does here, whose steps are milestones the user would recognise, within the rules that tasks are the user's", async () => {
+  const claudeTool = createClaudeTodoTool({ run: async () => '', description: async () => TODO_DYNAMIC_TOOL_SPEC.description })
+  const read = [
+    ['the instructions', TODO_TOOL_INSTRUCTIONS],
+    ['a Claude chat', claudeTool.description],
+    ['a Claude chat, each reply', await claudeTool.describe()],
+    ['a Codex chat', withCodexChatTools({}).developerInstructions],
+  ]
+  for (const [who, text] of read) {
+    assert.match(text, /When the user asks for a piece of work you'll do in this chat over more than a reply or two, such as a feature, a round of fixes or research, track it as one task: start it with here: true, named for their outcome in plain words\./u, `${who}: the work is one task, in the chat that does it`)
+    assert.match(text, /Its steps are milestones they'd recognise, such as built, checked and live, not your working steps: tick each done with a plain result as it lands, add milestones as the work grows, and keep the headline on the latest\./u, `${who}: milestones, not working steps`)
+    assert.match(text, /A later ask toward the same outcome is a new milestone on that task, reopened first if it was ready or done; a different outcome is its own task, with separate: true\./u, `${who}: a later ask`)
+    assert.match(text, /Mark it ready with complete only when there's something to try or sign off\. Never add a task per message, step or quick question\./u, `${who}: ready only with something to see; never a task per message`)
+    // It refines the rules that tasks are the user's and a chat's own steps go in its task; it replaces neither.
+    assert.match(text, /Tasks are the user's, not yours/u, who)
+    assert.match(text, /While this chat works on a task, its steps, checks and follow-ups go in that task's steps and updates/u, who)
+  }
+  assert.match(TODO_DYNAMIC_TOOL_SPEC.description, /work they asked for \(one task per piece of work\)/u, 'a later ask toward the same outcome is no new task')
+  assert.match(TODO_DYNAMIC_TOOL_SPEC.description, /Never add one for your own steps, fixes, tests, checks or follow-ups/u)
 })
 
 test("a chat working on a task can't add or start another unless it says the new one is separate, so its own steps stay in its task", async (t) => {

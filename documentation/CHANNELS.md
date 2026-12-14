@@ -335,6 +335,15 @@ the step at work spinning, and "What Claude did" once it is over, done steps
 ticked with their result in grey. A chat that never ticks them has its
 TodoWrite plan mapped onto them.
 
+Every chat's tool instructions (`MILESTONES_RULE`) ask it to track a piece of
+work it does over more than a reply or two (a feature, a round of fixes,
+research) as one task, worked on here with `start` and `here: true`, named for
+the user's outcome. Its steps are milestones the user would recognise (built,
+checked, live), each ticked done with a plain result as it lands, with more
+added as the work grows and the line on the latest. A later ask toward the same
+outcome is a new milestone on it; a different outcome is its own task
+(`separate: true`). Never a task per message, step or quick question.
+
 ## Finishing a task
 
 A task a chat suggested or started ends its brief by asking that chat to finish

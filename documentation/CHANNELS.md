@@ -316,9 +316,7 @@ The task waits in Later and comes back at its time as it was, with a dot until
 opened; the ⋯ then says when it comes back, to change it or bring it back now.
 Finishing or starting it, or a new reply in its chat, ends Not yet. PATCH
 `/codex-api/todos/:id` takes `snoozedUntilIso` (null brings it back), and
-`todo_update update` takes `notYet`, only when the user asks. A left swipe on an
-idea dismisses it (`dismissed: true`): it is done, under Resolved, and a chat
-adding it again within 30 days gets it back.
+`todo_update update` takes `notYet`, only when the user asks.
 
 Before a task starts (and between a repeat's runs), its page has "Add a comment"
 with the mic. Comments (`POST /codex-api/todos/:id/comments { text }`, `DELETE
@@ -327,6 +325,31 @@ the brief in their own block, and win over the note and steps; at most 50, none
 ever dropped, and no chat writes one. On a task worked on in another chat, the
 field says "Add a reply", and the comment also reaches that chat through the
 mailbox, headed `[From task "<title>"]`.
+
+### Swipes on a row
+
+On a phone, a task's row answers to touch as a row in iOS Mail does
+(`src/utils/rowGesture.ts`):
+
+- A swipe to the right ticks the task off, or brings a done one back, as the
+  finger lifts: it's frequent, and as easily undone.
+- A swipe to the left never acts by itself. Past the threshold the row rests
+  open on Delete, or Dismiss on an idea, and only a tap on that button acts. A
+  tap on the open row closes it without opening the task, as do a swipe back, a
+  touch anywhere else and another row opening, so one row is open at a time.
+- A long press opens the task's details.
+- Delete takes the row off the list at once and leaves "Deleted “…” · Undo" at
+  the foot for 6 seconds. The server hears of it, which stops and archives a
+  started task's own chat, only once that note runs out, another delete, dismiss
+  or answer takes the note, or Tasks closes. Undo brings the row back with nothing
+  sent (`src/components/content/tasks/useTasksUndo.ts`). The trash button on a
+  task's page asks for a second tap instead.
+- Dismiss makes an idea done as Dismissed (`dismissed: true`), with the same
+  Undo: it goes under Resolved, and a chat adding it again within 30 days gets
+  it back.
+
+Rows in Chats still act as the finger lifts: a swipe to the left archives the
+chat, with Undo, and one to the right pins it.
 
 ## A task's steps
 
@@ -362,8 +385,9 @@ it with `todo_update complete` (its own task needs no `todoId`), and to reply
 with the result itself, never the list's bookkeeping; `complete` answers
 "Finished …" and says nothing of the list. From the chat
 working on the task, that leaves it Ready for review, with a line saying what's
-ready, until the user clears it with ✓ or a swipe; `review: false` closes a
-chore with nothing to look at at once, as `complete` from any other chat does.
+ready, until the user clears it with ✓ or a swipe to the right; `review: false`
+closes a chore with nothing to look at at once, as `complete` from any other
+chat does.
 `complete` takes everything `update` takes, so a chat ticks off its last steps,
 adds updates and lists what it made in the same call, and all of it is saved
 with the finish. Every action refuses a field it doesn't take, before anything

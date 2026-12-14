@@ -7,11 +7,17 @@ import { clockWords, formatDay, formatWhen } from './relativeTime'
  * button), the watch and the page all read the texts here, so none of them can drift apart.
  */
 
+/**
+ * What a usage limit did to a chat, and what to do about it: the limit retires the chat's process,
+ * which stops its background tasks and helpers, and nothing else brings them back.
+ */
+const AFTER_LIMIT = 'A usage limit stopped this session; restart any background task or helper that is still needed. Do not redo work that is already done.'
+
 /** Sent to a Claude chat once its usage limit resets, by CodexUI or by Jo's Continue button. */
-export const LIMIT_CONTINUE_TEXT = 'Continue where you left off. Do not redo work that is already done.'
+export const LIMIT_CONTINUE_TEXT = `Continue where you left off. ${AFTER_LIMIT}`
 
 /** Sent to a Claude chat that stopped at a usage limit, once another Claude account has taken over. */
-export const SWITCH_CONTINUE_TEXT = 'Continue where you left off on another Claude account. Do not redo work that is already done.'
+export const SWITCH_CONTINUE_TEXT = `Continue where you left off on another Claude account. ${AFTER_LIMIT}`
 
 /**
  * Sent to each chat a restart interrupted. Names no app: the chat is usually working in another
@@ -25,8 +31,15 @@ export const CONTINUED_AFTER_RESTART = 'Continued after a restart'
 /** The switch line as the second half of "Hit the 5-hour limit · switched to another Claude account and continued". */
 const SWITCHED_AND_CONTINUED = `${CONTINUED_AFTER_SWITCH.charAt(0).toLowerCase()}${CONTINUED_AFTER_SWITCH.slice(1)}`
 
-/** Earlier wordings, still in older chats. */
+/**
+ * Earlier wordings, still in older chats. The first limit text was sent after a switch and after
+ * a reset alike, so it keeps the line it always had.
+ */
+const EARLIER_LIMIT_TEXTS = [
+  'Continue where you left off. Do not redo work that is already done.',
+]
 const EARLIER_SWITCH_TEXTS = [
+  'Continue where you left off on another Claude account. Do not redo work that is already done.',
   'Continue where you left off. The previous Claude account reached its session limit, so CodexUI switched to another saved account. Do not repeat work that is already complete.',
   'Continue where you left off. The previous session hit its usage limit, so it switched to another account. Do not redo work that is already done.',
 ]
@@ -42,7 +55,7 @@ const RESTART_HEAD = RESTART_CONTINUE_TEXT.slice(0, RESTART_CONTINUE_TEXT.indexO
 export function continueNote(text: string): string | null {
   const said = text.trim()
   if (said === SWITCH_CONTINUE_TEXT || EARLIER_SWITCH_TEXTS.includes(said)) return CONTINUED_AFTER_SWITCH
-  if (said === LIMIT_CONTINUE_TEXT) return CONTINUED_AFTER_LIMIT
+  if (said === LIMIT_CONTINUE_TEXT || EARLIER_LIMIT_TEXTS.includes(said)) return CONTINUED_AFTER_LIMIT
   if (said.startsWith(RESTART_HEAD) || EARLIER_RESTART_TEXTS.includes(said)) return CONTINUED_AFTER_RESTART
   return null
 }

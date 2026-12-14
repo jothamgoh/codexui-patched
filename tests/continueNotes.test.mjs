@@ -44,6 +44,8 @@ test("CodexUI's continue messages read as a quiet line, in every wording chats s
     'CodexUI restarted while you were working, which stopped your last reply or background tasks. Continue where you left off, and restart any background task that was still needed.',
     'Your session was interrupted by a restart, which stopped your last reply or any background tasks. Continue where you left off, and restart any background task that was still needed.',
   ]) assert.equal(continueNote(earlier), CONTINUED_AFTER_RESTART, earlier)
+  assert.equal(continueNote('Continue where you left off. Do not redo work that is already done.'), CONTINUED_AFTER_LIMIT, 'the first limit wording')
+  assert.equal(continueNote('Continue where you left off on another Claude account. Do not redo work that is already done.'), CONTINUED_AFTER_SWITCH)
   // Jo's own words stay his, even close ones.
   for (const words of ['Continue where you left off, please', 'Continue where you left off.', 'Do not redo work that is already done.', '']) {
     assert.equal(continueNote(words), null, words)
@@ -75,6 +77,17 @@ test('a reset in a zone other than the reader’s keeps its zone, and notices th
     'The 5-hour limit is how much you can use in five hours. You hit it at 2:13 PM.',
     "I think you've hit your 5-hour limit · resets 4pm",
   ]) assert.equal(stop(reply), null, reply)
+})
+
+test('a chat continued after a limit is told to bring back the helpers the limit stopped', () => {
+  assert.equal(LIMIT_CONTINUE_TEXT, 'Continue where you left off. A usage limit stopped this session; restart any background task or helper that is still needed. Do not redo work that is already done.')
+  assert.equal(SWITCH_CONTINUE_TEXT, 'Continue where you left off on another Claude account. A usage limit stopped this session; restart any background task or helper that is still needed. Do not redo work that is already done.')
+  for (const text of [LIMIT_CONTINUE_TEXT, SWITCH_CONTINUE_TEXT, RESTART_CONTINUE_TEXT]) {
+    assert.match(text, /^Continue where you left off/u)
+    assert.match(text, /restart any background task/u, 'as after a restart')
+    assert.doesNotMatch(text, /CodexUI/u, 'the chat is usually working in another project')
+    assert.ok(text.length <= 200, 'short')
+  }
 })
 
 test('a limit and the switch that followed it read as one line, and a real wait as two', () => {

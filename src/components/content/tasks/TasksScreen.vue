@@ -102,8 +102,8 @@
               @details="openTodo(entry.row)"
               @toggle="void toggleTodo(entry.row)"
               @start="void startNow(entry.row)"
-              @delete="void deleteTodo(entry.row)"
-              @dismiss="void dismissTodo(entry.row)"
+              @delete="deleteTodo(entry.row)"
+              @dismiss="dismissTodo(entry.row)"
               @open-made="openMade(entry.row)"
             />
             <InboxRow
@@ -220,6 +220,7 @@ import AddTodoField from './AddTodoField.vue'
 import { taskComposerPlaceholder } from './taskComposer'
 import { tasksEmptyState } from './tasksEmpty'
 import TodoRow from './TodoRow.vue'
+import { useTasksUndo } from './useTasksUndo'
 
 /**
  * Duet's Tasks screen for the channel Jo is in: its title is the channel filter ("All channels ▾"
@@ -231,7 +232,8 @@ import TodoRow from './TodoRow.vue'
  * is left out. With nothing that needs him, the list says so calmly first. "Add a task…" sits at the foot. Each row says its own state, and a
  * task's newest page, document or picture shows as a small card under it, which opens its preview.
  * Rows open the task (its conversation once started, its page before) or a card's sheet; an idea's
- * Start starts it at once; a decision can be answered from its row, with a few seconds to undo.
+ * Start starts it at once; a decision can be answered from its row, and a task deleted or an idea
+ * dismissed from it, each with a few seconds to undo (useTasksUndo).
  * `/#/tasks?card=<id>`, a card's push, opens that card's sheet here, and `?channel=<id>` that
  * channel's tasks.
  */
@@ -267,8 +269,10 @@ function readFolds(): Record<TaskFold, boolean> {
 
 const route = useRoute()
 const router = useRouter()
-const { todos, loaded: todosLoaded, arrivedIds, isSaving, isStarting, startTask: startTodoNow, updateTodo, removeTodo, refresh: refreshTodos } = useTodos()
+const { todos, loaded: todosLoaded, arrivedIds, isSaving, isStarting, startTask: startTodoNow, updateTodo, refresh: refreshTodos } = useTodos()
 const inboxCards = useInboxCards()
+/** The note at the foot, with Undo: a decision answered, an idea dismissed or a task deleted on its row. */
+const { offer: undoOffer, deletingId, deleteLater, dismiss, choose, undo, expire: onUndoExpired } = useTasksUndo(failed)
 const { openTask, openTaskPage } = useTaskPage()
 const taskStates = useTaskStates()
 const taskSeen = useTaskSeen()
@@ -315,9 +319,9 @@ const chatStatus = computed(() => {
   return chatStatusReader({ ...base, lookedUpOutcomes: lookedUpOutcomes.value })
 })
 
-/** What buildTasks reads, but the scope. */
+/** What buildTasks reads, but the scope. A task deleted on its row is left out while its Undo lasts. */
 const tasksInput = computed(() => ({
-  todos: todos.value,
+  todos: deletingId.value ? todos.value.filter((todo) => todo.id !== deletingId.value) : todos.value,
   cards: inboxCards.items.value,
   openedCardIds: inboxCards.openedIds.value,
   seenKeys: taskSeen.seenKeys.value,
@@ -450,21 +454,6 @@ async function focusComposer(): Promise<void> {
   screenRef.value?.querySelector<HTMLElement>('.add-todo [data-dictation-target]')?.focus()
 }
 
-/** An idea just dismissed from its row, which Undo brings back. */
-const dismissed = ref<{ todoId: string; title: string } | null>(null)
-
-/** The undo at the foot, for a few seconds: a decision answered from its row, else an idea just dismissed. */
-const undoOffer = computed(() => {
-  const waiting = inboxCards.waitingAnswer.value
-  if (waiting) return { id: `card:${waiting.id.toString()}`, message: waiting.message }
-  return dismissed.value ? { id: `dismissed:${dismissed.value.todoId}`, message: `Dismissed “${dismissed.value.title}”` } : null
-})
-
-function onUndoExpired(): void {
-  if (inboxCards.waitingAnswer.value) inboxCards.sendWaitingAnswer()
-  else dismissed.value = null
-}
-
 watch(() => inboxCards.inlineError.value, (message) => { if (message) error.value = message })
 
 function clearError(): void {
@@ -510,31 +499,15 @@ function openCard(id: string): void {
 }
 
 function chooseOption(row: TaskRow, option: string): void {
-  if (row.card?.item.status === 'open') inboxCards.chooseLater(row.card.item, option)
+  if (row.card?.item.status === 'open') choose(row.card.item, option)
 }
 
-function undo(): void {
-  const waiting = inboxCards.waitingAnswer.value
-  if (waiting) {
-    inboxCards.undoWaitingAnswer(waiting.id)
-    return
-  }
-  const gone = dismissed.value
-  dismissed.value = null
-  if (gone) void updateTodo(gone.todoId, { completed: false }).catch((cause: unknown) => failed(cause, 'Couldn’t bring the idea back'))
-}
-
-/** ✕ on an idea: done, as Dismissed, under Resolved, with a few seconds to undo; never deleted. */
-async function dismissTodo(row: TaskRow): Promise<void> {
+/** Dismiss on an idea's row: done, as Dismissed, under Resolved, with a few seconds to undo; never deleted. */
+function dismissTodo(row: TaskRow): void {
   const todo = row.todo?.item
   if (!todo) return
   error.value = ''
-  try {
-    await updateTodo(todo.id, { dismissed: true })
-    dismissed.value = { todoId: todo.id, title: row.title }
-  } catch (cause) {
-    failed(cause, 'Couldn’t dismiss the idea')
-  }
+  void dismiss(todo.id, row.title)
 }
 
 /** Ticks a task off, or brings it back. Its chat stays as it is. */
@@ -562,15 +535,12 @@ async function startNow(row: TaskRow): Promise<void> {
   }
 }
 
-async function deleteTodo(row: TaskRow): Promise<void> {
+/** Delete on a row: the task leaves the list at once with Undo, and is deleted once that has gone. */
+function deleteTodo(row: TaskRow): void {
   const todo = row.todo?.item
   if (!todo) return
   error.value = ''
-  try {
-    await removeTodo(todo.id)
-  } catch (cause) {
-    failed(cause, 'Couldn’t delete the task')
-  }
+  deleteLater(todo.id, row.title)
 }
 
 /**

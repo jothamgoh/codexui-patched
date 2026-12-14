@@ -155,7 +155,8 @@ import TaskChannelTag from './TaskChannelTag.vue'
  * Rows name no chat: who and which chat are on the task's page. A tap or a long press opens the
  * task. A swipe to the right ticks it off at once, which clears a result waiting for review. A swipe
  * to the left never acts by itself: it opens the row on Delete, or Dismiss on an idea, and only a
- * tap on that button deletes it, or resolves the idea as Dismissed with Undo.
+ * tap on that button deletes the task or resolves the idea as Dismissed, each with a few seconds to
+ * undo (useTasksUndo).
  */
 const props = withDefaults(defineProps<{
   row: Pick<TaskRow, 'title' | 'state' | 'stateLabel' | 'update' | 'unread'>

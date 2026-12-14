@@ -20,15 +20,15 @@
 
 <script setup lang="ts">
 import { onBeforeUnmount, watch } from 'vue'
+import { UNDO_NOTE_MS } from '../../../utils/inboxCards'
 
-/** How long the offer stays, and the least it has left once the pointer or focus moves away. */
-const UNDO_MS = 6000
+/** The least the offer has left once the pointer or focus moves away. */
 const RESUME_MS = 1500
 
 /**
  * The note a change leaves at the foot of the inbox, such as "Marked 19 chats done · Undo" or
  * "Chose “Postgres” · Undo", for a few seconds. It waits while the pointer or keyboard focus is
- * on it; an answer it offers to undo is sent on time regardless, and the note goes with it.
+ * on it; an answer or a delete it offers to undo is sent on time regardless, and the note goes with it.
  */
 const props = defineProps<{ offer: { id: number | string; message: string } | null }>()
 
@@ -40,7 +40,7 @@ const emit = defineEmits<{
 
 let timer: ReturnType<typeof setTimeout> | null = null
 let deadline = 0
-let remaining = UNDO_MS
+let remaining = UNDO_NOTE_MS
 
 function stop(): void {
   if (timer) clearTimeout(timer)
@@ -70,7 +70,7 @@ function resume(): void {
 
 watch(() => props.offer?.id, (id) => {
   stop()
-  remaining = UNDO_MS
+  remaining = UNDO_NOTE_MS
   if (id !== undefined) run()
 }, { immediate: true })
 

@@ -208,6 +208,9 @@ export function plainInboxHeadline(headline: string): string {
 
 // --- Answers tapped in the list --------------------------------------------------------
 
+/** How long the note at the foot of a list offers Undo (InboxUndoToast); a task deleted from its row is sent then. */
+export const UNDO_NOTE_MS = 6000
+
 /** How long an answer tapped in the list waits, with Undo on offer, before it is sent. */
 export const INLINE_ANSWER_UNDO_MS = 5000
 

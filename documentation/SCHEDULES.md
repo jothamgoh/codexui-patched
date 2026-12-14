@@ -48,7 +48,15 @@ at the times set in the channel's sheet, and the chat says in one line what
 needs Jo. The digest groups the tasks and cards by the Tasks list's names (Needs
 input, Ready for review, Due today or overdue, Back today, what finished since
 the last check-in, In progress, Suggested) and ends with the open ones due after
-today (Later), soonest first; a task put off until later is left out. A run in a
+today (Later), soonest first; a task put off until later is left out. Apart from
+those groups it lists the milestones each task reached since the last check-in
+(the last 24 hours on a first run), whatever the task's state, done since
+included: each step its chat ticked done since then (`doneAtIso`), with when it
+landed and what came of it, the latest 5 a task; ticks on Jo's own checklist
+aren't milestones. A task a coding chat works on has no channel, so it lands in
+Everything's. The reply tells them in a line or two as what got built or
+launched, never a state, and leads with them when nothing needs Jo, so a
+check-in with milestones always says something. A run in a
 repeating task's own chat gets the comments written since its last run. It ships
 off; Run now works either way. A check-in that finds nothing sends no push.
 Jo's own words on what it should cover ("Include my calendar; skip job

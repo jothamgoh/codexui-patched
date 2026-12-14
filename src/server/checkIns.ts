@@ -1,4 +1,4 @@
-import type { TodoItem } from '../api/chatTasks'
+import type { TodoItem, TodoStep } from '../api/chatTasks'
 import type { ReasoningEffort } from '../types/codex'
 import { EVERYTHING_CHANNEL_ID, type Channel } from '../types/channels'
 import type { ChannelCheckIn } from '../types/checkIns'
@@ -60,6 +60,8 @@ const FIRST_CHECK_IN_WINDOW_MS = 24 * 60 * 60_000
 /** Rows one group of the digest lists; the rest are counted. */
 const GROUP_ROWS = 8
 const REPLY_EXCERPT_LENGTH = 300
+/** A task's milestones the digest tells, the latest; the earlier ones since are counted. */
+const MILESTONES_PER_TASK = 5
 
 /** The morning brief's first look at mail and the calendar, before any brief has run. */
 const FIRST_LOOK = [
@@ -194,9 +196,20 @@ function errorMessage(error: unknown): string {
 /**
  * The digest's groups, by the names the Tasks list uses (taskStates.ts): Needs input, Ready for
  * review, Due today or overdue, Back today (put off until today), what finished or failed since the
- * last check-in, In progress, Suggested, and Later (due later).
+ * last check-in, the milestones that landed since then, In progress, Suggested, and Later (due later).
  */
-type GroupKey = 'needs' | 'ready' | 'due' | 'back' | 'since' | 'progress' | 'suggested' | 'later'
+type GroupKey = 'needs' | 'ready' | 'due' | 'back' | 'since' | 'milestones' | 'progress' | 'suggested' | 'later'
+
+/**
+ * The milestones a task's chat ticked done after `sinceMs`, oldest first: its steps that landed
+ * then (TodoStep.doneAtIso). None on the user's own checklist, whose ticks are their own doing.
+ */
+export function milestonesSince(todo: TodoItem, sinceMs: number): TodoStep[] {
+  if (stepsAreChecklist(todo)) return []
+  return todo.steps
+    .filter((step) => step.status === 'done' && Date.parse(step.doneAtIso ?? '') > sinceMs)
+    .sort((left, right) => Date.parse(left.doneAtIso ?? '') - Date.parse(right.doneAtIso ?? ''))
+}
 
 /** A row of the digest and where it sorts in its group: by each number in turn, smallest first. */
 type Row = { sortBy: number[]; line: string }
@@ -212,7 +225,9 @@ function bySortKeys(left: Row, right: Row): number {
 /**
  * The check-in's message after its [Check-in] head: when it was due, what the channel has now, in
  * groups by what each needs from the user (each task in one group, linked as a reply links it),
- * then how to reply. Everything's, the morning brief, tells every channel, grouped by channel:
+ * with the milestones its tasks reached since the last check-in, whatever their state, which the
+ * reply tells as what got built or launched; then how to reply. Everything's, the morning brief,
+ * tells every channel, grouped by channel:
  * its own first, then each channel under it, one line for a channel that checks in by itself.
  * It also has the chat read mail and the calendar, a first look when no check-in has run before
  * and only what's new after that. Every check-in uses judgment with what it finds (FINDINGS_RULE),
@@ -310,22 +325,43 @@ export function checkInMessage(digest: CheckInDigest): string {
     due: 'Due today or overdue',
     back: 'Back today',
     since: `Finished or failed ${since}`,
+    milestones: `Milestones done ${since}`,
     progress: TASK_GROUP_LABELS.in_progress,
     suggested: TASK_GROUP_LABELS.suggested,
     later: TASK_GROUP_LABELS.later,
   }
 
   /**
+   * A task's milestones since the last check-in, after its link: each in its words, when it
+   * landed and what came of it, the latest few: "“Put it on staging”, done at 6:40 PM: “Live on
+   * staging for you to try”".
+   */
+  const milestoneLine = (steps: readonly TodoStep[]): string => {
+    const told = steps.slice(-MILESTONES_PER_TASK).map((step) => {
+      const result = step.result ? `: “${oneLine(step.result, 160)}”` : ''
+      return `“${oneLine(step.text, 120)}”, done ${when(Date.parse(step.doneAtIso ?? ''))}${result}`
+    })
+    const earlier = steps.length - told.length
+    return [...told, ...(earlier > 0 ? [`and ${String(earlier)} earlier ${earlier === 1 ? 'one' : 'ones'}`] : [])].join('; ')
+  }
+  /** Whether any channel's tasks reached a milestone since then, which the reply then tells. */
+  let milestonesTold = false
+
+  /**
    * One channel's tasks and cards in groups by what each needs from the user, named as the Tasks
    * list names them; [] when nothing is open. A task the user put off until later is left out; one
-   * back today is listed as such.
+   * back today is listed as such. The milestones its tasks reached since the last check-in are
+   * listed too, whatever their state, put off or done since.
    */
   const sectionsFor = (tasks: CheckInDigest['tasks'], cards: OpenInboxItem[]): string[] => {
     // Each task shows once, in the first group that fits it; most recent first, soonest due first.
-    const groups: Record<GroupKey, Row[]> = { needs: [], ready: [], due: [], back: [], since: [], progress: [], suggested: [], later: [] }
+    // What it reached since the last check-in is news of another kind, listed apart, latest first.
+    const groups: Record<GroupKey, Row[]> = { needs: [], ready: [], due: [], back: [], since: [], milestones: [], progress: [], suggested: [], later: [] }
     for (const { todo, progress } of tasks) {
-      if (putOffUntil(todo.snoozedUntilIso, nowMs) !== null && !todo.completedAtIso) continue
       const link = todoMarkdownLink(taskNoteTitle(todo.text), todo.id)
+      const landed = milestonesSince(todo, sinceMs)
+      if (landed.length > 0) groups.milestones.push({ sortBy: [-Date.parse(landed.at(-1)?.doneAtIso ?? '')], line: `- ${link}: ${sentence(milestoneLine(landed))}` })
+      if (putOffUntil(todo.snoozedUntilIso, nowMs) !== null && !todo.completedAtIso) continue
       const due = dueNote(todo)
       const dueLater = dueLaterNote(todo)
       const back = backNote(todo)
@@ -357,6 +393,7 @@ export function checkInMessage(digest: CheckInDigest): string {
       groups[card.kind === 'decision' ? 'needs' : 'ready'].push({ sortBy: [pressing(card) ? 0 : 1, card.kind === 'fyi' ? 1 : 0, -Date.parse(card.createdAtIso)], line: parts.join(' ') })
     }
 
+    if (groups.milestones.length > 0) milestonesTold = true
     return (Object.keys(titles) as GroupKey[]).flatMap((key) => {
       const rows = groups[key].sort(bySortKeys)
       if (rows.length === 0) return []
@@ -411,13 +448,15 @@ export function checkInMessage(digest: CheckInDigest): string {
       : "- Then at most 5 bullets, the most pressing first, one task each, with the task's link as written above.",
     ...(grouped && digest.subChannels.some((part) => part.checksIn) ? ['- Unless nothing needs the user, end with one line naming each channel that checks in by itself, and when, as written above.'] : []),
     '- Say what each has ready or needs in plain words ("Your heat pump note is ready to read"), never its state on the list ("Ready for review") or how to clear it. Where one needs a decision, say what you suggest and why.',
+    ...(milestonesTold ? [`- Then say in a line or two what got built or launched ${since}, from the milestones above, in plain words with each task's link, such as "Dark mode for gp-ai is on staging for you to try." Never a state or the list's bookkeeping. When nothing needs the user, lead with it.`] : []),
     ...(digest.away ? ['- Mention what happened while they were away only where it needs them.'] : []),
     `- ${FINDINGS_RULE} Never add your own steps or checks; you can't start tasks during a check-in.`,
     `- ${LEGWORK_RULE} Do quick legwork, such as a draft, now; suggest longer legwork as a task whose note says what you'll do once they start it, such as "Once you start, I'll compare winter cars and leave the booking to you."`,
     "- When something they said they'd do comes due, remind them, with a draft ready when one helps.",
     '- Post a decision card with inbox_post only for a choice only the user can make, with your recommendation.',
     ...(everything ? [] : ['- If you have mail or calendar tools, use them to find what needs the user today.']),
-    `- If nothing needs the user${everything ? ' and every search worked' : ''}, reply exactly: ${CHECK_IN_NOTHING_REPLY}`,
+    // Milestones that landed are news, so the reply is never that nothing needs the user.
+    ...(milestonesTold ? [] : [`- If nothing needs the user${everything ? ' and every search worked' : ''}, reply exactly: ${CHECK_IN_NOTHING_REPLY}`]),
   ].join('\n')
   return [checkInWhen(digest.atMs, timeZone), about, '', ...[...have, ...mail].flatMap((block) => [block, '']), reply].join('\n')
 }
@@ -538,7 +577,8 @@ export function createCheckIns(options: CheckInsOptions) {
     const lastMs = lastCheckInMs(snapshot, schedule.id, run.id)
     const sinceMs = lastMs ?? nowMs - FIRST_CHECK_IN_WINDOW_MS
     // Each task and card lives in one channel: Everything's check-in tells each channel's apart.
-    const tellable = todos.filter((todo) => !todo.completedAtIso || Date.parse(todo.completedAtIso) >= sinceMs)
+    // A task done before then is told only for a milestone reached since.
+    const tellable = todos.filter((todo) => !todo.completedAtIso || Date.parse(todo.completedAtIso) >= sinceMs || milestonesSince(todo, sinceMs).length > 0)
     const shown = root ? tellable : tellable.filter((todo) => taskHome(todo, all) === channelId)
     const progress = await options.progress(shown).catch((error: unknown) => {
       couldNotRead("how the tasks' chats are going", error, 'a started task shows only as started')

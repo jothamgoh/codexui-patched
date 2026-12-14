@@ -699,3 +699,36 @@ test('a task a chat works on here sends no notes, even to another chat that foll
   assert.deepEqual(await storedNotes(), [], "the chat's replies are about everything it does, not this task")
   assert.deepEqual(chats.sent(), [])
 })
+
+test("progress reads a task worked on here from the chat that works on it: at work, waiting on the user, paused, failed with its error, else Idle with nothing of that chat's last reply; still no notes", async (t) => {
+  const { follower, todos, reply, replying, waitingOnUser, storedNotes, chats, directory } = await setUp(t)
+  const { todo } = await todos.create({ text: 'Add a dark mode', note: null, cwd: null, dueAtIso: null, suggestedByThreadId: 'chat-main' })
+  await todos.update(todo.id, { threadId: 'chat-main', runHere: true }, 'chat-main')
+  const progressOf = async (reader = follower) => (await reader.progress(await todos.list())).get(todo.id)
+
+  replying.add('chat-main')
+  assert.deepEqual(await progressOf(), { state: 'working', atIso: null, outcome: '' }, 'at work while that chat replies')
+  replying.delete('chat-main')
+  await reply('chat-main', 'Saturday looks dry in Madarao.', { news: false })
+  assert.deepEqual(await progressOf(), { state: 'idle', atIso: null, outcome: '' }, "at rest: Idle, and that chat's last reply, about anything it does, isn't this task's")
+  waitingOnUser.add('chat-main')
+  assert.equal((await progressOf()).state, 'needs_input', 'that chat waits on the user')
+  waitingOnUser.delete('chat-main')
+  await reply('chat-main', '', { status: 'failed', error: 'Claude is overloaded.' })
+  const failed = await progressOf()
+  assert.deepEqual([failed.state, Boolean(failed.atIso), failed.outcome], ['failed', true, 'Claude is overloaded.'], 'its last reply failed: what went wrong, and when')
+  await reply('chat-main', 'Fixed the code blocks.', { news: false })
+  assert.deepEqual(await progressOf(), { state: 'idle', atIso: null, outcome: '' }, 'a reply that ends well after it: Idle again')
+  const limited = new TaskFollower({
+    todos,
+    notes: new TaskNoteStore({ stateFilePath: join(directory, 'paused-notes.json') }),
+    mailbox: { addSource() {}, wake() {} },
+    isWorking: () => false,
+    chatsWaitingOnUser: async () => new Set(),
+    isPaused: (threadId) => threadId === 'chat-main',
+    publishTodos() {},
+  })
+  assert.equal((await progressOf(limited)).state, 'paused', 'that chat stopped at a usage limit')
+  await delay(SETTLE_MS * 3)
+  assert.deepEqual([await storedNotes(), chats.sent()], [[], []], 'none of it sends a note')
+})

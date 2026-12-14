@@ -224,7 +224,7 @@ export const TODO_DYNAMIC_TOOL_SPEC = {
       reason: { type: 'string', description: 'Same as queueReason.' },
       here: {
         type: 'boolean',
-        description: 'For start: true works on the task in this chat, with your own tools or helpers, instead of a new chat. It shows as Working until you finish it with complete.',
+        description: "For start: true works on the task in this chat, with your own tools or helpers, instead of a new chat. Until you finish it with complete, it shows this chat's state: Working while you reply, Idle between replies.",
       },
       follow: {
         type: 'boolean',
@@ -810,8 +810,9 @@ export function createTodoTool(options: TodoToolOptions) {
 
   /**
    * start with here: the calling chat takes the task on itself, with its own tools, instead of a
-   * new chat: the task's chat becomes the caller, Working until it marks the task done. It makes
-   * no chat, so it takes nothing from the reply's allowance, and sends no [Task] notes.
+   * new chat: the task's chat becomes the caller, whose live state it takes until it marks the
+   * task done. It makes no chat, so it takes nothing from the reply's allowance, and sends no
+   * [Task] notes.
    */
   const workHere = async (threadId: string, args: Record<string, unknown>): Promise<string> => {
     const todoId = readTodoId(args)

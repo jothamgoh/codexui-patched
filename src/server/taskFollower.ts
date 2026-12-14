@@ -73,10 +73,10 @@ export type TaskProgress = {
 
 /**
  * How a task is going from what is stored alone, when no follower can say how its chat is doing:
- * a started task's chat reads as not known yet.
+ * a started task's chat, or the chat it is worked on in, reads as not known yet.
  */
 export function plainTaskProgress(todo: TodoItem, now = Date.now()): TaskProgress {
-  const state = taskState(todo, todo.threadId && !todo.runHere ? 'unknown' : null, { now })
+  const state = taskState(todo, todo.threadId ? 'unknown' : null, { now })
   if (state === 'ready') return { state, atIso: todo.readyAtIso ?? null, outcome: todo.headline?.text ?? '' }
   return { state, atIso: state === 'done' ? todo.completedAtIso : null, outcome: '' }
 }
@@ -176,8 +176,10 @@ export class TaskFollower {
   private readonly now: () => Date
   /** Started to-dos that are not done, by their chat. */
   private tasksByChat = new Map<string, TodoItem[]>()
+  /** Chats that work on an open task here among their other work (runHere): how their replies end tells its state, never a note. */
+  private hostChats = new Set<string>()
   private readonly runs = new Map<string, ChatRun>()
-  /** Each task chat's latest finished reply since the server started, for list. */
+  /** Each task chat's, and each host chat's, latest finished reply since the server started, for list. */
   private readonly lastFinishes = new Map<string, Finish>()
   /** Chats with a done or deleted note held until their reply's note. */
   private readonly holdingChats = new Set<string>()
@@ -268,7 +270,8 @@ export class TaskFollower {
   }
 
   private turnCompleted(chatId: string, params: Record<string, unknown> | null): void {
-    if (!this.tasksByChat.has(chatId) && !this.holdingChats.has(chatId)) return
+    const follows = this.tasksByChat.has(chatId) || this.holdingChats.has(chatId)
+    if (!follows && !this.hostChats.has(chatId)) return
     const turn = asRecord(params?.turn)
     const status = readString(turn?.status)
     const reply = this.replies.get(chatId) || turnReply(turn)
@@ -283,8 +286,9 @@ export class TaskFollower {
         text: status === 'failed' ? error || reply || 'The chat stopped with an error.' : reply,
         atIso: this.now().toISOString(),
       }
-      this.run(chatId).pending = finish
       this.lastFinishes.set(chatId, finish)
+      // A chat that only works on tasks here sends no notes: its finish tells their state alone.
+      if (follows) this.run(chatId).pending = finish
     }
     if (this.runs.get(chatId)?.pending || this.holdingChats.has(chatId)) {
       this.arm(chatId, readTurnContinuation(params) ? this.continuationSettleMs : this.settleMs)
@@ -396,10 +400,11 @@ export class TaskFollower {
 
   /**
    * How each to-do is going, in its one state (taskStates.ts taskState), as the app shows it: from
-   * what is stored and what its own chat is doing: waiting on the user's OK or answer, at work,
-   * stopped at a usage limit, or how its last reply ended. A chat not seen finishing since the
-   * server started is read from its transcript. A task worked on here is its chat's business among
-   * others, so that chat's replies say nothing about it.
+   * what is stored and what its chat is doing: waiting on the user's OK or answer, at work, stopped
+   * at a usage limit, or how its last reply ended. A chat not seen finishing since the server
+   * started is read from its transcript. A task worked on here follows the chat that works on it the
+   * same way, but that chat's replies are about more than the task: at rest, it says when or what
+   * they said only when the last one failed.
    */
   async progress(todos: readonly TodoItem[]): Promise<Map<string, TaskProgress>> {
     const asking = this.chatsAsking ? await this.chatsAsking() : { requests: await this.chatsWaitingOnUser(), questions: new Set<string>() }
@@ -415,7 +420,7 @@ export class TaskFollower {
     }
     for (const todo of todos) {
       const chatId = todo.threadId
-      if (!chatId || todo.runHere || todo.completedAtIso || todo.queued) {
+      if (!chatId || todo.completedAtIso || todo.queued) {
         set(todo, null)
         continue
       }
@@ -424,6 +429,7 @@ export class TaskFollower {
       else if (this.isWorking(chatId)) set(todo, 'working')
       else if (this.isPaused(chatId)) set(todo, 'paused')
       else if (finish?.status === 'failed') set(todo, 'failed', { atIso: finish.atIso, outcome: compactNotificationText(finish.text, 'It stopped with an error.', 200) })
+      else if (todo.runHere) set(todo, 'resting')
       else if (finish) set(todo, 'resting', { atIso: finish.atIso, outcome: replySummary(finish.text) })
       else unseen.push(todo)
     }
@@ -445,11 +451,15 @@ export class TaskFollower {
 
   private index(todos: TodoItem[]): void {
     const tasksByChat = new Map<string, TodoItem[]>()
+    const hostChats = new Set<string>()
     for (const todo of todos) {
-      // A task worked on here has no chat of its own to follow.
-      if (todo.threadId && !todo.completedAtIso && !todo.runHere) tasksByChat.set(todo.threadId, [...tasksByChat.get(todo.threadId) ?? [], todo])
+      if (!todo.threadId || todo.completedAtIso) continue
+      // A task worked on here has no chat of its own to follow; the chat it is worked on in tells its state.
+      if (todo.runHere) hostChats.add(todo.threadId)
+      else tasksByChat.set(todo.threadId, [...tasksByChat.get(todo.threadId) ?? [], todo])
     }
     this.tasksByChat = tasksByChat
+    this.hostChats = hostChats
     for (const [chatId, run] of this.runs) {
       if (!tasksByChat.has(chatId) && !this.holdingChats.has(chatId) && !run.timer) this.runs.delete(chatId)
     }

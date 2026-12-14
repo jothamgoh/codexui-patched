@@ -137,8 +137,9 @@ export type TodoItem = {
   queued?: TodoQueue
   /**
    * Worked on here: its chat (threadId) is a chat that took the task on itself, with its own
-   * tools, instead of a chat of its own. It is Working until that chat finishes it, whatever else
-   * that chat does meanwhile, and nobody gets [Task] notes about it.
+   * tools, instead of a chat of its own. Until that chat finishes it, it takes that chat's live
+   * state (Working, Needs input, Paused, Failed or Idle; taskStates.ts), and nobody gets [Task]
+   * notes about it.
    */
   runHere?: true
   /** The folder its chat should start in, if one was picked. */

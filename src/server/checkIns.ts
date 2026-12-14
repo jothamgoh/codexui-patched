@@ -259,19 +259,34 @@ export function checkInMessage(digest: CheckInDigest): string {
     const nextDue = Date.parse(next.dueAtIso ?? '')
     return `their checklist, ${String(done)} of ${String(total)} done, next “${oneLine(next.text, 120)}”${Number.isFinite(nextDue) ? ` (due ${checkInDay(nextDue, timeZone)})` : ''}`
   }
+  /**
+   * A task a chat works on here, among its other work, which takes that chat's state: "you work on
+   * it in this chat" or "a chat works on it itself", with what that chat is doing when it isn't at
+   * work. At rest, this chat needs no more: it is the one reading this.
+   */
+  const workedOnHere = (todo: TodoItem, progress: TaskProgress): string => {
+    const own = todo.threadId === digest.chatThreadId
+    const who = own ? 'you work on it in this chat' : 'a chat works on it itself'
+    switch (progress.state) {
+      case 'paused': return `${who}; ${own ? 'this' : 'that'} chat stopped at a usage limit and goes on once usage is back`
+      case 'needs_input': return `${who}, and ${own ? 'you wait' : 'that chat waits'} for the user's input: an answer, an OK or a decision`
+      case 'idle': return own ? who : `${who}, at rest now`
+      default: return who
+    }
+  }
   /** What a task's state means, in a few words for the chat (it tells the user the result, never the state). */
   const state = (todo: TodoItem, progress: TaskProgress): string => {
     switch (progress.state) {
       case 'suggested': return 'an idea, waiting for the user to start it'
       case 'todo': return 'their own to-do'
       case 'queued': return todo.queued?.reason ? `queued: ${oneLine(todo.queued.reason, 120)}` : 'queued, its chat starts it once it can'
-      case 'working':
-        if (todo.runHere) return todo.threadId === digest.chatThreadId ? 'you work on it in this chat' : 'a chat works on it itself'
-        return 'its chat is working on it'
-      case 'paused': return 'its chat stopped at a usage limit and goes on once usage is back'
-      case 'needs_input': return "its chat needs the user's input: an answer, an OK or a decision"
+      case 'working': return todo.runHere ? workedOnHere(todo, progress) : 'its chat is working on it'
+      case 'paused': return todo.runHere ? workedOnHere(todo, progress) : 'its chat stopped at a usage limit and goes on once usage is back'
+      case 'needs_input': return todo.runHere ? workedOnHere(todo, progress) : "its chat needs the user's input: an answer, an OK or a decision"
       // Tasks that ended show apart, with when (sinceLine), or not at all.
-      case 'idle': return progress.atIso ? 'its chat finished' : "started; its chat hasn't reported back yet"
+      case 'idle':
+        if (todo.runHere) return workedOnHere(todo, progress)
+        return progress.atIso ? 'its chat finished' : "started; its chat hasn't reported back yet"
       case 'ready': return progress.outcome ? `ready for the user to review: “${oneLine(progress.outcome, REPLY_EXCERPT_LENGTH)}”` : 'ready for the user to review'
       case 'failed': return 'its chat stopped with an error'
       case 'not_yet': return 'put off by the user'
@@ -320,7 +335,7 @@ export function checkInMessage(digest: CheckInDigest): string {
       const ended = (progress.state === 'idle' || progress.state === 'done') && Number.isFinite(atOf(progress)) && atOf(progress) >= sinceMs
       // Sorted as cards are, so urgent cards lead: [urgent?, a note?, newest].
       if (progress.state === 'needs_input') groups.needs.push(row(state(todo, progress), [1, 0, ...recent]))
-      else if (progress.state === 'failed') groups.needs.push(row(sinceLine(progress), [1, 0, -atOf(progress) || 0]))
+      else if (progress.state === 'failed') groups.needs.push(row(todo.runHere ? `${workedOnHere(todo, progress)}; ${sinceLine(progress)}` : sinceLine(progress), [1, 0, -atOf(progress) || 0]))
       else if (progress.state === 'ready') groups.ready.push(row(state(todo, progress), [1, 0, -atOf(progress)]))
       else if (ended) groups.since.push(row(sinceLine(progress), [-atOf(progress)]))
       else if (progress.state === 'done' || (progress.state === 'idle' && progress.atIso)) continue

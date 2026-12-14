@@ -230,10 +230,16 @@ chats do not have them.
   can start at most 3 tasks; past that, `start` refuses and says to suggest
   the rest.
 - `start` with `here: true` works on the task in the calling chat instead: the
-  task's chat becomes that chat (`runHere`), and the task shows as Working with
-  its line until the chat finishes it, whatever else it does meanwhile; its page
-  names the chat. It makes no chat, takes nothing from the reply's allowance,
-  and sends no notes.
+  task's chat becomes that chat (`runHere`), and until the chat finishes it, the
+  task takes that chat's live state, as a started task takes its own chat's:
+  Working while it replies, Needs input while it waits on the user (with its
+  question), Paused at a usage limit, Failed when its last reply failed, and
+  otherwise Idle with its line, so a project worked on for days never says
+  Working while nothing runs. Two things differ, since that chat does other
+  work too: a result it finished stays Ready for review whatever the chat does
+  next, and the chat's decision cards and last reply aren't the task's. Its
+  page names the chat. It makes no chat, takes nothing from the reply's
+  allowance, and sends no notes.
 - `add` (or `update`) with `queue: true` and a `queueReason` queues the task for
   the calling chat to start itself later ("Queued · Starts once the rental car
   is booked"; its page names the chat); the queue goes once the task starts,

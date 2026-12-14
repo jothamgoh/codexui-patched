@@ -1166,3 +1166,34 @@ test('the brief leaves out what the user put off until later, and lists what is 
   assert.doesNotMatch(text, /Find newsletters you no longer read/u, 'put off until later: left out')
   assert.match(text, /\nBack today \(1\):\n- \[Compare ski passes\]\(#\/\?todo=back\): back today, put off until 7:00 AM; an idea, waiting for the user to start it\.\n/u)
 })
+
+test("the brief's words for a task worked on here stay right in each state its chat is in: this chat's own, or another chat's at work, waiting, paused, failed or at rest", () => {
+  const at = Date.parse('2026-12-14T00:00:00.000Z')
+  const ME = 'claude-everything-chat'
+  const OTHER = 'claude-gp-ai-chat'
+  const todo = (id, threadId) => ({ id, text: `Task ${id}`, note: null, createdAtIso: '2026-12-10T01:00:00.000Z', updatedAtIso: '2026-12-10T01:00:00.000Z', completedAtIso: null, threadId, runHere: true, cwd: null, dueAtIso: null, suggestedByThreadId: threadId, follow: true, steps: [], updates: [], resources: [] })
+  const progress = (state, atIso = null, outcome = '') => ({ state, atIso, outcome })
+  const text = checkInMessage({
+    channel: { id: 'everything', name: 'Everything' }, chatThreadId: ME, subChannels: [], atMs: at, nowMs: at, timeZone: SINGAPORE,
+    lastCheckInMs: at - 24 * 3600_000, cards: [], gaps: [], wishes: '', away: '',
+    tasks: [
+      { todo: todo('mine-working', ME), progress: progress('working') },
+      { todo: todo('mine-resting', ME), progress: progress('idle') },
+      { todo: todo('working', OTHER), progress: progress('working') },
+      { todo: todo('resting', OTHER), progress: progress('idle') },
+      { todo: todo('asking', OTHER), progress: progress('needs_input') },
+      { todo: todo('paused', OTHER), progress: progress('paused') },
+      { todo: todo('failed', OTHER), progress: progress('failed', '2026-12-13T22:00:00.000Z', 'Claude is overloaded.') },
+    ],
+  })
+  const lineOf = (id) => text.split('\n').find((line) => line.includes(`(#/?todo=${id})`))
+  assert.equal(lineOf('mine-working'), '- [Task mine-working](#/?todo=mine-working): you work on it in this chat.')
+  assert.equal(lineOf('mine-resting'), '- [Task mine-resting](#/?todo=mine-resting): you work on it in this chat.', "at rest it is still this chat's, never \"its chat finished\" or \"hasn't reported back yet\"")
+  assert.equal(lineOf('working'), '- [Task working](#/?todo=working): a chat works on it itself.')
+  assert.equal(lineOf('resting'), '- [Task resting](#/?todo=resting): a chat works on it itself, at rest now.')
+  assert.equal(lineOf('asking'), "- [Task asking](#/?todo=asking): a chat works on it itself, and that chat waits for the user's input: an answer, an OK or a decision.")
+  assert.equal(lineOf('paused'), '- [Task paused](#/?todo=paused): a chat works on it itself; that chat stopped at a usage limit and goes on once usage is back.')
+  assert.equal(lineOf('failed'), '- [Task failed](#/?todo=failed): a chat works on it itself; stopped with an error at 6:00 AM: “Claude is overloaded.”')
+  assert.match(text, /\nNeeds input \(2\):\n/u, 'waiting on the user, and failed, need the user')
+  assert.match(text, /\nIn progress \(5\):\n/u, 'the rest are in progress, Idle ones too')
+})

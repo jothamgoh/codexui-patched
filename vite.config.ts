@@ -7,6 +7,7 @@ import { createTurnNotificationRouter } from "./src/server/turnNotificationRoute
 import { createServerNotificationScheduler } from "./src/server/notificationScheduler";
 import { createServerVoiceHandler } from "./src/server/voice/voiceRoutes";
 import { createServerWatchHandler } from "./src/server/watch/watchRoutes";
+import { allowedHostsFromEnv, createRequestGuard, isLoopbackAddress } from "./src/server/requestGuard";
 import { loadCodexUiEnv } from "./src/server/envFile";
 import { createLocalImageRoute } from "./src/server/madeRoutes";
 import tailwindcss from "@tailwindcss/vite";
@@ -36,9 +37,9 @@ export default defineConfig({
     },
   },
   server: {
-    host: "0.0.0.0",
+    // The dev server mounts the bridge with no password: anyone who reaches it can run commands.
+    host: "127.0.0.1",
     port: 5173,
-    allowedHosts: [".trycloudflare.com"],
     watch: {
       ignored: [
         '**/.omx/**',
@@ -55,6 +56,13 @@ export default defineConfig({
     {
       name: "codex-bridge",
       configureServer(server) {
+        const host = server.config.server.host;
+        const loopbackOnly = host === undefined || (typeof host === "string" && isLoopbackAddress(host));
+        if (!loopbackOnly) {
+          console.warn("\n[guard] This dev server listens on your network with no password: anyone who reaches it can run commands on this computer.\n");
+        }
+        // First, so nothing below answers another site's page or a name pointed at this computer.
+        server.middlewares.use(createRequestGuard({ allowedHosts: allowedHostsFromEnv(), loopbackOnly }).middleware);
         const bridge = createCodexBridgeMiddleware();
         const webPushTurnNotifier = createWebPushTurnNotifier();
         const telegramTurnNotifier = createTelegramTurnNotifier();

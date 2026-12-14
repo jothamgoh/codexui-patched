@@ -454,6 +454,8 @@ npm ci
 npm run dev
 ```
 
+The dev server listens on 127.0.0.1 and has no password, so don't start it with `--host`.
+
 Validation commands:
 
 ```bash

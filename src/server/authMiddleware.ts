@@ -3,6 +3,18 @@ import type { IncomingMessage } from 'node:http'
 import type { RequestHandler, Request, Response, NextFunction } from 'express'
 
 const TOKEN_COOKIE = 'codex_web_local_token'
+const MAX_LOGIN_BODY_BYTES = 4096
+// A proxy or tunnel on this computer adds one of these, so its requests arrive from 127.0.0.1
+// but come from somewhere else.
+const FORWARDING_HEADERS = [
+  'forwarded',
+  'x-forwarded-for',
+  'x-forwarded-host',
+  'x-real-ip',
+  'cf-connecting-ip',
+  'true-client-ip',
+  'tailscale-user-login',
+]
 
 function constantTimeCompare(a: string, b: string): boolean {
   const bufA = Buffer.from(a)
@@ -29,15 +41,16 @@ function isLocalhostRemote(remote: string): boolean {
 }
 
 function isAuthorizedByRequestLike(
-  remoteAddress: string | undefined,
-  cookieHeader: string | undefined,
+  req: IncomingMessage,
   validTokens: Set<string>,
   trustLoopback: boolean,
 ): boolean {
-  if (trustLoopback && isLocalhostRemote(remoteAddress ?? '')) {
+  const forwarded = FORWARDING_HEADERS.some((name) => req.headers[name] !== undefined)
+  if (trustLoopback && !forwarded && isLocalhostRemote(req.socket.remoteAddress ?? '')) {
     return true
   }
 
+  const cookieHeader = req.headers.cookie
   const cookies = parseCookies(cookieHeader)
   const token = cookies[TOKEN_COOKIE]
   return Boolean(token && validTokens.has(token))
@@ -98,9 +111,9 @@ export type AuthSession = {
 
 export type AuthSessionOptions = {
   /**
-   * Count connections from this computer as signed in. Turn it off when something on this
-   * computer forwards other people's requests, such as the built-in tunnel: they arrive
-   * from 127.0.0.1 too.
+   * Count connections from this computer as signed in, unless a proxy's forwarding header
+   * shows the request came from elsewhere. Turn it off when something on this computer
+   * forwards other people's requests without such headers, such as the built-in tunnel.
    */
   trustLoopback?: boolean
 }
@@ -110,7 +123,7 @@ export function createAuthSession(password: string, options: AuthSessionOptions 
   const validTokens = new Set<string>()
 
   const middleware: RequestHandler = (req: Request, res: Response, next: NextFunction): void => {
-    if (isAuthorizedByRequestLike(req.socket.remoteAddress, req.headers.cookie, validTokens, trustLoopback)) {
+    if (isAuthorizedByRequestLike(req, validTokens, trustLoopback)) {
       next()
       return
     }
@@ -118,9 +131,19 @@ export function createAuthSession(password: string, options: AuthSessionOptions 
     // Handle login POST
     if (req.method === 'POST' && req.path === '/auth/login') {
       let body = ''
+      let tooLarge = false
       req.setEncoding('utf8')
-      req.on('data', (chunk: string) => { body += chunk })
+      req.on('data', (chunk: string) => {
+        if (tooLarge) return
+        body += chunk
+        if (body.length > MAX_LOGIN_BODY_BYTES) {
+          tooLarge = true
+          res.status(413).json({ error: 'Request too large' })
+          req.destroy()
+        }
+      })
       req.on('end', () => {
+        if (tooLarge) return
         try {
           const parsed = JSON.parse(body) as { password?: string }
           const provided = typeof parsed.password === 'string' ? parsed.password : ''
@@ -151,7 +174,7 @@ export function createAuthSession(password: string, options: AuthSessionOptions 
   return {
     middleware,
     isRequestAuthorized: (req: IncomingMessage) => (
-      isAuthorizedByRequestLike(req.socket.remoteAddress, req.headers.cookie, validTokens, trustLoopback)
+      isAuthorizedByRequestLike(req, validTokens, trustLoopback)
     ),
   }
 }

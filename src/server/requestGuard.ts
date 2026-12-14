@@ -1,32 +1,43 @@
 import { isIP } from 'node:net'
 import { hostname as osHostname } from 'node:os'
-import type { IncomingMessage } from 'node:http'
-import type { NextFunction, Request, Response } from 'express'
+import type { IncomingMessage, ServerResponse } from 'node:http'
 
 /*
  * Anyone who reaches CodexUI can run commands on this computer, and a browser on this
  * computer reaches localhost. So a page from another site must not change anything (a
  * cross-site POST, or a WebSocket, which CORS never covers), and a page whose name was
- * pointed at this computer (DNS rebinding) must not be answered at all. Requests without a
- * browser's Origin or Sec-Fetch-Site headers (curl, scripts, the Watch app) are not sent
- * by a page, so they pass; signing in is the auth middleware's job.
+ * pointed at this computer (DNS rebinding) must not be answered at all, whatever headers
+ * it sends: Safari before 16.4 sends neither Origin nor Sec-Fetch-Site on a GET. Requests
+ * without those headers (curl, scripts, the Watch app) are not sent by a page, so they may
+ * change things; signing in is the auth middleware's job. A path with dot segments is
+ * refused outright, because the bridge's URL parsing resolves them and a prefix-matched
+ * route (or a gateway rule for one) would see a different path than the route that answers.
  */
 
 const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS'])
 const HOST_HEADER = /^(?:[a-z0-9_-]+(?:\.[a-z0-9_-]+)*\.?|\[[0-9a-f:.]+\])(?::\d{1,5})?$/iu
 const MAX_LOGGED_REFUSALS = 200
+// "." or ".." as a path segment, literally or percent-encoded, or a backslash, which URL
+// parsing treats as a slash.
+const DOT_SEGMENT = /(?:^|\/)(?:\.|%2e){1,2}(?:\/|$)|\\/iu
 
 export type RequestGuardOptions = {
   /** Other names this server answers to, such as its public address. A leading dot allows every subdomain. */
   allowedHosts?: readonly string[]
   /** This computer's name; defaults to the OS host name. */
   machineName?: string
+  /**
+   * The server listens only on this computer, so the only names a browser can reach it by are
+   * localhost, a loopback address, or an allowed host a proxy forwards. Its network names and
+   * other addresses are then refused too.
+   */
+  loopbackOnly?: boolean
 }
 
 export type RequestGuard = {
   /** What to tell a refused request, or null when it may go on. A WebSocket upgrade always counts as a change. */
   refusal: (req: IncomingMessage, isUpgrade?: boolean) => string | null
-  middleware: (req: Request, res: Response, next: NextFunction) => void
+  middleware: (req: IncomingMessage, res: ServerResponse, next: (error?: unknown) => void) => void
   allowHost: (host: string) => void
 }
 
@@ -72,7 +83,7 @@ export function allowedHostsFromEnv(env: NodeJS.ProcessEnv = process.env): strin
 
 export function isLoopbackAddress(host: string): boolean {
   const name = host.trim().toLowerCase().replace(/^\[|\]$/gu, '')
-  return name === 'localhost' || name === '::1' || /^127(?:\.\d{1,3}){3}$/u.test(name)
+  return name === 'localhost' || name === '::1' || name === '::ffff:127.0.0.1' || /^127(?:\.\d{1,3}){3}$/u.test(name)
 }
 
 /** Why CodexUI must not start with these settings, or null when it may. */
@@ -99,8 +110,12 @@ export function createRequestGuard(options: RequestGuardOptions = {}): RequestGu
   for (const host of options.allowedHosts ?? []) allowHost(host)
 
   const isAllowedName = (name: string): boolean => {
-    if (isIP(name) !== 0) return true
-    if (name === 'localhost' || name.endsWith('.localhost') || ownNames.has(name)) return true
+    if (options.loopbackOnly) {
+      if (isLoopbackAddress(name)) return true
+    } else {
+      if (isIP(name) !== 0) return true
+      if (name === 'localhost' || name.endsWith('.localhost') || ownNames.has(name)) return true
+    }
     for (const entry of allowed) {
       if (entry.startsWith('.') ? name === entry.slice(1) || name.endsWith(entry) : name === entry) return true
     }
@@ -123,14 +138,22 @@ export function createRequestGuard(options: RequestGuardOptions = {}): RequestGu
   }
 
   const refusal = (req: IncomingMessage, isUpgrade = false): string | null => {
+    if (DOT_SEGMENT.test((req.url ?? '').split('?')[0] ?? '')) {
+      return 'CodexUI refused an address with "." or ".." in its path.'
+    }
+
+    // Every browser sends Host, so a request without one comes from a script, not a page.
+    const hostHeader = firstHeader(req.headers.host)
+    if (hostHeader !== undefined) {
+      const name = hostnameOf(hostHeader)
+      if (!name || !isAllowedName(name)) {
+        return `CodexUI doesn't answer to "${name ?? 'this address'}". If it's your own address, add it to CODEXUI_ALLOWED_HOSTS.`
+      }
+    }
+
     const site = firstHeader(req.headers['sec-fetch-site'])?.trim().toLowerCase()
     const origin = firstHeader(req.headers.origin)?.trim()
     if (site === undefined && origin === undefined) return null
-
-    const name = hostnameOf(firstHeader(req.headers.host))
-    if (!name || !isAllowedName(name)) {
-      return `CodexUI doesn't answer to "${name ?? 'this address'}". If it's your own address, add it to CODEXUI_ALLOWED_HOSTS.`
-    }
 
     const changesSomething = isUpgrade || !SAFE_METHODS.has((req.method ?? 'GET').toUpperCase())
     if (!changesSomething) return null
@@ -150,14 +173,17 @@ export function createRequestGuard(options: RequestGuardOptions = {}): RequestGu
     console.warn(`[guard] Refused ${req.method ?? 'GET'} ${path} (origin ${origin}, host ${firstHeader(req.headers.host) ?? 'none'}): ${reason}`)
   }
 
-  const middleware = (req: Request, res: Response, next: NextFunction) => {
+  // Plain Node response calls, so Express and Vite's dev server can both mount it.
+  const middleware = (req: IncomingMessage, res: ServerResponse, next: (error?: unknown) => void) => {
     const reason = refusal(req)
     if (!reason) {
       next()
       return
     }
     logRefusal(req, reason)
-    res.status(403).type('text/plain').send(reason)
+    res.statusCode = 403
+    res.setHeader('Content-Type', 'text/plain; charset=utf-8')
+    res.end(reason)
   }
 
   return {

@@ -41,10 +41,45 @@ function guard(options = {}) {
   return createRequestGuard({ machineName: 'Studio-Mac.local', ...options })
 }
 
-test('a request no web page sent passes whatever host it names', () => {
+test('a request no web page sent may change things when it names a known host', () => {
   const g = guard()
-  assert.equal(g.refusal(request('POST', { host: 'anything.example:5999' })), null)
-  assert.equal(g.refusal(request('POST', { host: 'localhost:5999' }), true), null)
+  assert.equal(g.refusal(request('POST', { host: 'localhost:5999' })), null)
+  assert.equal(g.refusal(request('POST', { host: '127.0.0.1:5999' }), true), null)
+  assert.equal(g.refusal(request('POST', {})), null)
+})
+
+test('an unknown host is refused even without browser headers, as Safari before 16.4 sends', () => {
+  const restore = quiet()
+  try {
+    const g = guard()
+    assert.match(g.refusal(request('GET', { host: 'rebind.evil.example:5999' }, '/codex-api/threads')), /doesn't answer/u)
+    assert.match(g.refusal(request('POST', { host: 'anything.example:5999' })), /doesn't answer/u)
+  } finally {
+    restore()
+  }
+})
+
+test('a path with dot segments is refused, so a prefix-matched route never sees another route\'s path', () => {
+  const restore = quiet()
+  try {
+    const g = guard()
+    for (const url of [
+      '/codex-api/voice/shortcut/%2e%2e/%2e%2e/rpc',
+      '/codex-api/voice/shortcut/%2E%2e/%2e%2E/rpc',
+      '/codex-api/voice/shortcut/../../rpc',
+      '/codex-api/voice/shortcut/.%2e/rpc',
+      '/codex-api/./rpc',
+      '/codex-api/voice/shortcut/..',
+      '/codex-api/voice/shortcut\\..\\rpc',
+    ]) {
+      assert.match(g.refusal(request('POST', { host: '127.0.0.1:5999' }, url)) ?? '', /"\." or "\.\."/u, url)
+    }
+    for (const url of ['/codex-api/made/report.v2.txt', '/assets/index-3f9a.js', '/.well-known/x', '/codex-api/made/.../x', '/codex-api/rpc?path=../x']) {
+      assert.equal(g.refusal(request('GET', { host: '127.0.0.1:5999' }, url)), null, url)
+    }
+  } finally {
+    restore()
+  }
 })
 
 test('a page on another site cannot change anything', () => {
@@ -114,10 +149,22 @@ test('a name pointed at this computer by someone else gets no answer (DNS rebind
   }
 })
 
-test('localhost, IP addresses and this computer\'s own name are always answered', () => {
+test('listening on the network, localhost, IP addresses and this computer\'s own name are answered', () => {
   const g = guard()
   for (const host of ['localhost:5999', 'app.localhost:5999', '127.0.0.1:5999', '[::1]:5999', '192.168.1.20:5999', '100.101.102.103', 'studio-mac.local:5999', 'Studio-Mac:5999']) {
     assert.equal(g.refusal(request('GET', { host, 'sec-fetch-site': 'same-origin' })), null, host)
+  }
+})
+
+test('listening only on this computer, its network names and other addresses are refused', () => {
+  const restore = quiet()
+  try {
+    const g = guard({ loopbackOnly: true, allowedHosts: ['https://codex.example.com'] })
+    const ask = (host) => g.refusal(request('GET', { host, 'sec-fetch-site': 'same-origin' }))
+    for (const host of ['localhost:5999', '127.0.0.1:5999', '[::1]:5999', 'codex.example.com']) assert.equal(ask(host), null, host)
+    for (const host of ['studio-mac.local:5999', 'Studio-Mac:5999', '192.168.1.20:5999', 'app.localhost:5999']) assert.notEqual(ask(host), null, host)
+  } finally {
+    restore()
   }
 })
 
@@ -155,16 +202,11 @@ test('the guard answers a refused request with 403 and never calls the route', (
   const restore = quiet()
   try {
     const g = guard()
-    let status = 0
     let body = ''
     let reached = false
-    const res = {
-      status(code) { status = code; return res },
-      type() { return res },
-      send(text) { body = text; return res },
-    }
+    const res = { statusCode: 200, setHeader() {}, end(text) { body = text } }
     g.middleware(request('POST', { host: 'localhost:5999', 'sec-fetch-site': 'cross-site' }), res, () => { reached = true })
-    assert.equal(status, 403)
+    assert.equal(res.statusCode, 403)
     assert.match(body, /another website/u)
     assert.equal(reached, false)
     g.middleware(request('POST', { host: 'localhost:5999', 'sec-fetch-site': 'same-origin' }), res, () => { reached = true })
@@ -194,6 +236,14 @@ test('a Host header that says localhost no longer skips the password', () => {
   assert.equal(session.isRequestAuthorized(fromThisComputer), true)
 })
 
+test('a request a proxy on this computer forwards has to sign in, though it arrives from 127.0.0.1', () => {
+  const session = createAuthSession('pw-123456')
+  for (const header of ['x-forwarded-for', 'forwarded', 'x-real-ip', 'cf-connecting-ip', 'tailscale-user-login', 'x-forwarded-host']) {
+    const proxied = { socket: { remoteAddress: '127.0.0.1' }, headers: { host: 'localhost:5999', [header]: 'x' } }
+    assert.equal(session.isRequestAuthorized(proxied), false, header)
+  }
+})
+
 test('with the tunnel on, a request from 127.0.0.1 has to sign in like any other', async () => {
   const session = createAuthSession('pw-123456', { trustLoopback: false })
   assert.equal(session.isRequestAuthorized({ socket: { remoteAddress: '127.0.0.1' }, headers: {} }), false)
@@ -212,6 +262,9 @@ test('with the tunnel on, a request from 127.0.0.1 has to sign in like any other
 
     const wrong = await fetch(`${base}/auth/login`, { method: 'POST', body: JSON.stringify({ password: 'nope' }) })
     assert.equal(wrong.status, 401)
+
+    const huge = await fetch(`${base}/auth/login`, { method: 'POST', body: JSON.stringify({ password: 'x'.repeat(100_000) }) }).catch(() => null)
+    assert.ok(huge === null || huge.status === 413, `got ${huge?.status}`)
 
     const login = await fetch(`${base}/auth/login`, {
       method: 'POST',

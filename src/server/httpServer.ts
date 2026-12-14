@@ -24,6 +24,8 @@ export type ServerOptions = {
   trustLoopback?: boolean
   /** Names this server answers to besides localhost, IP addresses, this computer's name and the env settings. */
   allowedHosts?: readonly string[]
+  /** The server listens only on this computer: browsers may reach it only by localhost, a loopback address or an allowed host. */
+  loopbackOnly?: boolean
 }
 
 export type ServerInstance = {
@@ -51,6 +53,7 @@ export function createServer(options: ServerOptions = {}): ServerInstance {
     : null
   const requestGuard = createRequestGuard({
     allowedHosts: [...allowedHostsFromEnv(), ...(options.allowedHosts ?? [])],
+    loopbackOnly: options.loopbackOnly,
   })
 
   if (telegramTurnNotifier.statusMessage) {

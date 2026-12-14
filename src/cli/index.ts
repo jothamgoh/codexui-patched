@@ -9,7 +9,7 @@ import { dirname } from 'node:path'
 import { Command } from 'commander'
 import qrcode from 'qrcode-terminal'
 import { createServer as createApp } from '../server/httpServer.js'
-import { startupRefusal } from '../server/requestGuard.js'
+import { isLoopbackAddress, startupRefusal } from '../server/requestGuard.js'
 import { generatePassword } from '../server/password.js'
 import { getCodexUiChildEnv, loadCodexUiEnv } from '../server/envFile.js'
 import { startClaudeProcessHost } from '../server/claudeProcessHost.js'
@@ -276,7 +276,11 @@ async function startServer(options: {
   }
   const requestedPort = parseInt(options.port, 10)
   // The tunnel reaches this server from 127.0.0.1, so while it runs nothing counts as local.
-  const { app, dispose, attachWebSocket, allowHost } = createApp({ password, trustLoopback: !options.tunnel })
+  const { app, dispose, attachWebSocket, allowHost } = createApp({
+    password,
+    trustLoopback: !options.tunnel,
+    loopbackOnly: isLoopbackAddress(host),
+  })
   const server = createServer(app)
   attachWebSocket(server)
   const port = await listenWithFallback(server, requestedPort, host)

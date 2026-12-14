@@ -31,7 +31,7 @@
     </div>
     <!-- Duet's order, a line each: when it was noticed, then its due date and repeat once set, then a chat Resources leave out. -->
     <div class="task-meta" data-task-meta>
-      <span v-if="noticed">{{ suggested ? 'Noticed' : 'Added' }} {{ noticed }}</span>
+      <span v-if="noticed">{{ createdWord }} {{ noticed }}</span>
       <!-- Once set, and never on a done task: a tap changes it, as the ⋯ does. -->
       <button
         v-if="due"
@@ -239,7 +239,7 @@ import type { TodoComment, TodoItem, TodoLink, TodoUpdate } from '../../../api/c
 import type { Channel } from '../../../types/channels'
 import { useTaskPage } from '../../../composables/useTaskPage'
 import { useTodos } from '../../../composables/useTodos'
-import { checklistProgress, isSuggestedTodo, stepsAreChecklist, taskDueLine, taskTimeLabel, todoLinkState } from '../../../utils/inboxTasks'
+import { checklistProgress, isSuggestedTodo, stepsAreChecklist, taskCreatedWord, taskDueLine, taskTimeLabel, todoLinkState } from '../../../utils/inboxTasks'
 import { capitalized } from '../../../utils/relativeTime'
 import type { InboxTone } from '../../../utils/notificationActivity'
 import { notYetBackLine, putOffUntil, TASK_STATE_LABELS, type TaskState } from '../../../utils/taskStates'
@@ -321,6 +321,7 @@ const notYetLine = computed(() => {
   return until && !props.todo.completedAtIso && putOffUntil(until, props.now) !== null ? `${TASK_STATE_LABELS.not_yet} · ${notYetBackLine(until, props.now)}` : ''
 })
 const noticed = computed(() => taskTimeLabel(props.todo.createdAtIso, nowDate.value))
+const createdWord = computed(() => taskCreatedWord(props.todo))
 const phase = computed(() => stepsPhase({ started: started.value, done: Boolean(props.todo.completedAtIso), state: props.chat?.state ?? null }))
 const stepsTitle = computed(() => stepsHeading(phase.value, props.chat?.agent ?? 'Claude'))
 const steps = computed(() => stepViews({ steps: props.todo.steps, plan: started.value ? props.plan : null, phase: phase.value, tone: props.chat?.tone ?? null }))

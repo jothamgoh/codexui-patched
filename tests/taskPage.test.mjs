@@ -79,7 +79,7 @@ test('every task page has the ⋯: a started task’s conversation and the brief
 
 test("the page runs in Duet's order: title, note, Noticed, then its due date and repeat once set; steps, the wave, decisions, resources; then what it made and, folded, what Claude was asked", () => {
   const brief = template('src/components/content/tasks/TaskBrief.vue')
-  const marks = ['data-task-title', 'class="task-note', 'data-task-meta', "suggested ? 'Noticed'", 'data-task-due', 'data-task-repeat', 'data-task-by-chat', 'data-task-steps', 'class="task-wave"', 'aria-label="Decisions and updates"', 'aria-label="Resources"', '<TaskMadeSection', 'data-task-asked']
+  const marks = ['data-task-title', 'class="task-note', 'data-task-meta', '{{ createdWord }} {{ noticed }}', 'data-task-due', 'data-task-repeat', 'data-task-by-chat', 'data-task-steps', 'class="task-wave"', 'aria-label="Decisions and updates"', 'aria-label="Resources"', '<TaskMadeSection', 'data-task-asked']
   const at = marks.map((mark) => brief.indexOf(mark))
   assert.deepEqual(marks.filter((_, index) => at[index] < 0), [], 'every part is on the page')
   assert.deepEqual([...at].sort((left, right) => left - right), at, `in this order: ${marks.join(' > ')}`)
@@ -125,4 +125,13 @@ test("a task with no chat yet has \"Add a comment\" with the mic above its butto
   assert.match(brief, /data-task-comment\b/u, 'comments show among the decisions and updates')
   assert.match(brief, /· You/u, 'as "You"')
   assert.match(brief, /data-task-comment-delete/u, 'a long press offers Delete')
+})
+
+test('a task page opens its time with a word that fits it: Started for work a chat does on your ask, Noticed for its idea, Added for your own', async () => {
+  const { taskCreatedWord } = await loadModule('../src/utils/inboxTasks.ts')
+  assert.equal(taskCreatedWord({ suggestedByThreadId: 'claude-1', runHere: true }), 'Started')
+  assert.equal(taskCreatedWord({ suggestedByThreadId: 'claude-1' }), 'Noticed')
+  assert.equal(taskCreatedWord({ suggestedByThreadId: 'claude-1', userDoes: true }), 'Added')
+  assert.equal(taskCreatedWord({ suggestedByThreadId: null }), 'Added')
+  assert.match(template('src/components/content/tasks/TaskBrief.vue'), /\{\{ createdWord \}\} \{\{ noticed \}\}/u, 'the page shows the word, not its own guess')
 })

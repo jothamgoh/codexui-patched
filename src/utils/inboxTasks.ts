@@ -149,6 +149,16 @@ export function isSuggestedTodo(todo: Pick<TodoItem, 'suggestedByThreadId'> & Pa
   return Boolean(todo.suggestedByThreadId) && !todo.userDoes
 }
 
+/**
+ * The word before a task page's time, as Duet's "Noticed 8:24 AM": "Started" for work the user
+ * asked a chat for and that chat does itself (runHere), "Noticed" for a chat's idea, "Added" for
+ * the user's own to-do.
+ */
+export function taskCreatedWord(todo: Pick<TodoItem, 'suggestedByThreadId'> & Partial<Pick<TodoItem, 'userDoes' | 'runHere'>>): 'Started' | 'Noticed' | 'Added' {
+  if (todo.runHere) return 'Started'
+  return isSuggestedTodo(todo) ? 'Noticed' : 'Added'
+}
+
 // --- Checklists ------------------------------------------------------------------
 
 /**

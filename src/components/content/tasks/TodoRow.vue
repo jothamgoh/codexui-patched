@@ -344,7 +344,7 @@ function onClick(): void {
 }
 
 .todo-row-swipe.is-delete {
-  background: var(--status-danger);
+  background: var(--danger-fill);
   color: #fff;
 }
 

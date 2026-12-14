@@ -42,6 +42,8 @@
   --status-ready: #2f8a3a;
   --status-attention: #b26a00;
   --status-danger: #c2412d;
+  /* A swipe's Delete or Archive fill, the same in both themes: white reads on it at 5:1, where dark's lighter danger gives 2.9:1. */
+  --danger-fill: #c2412d;
   --status-unread: #d97757;
   --surface-card: #ffffff;
   --surface-sheet: #faf9f5;

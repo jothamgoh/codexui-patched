@@ -785,7 +785,7 @@ span.thread-status-indicator.is-background {
 .chat-row-swipe.is-archive {
   justify-content: flex-end;
   padding-right: 20px;
-  background: var(--status-danger);
+  background: var(--danger-fill);
   color: #fff;
 }
 </style>

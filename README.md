@@ -192,10 +192,20 @@ tasks: every Claude process shares the exhausted login, so waiting cannot help.
 Only an in-progress Claude sign-in delays the switch. The same immediate switch
 happens when fresh usage shows the active account at 100%, even if no reply has
 failed yet, such as while a chat only runs background tasks. Idle Claude processes
-restart on the new login; busy ones keep running, and if they later hit the
-limit on the old login they recover the same way. CodexUI then sends a visible
-continue message in the same chat. Accounts that fail during that recovery are skipped
-for the rest of its retry chain. Existing idle terminal or Remote Control
+restart on the new login; busy ones keep running and take up the new login soon
+after, so a limit they hit later is the new account's. Only a limit within a
+minute of the switch is still blamed on the account before it. CodexUI then
+sends a continue message in the same chat, which its page shows with Claude's
+limit notice as one quiet line. Accounts that fail during that recovery are skipped
+for the rest of its retry chain. A window past its reset time counts as empty
+even before claude-swap reads it again.
+
+When no account has room, the chat waits, and the service log says when it
+stopped, on which account, and why no other could take over. Once a minute
+CodexUI checks again and continues the chat on the first account with room,
+switching to it even while other Claude work runs. The account the chat stopped
+on counts again only after a reading taken since the stop, or once one of its
+windows has reset. Existing idle terminal or Remote Control
 processes may observe the new shared login shortly after a switch; CodexUI does
 not stop them.
 

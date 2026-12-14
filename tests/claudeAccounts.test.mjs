@@ -14,7 +14,7 @@ async function load(path) {
   await build({ entryPoints: [new URL(path, import.meta.url).pathname], outfile, bundle: true, platform: 'node', format: 'esm', external: ['@anthropic-ai/claude-agent-sdk', 'zod'], logLevel: 'silent' })
   return import(pathToFileURL(outfile).href)
 }
-const { ClaudeAccountSwitcher, parseCSwapAccounts, CLAUDE_CSWAP_CHECK_MS } = await load('../src/server/claudeAccountSwitcher.ts')
+const { ClaudeAccountSwitcher, parseCSwapAccounts, CLAUDE_CSWAP_CHECK_MS, CLAUDE_SWITCH_SETTLE_MS } = await load('../src/server/claudeAccountSwitcher.ts')
 const { ClaudeBackend, isClaudeHardLimitError } = await load('../src/server/claudeBackend.ts')
 const { LIMIT_CONTINUE_TEXT, SWITCH_CONTINUE_TEXT } = await load('../src/utils/continueNotes.ts')
 const { isAllowedClaudeHostRequest, startClaudeProcessHost, spawnThroughHost } = await load('../src/server/claudeProcessHost.ts')
@@ -43,7 +43,7 @@ async function fixture(options = {}) {
     return { code: 0, stdout: '{}' }
   }
   const manager = new ClaudeAccountSwitcher({ stateFilePath: join(scratch, 'settings.json'), executable: '/fixture/cswap', run, isBusy: () => busy, isAuthenticating: () => authenticating, prepareSwitch: async (prepare) => { keepBusy = Boolean(prepare?.keepBusy); calls.push(keepBusy ? ['prepare', 'keepBusy'] : ['prepare']) }, accountChanged: () => calls.push(['changed']), now: () => now, ...options })
-  return { manager, scratch, calls, run, advance: (ms) => { now += ms }, setBusy: (next) => { busy = next }, setAuthenticating: (next) => { authenticating = next }, setRows: (next) => { accounts = next } }
+  return { manager, scratch, calls, run, now: () => now, advance: (ms) => { now += ms }, setBusy: (next) => { busy = next }, setAuthenticating: (next) => { authenticating = next }, setRows: (next) => { accounts = next } }
 }
 
 test('HTTP account metadata excludes credentials, invalid JSON never leaks the original output', () => {
@@ -528,7 +528,7 @@ test('a hard-limit result retires its background work, switches accounts, and co
   backend.dispose(); f.manager.dispose()
 })
 
-test('a limit switch keeps busy Claude chats running and blames their later limit on their own account', async () => {
+test('a limit switch keeps busy Claude chats running, and a later limit is blamed on the account they are then on', async () => {
   const f = await fixture()
   const backend = new ClaudeBackend(join(f.scratch, 'threads.json'), {
     accountSwitcherPath: '/fixture/cswap',
@@ -554,18 +554,33 @@ test('a limit switch keeps busy Claude chats running and blames their later limi
   assert.equal(backend.runners.has('idle'), false, 'idle processes restart on the new login')
   assert.deepEqual(closed, ['idle'])
 
-  backend.accounts.activeAccountNumber = () => 2
+  backend.accountChanged()
+  // The login then changes under the kept process, as a limit switch in another chat does.
+  backend.runAccountCommand = f.run
+  let clock = Date.now()
+  backend.accounts.options.now = () => clock
+  await backend.accounts.snapshot()
+  assert.deepEqual(await backend.accounts.recoverFromLimit(1, [1]), { kind: 'ready', accountNumber: 2 })
   backend.accounts.tick = async () => {}
-  const exhausted = new Promise((resolve) => {
-    backend.accounts.recoverFromLimit = async (accountNumber) => {
-      resolve(accountNumber)
-      return { kind: 'blocked', reason: 'no-account' }
-    }
-  })
-  const turn = backend.beginTurn(withBackgroundTask, 'turn-on-old-login', withBackgroundTask.cwd, null)
-  backend.failTurn(withBackgroundTask, turn, "You've hit your session limit · resets 2:30am")
-  assert.equal(await exhausted, 1, 'the old login is the exhausted one, not the newly active account 2')
-  backend.dispose(); f.manager.dispose()
+  const blamed = []
+  backend.accounts.recoverFromLimit = async (accountNumber) => {
+    blamed.push(accountNumber)
+    return { kind: 'blocked', reason: 'no-account' }
+  }
+  const later = runnerFor('still-running-later', { backgroundTasks: [{ id: 'task-2', description: 'long test run' }] })
+  // Started just after a restart, before the accounts were first read.
+  const unread = runnerFor('started-before-accounts-were-read', { accountNumber: null, backgroundTasks: [{ id: 'task-3', description: 'long deploy' }] })
+  for (const runner of [later, unread]) backend.runners.set(runner.sessionId, runner)
+  backend.failTurn(withBackgroundTask, backend.beginTurn(withBackgroundTask, 'turn-on-old-login', withBackgroundTask.cwd, null), "You've hit your session limit · resets 2:30am")
+  backend.failTurn(unread, backend.beginTurn(unread, 'turn-on-unread-login', unread.cwd, null), "You've hit your session limit · resets 2:30am")
+  assert.deepEqual(blamed, [1, 1], 'requests under way at the switch failed on the old login, not on the newly active account 2')
+  // Half an hour on, the kept process has long been on the new login: its limit is account 2's.
+  clock += 30 * 60_000
+  backend.failTurn(later, backend.beginTurn(later, 'turn-on-new-login', later.cwd, null), "You've hit your session limit · resets 7:00am")
+  assert.deepEqual(blamed, [1, 1, 2], 'the account the process started on is not the one it stopped on')
+  await new Promise((resolve) => setTimeout(resolve, 50))
+  backend.runners.clear(); backend.dispose(); f.manager.dispose()
+  await backend.store.writeChain
 })
 
 test('a hard-limit exception from the Claude SDK uses the same continuation path', async () => {
@@ -706,7 +721,7 @@ async function limitContinuationFixture(session, registryStates) {
     backend.runners.clear(); backend.dispose(); f.manager.dispose()
     await backend.store.writeChain
   }
-  return { backend, sent, notices, hitLimit, done, scans: () => scans }
+  return { backend, sent, notices, hitLimit, done, scans: () => scans, setRows: f.setRows, calls: f.calls }
 }
 
 const continuationText = (content) => (Array.isArray(content) ? content.map((block) => block.text).join('') : String(content))
@@ -771,21 +786,89 @@ test('a limit continuation is dropped when the user resumes the chat during the 
   await f.done()
 })
 
-test('the active account has usage again only once a fresh reading or its reset time says so', async () => {
+test('the account a chat stopped on has usage again only once a reading from after the stop, or a reset since, says so', async () => {
   const f = await fixture()
-  const soon = new Date(Date.now() + 60 * 60_000).toISOString()
-  const spent = (extra = {}) => rows(1, 100).map((row) => row.number === 1 ? { ...row, usage: { fiveHour: { pct: 100, resetsAt: soon }, sevenDay: { pct: 30 } }, ...extra } : row)
-  f.setRows(spent())
-  assert.equal(await f.manager.activeAccountHasUsage(), false, 'still at the limit')
-  f.setRows(spent({ usageStatus: 'unavailable', usage: null, lastGoodUsage: { fiveHour: { pct: 20 } } }))
-  f.advance(CLAUDE_CSWAP_CHECK_MS)
-  assert.equal(await f.manager.activeAccountHasUsage(), false, 'an old reading from before the limit is no evidence')
-  f.setRows(spent())
+  const stoppedAt = f.now()
+  const stops = [{ accountNumber: 1, sinceMs: stoppedAt }]
+  const at = (ms) => new Date(ms).toISOString()
+  const soon = at(stoppedAt + 60 * 60_000)
+  // Every other account is used up for hours, so only account 1 coming back can end the wait.
+  const others = (rows) => rows.map((row) => row.number === 1 ? row : { ...row, usage: { fiveHour: { pct: 100, resetsAt: at(stoppedAt + 5 * 60 * 60_000) }, sevenDay: { pct: 30 } } })
+  const active = (fiveHour, extra = {}) => others(rows(1).map((row) => row.number === 1 ? { ...row, usage: { fiveHour, sevenDay: { pct: 30 } }, ...extra } : row))
+  const check = async () => { f.advance(CLAUDE_CSWAP_CHECK_MS); return f.manager.accountForWaitingChats(stops) }
+
+  f.setRows(active({ pct: 100, resetsAt: soon }, { usageFetchedAt: at(stoppedAt + 1000) }))
+  assert.equal(await check(), null, 'still at the limit')
+  f.setRows(active({ pct: 97, resetsAt: soon }, { usageFetchedAt: at(stoppedAt - 4 * 60_000) }))
+  assert.equal(await check(), null, 'a reading from before the stop, 97% used, is no evidence that the limit is gone')
+  f.setRows(active({ pct: 100, resetsAt: soon }, { usageStatus: 'unavailable', usage: null, lastGoodUsage: { fiveHour: { pct: 20 } } }))
+  assert.equal(await check(), null, 'nor is an old reading cswap no longer trusts')
+  f.setRows(active({ pct: 97, resetsAt: soon }, { usageFetchedAt: at(stoppedAt - 4 * 60_000) }))
   f.advance(2 * 60 * 60_000)
-  assert.equal(await f.manager.activeAccountHasUsage(), true, 'a window past its reset time is free even before cswap reads it again')
-  f.setRows(rows(1, 3))
-  f.advance(CLAUDE_CSWAP_CHECK_MS)
-  assert.equal(await f.manager.activeAccountHasUsage(), true)
+  assert.deepEqual(await check(), { accountNumber: 1, switched: false }, 'a window that reset since the stop is free even before cswap reads it again')
+  f.setRows(active({ pct: 3 }, { usageFetchedAt: at(f.now()) }))
+  assert.deepEqual(await check(), { accountNumber: 1, switched: false })
+  assert.equal(f.calls.some((args) => args[0] === 'switch'), false)
+  f.manager.dispose()
+})
+
+test('a window past its reset time is empty, whatever its last reading says', async () => {
+  const at = (ms) => new Date(ms).toISOString()
+  const f = await fixture()
+  const spent = (number, resetsAt) => ({ ...rows(1)[number - 1], usage: { fiveHour: { pct: 100, resetsAt }, sevenDay: { pct: 30 } } })
+  // cswap reads a used-up account again only a minute after its reset, so the reading lags it.
+  f.setRows([spent(1, at(f.now() + 3 * 60 * 60_000)), spent(2, at(f.now() + 60 * 60_000)), spent(3, at(f.now() - 30_000))])
+  assert.deepEqual(await f.manager.recoverFromLimit(1, [1]), { kind: 'ready', accountNumber: 3 }, 'account 3 reset 30 seconds ago')
+  f.manager.dispose()
+
+  const g = await fixture()
+  g.setRows([spent(1, at(g.now() - 30_000)), rows()[1], rows()[2]])
+  g.setBusy(true)
+  await g.manager.tick()
+  assert.equal(g.calls.some((args) => args[0] === 'switch'), false, 'an active account whose window just reset is not switched away from')
+  g.manager.dispose()
+})
+
+test('a limit is blamed on the active account, except in the moments after a switch', async () => {
+  const f = await fixture()
+  await f.manager.snapshot()
+  assert.equal(f.manager.limitedAccountNumber(1), 1)
+  assert.equal(f.manager.limitedAccountNumber(3), 1, 'a process started on another account long ago stops on the login every reply shares')
+  assert.deepEqual(await f.manager.recoverFromLimit(1, [1]), { kind: 'ready', accountNumber: 2 })
+  assert.equal(f.manager.limitedAccountNumber(1), 1, 'a reply already under way failed on the account before the switch')
+  assert.equal(f.manager.limitedAccountNumber(null), 1, 'as did one whose starting account was never read')
+  assert.equal(f.manager.limitedAccountNumber(2), 2, 'a process started after the switch is on the new account')
+  f.advance(CLAUDE_SWITCH_SETTLE_MS)
+  assert.equal(f.manager.limitedAccountNumber(1), 2)
+  assert.equal(f.manager.limitedAccountNumber(null), 2)
+  f.manager.dispose()
+})
+
+test('another chat\'s switch does not count as recovery when it landed on a used-up account', async () => {
+  const f = await fixture()
+  // Account 2 is active and at its limit too; the chat that stopped on account 1 needs account 3.
+  f.setRows(rows(1).map((row) => row.number === 3 ? row : { ...row, usage: { fiveHour: { pct: 100 }, sevenDay: { pct: 30 } } }))
+  await f.run('', ['switch', '2'])
+  assert.deepEqual(await f.manager.recoverFromLimit(1, [1]), { kind: 'ready', accountNumber: 3 })
+  assert.deepEqual(f.calls.filter((args) => args[0] === 'switch').at(-1), ['switch', '3', '--json'])
+  f.manager.dispose()
+})
+
+test('recovery says why no account could take over, without naming an email', async () => {
+  const f = await fixture()
+  const resetsAt = new Date(f.now() + 60 * 60_000).toISOString()
+  f.setRows([
+    { ...rows(1, 100)[0] },
+    { ...rows()[1], usage: { fiveHour: { pct: 100, resetsAt }, sevenDay: { pct: 30 } } },
+    { ...rows()[2], usageStatus: 'relogin_required', usage: null },
+    { ...rows()[2], number: 4, email: 'account4@example.test', disabled: true },
+    { ...rows()[2], number: 5, email: 'account5@example.test', usageStatus: 'unavailable', usage: null, usageError: 'http-429' },
+  ])
+  const recovery = await f.manager.recoverFromLimit(1, [1])
+  assert.equal(recovery.kind, 'blocked')
+  assert.equal(recovery.reason, 'no-account')
+  assert.equal(recovery.detail, `no account below 90%: account 2 100% used, resets ${resetsAt}; account 3 needs sign-in; account 4 switched off; account 5 no usable reading (unavailable, http-429)`)
+  assert.doesNotMatch(recovery.detail, /@/u)
   f.manager.dispose()
 })
 
@@ -793,30 +876,92 @@ test('a chat stopped with every account at its limit continues by itself once us
   const session = 'every-account-used-up'
   const f = await limitContinuationFixture(session, () => null)
   f.backend.accounts.recoverFromLimit = async () => ({ kind: 'blocked', reason: 'no-account' })
-  let hasUsage = false
-  f.backend.accounts.activeAccountHasUsage = async () => hasUsage
+  let ready = null
+  const asked = []
+  f.backend.accounts.accountForWaitingChats = async (stops) => { asked.push(stops); return ready }
+  const before = Date.now()
   f.hitLimit()
   await until(() => f.notices.length > 0)
   assert.deepEqual(f.notices, [{ threadId: `claude-${session}`, needed: true }], 'the chat shows Continue while it waits')
   await until(() => Boolean(f.backend.store.cache.threads[session].limitWait))
 
-  const waitedLong = async () => {
-    const { limitWait } = await f.backend.store.get(session)
-    await f.backend.store.update(session, { limitWait: { ...limitWait, sinceMs: Date.now() - 11 * 60_000 } })
-  }
-  await f.backend.continueChatsWaitingForUsage()
-  await waitedLong()
   await f.backend.continueChatsWaitingForUsage()
   assert.deepEqual(f.sent, [], 'nothing is sent while every account is still at its limit')
+  assert.equal(asked.length, 1, 'the first check asks at once, not ten minutes later')
+  assert.equal(asked[0][0].accountNumber, 1, 'the account the chat stopped on')
+  assert.ok(asked[0][0].sinceMs >= before && asked[0][0].sinceMs <= Date.now(), 'and when')
 
-  hasUsage = true
+  ready = { accountNumber: 1, switched: false }
   await f.backend.continueChatsWaitingForUsage()
   assert.equal(f.sent.length, 1)
-  assert.match(continuationText(f.sent[0]), /Continue where you left off/u)
+  assert.equal(continuationText(f.sent[0]), LIMIT_CONTINUE_TEXT, 'its own account is back, so it did wait for the reset')
   assert.deepEqual(f.notices.at(-1), { threadId: `claude-${session}`, needed: false })
   assert.equal((await f.backend.store.get(session)).limitWait, null)
   await f.backend.continueChatsWaitingForUsage()
   assert.equal(f.sent.length, 1, 'continued exactly once')
+  await f.done()
+})
+
+test('a waiting chat moves to another account as soon as one has room, even while other replies run', { timeout: 15_000 }, async () => {
+  const session = 'waiting-while-another-account-frees-up'
+  const f = await limitContinuationFixture(session, () => null)
+  const at = (ms) => new Date(ms).toISOString()
+  const spent = (number, resetsAt) => ({ ...rows(1)[number - 1], usage: { fiveHour: { pct: 100, resetsAt }, sevenDay: { pct: 30 } } })
+  const hour = 60 * 60_000
+  f.setRows([spent(1, at(Date.now() + 4 * hour)), spent(2, at(Date.now() + 2 * hour)), spent(3, at(Date.now() + 3 * hour))])
+  let clock = Date.now()
+  f.backend.accounts.options.now = () => clock
+  // A terminal session keeps Claude busy, which holds back the ordinary switch at 90%.
+  f.backend.isClaudeBusy = async () => true
+  f.hitLimit()
+  await until(() => Boolean(f.backend.store.cache.threads[session]?.limitWait))
+  assert.equal(f.calls.some((args) => args[0] === 'switch'), false, 'every account is used up')
+
+  clock += CLAUDE_CSWAP_CHECK_MS
+  await f.backend.continueChatsWaitingForUsage()
+  assert.deepEqual(f.sent, [], 'still nothing to continue on')
+
+  // Account 2's window resets two hours before account 1's. cswap has not read it again yet.
+  clock += 2 * hour + 1000
+  await f.backend.continueChatsWaitingForUsage()
+  assert.deepEqual(f.calls.filter((args) => args[0] === 'switch'), [['switch', '2', '--json']], 'the chat does not sit out its own account\'s reset')
+  assert.equal(f.sent.length, 1)
+  assert.equal(continuationText(f.sent[0]), SWITCH_CONTINUE_TEXT, 'and reads that it moved, not that the limit reset')
+  await f.done()
+})
+
+test('a waiting chat continues at once when something else switched to an account with room', { timeout: 15_000 }, async () => {
+  const session = 'waiting-when-the-account-changes'
+  const f = await limitContinuationFixture(session, () => null)
+  f.setRows(rows(1).map((row) => ({ ...row, usage: { fiveHour: { pct: 100, resetsAt: new Date(Date.now() + 60 * 60_000).toISOString() }, sevenDay: { pct: 30 } } })))
+  let clock = Date.now()
+  f.backend.accounts.options.now = () => clock
+  f.hitLimit()
+  await until(() => Boolean(f.backend.store.cache.threads[session]?.limitWait))
+  // Three minutes on, account 3 is active and has room: the account check or Jo switched to it.
+  f.setRows(rows(1).map((row) => row.number === 3 ? row : { ...row, usage: { fiveHour: { pct: 100, resetsAt: new Date(Date.now() + 60 * 60_000).toISOString() }, sevenDay: { pct: 30 } } }))
+  await f.backend.runAccountCommand('', ['switch', '3'])
+  clock += 3 * 60_000
+  await f.backend.continueChatsWaitingForUsage()
+  assert.equal(f.sent.length, 1, 'it does not wait out ten minutes first')
+  assert.equal(continuationText(f.sent[0]), SWITCH_CONTINUE_TEXT)
+  await f.done()
+})
+
+test('the log says why a chat waits at a usage limit, and when', { timeout: 15_000 }, async (t) => {
+  const session = 'waiting-with-a-reason'
+  const f = await limitContinuationFixture(session, () => null)
+  f.setRows(rows(1, 100).map((row) => row.number === 1 ? row : { ...row, disabled: true }))
+  const logged = []
+  t.mock.method(console, 'info', (line) => { logged.push(String(line)) })
+  const before = Date.now()
+  f.hitLimit()
+  await until(() => logged.length > 0)
+  const line = logged[0]
+  assert.match(line, new RegExp(`^\\[claude-backend\\] Claude session ${session} stopped at a usage limit on account 1 at `, 'u'))
+  assert.match(line, /and waits: no account below 90%: account 2 switched off; account 3 switched off\. CodexUI continues it once an account has usage\.$/u)
+  const stoppedAt = Date.parse(/ at (\S+) and waits/u.exec(line)[1])
+  assert.ok(stoppedAt >= before && stoppedAt <= Date.now(), 'the service log has no times of its own')
   await f.done()
 })
 
@@ -847,7 +992,7 @@ test('a chat waiting for usage still continues after a restart, but not after an
   backend.readRuntime = async () => ({ connected: true, account: {}, models: [] })
   await backend.claudeSessionScan
   backend.refreshClaudeSessionStates = async () => ({ uncertain: false, states: (backend.claudeSessionStates = new Map()) })
-  backend.accounts.activeAccountHasUsage = async () => true
+  backend.accounts.accountForWaitingChats = async () => ({ accountNumber: 1, switched: false })
   const sent = []
   backend.createRunner = async (threadId, sessionId, stored, runnerCwd, settingsKey) => {
     const runner = { sessionId, threadId, cwd: runnerCwd, settingsKey, query: { close: () => {} }, closed: false, totalUsage: {}, contextWindow: 200000, input: { push: () => { sent.push(sessionId); return true }, release: () => {} }, activeTurn: null, pushedCommands: new Map(), backgroundTasks: [], idleTimer: null }

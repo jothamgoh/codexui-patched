@@ -29,7 +29,10 @@ import { withoutTaskNoteReminders } from '../utils/taskNotes'
 import { getCodexUiChildEnv } from './envFile'
 import { claudeComputerUseNeedsApproval, loadClaudeComputerUseMcpConfig } from './claudeComputerUse'
 import { CLAUDE_HOST_DOWN_MESSAGE, isClaudeHostReachable, spawnThroughHost } from './claudeProcessHost'
-import { ClaudeAccountSwitcher, resolveCSwapExecutable, type CSwapResult } from './claudeAccountSwitcher'
+import {
+  ClaudeAccountSwitcher, resolveCSwapExecutable,
+  type ClaudeLimitRecoveryResult, type ClaudeLimitStop, type CSwapResult,
+} from './claudeAccountSwitcher'
 import { CLAUDE_SIGN_IN_EXPIRED_METHOD, type ClaudeSignInExpired } from './claudeSignInAlert'
 import {
   claudeConfigDir,
@@ -127,7 +130,7 @@ const LIMIT_CONTINUATION_WAIT_MS = 30_000
 const LIMIT_CONTINUATION_POLL_MS = 1_000
 /** How often chats stopped with every account at its limit check whether usage is back. */
 const LIMIT_WAIT_POLL_MS = 60_000
-/** A chat waits at least this long after a limit before CodexUI tries it again. */
+/** After a continuation that could not start, a waiting chat is left alone this long before the next try. */
 const LIMIT_WAIT_RETRY_MS = 10 * 60_000
 /** Writes this soon after CodexUI's own activity (titles, hooks) are its own. */
 const OWN_WRITE_SLACK_MS = 10_000
@@ -418,8 +421,11 @@ type StoredThread = {
   rewindAt?: string | null
   contextWindow?: number
   goal?: StoredGoal | null
-  /** Stopped at a usage limit with no account to switch to; continued once usage is back. */
-  limitWait?: { sinceMs: number; transcriptMtimeMs: number } | null
+  /**
+   * A chat stopped at a usage limit with no account to continue on: when it stopped (`sinceMs`),
+   * on which account when known, and after a continuation that could not start, when to try again.
+   */
+  limitWait?: { sinceMs: number; transcriptMtimeMs: number; accountNumber?: number | null; retryAtMs?: number } | null
   /** A name given before Claude wrote the transcript; the chat's first process starts with it. */
   title?: string
 }
@@ -812,6 +818,15 @@ const HARD_LIMIT_PATTERN = new RegExp(
 
 export function isClaudeHardLimitError(message: string): boolean {
   return HARD_LIMIT_PATTERN.test(message)
+}
+
+/** Why limit recovery could not put a stopped chat on another account, for the log. */
+function limitBlockWords(blocked: Extract<ClaudeLimitRecoveryResult, { kind: 'blocked' }>): string {
+  if (blocked.detail) return blocked.detail
+  if (blocked.reason === 'disabled') return 'automatic switching is off'
+  if (blocked.reason === 'no-account') return 'no other account has room'
+  if (blocked.reason === 'switch-failed') return 'the switch to another account failed'
+  return 'the account manager is stopping'
 }
 
 type InputStream = {
@@ -2619,18 +2634,20 @@ export class ClaudeBackend {
 
   private failTurn(runner: SessionRunner, turn: LiveTurn, errorMessage: string): void {
     const hardLimit = isClaudeHardLimitError(errorMessage)
-    const exhaustedAccountNumber = hardLimit ? runner.accountNumber ?? this.accounts.activeAccountNumber() : null
+    const stoppedAtMs = Date.now()
+    const exhaustedAccountNumber = hardLimit ? this.accounts.limitedAccountNumber(runner.accountNumber ?? null) : null
     this.finishTurn(runner, 'failed', errorMessage, { checkAccounts: !hardLimit, limitRetry: hardLimit })
     if (hardLimit) {
       // This process cannot continue on the exhausted account. Retire it before
       // recovery so its own background commands cannot keep the global account
       // switch waiting forever. Other Claude runners still retain the busy guard.
       this.closeRunner(runner.sessionId, { expected: runner, immediately: true })
-      void this.recoverLimitedTurn(turn, exhaustedAccountNumber)
+      void this.recoverLimitedTurn(turn, exhaustedAccountNumber, stoppedAtMs)
     }
   }
 
-  private async recoverLimitedTurn(turn: LiveTurn, exhaustedAccountNumber: number | null): Promise<void> {
+  private async recoverLimitedTurn(turn: LiveTurn, exhaustedAccountNumber: number | null, stoppedAtMs: number): Promise<void> {
+    const stop = (accountNumber = exhaustedAccountNumber): ClaudeLimitStop => ({ accountNumber, sinceMs: stoppedAtMs })
     const attemptedAccountNumbers = [...new Set([
       ...turn.limitRecoveryAccountNumbers,
       ...(exhaustedAccountNumber === null ? [] : [exhaustedAccountNumber]),
@@ -2642,8 +2659,9 @@ export class ClaudeBackend {
     const deadline = Date.now() + this.limitContinuationWaitMs
     await this.waitForRetiredProcess(turn.sessionId, deadline)
     if (recovery.kind !== 'ready') {
-      // Every account is used up: continue once usage comes back instead of stopping for good.
-      if (!this.disposed) await this.waitForUsage(turn.sessionId, turn.cwd)
+      // No account can take over: continue once one can instead of stopping for good.
+      // Recovery read the accounts and switched nothing, so the active one is the one that stopped the chat.
+      if (!this.disposed) await this.waitForUsage(turn.sessionId, turn.cwd, stop(exhaustedAccountNumber ?? this.accounts.activeAccountNumber()), limitBlockWords(recovery))
       return
     }
     for (;;) {
@@ -2659,9 +2677,11 @@ export class ClaudeBackend {
           await delay(LIMIT_CONTINUATION_POLL_MS)
           continue
         }
-        console.warn(`[claude-backend] Could not continue rate-limited Claude session ${turn.sessionId}: ${error instanceof Error ? error.message : String(error)}`)
         // Try again later; the wait ends by itself if another app really is using the chat.
-        await this.waitForUsage(turn.sessionId, turn.cwd)
+        const why = error instanceof ClaudeSessionActiveElsewhereError
+          ? 'the chat is still active in another app'
+          : `its continuation could not start: ${error instanceof Error ? error.message : String(error)}`
+        await this.waitForUsage(turn.sessionId, turn.cwd, { ...stop(), retryAtMs: Date.now() + LIMIT_WAIT_RETRY_MS }, why)
         return
       }
     }
@@ -2672,16 +2692,27 @@ export class ClaudeBackend {
     return (path ? await stat(path).catch(() => null) : null)?.mtimeMs ?? 0
   }
 
-  private async waitForUsage(sessionId: string, cwd: string): Promise<void> {
+  private async waitForUsage(
+    sessionId: string,
+    cwd: string,
+    stop: ClaudeLimitStop & { retryAtMs?: number },
+    why: string,
+  ): Promise<void> {
     if (this.runners.has(sessionId)) return
     await this.store.update(sessionId, {
-      limitWait: { sinceMs: Date.now(), transcriptMtimeMs: await this.transcriptMtimeMs(sessionId, cwd) },
+      limitWait: { ...stop, transcriptMtimeMs: await this.transcriptMtimeMs(sessionId, cwd) },
     })
     this.setLimitContinuationNeeded(sessionId, true)
-    console.info(`[claude-backend] Claude session ${sessionId} stopped at a usage limit; CodexUI continues it once usage is back.`)
+    // The service log has no times of its own, and "why" is what a later look needs.
+    const on = stop.accountNumber === null ? '' : ` on account ${String(stop.accountNumber)}`
+    console.info(`[claude-backend] Claude session ${sessionId} stopped at a usage limit${on} at ${new Date(stop.sinceMs).toISOString()} and waits: ${why}. CodexUI continues it once an account has usage.`)
   }
 
-  /** Continue chats that stopped with every account at its limit, once the active account has usage again. */
+  /**
+   * Continue the chats that stopped with no account to carry on with, as soon as one can take
+   * them: the account they stopped on once its usage is back, or another one with room, which
+   * this switches to when nothing else has.
+   */
   private continueChatsWaitingForUsage(): Promise<void> {
     this.limitWaitCheck ??= (async () => {
       const threads = (await this.store.read()).threads
@@ -2694,9 +2725,13 @@ export class ClaudeBackend {
         }
         // A restart forgets the banner; the stored wait brings it back.
         this.setLimitContinuationNeeded(sessionId, true)
-        if (Date.now() - thread.limitWait.sinceMs >= LIMIT_WAIT_RETRY_MS) waiting.push([sessionId, thread, thread.limitWait])
+        if (Date.now() >= (thread.limitWait.retryAtMs ?? 0)) waiting.push([sessionId, thread, thread.limitWait])
       }
-      if (waiting.length === 0 || this.disposed || !await this.accounts.activeAccountHasUsage()) return
+      if (waiting.length === 0 || this.disposed) return
+      const ready = await this.accounts.accountForWaitingChats(
+        waiting.map(([, , wait]) => ({ accountNumber: wait.accountNumber ?? null, sinceMs: wait.sinceMs })),
+      )
+      if (!ready) return
       for (const [sessionId, thread, wait] of waiting) {
         if (this.disposed) return
         if (await this.transcriptMtimeMs(sessionId, thread.cwd) > wait.transcriptMtimeMs + OWN_WRITE_SLACK_MS) {
@@ -2704,17 +2739,19 @@ export class ClaudeBackend {
           await this.store.update(sessionId, { limitWait: null })
           continue
         }
+        // The chat reads which of the two happened, and so does its page.
+        const moved = wait.accountNumber == null ? ready.switched : wait.accountNumber !== ready.accountNumber
         try {
           await this.startTurn({
             threadId: toThreadId(sessionId),
-            input: [{ type: 'text', text: LIMIT_CONTINUE_TEXT }],
+            input: [{ type: 'text', text: moved ? SWITCH_CONTINUE_TEXT : LIMIT_CONTINUE_TEXT }],
           }, { limitRecoveryAccountNumbers: [] })
         } catch (error) {
           if (error instanceof ClaudeSessionAlreadyResumedError) continue
           const elsewhere = error instanceof ClaudeSessionActiveElsewhereError
           console.warn(`[claude-backend] Could not continue Claude session ${sessionId} after its usage limit: ${error instanceof Error ? error.message : String(error)}`)
           // Retry later unless another app has the chat; the Continue button stays either way.
-          await this.store.update(sessionId, { limitWait: elsewhere ? null : { ...wait, sinceMs: Date.now() } })
+          await this.store.update(sessionId, { limitWait: elsewhere ? null : { ...wait, retryAtMs: Date.now() + LIMIT_WAIT_RETRY_MS } })
         }
       }
     })().catch((error: unknown) => {

@@ -22,7 +22,11 @@ type Options = {
 
 export type ClaudeLimitRecoveryResult =
   | { kind: 'ready'; accountNumber: number }
-  | { kind: 'blocked'; reason: 'disabled' | 'no-account' | 'switch-failed' | 'stopped' }
+  /** `detail` says why in words for the log, such as each other account's state; it names no email. */
+  | { kind: 'blocked'; reason: 'disabled' | 'no-account' | 'switch-failed' | 'stopped'; detail?: string }
+
+/** A chat that stopped at a usage limit: the account it stopped on, when known, and when. */
+export type ClaudeLimitStop = { accountNumber: number | null; sinceMs: number }
 
 type LimitRecoveryRequest = {
   exhaustedAccountNumber: number | null
@@ -34,6 +38,14 @@ const RATE_LIMITED_NOTICE = 'Claude usage checks are rate limited. Showing cache
 
 /** How often CodexUI asks cswap for its locally cached account state. */
 export const CLAUDE_CSWAP_CHECK_MS = 60_000
+/**
+ * How long after a switch a limit error still belongs to the account before it. A request already
+ * under way fails on the old login within seconds; a Claude process kept running through a switch
+ * is on the new login soon after, so a later limit is the new account's.
+ */
+export const CLAUDE_SWITCH_SETTLE_MS = 60_000
+/** A reading with no time is taken as newer than a chat's stop after this long: cswap reads again within ten minutes. */
+const UNDATED_READING_MS = 10 * 60_000
 
 function record(value: unknown): Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
@@ -116,6 +128,8 @@ export class ClaudeAccountSwitcher {
   private readFailure: Error | null = null
   private signInAlerted: Promise<Set<string>> | null = null
   private readonly limitRecoveries: LimitRecoveryRequest[] = []
+  /** The last change of active account this process saw, and the account before it. */
+  private lastSwitch: { from: number; at: number } | null = null
 
   constructor(private readonly options: Options) {}
 
@@ -162,6 +176,9 @@ export class ClaudeAccountSwitcher {
       const data = parseCSwapAccounts(result.stdout)
       const previous = this.cached
       this.cached = { at: this.now(), ...data }
+      if (previous && previous.active !== null && data.active !== null && previous.active !== data.active) {
+        this.lastSwitch = { from: previous.active, at: this.now() }
+      }
       this.failures = 0
       this.readFailure = null
       for (const account of this.cached.accounts) {
@@ -301,28 +318,48 @@ export class ClaudeAccountSwitcher {
     this.notice = `Switched to account ${number}. Your chats and folders are unchanged.`
   }
 
+  /** How full a window is now: one past its reset time is empty, whatever its last reading says. */
+  private usedNow(limit: ClaudeSavedAccount['limits'][number]): number {
+    return limit.resetsAt !== null && Date.parse(limit.resetsAt) <= this.now() ? 0 : limit.usedPercent
+  }
+
+  /** The fullest of an account's windows, or null when cswap has no reading fit to decide on. */
+  private bindingUsedPercent(account: ClaudeSavedAccount): number | null {
+    if (account.usageStatus !== 'ok' || account.usageIsStale || account.limits.length === 0) return null
+    return Math.max(...account.limits.map((limit) => this.usedNow(limit)))
+  }
+
   /** The active account when fresh usage shows it fully used, so every Claude process on it is stopped. */
   private exhaustedActiveAccount(): number | null {
     const active = this.cached?.accounts.find((account) => account.active)
-    if (!active || active.usageStatus !== 'ok' || active.usageIsStale || active.limits.length === 0) return null
-    return Math.max(...active.limits.map((limit) => limit.usedPercent)) >= 100 ? active.number : null
+    return active && (this.bindingUsedPercent(active) ?? 0) >= 100 ? active.number : null
   }
 
   private bestRecoveryAccount(excludedAccountNumbers: ReadonlySet<number>): ClaudeSavedAccount | null {
     const candidates = (this.cached?.accounts ?? []).flatMap((account) => {
-      if (
-        account.active
-        || account.disabled
-        || account.usageStatus !== 'ok'
-        || account.usageIsStale
-        || account.limits.length === 0
-        || excludedAccountNumbers.has(account.number)
-      ) return []
-      const bindingUsedPercent = Math.max(...account.limits.map((limit) => limit.usedPercent))
-      return bindingUsedPercent < this.threshold ? [{ account, bindingUsedPercent }] : []
+      if (account.active || account.disabled || excludedAccountNumbers.has(account.number)) return []
+      const bindingUsedPercent = this.bindingUsedPercent(account)
+      return bindingUsedPercent !== null && bindingUsedPercent < this.threshold ? [{ account, bindingUsedPercent }] : []
     })
     candidates.sort((left, right) => left.bindingUsedPercent - right.bindingUsedPercent || left.account.number - right.account.number)
     return candidates[0]?.account ?? null
+  }
+
+  /** Why no other account could take over, one clause per account, for the log. */
+  private describeOtherAccounts(excludedAccountNumbers: ReadonlySet<number>): string {
+    const others = (this.cached?.accounts ?? []).filter((account) => !account.active)
+    if (others.length === 0) return 'no other saved account'
+    return others.map((account) => {
+      const used = this.bindingUsedPercent(account)
+      const fullest = account.limits.reduce<ClaudeSavedAccount['limits'][number] | null>(
+        (most, limit) => (most === null || this.usedNow(limit) > this.usedNow(most) ? limit : most), null)
+      const state = account.disabled ? 'switched off'
+        : account.needsSignIn ? 'needs sign-in'
+          : used === null ? `no usable reading (${account.usageStatus}${account.usageError ? `, ${account.usageError}` : ''})`
+            : excludedAccountNumbers.has(account.number) ? 'already tried'
+              : `${String(Math.round(used))}% used${fullest?.resetsAt ? `, resets ${fullest.resetsAt}` : ''}`
+      return `account ${String(account.number)} ${state}`
+    }).join('; ')
   }
 
   private resolveLimitRecoveries(result: ClaudeLimitRecoveryResult): void {
@@ -354,14 +391,16 @@ export class ClaudeAccountSwitcher {
       await this.refresh(true)
     } catch {
       this.notice = 'Claude reached its limit, but saved accounts could not be refreshed.'
-      this.resolveLimitRecoveries({ kind: 'blocked', reason: 'switch-failed' })
+      this.resolveLimitRecoveries({ kind: 'blocked', reason: 'switch-failed', detail: 'could not read the saved accounts' })
       return
     }
     const activeAccountNumber = this.cached?.active ?? null
     if (activeAccountNumber !== null) {
       for (const request of this.limitRecoveries) request.exhaustedAccountNumber ??= activeAccountNumber
     }
-    const alreadyRecovered = activeAccountNumber !== null && this.limitRecoveries.every((request) => (
+    // Another chat's recovery already moved every waiting reply off its account, unless the
+    // account it moved to is known to be used up as well.
+    const alreadyRecovered = activeAccountNumber !== null && this.exhaustedActiveAccount() === null && this.limitRecoveries.every((request) => (
       request.exhaustedAccountNumber !== null
       && request.exhaustedAccountNumber !== activeAccountNumber
       && !request.excludedAccountNumbers.has(activeAccountNumber)
@@ -380,24 +419,35 @@ export class ClaudeAccountSwitcher {
     const target = this.bestRecoveryAccount(excludedAccountNumbers)
     if (!target) {
       this.notice = 'Claude reached its limit, but no enabled saved account below the switching threshold is ready.'
-      this.resolveLimitRecoveries({ kind: 'blocked', reason: 'no-account' })
+      this.resolveLimitRecoveries({
+        kind: 'blocked',
+        reason: 'no-account',
+        detail: `no account below ${String(this.threshold)}%: ${this.describeOtherAccounts(excludedAccountNumbers)}`,
+      })
       return
     }
+    if (!await this.switchAtLimit(target.number)) {
+      this.resolveLimitRecoveries({ kind: 'blocked', reason: 'switch-failed', detail: `could not switch to account ${String(target.number)}` })
+      return
+    }
+    this.notice = `Claude reached its limit. Switched to account ${target.number} and continuing the reply.`
+    this.resolveLimitRecoveries({ kind: 'ready', accountNumber: target.number })
+  }
 
+  /** Switch while replies run, as only a limit may; false when cswap did not confirm the account. */
+  private async switchAtLimit(number: number): Promise<boolean> {
     try {
-      const result = await this.mutate(['switch', String(target.number), '--json'], { keepBusy: true })
+      const result = await this.mutate(['switch', String(number), '--json'], { keepBusy: true })
       if (result.code !== 0) throw new Error('switch failed')
       await this.refresh(true)
-      if (this.cached?.active !== target.number) throw new Error('switch was not confirmed')
+      if (this.cached?.active !== number) throw new Error('switch was not confirmed')
     } catch {
       this.notice = 'Claude reached its limit, but the next saved account could not be activated.'
-      this.resolveLimitRecoveries({ kind: 'blocked', reason: 'switch-failed' })
-      return
+      return false
     }
     this.manualUntil = this.now() + 5 * 60_000
     this.nextAutoAt = this.manualUntil
-    this.notice = `Claude reached its limit. Switched to account ${target.number} and continuing the reply.`
-    this.resolveLimitRecoveries({ kind: 'ready', accountNumber: target.number })
+    return true
   }
 
   recoverFromLimit(exhaustedAccountNumber: number | null, excludedAccountNumbers: readonly number[]): Promise<ClaudeLimitRecoveryResult> {
@@ -434,26 +484,70 @@ export class ClaudeAccountSwitcher {
   }
 
   /**
-   * Whether the active account can take a reply again: a fresh reading shows
-   * every window under its limit, or past its reset time when cswap has not
-   * read it since. Recovery switches to another account itself when one frees
-   * up first, so only the active account matters here.
+   * The account a limit error just came from. Every reply shares the one login, so it is the
+   * active account, whichever account the reply's process started on. The moments after a switch
+   * are the exception: a process from before it still fails on the account it left, and blaming
+   * the new one would switch again for nothing.
    */
-  async activeAccountHasUsage(): Promise<boolean> {
+  limitedAccountNumber(startedOnAccountNumber: number | null): number | null {
+    const active = this.cached?.active ?? null
+    // Before the first read of the accounts, the one the process started on is all there is.
+    if (active === null) return startedOnAccountNumber
+    const change = this.lastSwitch
+    if (!change || this.now() - change.at >= CLAUDE_SWITCH_SETTLE_MS) return active
+    return startedOnAccountNumber === active ? active : change.from
+  }
+
+  /** Whether cswap read this account after `sinceMs`, so the reading knows of a limit hit then. */
+  private readAfter(account: ClaudeSavedAccount, sinceMs: number): boolean {
+    const fetchedAt = account.usageFetchedAt === null ? Number.NaN : Date.parse(account.usageFetchedAt)
+    return Number.isFinite(fetchedAt) ? fetchedAt > sinceMs : this.now() - sinceMs >= UNDATED_READING_MS
+  }
+
+  /**
+   * Whether an account can take a reply. For one a chat stopped on, a reading from before that
+   * stop is no evidence that the limit it then hit is gone, 97% used or not: it counts only once
+   * one of its windows has reset since.
+   */
+  private hasUsage(account: ClaudeSavedAccount, stoppedAtMs: number | null): boolean {
+    const used = this.bindingUsedPercent(account)
+    if (used === null || used >= 100 || account.needsSignIn) return false
+    if (stoppedAtMs === null || this.readAfter(account, stoppedAtMs)) return true
+    return account.limits.some((limit) => {
+      const resetAt = limit.resetsAt === null ? Number.NaN : Date.parse(limit.resetsAt)
+      return resetAt > stoppedAtMs && resetAt <= this.now()
+    })
+  }
+
+  /**
+   * For chats waiting at a usage limit: the account that can take their replies now, or null
+   * while none can. The active account serves once its usage is back, or once something else
+   * switched to one with room. Otherwise this switches to an account with room itself, as a limit
+   * does and even while other replies run, so a waiting chat never sits out the active account's
+   * reset while another account is free.
+   */
+  async accountForWaitingChats(stops: readonly ClaudeLimitStop[]): Promise<{ accountNumber: number; switched: boolean } | null> {
     return this.exclusive(async () => {
       await this.initialize()
-      if (this.disposed || !this.options.executable) return false
+      if (this.disposed || !this.options.executable || stops.length === 0) return null
       await this.refresh()
       const active = this.cached?.accounts.find((account) => account.active)
-      return Boolean(
-        active
-        && !active.needsSignIn
-        && active.usageStatus === 'ok'
-        && !active.usageIsStale
-        && active.limits.length > 0
-        && active.limits.every((limit) => limit.usedPercent < 100 || (limit.resetsAt !== null && Date.parse(limit.resetsAt) <= this.now())),
-      )
-    }).catch(() => false)
+      if (!active) return null
+      /** When a waiting chat last stopped on this account. A stop on an unknown account is taken as the active one's. */
+      const stoppedAt = (number: number): number | null => stops.reduce<number | null>((latest, stop) => (
+        (stop.accountNumber ?? active.number) === number && (latest === null || stop.sinceMs > latest) ? stop.sinceMs : latest
+      ), null)
+      if (this.hasUsage(active, stoppedAt(active.number))) return { accountNumber: active.number, switched: false }
+      // A sign-in, a queued manual switch or a reply's own recovery goes first.
+      if (!this.enabled || this.options.isAuthenticating?.() || this.pending !== null || this.limitRecoveries.length > 0) return null
+      const excluded = new Set((this.cached?.accounts ?? [])
+        .filter((account) => account.active || !this.hasUsage(account, stoppedAt(account.number)))
+        .map((account) => account.number))
+      const target = this.bestRecoveryAccount(excluded)
+      if (!target || !await this.switchAtLimit(target.number)) return null
+      this.notice = `Claude reached its limit. Switched to account ${String(target.number)} and continuing the chats that waited.`
+      return { accountNumber: target.number, switched: true }
+    }).catch(() => null)
   }
 
   /** Called inside the turn-start lock, before a new Claude process can be created. */

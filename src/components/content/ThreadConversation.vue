@@ -977,7 +977,7 @@ import InboxReplyNote from './chat/InboxReplyNote.vue'
 import { useInboxCards } from '../../composables/useInboxCards'
 import { parseChatMail, type ChatMailPart } from '../../utils/chatMail'
 import { formatWhen } from '../../utils/relativeTime'
-import { continueNote, limitStopNote } from '../../utils/continueNotes'
+import { quietNotesFor } from '../../utils/continueNotes'
 import type { InboxReply } from '../../utils/inbox'
 import { useChatTodos } from './chat/useChatTodos'
 import { withTaskLinkStates } from './chat/appLinks'
@@ -1513,10 +1513,10 @@ const brief = computed(() => taskBriefView(sourceMessages.value, { isTaskChat: o
 const briefMessage = computed(() => brief.value?.message ?? null)
 const briefMarkerId = computed(() => (brief.value?.shown === 'marker' ? brief.value.message.id : null))
 /**
- * What the list renders: the conversation, without a brief the page shows above it, and in a
- * conversation without a work log that shows nothing, as one that only kept CodexUI's books.
+ * The conversation's rows, without a brief the page shows above it, and in a conversation without
+ * a work log that shows nothing, as one that only kept CodexUI's books.
  */
-const streamMessages = computed(() => {
+const shownRows = computed(() => {
   const hidden = brief.value?.shown === 'above' ? brief.value.message.id : null
   const look = props.look ?? 'session'
   return conversation.value.rows.filter((row) => {
@@ -1529,18 +1529,16 @@ const streamMessages = computed(() => {
 /**
  * What CodexUI sent by itself, and Claude's notice that it stopped at a usage limit, as one quiet
  * line each instead of Jo's bubble or a reply card: "Continued after a restart", "Stopped at the
- * 5-hour limit · resets 4:10 PM".
+ * 5-hour limit · resets 4:10 PM". A notice and the switch to another account that followed it read
+ * as one line, so that message's own row is folded (quietNotesFor).
  */
-const quietNotes = computed(() => {
-  const notes = new Map<string, string>()
-  for (const row of streamMessages.value) {
-    const note = row.role === 'user'
-      ? continueNote(row.text)
-      : row.role === 'assistant' ? limitStopNote(row.text, { nowMs: row.turnStartedAtMs ?? Date.now() }) : null
-    if (note) notes.set(row.id, note)
-  }
-  return notes
-})
+const quiet = computed(() => quietNotesFor(shownRows.value))
+const quietNotes = computed(() => quiet.value.notes)
+
+/** What the list renders. */
+const streamMessages = computed(() => (quiet.value.folded.size > 0
+  ? shownRows.value.filter((row) => !quiet.value.folded.has(row.id))
+  : shownRows.value))
 
 /**
  * The answers the chat's last reply offers, as chips under it, when it ends by asking Jo to pick

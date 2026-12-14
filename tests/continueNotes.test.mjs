@@ -17,7 +17,8 @@ async function loadModule(path) {
 }
 
 const {
-  CONTINUED_AFTER_LIMIT, CONTINUED_AFTER_RESTART, LIMIT_CONTINUE_TEXT, RESTART_CONTINUE_TEXT, continueNote, limitStopNote,
+  CONTINUED_AFTER_LIMIT, CONTINUED_AFTER_RESTART, CONTINUED_AFTER_SWITCH, LIMIT_CONTINUE_TEXT, RESTART_CONTINUE_TEXT, SWITCH_CONTINUE_TEXT,
+  continueNote, limitStopNote, quietNotesFor,
 } = await loadModule('../src/utils/continueNotes.ts')
 
 const ZONE = 'Asia/Singapore'
@@ -30,10 +31,14 @@ test("CodexUI's continue messages read as a quiet line, in every wording chats s
   assert.equal(continueNote(`  ${RESTART_CONTINUE_TEXT}\n`), 'Continued after a restart')
   assert.equal(CONTINUED_AFTER_LIMIT, 'Continued when the limit reset')
   assert.equal(CONTINUED_AFTER_RESTART, 'Continued after a restart')
+  assert.equal(continueNote(SWITCH_CONTINUE_TEXT), 'Switched to another Claude account and continued')
+  assert.equal(CONTINUED_AFTER_SWITCH, 'Switched to another Claude account and continued')
+  assert.notEqual(SWITCH_CONTINUE_TEXT, LIMIT_CONTINUE_TEXT)
+  // The earliest wordings said they had switched, so they read as a switch too.
   for (const earlier of [
     'Continue where you left off. The previous Claude account reached its session limit, so CodexUI switched to another saved account. Do not repeat work that is already complete.',
     'Continue where you left off. The previous session hit its usage limit, so it switched to another account. Do not redo work that is already done.',
-  ]) assert.equal(continueNote(earlier), CONTINUED_AFTER_LIMIT, earlier)
+  ]) assert.equal(continueNote(earlier), CONTINUED_AFTER_SWITCH, earlier)
   for (const earlier of [
     'CodexUI restarted while you were working, which stopped your last reply. Continue where you left off.',
     'CodexUI restarted while you were working, which stopped your last reply or background tasks. Continue where you left off, and restart any background task that was still needed.',
@@ -70,6 +75,37 @@ test('a reset in a zone other than the reader’s keeps its zone, and notices th
     'The 5-hour limit is how much you can use in five hours. You hit it at 2:13 PM.',
     "I think you've hit your 5-hour limit · resets 4pm",
   ]) assert.equal(stop(reply), null, reply)
+})
+
+test('a limit and the switch that followed it read as one line, and a real wait as two', () => {
+  const NOTICE = "You've hit your 5-hour limit · resets 4:10pm (Asia/Singapore)"
+  const lines = (rows) => {
+    const { notes, folded } = quietNotesFor(rows.map(([role, text], index) => ({ id: `row-${String(index)}`, role, text })), { nowMs: HIT, timeZone: ZONE })
+    return rows.map((_, index) => (folded.has(`row-${String(index)}`) ? 'folded' : notes.get(`row-${String(index)}`) ?? null))
+  }
+  // Another account took over two seconds later: one event, with no reset time and no "reset".
+  assert.deepEqual(lines([
+    ['user', 'Check the build'], ['assistant', NOTICE], ['user', SWITCH_CONTINUE_TEXT], ['assistant', 'The build passes.'],
+  ]), [null, 'Hit the 5-hour limit · switched to another Claude account and continued', 'folded', null])
+  // Every account was used up, so the chat did wait for the reset.
+  assert.deepEqual(lines([
+    ['assistant', NOTICE], ['user', LIMIT_CONTINUE_TEXT], ['assistant', 'Done.'],
+  ]), ['Stopped at the 5-hour limit · resets 4:10 PM', 'Continued when the limit reset', null])
+  // Two limits in a row, each followed by a switch, are two events.
+  assert.deepEqual(lines([
+    ['assistant', NOTICE], ['user', SWITCH_CONTINUE_TEXT], ['assistant', "You've hit your weekly limit · resets Dec 14, 8am (Asia/Singapore)"], ['user', SWITCH_CONTINUE_TEXT],
+  ]), ['Hit the 5-hour limit · switched to another Claude account and continued', 'folded', 'Hit the weekly limit · switched to another Claude account and continued', 'folded'])
+  // A switch with no notice before it, or with Jo's message in between, keeps its own line.
+  assert.deepEqual(lines([
+    ['assistant', 'Halfway there.'], ['user', SWITCH_CONTINUE_TEXT],
+  ]), [null, 'Switched to another Claude account and continued'])
+  assert.deepEqual(lines([
+    ['assistant', NOTICE], ['user', 'ok, carry on'], ['user', SWITCH_CONTINUE_TEXT],
+  ]), ['Stopped at the 5-hour limit · resets 4:10 PM', null, 'Switched to another Claude account and continued'])
+  // A work-log row between the two does not split them.
+  assert.deepEqual(lines([
+    ['assistant', NOTICE], ['system', 'work log'], ['user', SWITCH_CONTINUE_TEXT],
+  ]), ['Hit the 5-hour limit · switched to another Claude account and continued', null, 'folded'])
 })
 
 test('the senders and the watch take their words from the one module', () => {

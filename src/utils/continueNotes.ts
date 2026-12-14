@@ -10,6 +10,9 @@ import { clockWords, formatDay, formatWhen } from './relativeTime'
 /** Sent to a Claude chat once its usage limit resets, by CodexUI or by Jo's Continue button. */
 export const LIMIT_CONTINUE_TEXT = 'Continue where you left off. Do not redo work that is already done.'
 
+/** Sent to a Claude chat that stopped at a usage limit, once another Claude account has taken over. */
+export const SWITCH_CONTINUE_TEXT = 'Continue where you left off on another Claude account. Do not redo work that is already done.'
+
 /**
  * Sent to each chat a restart interrupted. Names no app: the chat is usually working in another
  * project, so "CodexUI" would mislead it.
@@ -17,10 +20,13 @@ export const LIMIT_CONTINUE_TEXT = 'Continue where you left off. Do not redo wor
 export const RESTART_CONTINUE_TEXT = 'Continue where you left off. A restart interrupted this session; restart any background task that is still needed.'
 
 export const CONTINUED_AFTER_LIMIT = 'Continued when the limit reset'
+export const CONTINUED_AFTER_SWITCH = 'Switched to another Claude account and continued'
 export const CONTINUED_AFTER_RESTART = 'Continued after a restart'
+/** The switch line as the second half of "Hit the 5-hour limit · switched to another Claude account and continued". */
+const SWITCHED_AND_CONTINUED = `${CONTINUED_AFTER_SWITCH.charAt(0).toLowerCase()}${CONTINUED_AFTER_SWITCH.slice(1)}`
 
 /** Earlier wordings, still in older chats. */
-const EARLIER_LIMIT_TEXTS = [
+const EARLIER_SWITCH_TEXTS = [
   'Continue where you left off. The previous Claude account reached its session limit, so CodexUI switched to another saved account. Do not repeat work that is already complete.',
   'Continue where you left off. The previous session hit its usage limit, so it switched to another account. Do not redo work that is already done.',
 ]
@@ -35,7 +41,8 @@ const RESTART_HEAD = RESTART_CONTINUE_TEXT.slice(0, RESTART_CONTINUE_TEXT.indexO
 /** The quiet line for a message CodexUI sent to continue a chat; null for anything Jo wrote. */
 export function continueNote(text: string): string | null {
   const said = text.trim()
-  if (said === LIMIT_CONTINUE_TEXT || EARLIER_LIMIT_TEXTS.includes(said)) return CONTINUED_AFTER_LIMIT
+  if (said === SWITCH_CONTINUE_TEXT || EARLIER_SWITCH_TEXTS.includes(said)) return CONTINUED_AFTER_SWITCH
+  if (said === LIMIT_CONTINUE_TEXT) return CONTINUED_AFTER_LIMIT
   if (said.startsWith(RESTART_HEAD) || EARLIER_RESTART_TEXTS.includes(said)) return CONTINUED_AFTER_RESTART
   return null
 }
@@ -100,6 +107,30 @@ function resetPart(parts: string[], options: LimitNoteOptions): string | null {
   return reset
 }
 
+type LimitStop = { limit: string; reset: string }
+
+/** The limit a notice names and its reset, in the page's words; null when it is no plain limit notice. */
+function limitStop(text: string, options: LimitNoteOptions): LimitStop | null {
+  const said = text.trim().replace(/[’‘]/gu, "'").replace(/\s+/gu, ' ')
+  if (said.length > 200) return null
+  const oldest = /^Claude AI usage limit reached\|(\d{9,11})$/u.exec(said)
+  if (oldest) {
+    const resetMs = Number(oldest[1]) * 1000
+    return { limit: 'usage limit', reset: ` · resets ${formatWhen(resetMs, options.nowMs ?? Date.now(), { timeZone: options.timeZone })}` }
+  }
+  const older = /^Claude usage limit reached\. Your limit will reset at (.+?)\.?$/u.exec(said)
+  if (older) {
+    const reset = resetPart([`resets ${older[1] ?? ''}`], options)
+    return reset === null ? null : { limit: 'usage limit', reset }
+  }
+  const [head = '', ...parts] = said.split(SEPARATOR)
+  const name = /^You've hit your ((?:[\w'-]+ ){0,3}?limit)$/u.exec(head)?.[1]
+    ?? /^((?:[\w-]+ ){0,2}?)limit reached$/iu.exec(head)?.[1]?.concat('limit')
+  if (!name) return null
+  const reset = resetPart(parts, options)
+  return reset === null ? null : { limit: limitName(name), reset }
+}
+
 /**
  * Claude Code's own words when a chat stops at a usage limit, "You've hit your 5-hour limit ·
  * resets 4:10pm (Asia/Singapore)", as one quiet line: "Stopped at the 5-hour limit · resets
@@ -107,22 +138,38 @@ function resetPart(parts: string[], options: LimitNoteOptions): string | null {
  * spend limit: that stays a reply, since it asks something of Jo.
  */
 export function limitStopNote(text: string, options: LimitNoteOptions = {}): string | null {
-  const said = text.trim().replace(/[’‘]/gu, "'").replace(/\s+/gu, ' ')
-  if (said.length > 200) return null
-  const oldest = /^Claude AI usage limit reached\|(\d{9,11})$/u.exec(said)
-  if (oldest) {
-    const resetMs = Number(oldest[1]) * 1000
-    return `Stopped at the usage limit · resets ${formatWhen(resetMs, options.nowMs ?? Date.now(), { timeZone: options.timeZone })}`
+  const stop = limitStop(text, options)
+  return stop ? `Stopped at the ${stop.limit}${stop.reset}` : null
+}
+
+// ── A chat's quiet lines ──────────────────────────────────────────────────────
+
+export type QuietRow = { id: string; role: string; text: string; turnStartedAtMs?: number | null }
+
+/**
+ * Which of a chat's rows read as a quiet line, and which show nothing. A limit notice and the
+ * message that continued the chat on another Claude account are one event, so they read as one
+ * line on the notice's row, "Hit the 5-hour limit · switched to another Claude account and
+ * continued", with no reset time, since nothing waited for it; the message's own row is folded.
+ */
+export function quietNotesFor(rows: readonly QuietRow[], options: LimitNoteOptions = {}): { notes: Map<string, string>; folded: Set<string> } {
+  const notes = new Map<string, string>()
+  const folded = new Set<string>()
+  let stopped: { id: string; limit: string } | null = null
+  for (const row of rows) {
+    if (row.role === 'user') {
+      const note = continueNote(row.text)
+      if (note === CONTINUED_AFTER_SWITCH && stopped) {
+        notes.set(stopped.id, `Hit the ${stopped.limit} · ${SWITCHED_AND_CONTINUED}`)
+        folded.add(row.id)
+      } else if (note) notes.set(row.id, note)
+      stopped = null
+    } else if (row.role === 'assistant') {
+      const nowMs = options.nowMs ?? row.turnStartedAtMs ?? Date.now()
+      const stop = limitStop(row.text, { ...options, nowMs })
+      if (stop) notes.set(row.id, `Stopped at the ${stop.limit}${stop.reset}`)
+      stopped = stop ? { id: row.id, limit: stop.limit } : null
+    }
   }
-  const older = /^Claude usage limit reached\. Your limit will reset at (.+?)\.?$/u.exec(said)
-  if (older) {
-    const reset = resetPart([`resets ${older[1] ?? ''}`], options)
-    return reset === null ? null : `Stopped at the usage limit${reset}`
-  }
-  const [head = '', ...parts] = said.split(SEPARATOR)
-  const name = /^You've hit your ((?:[\w'-]+ ){0,3}?limit)$/u.exec(head)?.[1]
-    ?? /^((?:[\w-]+ ){0,2}?)limit reached$/iu.exec(head)?.[1]?.concat('limit')
-  if (!name) return null
-  const reset = resetPart(parts, options)
-  return reset === null ? null : `Stopped at the ${limitName(name)}${reset}`
+  return { notes, folded }
 }

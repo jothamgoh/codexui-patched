@@ -16,6 +16,7 @@ async function load(path) {
 }
 const { ClaudeAccountSwitcher, parseCSwapAccounts, CLAUDE_CSWAP_CHECK_MS } = await load('../src/server/claudeAccountSwitcher.ts')
 const { ClaudeBackend, isClaudeHardLimitError } = await load('../src/server/claudeBackend.ts')
+const { LIMIT_CONTINUE_TEXT, SWITCH_CONTINUE_TEXT } = await load('../src/utils/continueNotes.ts')
 const { isAllowedClaudeHostRequest, startClaudeProcessHost, spawnThroughHost } = await load('../src/server/claudeProcessHost.ts')
 
 function rows(active = 1, percent = 95) {
@@ -515,7 +516,7 @@ test('a hard-limit result retires its background work, switches accounts, and co
   })
   const continuation = await resumed
   assert.equal(continuation.request.threadId, `claude-${session}`)
-  assert.equal(continuation.request.input[0].text, 'Continue where you left off. Do not redo work that is already done.')
+  assert.equal(continuation.request.input[0].text, SWITCH_CONTINUE_TEXT, 'the chat is told it continues on another account')
   assert.deepEqual(continuation.extra.limitRecoveryAccountNumbers, [1])
   assert.equal(runner.activeTurn, null)
   assert.equal(runner.closed, true)

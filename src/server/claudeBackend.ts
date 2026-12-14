@@ -22,7 +22,7 @@ import type {
   SpawnOptions,
 } from '@anthropic-ai/claude-agent-sdk'
 import type { TurnContinuation } from '../utils/turnContinuation'
-import { LIMIT_CONTINUE_TEXT } from '../utils/continueNotes'
+import { LIMIT_CONTINUE_TEXT, SWITCH_CONTINUE_TEXT } from '../utils/continueNotes'
 import { isTaskNotesOnly } from '../utils/chatMail'
 import { isSilentTurn } from '../utils/silentReplies'
 import { withoutTaskNoteReminders } from '../utils/taskNotes'
@@ -2650,7 +2650,7 @@ export class ClaudeBackend {
       try {
         await this.startTurn({
           threadId: turn.threadId,
-          input: [{ type: 'text', text: LIMIT_CONTINUE_TEXT }],
+          input: [{ type: 'text', text: SWITCH_CONTINUE_TEXT }],
         }, { limitRecoveryAccountNumbers: attemptedAccountNumbers })
         return
       } catch (error) {

@@ -554,3 +554,13 @@ test('the handover a backup gets asks it to answer what waits, and a failed repl
   assert.doesNotMatch(buildHandover(input).text, /answer it now/u)
   assert.match(buildHandover(input).text, /Reply to this message with only NO_REPLY/u)
 })
+
+test('waiting on a weigh while another runs waits for that one to finish, so the channel was weighed since', async (t) => {
+  const { covers, world, channel, read } = await setUp(t)
+  runOut(covers, world)
+  const first = covers.weigh(channel.id)
+  await covers.weigh(channel.id)
+  assert.equal(world.started.length, 1, 'the second call returned only after the cover started')
+  assert.equal(onDutyChat(await read()).threadId, world.started[0].threadId)
+  await first
+})

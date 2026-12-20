@@ -212,7 +212,7 @@ export class ChannelCovers {
   /** Chats going off duty now: mail for them waits. */
   private readonly changing = new Set<string>()
   /** Channels being weighed now, and those to weigh again once that ends. */
-  private readonly weighing = new Set<string>()
+  private readonly runs = new Map<string, Promise<void>>()
   private readonly again = new Set<string>()
   /** The last reason logged for each channel waiting, so a long wait logs once. */
   private readonly noted = new Map<string, string>()
@@ -308,25 +308,32 @@ export class ChannelCovers {
     }
   }
 
-  /** Weighs one channel; a channel weighed already is weighed once more when that ends. */
-  async weigh(channelId: string): Promise<void> {
-    if (this.weighing.has(channelId)) {
+  /**
+   * Weighs one channel. A channel weighed already is weighed once more when that ends, and this
+   * call resolves only after that, so awaiting it always means the channel was weighed since.
+   */
+  weigh(channelId: string): Promise<void> {
+    const running = this.runs.get(channelId)
+    if (running) {
       this.again.add(channelId)
-      return
+      return running
     }
-    this.weighing.add(channelId)
-    try {
-      do {
-        this.again.delete(channelId)
-        try {
-          await this.weighNow(channelId)
-        } catch (error) {
-          this.log(`Could not weigh covering for channel ${channelId}; it tries again later: ${errorMessage(error)}`)
-        }
-      } while (this.again.has(channelId))
-    } finally {
-      this.weighing.delete(channelId)
-    }
+    const run = (async () => {
+      try {
+        do {
+          this.again.delete(channelId)
+          try {
+            await this.weighNow(channelId)
+          } catch (error) {
+            this.log(`Could not weigh covering for channel ${channelId}; it tries again later: ${errorMessage(error)}`)
+          }
+        } while (this.again.has(channelId))
+      } finally {
+        this.runs.delete(channelId)
+      }
+    })()
+    this.runs.set(channelId, run)
+    return run
   }
 
   private async weighNow(channelId: string): Promise<void> {

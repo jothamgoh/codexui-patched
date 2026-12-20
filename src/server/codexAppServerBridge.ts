@@ -1977,8 +1977,11 @@ function getSharedBridgeState(): SharedBridgeState {
     quietHoursChanged: () => checkIns.quietHoursChanged(),
     useQuietHours: (quietHours) => { awaySummary.take = () => quietHours.takeAwaySummary() },
   }
-  // After each reply, a channel's chat whose context passed the set point condenses at once. Before
-  // every other listener, since it marks a Codex chat's condense reply (codexuiCondense) for them.
+  // First of all listeners: a scheduled run's reply gets its tag (codexuiRun) before anyone reads it.
+  claude.onNotification((notification) => scheduler.handleNotification(notification))
+  appServer.onNotification((notification) => scheduler.handleNotification(notification))
+  // Next, after each reply, a channel's chat whose context passed the set point condenses at once.
+  // Before the listeners below, since it marks a Codex chat's condense reply (codexuiCondense) for them.
   const condenser = new ChatCondenser({
     chatKind: async (threadId) => ((await channelStore.forChat(threadId)) ? 'channel' : 'other'),
     settings: () => proactiveSettingsStore.read(),
@@ -1987,9 +1990,6 @@ function getSharedBridgeState(): SharedBridgeState {
     rpc: (method, params) => chatBackends.rpc(method, params),
   })
   chatBackends.onNotification((notification) => condenser.handleNotification(notification))
-  // Then a scheduled run's reply gets its tag (codexuiRun) before anyone else reads it.
-  claude.onNotification((notification) => scheduler.handleNotification(notification))
-  appServer.onNotification((notification) => scheduler.handleNotification(notification))
   // Before the alerts too: a task chat's reply that wrote the task's line alerts with it (codexuiTaskLine).
   claude.onNotification((notification) => taskLifecycle.handleNotification(notification))
   appServer.onNotification((notification) => taskLifecycle.handleNotification(notification))

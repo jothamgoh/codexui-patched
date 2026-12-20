@@ -187,7 +187,8 @@ CodexUI condenses the chat once its context has passed the set point
   own, marked `codexuiCondense` (`CONDENSE_TURN_FLAG` in `src/utils/turnAlerts.ts`):
   it alerts no device, even when it fails, marks no chat unread, shows no error,
   and is no reply to a task. Claude and OpenCode mark it themselves; Codex marks
-  nothing, so the condenser, the first listener, marks the turn it starts next.
+  nothing, so the condenser, which hears turn events right after the scheduler
+  and before the rest, marks the turn it starts next.
 - A message sent while the chat condenses waits for that to end and starts a
   reply of its own. The chat shows one quiet line where it condensed, "Earlier
   messages condensed", live and when its history is read again, never a

@@ -191,10 +191,10 @@ test('stops the chat-title Codex engine two minutes after the last title, and st
   assert.equal(stops, 2, 'dispose stops it once and cancels the idle timer')
 })
 
-test("the scheduler hears turn events before any other listener, so a run's reply is tagged before the notifiers read it", async () => {
+test("the scheduler hears turn events before any other listener, then the condenser, so a run's reply is tagged and a condense reply marked before the rest read them", async () => {
   const source = await readFile(new URL('../src/server/codexAppServerBridge.ts', import.meta.url), 'utf8')
   const shared = source.slice(source.indexOf('function getSharedBridgeState()'), source.indexOf('export function createCodexBridgeMiddleware()'))
   const registrations = [...shared.matchAll(/^\s*(\w+)\.onNotification\(\(notification\) => (?:void )?(?:\{\s*)?(?:void )?([\w.]+)/gmu)].map(([, backend, listener]) => `${backend}: ${listener}`)
-  assert.deepEqual(registrations.slice(0, 2), ['claude: scheduler.handleNotification', 'appServer: scheduler.handleNotification'])
+  assert.deepEqual(registrations.slice(0, 3), ['claude: scheduler.handleNotification', 'appServer: scheduler.handleNotification', 'chatBackends: condenser.handleNotification'])
   assert.ok(registrations.length > 4, registrations.join('; '))
 })

@@ -120,8 +120,9 @@ export type ChatCondenserOptions = {
  * Keeps channels' chats small: after each reply in a chat that condenses (CONDENSING_KINDS), it
  * weighs condenseAfterReply and, when it says so, asks the chat's own backend to condense it
  * (`thread/compact/start`). Claude and OpenCode mark that quiet reply themselves; Codex does not,
- * so this marks it (CONDENSE_TURN_FLAG), which is why it hears every turn event first. Never on a
- * timer and never retried: a condense that fails waits for the chat's next reply.
+ * so this marks it (CONDENSE_TURN_FLAG), which is why it hears turn events before every listener
+ * but the scheduler. Never on a timer and never retried: a condense that fails waits for the chat's
+ * next reply.
  */
 export class ChatCondenser {
   private readonly chats = new Map<string, ChatState>()

@@ -582,6 +582,28 @@ test("a reply that fails for credit or at a limit is remembered against its mode
   backend.dispose()
 })
 
+test('a reply that fails at a limit ends as Codex says so, with its provider passed over already, so a channel\'s backup can cover', async () => {
+  const client = fakeClient()
+  const backend = new OpenCodeBackend(async () => client)
+  const notes = collect(backend)
+  await flush()
+  await backend.rpc('turn/start', { threadId: 'opencode-ses_abc', input: [{ type: 'text', text: 'hi' }] })
+  let failuresWhenEnded = null
+  backend.onNotification((note) => { if (note.method === 'turn/completed') failuresWhenEnded = backend.limitFailures().length })
+  client.emit({ type: 'session.execution.failed', data: { sessionID: 'ses_abc', error: { type: 'provider.free-limit', message: 'Free usage limit reached.' } } })
+  for (let i = 0; i < 10 && failuresWhenEnded === null; i++) await flush()
+  const ended = notes.find((note) => note.method === 'turn/completed')
+  assert.deepEqual(ended.params.turn.error, { message: 'Free usage limit reached.', codexErrorInfo: 'usageLimitExceeded', additionalDetails: null })
+  assert.equal(failuresWhenEnded, 1, 'the chat\'s model was known, so the limit was remembered before the reply ended')
+
+  await backend.rpc('turn/start', { threadId: 'opencode-ses_abc', input: [{ type: 'text', text: 'again' }] })
+  client.emit({ type: 'session.execution.failed', data: { sessionID: 'ses_abc', error: { type: 'provider.auth', message: 'Bad key', status: 401 } } })
+  for (let i = 0; i < 10; i++) await flush()
+  assert.equal(notes.filter((note) => note.method === 'turn/completed').at(-1).params.turn.error.codexErrorInfo, null, 'any other failure is no limit')
+  assert.equal(await backend.chatCost('opencode-ses_abc'), 0.0012, 'what the chat has cost so far, as OpenCode counts it')
+  backend.dispose()
+})
+
 test('a chat is still there while OpenCode has it unarchived; a lost one is gone, and OpenCode being down is not taken for a lost chat', async () => {
   const missing = Object.assign(new Error('Session not found: ses_gone'), { name: 'SessionNotFoundError' })
   const session = (archived) => ({ id: 'ses_abc', time: { created: 1, updated: 2, ...(archived ? { archived: 3 } : {}) } })

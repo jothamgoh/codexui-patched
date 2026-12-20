@@ -110,6 +110,11 @@ export function formatDayTime(at: Moment, options: DayOptions = {}): string {
   return wall ? `${dayOf(wall, options)}, ${clockWords(wall.hour, wall.minute)}` : ''
 }
 
+/** The day a moment falls on in the zone, as a number that goes up by one each day there; null for no moment. */
+export function dayNumber(at: Moment, timeZone?: string): number | null {
+  return wallClock(at, timeZone)?.dayNumber ?? null
+}
+
 /** Days from the day `nowMs` falls on to the moment's day: 0 today, 1 tomorrow, -1 yesterday; null for no moment. */
 export function daysFromNow(at: Moment, nowMs: number, timeZone?: string): number | null {
   const wall = wallClock(at, timeZone)

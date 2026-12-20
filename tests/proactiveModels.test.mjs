@@ -31,6 +31,7 @@ async function loadModules(...paths) {
 
 const {
   chooseProactiveModel, agentForModel, createModelChecks, checkClaude, checkCodex, checkOpenCode, claudeAccountsHaveRoom,
+  claudeAccountsBackAt, codexBackAt, windowsBackAt,
   codexHasRoom, openCodeLimited, isOpenCodeLimitError, CLAUDE_SIGNED_OUT_MESSAGE, CODEX_SIGNED_OUT_MESSAGE,
   OPENCODE_LIMIT_MEMORY_MS, CLAUDE_HOST_DOWN_MESSAGE,
 } = await loadModules('../src/server/proactiveModels.ts', '../src/server/opencodeTranscript.ts', '../src/server/claudeProcessHost.ts')
@@ -90,6 +91,31 @@ test("Claude has room while an account it may use isn't full: the active one, or
   assert.equal(claudeAccountsHaveRoom(pool([account(1, { active: true, limits: [] })]), NOW), true, 'an account with no reading is taken as having room')
   assert.equal(claudeAccountsHaveRoom(pool([], { installed: false }), NOW), null, 'without claude-swap there is nothing to tell by')
   assert.equal(claudeAccountsHaveRoom(pool([]), NOW), null)
+})
+
+test("Claude's usage is back when the soonest usable account's full windows have all reset; the signed-in account's own windows tell when no accounts do", async () => {
+  const at = (iso) => Date.parse(iso)
+  const resetAt = (fiveHours, week) => [{ label: '5 hours', usedPercent: 100, resetsAt: fiveHours }, { label: '7 days', usedPercent: week === null ? 50 : 100, resetsAt: week }]
+  assert.equal(windowsBackAt(resetAt(LATER, null), NOW), at(LATER))
+  assert.equal(windowsBackAt(resetAt('2026-12-20T11:00:00.000Z', LATER), NOW), at(LATER), 'every full window must reset')
+  assert.equal(windowsBackAt([{ usedPercent: 100, resetsAt: null }], NOW), null, 'a full window with no reset tells nothing')
+  assert.equal(windowsBackAt([{ usedPercent: 40, resetsAt: LATER }], NOW), null, 'none full: nothing to wait for')
+
+  const soon = '2026-12-20T10:30:00.000Z'
+  assert.equal(claudeAccountsBackAt(pool([account(1, { active: true, limits: full }), account(2, { limits: resetAt(soon, null) })]), NOW), at(soon), 'the soonest account')
+  assert.equal(claudeAccountsBackAt(pool([account(1, { active: true, limits: full }), account(2, { limits: resetAt(soon, null), disabled: true })]), NOW), at(LATER), 'not one switched off')
+  assert.equal(claudeAccountsBackAt(pool([account(1, { active: true, limits: full }), account(2)]), NOW), null, 'one has room now')
+  assert.equal(claudeAccountsBackAt(pool([], { installed: false }), NOW), null)
+
+  const sources = (fields) => ({ readProviderStatus: async () => ({ connected: true }), chatsWaitingForUsage: () => 1, now: () => NOW, ...fields })
+  const pooled = await checkClaude(sources({ accounts: async () => pool([account(1, { active: true, limits: full })]) }))
+  assert.equal(await pooled.backAt(), at(LATER))
+  const own = await checkClaude(sources({ accounts: async () => pool([], { installed: false }), usage: async () => ({ limits: [{ usedPercent: 100, resetsAt: soon }] }) }))
+  assert.equal(await own.backAt(), at(soon), "without claude-swap, the signed-in account's windows")
+
+  const seconds = (iso) => Date.parse(iso) / 1000
+  assert.equal(codexBackAt({ rateLimits: { primary: { usedPercent: 100, resetsAt: seconds(soon) }, secondary: { usedPercent: 20, resetsAt: seconds(LATER) } } }, NOW), at(soon))
+  assert.equal(codexBackAt({ rateLimits: { primary: { usedPercent: 30, resetsAt: seconds(soon) } } }, NOW), null)
 })
 
 test("Claude can run when signed in with its host up and an account has room; with no accounts to read, while no chat waits for usage", async () => {

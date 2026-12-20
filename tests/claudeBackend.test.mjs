@@ -929,6 +929,35 @@ async function withSavedClaudeChat(run, { startProcess = true } = {}) {
 
 const exists = (path) => stat(path).then(() => true, () => false)
 
+test('a chat paused at a usage limit stops going on by itself once another chat answers in its place, here and after a restart', async () => {
+  await withSavedClaudeChat(async ({ backend, sessionId, threadId, saved }) => {
+    const updates = []
+    const unsubscribe = backend.onNotification(({ method, params }) => {
+      if (method === 'thread/limitContinuation/updated') updates.push(params)
+    })
+    await backend.waitForUsage(sessionId, cwd, { accountNumber: null, sinceMs: Date.now() }, 'every account is at its limit')
+    assert.equal(backend.needsLimitContinuation(threadId), true)
+    const savedWait = async () => (await saved())?.limitWait ?? null
+    for (let attempt = 0; attempt < 50 && !(await savedWait()); attempt += 1) await new Promise((resolve) => setTimeout(resolve, 10))
+    assert.ok(await savedWait(), 'precondition: the wait is saved for a restart')
+
+    await backend.cancelLimitContinuation(threadId)
+    assert.equal(backend.needsLimitContinuation(threadId), false)
+    assert.equal(backend.chatsWaitingForUsage(), 0)
+    for (let attempt = 0; attempt < 50 && (await savedWait()); attempt += 1) await new Promise((resolve) => setTimeout(resolve, 10))
+    assert.equal(await savedWait(), null, 'nothing left for a restart to continue')
+    assert.deepEqual(updates, [{ threadId, needed: true }, { threadId, needed: false }])
+
+    let continued = false
+    backend.startTurn = async () => { continued = true }
+    await backend.continueChatsWaitingForUsage()
+    assert.equal(continued, false)
+    await backend.cancelLimitContinuation(threadId)
+    assert.equal(updates.length, 2, 'cancelling again changes nothing')
+    unsubscribe()
+  }, { startProcess: false })
+})
+
 test('deleting a Claude chat erases its transcript, the copy kept before a tool refresh, subagent folder and saved settings', async () => {
   await withSavedClaudeChat(async ({ backend, threadId, transcriptPath, sessionFolder, deleted, processClosed, saved }) => {
     assert.ok(await saved(), 'precondition: CodexUI saved the chat')

@@ -171,6 +171,8 @@ export class OpenCodeBackend {
   private modelsCache: { at: number; value: Record<string, unknown>[] } | null = null
   /** Replies that failed for want of credit or at a limit in the last 30 minutes, oldest first. */
   private limitFailed: OpenCodeLimitFailure[] = []
+  /** Each chat's model as CodexUI last saw it, by session, so a limit is remembered against it at once. */
+  private readonly sessionModels = new Map<string, { providerID: string; id: string }>()
   /** The instructions CodexUI last gave each chat, by session, so an unchanged text isn't sent again. */
   private readonly instructed = new Map<string, string>()
   private readonly chatInstructions: OpenCodeBackendOptions['chatInstructions']
@@ -318,7 +320,11 @@ export class OpenCodeBackend {
     return turn
   }
 
-  private finishTurn(sessionId: string, status: 'completed' | 'interrupted' | 'failed', message = ''): void {
+  /**
+   * Ends the chat's reply. One that failed for want of credit or at a limit says so as Codex does,
+   * with `codexErrorInfo: 'usageLimitExceeded'`, so a channel's backup can cover (channelCover.ts).
+   */
+  private finishTurn(sessionId: string, status: 'completed' | 'interrupted' | 'failed', message = '', limited = false): void {
     const turn = this.live.get(sessionId)
     if (!turn) return
     this.live.delete(sessionId)
@@ -338,7 +344,7 @@ export class OpenCodeBackend {
         id: turn.turnId,
         items: turn.lastAgentText ? [{ type: 'agentMessage', id: turn.lastAgentItemId, text: turn.lastAgentText, phase: 'final_answer' }] : [],
         status,
-        error: status === 'failed' ? { message: message || 'OpenCode stopped with an error.', codexErrorInfo: null, additionalDetails: null } : null,
+        error: status === 'failed' ? { message: message || 'OpenCode stopped with an error.', codexErrorInfo: limited ? 'usageLimitExceeded' : null, additionalDetails: null } : null,
         startedAt: new Date(turn.startedAtMs).toISOString(),
         completedAt: new Date(completedAtMs).toISOString(),
         durationMs,
@@ -496,10 +502,14 @@ export class OpenCodeBackend {
       case 'session.execution.interrupted':
         this.finishTurn(sessionId, 'interrupted')
         return
-      case 'session.execution.failed':
-        this.finishTurn(sessionId, 'failed', readString(asRecord(data.error)?.message))
-        if (sessionId && isOpenCodeLimitError(data.error)) void this.rememberLimit(sessionId, readString(asRecord(data.error)?.type))
+      case 'session.execution.failed': {
+        const limited = Boolean(sessionId) && isOpenCodeLimitError(data.error)
+        // Remembered first, at once when the chat's model is known, so whoever hears the reply end
+        // finds its provider passed over already.
+        if (limited) void this.rememberLimit(sessionId, readString(asRecord(data.error)?.type))
+        this.finishTurn(sessionId, 'failed', readString(asRecord(data.error)?.message), limited)
         return
+      }
       case 'session.archived':
         if (sessionId) this.emit('thread/archived', { threadId: toThreadId(sessionId) })
         return
@@ -540,15 +550,35 @@ export class OpenCodeBackend {
     this.emit('item/completed', { threadId: turn.threadId, turnId: turn.turnId, item })
   }
 
-  /** Remembers that the session's model hit a limit, so new work passes its provider over for a while. */
+  /**
+   * Remembers that the session's model hit a limit, so new work passes its provider over for a while:
+   * at once when CodexUI knows the chat's model, else once OpenCode says which it is.
+   */
   private async rememberLimit(sessionId: string, type: string): Promise<void> {
-    try {
-      const model = (await this.call((client) => client.session.get({ sessionID: sessionId }))).model
-      if (!model) return
+    const record = (model: { providerID: string; id: string }): void => {
       const now = Date.now()
       this.limitFailed = [...this.limitFailed.filter((failure) => now - failure.atMs < OPENCODE_LIMIT_MEMORY_MS), { providerID: model.providerID, modelID: model.id, type, atMs: now }]
+    }
+    const known = this.sessionModels.get(sessionId)
+    if (known) {
+      record(known)
+      return
+    }
+    try {
+      const model = (await this.call((client) => client.session.get({ sessionID: sessionId }))).model
+      if (model) record(model)
     } catch (error) {
       console.warn('[opencode-backend] Could not tell which model hit a limit:', errorMessage(error, 'unknown error'))
+    }
+  }
+
+  /** What the chat has cost so far, in US dollars, as OpenCode counts it; null when it can't be read. */
+  async chatCost(threadId: string): Promise<number | null> {
+    try {
+      const session = await this.call((client) => client.session.get({ sessionID: toSessionId(threadId) }))
+      return typeof session.cost === 'number' && Number.isFinite(session.cost) ? session.cost : null
+    } catch {
+      return null
     }
   }
 
@@ -826,6 +856,7 @@ export class OpenCodeBackend {
 
   private async rememberContextWindow(sessionId: string, model: SessionInfo['model']): Promise<void> {
     if (!model) return
+    this.sessionModels.set(sessionId, { providerID: model.providerID, id: model.id })
     const row = (await this.listModels().catch(() => [])).find((entry) => entry.id === toModelId(model))
     if (typeof row?.contextWindow === 'number') this.contextWindows.set(sessionId, row.contextWindow)
   }
@@ -898,6 +929,7 @@ export class OpenCodeBackend {
       const wanted = parseModelId(readString(request.model))
       const effort = readString(request.effort)
       const current = session.model
+      if (current) this.sessionModels.set(sessionId, { providerID: current.providerID, id: current.id })
       if (wanted && (wanted.providerID !== current?.providerID || wanted.id !== current?.id || (effort && effort !== current?.variant))) {
         await client.session.switchModel({ sessionID: sessionId, model: { ...wanted, ...(effort ? { variant: effort } : {}) } })
         await this.rememberContextWindow(sessionId, { ...wanted })

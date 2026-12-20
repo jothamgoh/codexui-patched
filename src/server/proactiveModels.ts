@@ -19,8 +19,9 @@ export type ProactiveModelSettings = { mainModel: string; backupModels: string[]
  * at all (signed out, not running, model not there), in words the page shows as they are. Otherwise
  * `hasRoom` reads, only when asked, whether it has usage left: without, it starts a chat whose reply
  * waits or fails at the limit. Starting with no backup to pick never reads usage, as before backups.
+ * `backAt`, when the agent can tell, reads when its usage should be back (ms), or null.
  */
-export type ModelCheck = { canStart: true; hasRoom: () => Promise<boolean> } | { canStart: false; why: string }
+export type ModelCheck = { canStart: true; hasRoom: () => Promise<boolean>; backAt?: () => Promise<number | null> } | { canStart: false; why: string }
 
 export const CLAUDE_SIGNED_OUT_MESSAGE = "Claude isn't signed in on this computer. Sign in under Accounts, then try again."
 export const CODEX_SIGNED_OUT_MESSAGE = "Codex isn't signed in on this computer. Sign in under Accounts, then try again."
@@ -63,6 +64,33 @@ function usedNow(limit: { usedPercent: number; resetsAt: string | null }, nowMs:
 }
 
 /**
+ * When a set of usage windows has room again: the latest reset among the full ones, since every
+ * window must have room. Null when none is full, or a full one names no reset.
+ */
+export function windowsBackAt(limits: ReadonlyArray<{ usedPercent: number; resetsAt: string | null }>, nowMs: number): number | null {
+  const full = limits.filter((limit) => usedNow(limit, nowMs) >= 100)
+  if (full.length === 0) return null
+  const resets = full.map((limit) => (limit.resetsAt ? Date.parse(limit.resetsAt) : Number.NaN))
+  return resets.every(Number.isFinite) ? Math.max(...resets) : null
+}
+
+/**
+ * When one of Jo's saved Claude accounts should have room again: the soonest any usable account's
+ * full windows reset. Null when one has room now, or nothing tells (claudeAccountsHaveRoom's accounts).
+ */
+export function claudeAccountsBackAt(pool: ClaudeAccountPool, nowMs: number): number | null {
+  if (!pool.installed) return null
+  const usable = pool.accounts.filter((account) => (account.active || (pool.enabled && !account.disabled)) && !account.needsSignIn)
+  let soonest: number | null = null
+  for (const account of usable) {
+    if (account.limits.every((limit) => usedNow(limit, nowMs) < 100)) return null
+    const at = windowsBackAt(account.limits, nowMs)
+    if (at !== null) soonest = soonest === null ? at : Math.min(soonest, at)
+  }
+  return soonest
+}
+
+/**
  * Whether one of Jo's saved Claude accounts can take a reply: the active one, or with automatic
  * switching on, any account not switched off. An account has room unless its sign-in is dead or a
  * window it last read is full and not yet reset; one with no reading counts as having room. Null
@@ -81,6 +109,8 @@ export type ClaudeCheckSources = {
   accounts: () => Promise<ClaudeAccountPool>
   /** How many chats wait for usage now, the one sign left when no accounts can be read. */
   chatsWaitingForUsage: () => number
+  /** The signed-in account's own usage windows, read when no saved accounts tell when usage is back. */
+  usage?: () => Promise<{ limits: ReadonlyArray<{ usedPercent: number; resetsAt: string | null }> } | null>
   now?: () => number
 }
 
@@ -100,6 +130,13 @@ export async function checkClaude(sources: ClaudeCheckSources): Promise<ModelChe
       const pool = await sources.accounts().catch(() => null)
       const room = pool ? claudeAccountsHaveRoom(pool, sources.now?.() ?? Date.now()) : null
       return room ?? sources.chatsWaitingForUsage() === 0
+    },
+    backAt: async () => {
+      const nowMs = sources.now?.() ?? Date.now()
+      const pool = await sources.accounts().catch(() => null)
+      if (pool && claudeAccountsHaveRoom(pool, nowMs) !== null) return claudeAccountsBackAt(pool, nowMs)
+      const usage = await sources.usage?.().catch(() => null)
+      return usage ? windowsBackAt(usage.limits, nowMs) : null
     },
   }
 }
@@ -129,6 +166,18 @@ export function codexHasRoom(payload: unknown, nowMs: number): boolean {
   return full ? paid : true
 }
 
+/** When Codex's full usage windows reset, from its usage read; null when none is full or it doesn't say. */
+export function codexBackAt(payload: unknown, nowMs: number): number | null {
+  const snapshot = asRecord(asRecord(payload)?.rateLimits)
+  const limits = [snapshot?.primary, snapshot?.secondary].flatMap((value) => {
+    const window = asRecord(value)
+    if (typeof window?.usedPercent !== 'number') return []
+    const resetsAt = typeof window.resetsAt === 'number' ? new Date(window.resetsAt * 1000).toISOString() : null
+    return [{ usedPercent: window.usedPercent, resetsAt }]
+  })
+  return windowsBackAt(limits, nowMs)
+}
+
 export type CodexCheckSources = {
   /** account/read: who is signed in to Codex. */
   readAccount: () => Promise<unknown>
@@ -151,6 +200,10 @@ export async function checkCodex(sources: CodexCheckSources): Promise<ModelCheck
     hasRoom: async () => {
       const limits = await sources.readRateLimits().catch(() => null)
       return limits === null || codexHasRoom(limits, sources.now?.() ?? Date.now())
+    },
+    backAt: async () => {
+      const limits = await sources.readRateLimits().catch(() => null)
+      return limits === null ? null : codexBackAt(limits, sources.now?.() ?? Date.now())
     },
   }
 }

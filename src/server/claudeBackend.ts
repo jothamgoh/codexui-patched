@@ -2070,6 +2070,17 @@ export class ClaudeBackend {
     return this.limitContinuationNeeded.size
   }
 
+  /**
+   * A chat paused at a usage limit no longer goes on by itself once usage is back, here or after a
+   * restart: another chat answers in its place now, as a backup covering a channel (channelCover.ts)
+   * does. Nothing changes for a chat that isn't paused.
+   */
+  async cancelLimitContinuation(threadId: string): Promise<void> {
+    const sessionId = toSessionId(threadId)
+    if ((await this.store.get(sessionId))?.limitWait) await this.store.update(sessionId, { limitWait: null })
+    this.setLimitContinuationNeeded(sessionId, false)
+  }
+
   /** A chat CodexUI started or continued, and the user has not archived. */
   async isListedChat(threadId: string): Promise<boolean> {
     const stored = await this.store.get(toSessionId(threadId))
@@ -2813,6 +2824,8 @@ export class ClaudeBackend {
       if (!ready) return
       for (const [sessionId, thread, wait] of waiting) {
         if (this.disposed) return
+        // Another chat took over meanwhile (cancelLimitContinuation): this one stays as it is.
+        if (!(await this.store.get(sessionId))?.limitWait) continue
         if (await this.transcriptMtimeMs(sessionId, thread.cwd) > wait.transcriptMtimeMs + OWN_WRITE_SLACK_MS) {
           // Continued in another app meanwhile. Leave the Continue button rather than interrupt it.
           await this.store.update(sessionId, { limitWait: null })

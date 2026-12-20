@@ -73,6 +73,8 @@ import { CHANNELS_TOOL_NAME, createChannelsTool } from './channelsTool'
 import { createChannelHistory } from './channelHistory'
 import { CHANNEL_HISTORY_TOOL_NAME, createChannelHistoryTool } from './channelHistoryTool'
 import { ChannelChapters, createHistorySizer } from './channelChapters'
+import { ChannelCovers, coverCapCard } from './channelCover'
+import { CoverSpend } from './coverSpend'
 import { createInboxRoutes } from './inboxRoutes'
 import { InboxService } from './inboxService'
 import { InboxStore } from './inboxStore'
@@ -620,6 +622,8 @@ const CHANNELS_STATE_FILENAME = 'codexui-channels.json'
 const STANDING_RULES_STATE_FILENAME = 'codexui-standing-rules.json'
 /** How proactive work runs: when channels' chats condense, and which models they use. */
 const PROACTIVE_SETTINGS_STATE_FILENAME = 'codexui-proactive.json'
+/** What pay-per-use backups spent today covering paused channels, for the daily cap. */
+const COVER_SPEND_STATE_FILENAME = 'codexui-cover-spend.json'
 const TASK_MESSAGES_STATE_FILENAME = 'codexui-task-messages.json'
 /** Names the pid of the one CodexUI process that runs schedules on this CODEX_HOME. */
 const SCHEDULER_LEASE_FILENAME = 'codexui-scheduler.lock'
@@ -1763,6 +1767,8 @@ type SharedBridgeState = {
   startTask: TodoTool['startTask']
   /** Throws why unless a task's chat can start now, on the model new work starts on. */
   chatsReady: () => Promise<void>
+  /** Backups covering channels whose chat ran out of usage; weighs them again when settings change. */
+  cover: ChannelCovers
   /** Hands Jo's comment on a task worked on in another chat to that chat, through the chat mailbox. */
   replyToWorkingChat: (todo: TodoItem, comment: TodoComment) => Promise<void>
 }
@@ -1801,8 +1807,8 @@ function getSharedBridgeState(): SharedBridgeState {
   const mailbox = new ChatMailbox({
     // Inbox answers and task notes go to every agent's chats alike.
     rpc: (method, params) => chatBackends.rpc(method, params),
-    // A channel moving on to its next chapter takes no mail until its new chat is on duty.
-    isReplying: (threadId): boolean => activeTurns.replyThreadIds().includes(threadId) || chapters.isChanging(threadId),
+    // A channel moving on to its next chapter, or to a backup that covers it, takes no mail until its new chat is on duty.
+    isReplying: (threadId): boolean => activeTurns.replyThreadIds().includes(threadId) || chapters.isChanging(threadId) || cover.isChanging(threadId),
     onUserWrote: (threadId) => void taskLifecycle.userWrote(threadId),
     // Mail for a chat a channel moved on from goes to the chat on duty now.
     onDuty: (threadId) => channels.onDutyFor(threadId),
@@ -1827,13 +1833,13 @@ function getSharedBridgeState(): SharedBridgeState {
   }
   /** Codex's own usage read, kept a short while: each start may ask more than once. */
   let codexRateLimits: { atMs: number; value: Promise<unknown> } | null = null
-  const proactiveChats = createProactiveChats({
-    rpc: (method, params) => chatBackends.rpc(method, params),
-    check: createModelChecks({
+  // Whether each agent can take a chat on a model now, for new work and for backups covering channels.
+  const modelChecks = createModelChecks({
       claude: {
         readProviderStatus: () => claude.readProviderStatus(),
         accounts: () => claude.accounts.snapshot(),
         chatsWaitingForUsage: () => claude.chatsWaitingForUsage(),
+        usage: () => claude.readUsage(),
       },
       codex: {
         readAccount: () => appServer.rpc('account/read', { refreshToken: false }),
@@ -1850,7 +1856,10 @@ function getSharedBridgeState(): SharedBridgeState {
         listModels: () => opencode.listModels(),
         limitFailures: () => opencode.limitFailures(),
       },
-    }),
+    })
+  const proactiveChats = createProactiveChats({
+    rpc: (method, params) => chatBackends.rpc(method, params),
+    check: modelChecks,
     settings: readProactiveSettings,
     // Until Jo picks a main model: new chats' configured model when it is a Claude one, else Claude's default.
     defaults: () => {
@@ -1879,6 +1888,8 @@ function getSharedBridgeState(): SharedBridgeState {
     checkFolder: checkChannelFolder,
     publish: (method, params) => appServer.publishLocalNotification(method, params),
     removed: (channelId) => checkIns.channelRemoved(channelId),
+    // "Let a backup cover it" switched: a backup covering that channel now hands back at once.
+    updated: (channelId) => void cover.weigh(channelId),
     // Read at each reply's start: a saved change reaches every channel's chat at its next reply.
     standingRules: async () => (await standingRulesStore.read()).rules,
   })
@@ -2058,6 +2069,58 @@ function getSharedBridgeState(): SharedBridgeState {
     },
   })
   chatBackends.onNotification((notification) => chapters.handleNotification(notification))
+  // Then, a channel whose chat ran out of usage is covered by the first backup that can run, until
+  // its own model has room again (Settings › Proactive work › Cover paused channels).
+  const coverSpend = new CoverSpend({
+    stateFilePath: join(getCodexHomeDir(), COVER_SPEND_STATE_FILENAME),
+    charges: (threadId) => isOpenCodeThreadId(threadId),
+    costOf: (threadId) => opencode.chatCost(threadId),
+    timeZone: () => readHomeTimeZone(getCodexHomeDir()),
+  })
+  const cover: ChannelCovers = new ChannelCovers({
+    channels,
+    settings: () => proactiveSettingsStore.read(),
+    canRun: async (model) => {
+      const verdict = await modelChecks(model)
+      return verdict.canStart && await verdict.hasRoom()
+    },
+    backAt: async (model) => {
+      const verdict = await modelChecks(model)
+      return verdict.canStart && verdict.backAt ? verdict.backAt() : null
+    },
+    paused: (threadId) => isClaudeThreadId(threadId) && claude.needsLimitContinuation(threadId),
+    release: async (threadId) => {
+      if (isClaudeThreadId(threadId)) await claude.cancelLimitContinuation(threadId)
+    },
+    busy: (threadId) => activeTurns.replyThreadIds().includes(threadId) || activeTurns.backgroundThreadIds().includes(threadId),
+    waitingOnUser: async (threadId): Promise<boolean> => chatBackends.listPendingServerRequests().some((request) => readNestedString(request.params, 'threadId') === threadId)
+      || waitingInboxItems((await inbox.read()).items, Date.now()).some((item) => item.kind === 'decision' && item.threadId === threadId),
+    exists: (threadId) => proactiveChats.exists(threadId),
+    modelOf: async (threadId) => {
+      const resumed = asRecord(await chatBackends.rpc('thread/resume', { threadId }))
+      return typeof resumed?.model === 'string' ? resumed.model : ''
+    },
+    contextWindowOf: async (model) => {
+      const rows = asRecord(await chatBackends.rpc('model/list', {}))?.data
+      const row = Array.isArray(rows) ? rows.map(asRecord).find((entry) => entry?.id === model || entry?.model === model) : null
+      return typeof row?.contextWindow === 'number' ? row.contextWindow : null
+    },
+    history: channelHistory,
+    timeZone: () => readHomeTimeZone(getCodexHomeDir()),
+    send: async (threadId, text) => {
+      await chatBackends.rpc('thread/resume', { threadId }).catch(() => undefined)
+      return readNestedString(await chatBackends.rpc('turn/start', { threadId, input: [{ type: 'text', text }] }), 'turn', 'id')
+    },
+    quietReply: (threadId, turnId) => mailbox.quietReply(threadId, turnId),
+    wake: (threadId) => mailbox.wake(threadId),
+    spend: coverSpend,
+    // One card a day, from the chat that ran out: no answer needed, and it alerts no device.
+    capReached: async ({ threadId, spentUsd, capUsd }) => {
+      await inbox.post(threadId, coverCapCard(spentUsd, capUsd))
+    },
+  })
+  chatBackends.onNotification((notification) => cover.handleNotification(notification))
+  cover.start()
   // A deleted chat leaves its channel's list of chats.
   chatBackends.onNotification((notification) => {
     if (notification.method !== 'thread/deleted') return
@@ -2155,6 +2218,7 @@ function getSharedBridgeState(): SharedBridgeState {
     morningBrief,
     startTask: (input) => todoTool.startTask(input),
     chatsReady: () => proactiveChats.ready(),
+    cover,
     replyToWorkingChat: async (todo, comment) => {
       if (!todo.threadId) return
       await taskMessages.add({ threadId: todo.threadId, todoId: todo.id, fromThreadId: '', text: taskMessageText({ from: { kind: 'task', name: todo.text }, text: comment.text }) })
@@ -2201,7 +2265,8 @@ export function createCodexBridgeMiddleware(): CodexBridgeMiddleware {
   const handleChannelRoute = createChannelRoutes(shared.channels)
   const handleCheckInRoute = createCheckInRoutes(shared.checkIns)
   const handleStandingRulesRoute = createStandingRulesRoutes(standingRulesStore)
-  const handleProactiveSettingsRoute = createProactiveSettingsRoutes(proactiveSettingsStore)
+  // A saved change, such as covering switched off, reaches the channels a backup covers at once.
+  const handleProactiveSettingsRoute = createProactiveSettingsRoutes(proactiveSettingsStore, () => void shared.cover.checkAll())
   const handleScheduleRoute = createScheduleRoutes({ scheduler: shared.scheduler, repeats: shared.taskRepeats })
   const handleInboxRoute = createInboxRoutes(shared.inbox)
   const handleThreadOutcomeRoute = createThreadOutcomeRoute(shared.threadOutcomes)

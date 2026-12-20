@@ -1,6 +1,7 @@
 import type { Channel, ChannelsSnapshot } from '../types/channels'
 import type { ReasoningEffort } from '../types/codex'
 import { channelChatIds, onDutyChat } from '../utils/channelChats'
+import { activeCover } from '../utils/channelCover'
 import { isClaudeThreadId, isOpenCodeThreadId } from '../utils/chatProvider'
 import { isCondenseTurn } from '../utils/turnAlerts'
 import { buildHandover, type HistoryEntry } from './channelHandover'
@@ -39,6 +40,8 @@ export type ChapterCheck = {
   waitingOnUser: boolean
   /** Stopped at a usage limit, to go on by itself once usage is back. */
   paused: boolean
+  /** A backup's chat covers for the channel's own chat now (channelCover.ts): the chapter waits for the cover to end. */
+  covered?: boolean
   /** The reply it last weighed a chapter after; null when it never has. */
   chapteredAfter: string | null
   /** Its history's size; null when it can't be read. */
@@ -67,6 +70,7 @@ export function chapterAfterReply(check: ChapterCheck): ChapterDecision {
   if (check.busy) return { chapter: false, reason: 'it is working' }
   if (check.waitingOnUser) return { chapter: false, reason: 'a question waits on the user' }
   if (check.paused) return { chapter: false, reason: 'it is paused at a usage limit' }
+  if (check.covered) return { chapter: false, reason: 'a backup covers its channel' }
   const recent = [check.onDutySinceMs, check.lastChapterAtMs].some((atMs) => atMs !== null && check.nowMs - atMs < CHAPTER_MIN_INTERVAL_MS)
   if (recent) return { chapter: false, reason: 'its channel moved on less than an hour ago' }
   if (check.historyBytes === null) return { chapter: false, reason: 'its history\'s size could not be read' }
@@ -249,6 +253,7 @@ export class ChannelChapters {
       busy: chat.running.size > 0 || chat.background,
       waitingOnUser: await this.options.waitingOnUser(threadId),
       paused: this.options.paused(threadId),
+      covered: channel ? activeCover(channel) !== null : false,
       chapteredAfter: chat.chapteredAfter,
       historyBytes,
       thresholdBytes: this.thresholdBytes,

@@ -25,7 +25,7 @@ async function readJsonBody(req: IncomingMessage): Promise<unknown> {
  * fields it sends; a save the user can fix answers `{ error }` with status 400, for the page to show
  * as is. Resolves false for any other request.
  */
-export function createProactiveSettingsRoutes(store: Pick<ProactiveSettingsStore, 'read' | 'save'>) {
+export function createProactiveSettingsRoutes(store: Pick<ProactiveSettingsStore, 'read' | 'save'>, saved?: () => void) {
   return async (req: IncomingMessage, res: ServerResponse, url: URL): Promise<boolean> => {
     if (url.pathname !== PROACTIVE_SETTINGS_PATH) return false
     if (req.method === 'GET') {
@@ -34,7 +34,10 @@ export function createProactiveSettingsRoutes(store: Pick<ProactiveSettingsStore
     }
     if (req.method !== 'PUT') return false
     try {
-      sendJson(res, 200, { data: (await store.save(await readJsonBody(req))).settings })
+      const result = await store.save(await readJsonBody(req))
+      sendJson(res, 200, { data: result.settings })
+      // Such as covering switched off: a backup covering now hands back at once, not at the next check.
+      if (result.changed) saved?.()
     } catch (error) {
       if (!(error instanceof ProactiveSettingsRequestError)) throw error
       sendJson(res, error.status, { error: error.message })

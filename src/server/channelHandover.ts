@@ -2,7 +2,7 @@ import { HANDOVER_HEAD, isHandoverMessage } from '../utils/channelChats'
 import { parseChatMail } from '../utils/chatMail'
 import { checkInWhen } from '../utils/checkIns'
 import { clipAtWord } from '../utils/clipText'
-import { isSilentReply } from '../utils/silentReplies'
+import { isSilentReply, SILENT_REPLY } from '../utils/silentReplies'
 import { withoutTaskNoteReminders } from '../utils/taskNotes'
 
 /**
@@ -165,7 +165,8 @@ function userText(item: Record<string, unknown>): string {
  * OpenCode chats alike): what was said and each tool call, at its reply's time, and each condensed
  * version a turn carries (`contextCompaction` with its `summary`). `summaries` adds condensed
  * versions read elsewhere, with their times, such as a Codex chat's from its rollout. A handover
- * CodexUI sent, a silent reply (NO_REPLY) and a task note's reminders are bookkeeping, left out.
+ * CodexUI sent, a silent reply (NO_REPLY) and a task note's reminders are bookkeeping, left out, as is
+ * the error a failed reply shows as its text, such as a usage limit's: it was never an answer.
  */
 export function historyOfTurns(threadId: string, turns: readonly unknown[], summaries: ReadonlyArray<{ atMs: number; text: string }> = []): HistoryEntry[] {
   const entries: HistoryEntry[] = []
@@ -175,6 +176,7 @@ export function historyOfTurns(threadId: string, turns: readonly unknown[], summ
     const startedAtMs = seconds(turn.startedAt) ?? seconds(turn.completedAt) ?? 0
     const endedAtMs = seconds(turn.completedAt) ?? startedAtMs
     const items = Array.isArray(turn.items) ? turn.items.map(asRecord) : []
+    const failure = turn.status === 'failed' ? readString(asRecord(turn.error)?.message).trim() : ''
     for (const item of items) {
       if (!item) continue
       const type = readString(item.type)
@@ -185,7 +187,7 @@ export function historyOfTurns(threadId: string, turns: readonly unknown[], summ
         entries.push({ kind: mail ? 'mail' : 'user', text: mail ? withoutTaskNoteReminders(text) : text, atMs: startedAtMs, threadId })
       } else if (type === 'agentMessage') {
         const text = readString(item.text).trim()
-        if (!text || isSilentReply(text)) continue
+        if (!text || isSilentReply(text) || (failure && text === failure)) continue
         entries.push({ kind: 'reply', text, atMs: endedAtMs, threadId })
       } else if (type === 'contextCompaction') {
         const text = readString(item.summary).trim()
@@ -261,6 +263,11 @@ export type HandoverInput = {
   /** The receiving model's context window; null when unknown (DEFAULT_CONTEXT_WINDOW). */
   contextWindow: number | null
   timeZone: string
+  /**
+   * The chat is to answer what still waits for an answer, as a backup covering a chat that ran out
+   * of usage does (channelCover.ts); otherwise it only takes the conversation in, with NO_REPLY.
+   */
+  answer?: boolean
 }
 
 export type Handover = {
@@ -296,8 +303,11 @@ export function buildHandover(input: HandoverInput): Handover | null {
   if (!summary && since.length === 0) return null
 
   const budget = Math.floor((input.contextWindow && input.contextWindow > 0 ? input.contextWindow : DEFAULT_CONTEXT_WINDOW) * HANDOVER_WINDOW_SHARE)
+  const reply = input.answer
+    ? `If the latest messages end with something the user or CodexUI asked that has no answer yet, answer it now, as your reply to this message, with the tools you have. If nothing waits for an answer, reply with only ${SILENT_REPLY}; the user doesn't see it.`
+    : `Reply to this message with only ${SILENT_REPLY}; the user doesn't see it.`
   const head = [
-    `${HANDOVER_HEAD} You're picking up an ongoing conversation. Here's what it's for, ${summary ? 'a condensed version of earlier messages, and the latest messages' : 'and the latest messages'}. Carry on from where it left off: you are the assistant in it now, and lines marked Assistant are its earlier replies. Reply to this message with only NO_REPLY; the user doesn't see it.`,
+    `${HANDOVER_HEAD} You're picking up an ongoing conversation. Here's what it's for, ${summary ? 'a condensed version of earlier messages, and the latest messages' : 'and the latest messages'}. Carry on from where it left off: you are the assistant in it now, and lines marked Assistant are its earlier replies. ${reply}`,
     `What it's for: the user's channel “${input.channel.name}”.${input.channel.purpose.trim() ? ` ${input.channel.purpose.trim()}` : ''}`,
   ].join('\n\n')
   // Room for the note on what was left out, said last.

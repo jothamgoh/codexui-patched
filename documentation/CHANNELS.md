@@ -280,13 +280,58 @@ duty, and is written back with both, so an older server still reads it
   part of a channel's conversation (`deleteConfirmWords`).
 
 `npm run test:channels` covers the list and its migration, the chat on duty,
-the handover, the history tool and chapters.
+the handover, the history tool, chapters and covering.
 
-A later step lets a backup model's chat answer a channel whose chat is paused
-at a usage limit. It builds on this: `ChannelService.startNextChat` (or
-`ChannelStore.putOnDuty` for a chat that comes back) puts a chat on duty, and
-`buildHandover` with the chat's `forThreadId` and `seenUntilIso` gives it what
-the others said since.
+### Covering a paused channel
+
+When a channel's chat runs out of usage, a backup model can answer in its place
+until its own model is back (`src/server/channelCover.ts`). It is off until Jo
+switches on Settings › Proactive work › Cover paused channels, which needs at
+least one backup, and each channel can opt out with "Let a backup cover it" in
+its sheet (`backupCovers`, on by default), as Jo might for a private channel.
+
+- **When a backup takes over.** The chat on duty stopped because its model ran
+  out: a Claude chat paused at a limit with no account to switch to, a Codex
+  reply at its usage limit, an OpenCode reply out of credit or at a limit
+  (reported as Codex's `usageLimitExceeded`). Only between replies, never with
+  a question, permission or decision card from it waiting on Jo, and only while
+  that model can't run now (`coverDecision`). The first backup, in Jo's order,
+  that can run takes the channel: its earlier chat in the channel comes back,
+  handed what it hasn't seen since its bookmark, else a new chat starts, handed
+  the whole conversation (`startNextChat`). This handover asks the chat to answer
+  what still waits, such as the message the chat that ran out never answered;
+  with nothing waiting it replies `NO_REPLY`. A failed reply's error, such as a
+  usage limit's, is never taken for an answer in any handover.
+- **One chat acts.** The backup's chat goes on duty, so every message for the
+  channel reaches it: Jo's, task notes, card answers, check-ins and
+  Everything's. Mail waits while the switch happens, then goes out once. The
+  chat that ran out stops going on by itself (`cancelLimitContinuation` for a
+  Claude chat), and stays so after a restart.
+- **Handing back.** Checked after each of the backup's replies and every 5
+  minutes: once the main model has room again (its own check: for Claude, a
+  saved account with room after its reset), the backup is idle with nothing
+  asked, and it has covered for at least 30 minutes, the channel's own chat
+  comes back on duty, handed what came in, what the backup replied and the
+  tools it used, and answers that handover quietly. A cover that starts within
+  an hour of a handback covers twice as long as the last, up to 8 hours, so a
+  channel never flaps (`stepWhileCovering`, `nextCoverMinMs`).
+- **A backup that runs out** moves the channel to the next backup that can run;
+  none able, the channel waits as before, and comes back to its own chat as soon
+  as its model has room.
+- **The cap.** Backups that charge per use (OpenCode) may spend
+  `coverDailyCapUsd` a day covering, $2 unless changed. What a covering chat's
+  cost grows by counts towards the day, in Jo's time zone
+  (`src/server/coverSpend.ts`). At the cap no cover starts, one that covers
+  hands back, and Jo gets one fyi card that day. Switching covering off, for all
+  or for the channel, hands back at once too.
+- **Kept on the channel.** `cover` records which chat ran out, which covers,
+  since when, when usage should be back and the least time it covers, written
+  with the chat on duty in one save, so a restart carries on. A deleted backup's
+  chat brings the channel's own chat back; with its own chat deleted, the
+  backup's carries on as the channel's. Chapters wait while a backup covers.
+- **On screen.** A covered channel opens with one quiet line: "DeepSeek V4.1
+  Flash is covering while Claude is out. Back around tomorrow 8:00 AM." The
+  handover the backup reads never names a provider or says why it changed.
 
 ## Everything and the channels under it
 
@@ -324,7 +369,9 @@ model new Claude chats always had. When the main model can't run now, a new
 chat starts on the first of his backup models that can; when none can, on the
 main one all the same, which does what it always did: a Claude reply waits for
 usage and goes on by itself, and an agent that can't start a chat says why.
-Only new chats are placed so: a chat that exists stays on its model.
+Only new chats are placed so: a chat that exists stays on its model, unless
+a backup covers its channel while it is out of usage (see [Covering a paused
+channel](#covering-a-paused-channel)).
 
 Jo picks them in Settings › Proactive work (`ProactiveModelSettings.vue`), from
 the composer's model list, grouped the same way: the main model, or "Default",
@@ -581,29 +628,31 @@ atomically), each with its list of chats and the one on duty. Everything is not 
 the folder new chats default to as far as the server knows: the active
 project, else the first saved one, else the home folder. Messages on their way
 to task chats wait in `$CODEX_HOME/codexui-task-messages.json`, the
-standing rules in `$CODEX_HOME/codexui-standing-rules.json`, and the proactive
-work settings in `$CODEX_HOME/codexui-proactive.json`, never in the
+standing rules in `$CODEX_HOME/codexui-standing-rules.json`, the proactive
+work settings in `$CODEX_HOME/codexui-proactive.json`, and what backups spent
+covering today in `$CODEX_HOME/codexui-cover-spend.json`, never in the
 repository. A damaged file is reported and never overwritten.
 
 | Request | Answer |
 |---|---|
 | `GET /codex-api/channels` | `{ data: snapshot }` |
 | `POST /codex-api/channels` `{ name, icon, color, purpose?, cwd? }` | `{ data: { snapshot, channel } }` |
-| `PATCH /codex-api/channels/<id>` with any of those fields | `{ data: snapshot }` |
+| `PATCH /codex-api/channels/<id>` with any of those fields, or `backupCovers` | `{ data: snapshot }` |
 | `DELETE /codex-api/channels/<id>` | `{ data: snapshot }` |
 | `POST /codex-api/channels/<id>/chat` | `{ data: { threadId, snapshot } }`: the chat on duty, made if the channel has none |
 | `GET /codex-api/standing-rules` | `{ data: { rules, updatedAtIso } }` |
 | `PUT /codex-api/standing-rules` `{ rules }` | `{ data: { rules, updatedAtIso } }` |
 | `GET /codex-api/proactive-settings` | `{ data: ProactiveSettings }` |
-| `PUT /codex-api/proactive-settings` with any of `condenseAtTokens`, `mainModel`, `backupModels`, `coverPausedChannels` | `{ data: ProactiveSettings }`, the other fields kept |
+| `PUT /codex-api/proactive-settings` with any of `condenseAtTokens`, `mainModel`, `backupModels`, `coverPausedChannels`, `coverDailyCapUsd` | `{ data: ProactiveSettings }`, the other fields kept |
 
 A save of the standing rules keeps each as one line, in the order given,
 leaving out empty ones and repeats in any case; it takes at most 20 rules of
 at most 300 characters (`src/types/standingRules.ts`). The proactive settings
 take a set point that is a whole number from 1,000 to 2,000,000 tokens, a main
-model name ('' for each chat's own), at most 5 backup model names, and whether
-backups cover paused channels; a value it can't take answers 400 with a plain
-sentence (`src/types/proactive.ts`).
+model name ('' for each chat's own), at most 5 backup model names, whether
+backups cover paused channels, and a daily cap from $0.50 to $100, to the cent;
+a value it can't take answers 400 with a plain sentence
+(`src/types/proactive.ts`).
 
 A name is required, at most 40 characters, and unique ignoring case. The icon
 and colour come from the lists in `src/types/channels.ts`. A purpose is at

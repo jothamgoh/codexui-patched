@@ -18,6 +18,24 @@ export const OPENCODE_MODEL_PROVIDER = 'opencode'
 
 export type OpenCodeModelRef = { providerID: string; id: string }
 
+/** How long an OpenCode provider that ran out of credit or hit a limit is passed over for new work. */
+export const OPENCODE_LIMIT_MEMORY_MS = 30 * 60_000
+
+/** A reply that failed at a limit: on which provider's model, of what type, and when. */
+export type OpenCodeLimitFailure = { providerID: string; modelID: string; type: string; atMs: number }
+
+/**
+ * Whether a failed reply's error (Session.StructuredError) is for want of credit or at a limit: a
+ * free tier's, a plan's, a budget's or a rate limit, as OpenCode's `provider.*-limit` and
+ * `provider.quota` types, or HTTP 402 or 429, say.
+ */
+export function isOpenCodeLimitError(error: unknown): boolean {
+  const record = asRecord(error)
+  if (record?.status === 402 || record?.status === 429) return true
+  const type = typeof record?.type === 'string' ? record.type : ''
+  return /^provider\.(?:[a-z-]+-limit|quota)$/u.test(type)
+}
+
 export type OpenCodeTurn = {
   id: string
   items: ThreadItem[]

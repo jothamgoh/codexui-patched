@@ -1,6 +1,7 @@
 import { homedir } from 'node:os'
 import { OpenCode, type ModelInfo, type OpenCodeEvent, type SessionInfo, type SessionMessageInfo } from '@opencode/client'
 import { Service } from '@opencode/client/service'
+import { CONDENSE_TURN_FLAG } from '../utils/turnAlerts'
 import {
   OPENCODE_MODEL_PROVIDER,
   asRecord,
@@ -56,12 +57,13 @@ const MODELS_CACHE_MS = 30_000
 const MESSAGE_PAGE = 200
 /** The events the backend acts on; the rest (token-by-token tool input, PTYs, files) stay on the server. */
 const STREAM_EVENTS = [
-  'session.inbox.delivered', 'session.step.started', 'session.step.ended',
+  'session.inbox.enqueued', 'session.inbox.delivered', 'session.step.started', 'session.step.ended',
   'session.text.started', 'session.text.delta', 'session.text.ended',
   'session.reasoning.started', 'session.reasoning.delta', 'session.reasoning.ended',
   'session.tool.input.started', 'session.tool.called', 'session.tool.success', 'session.tool.failed',
   'session.usage.updated', 'session.renamed', 'session.archived', 'session.unarchived', 'session.deleted',
   'session.execution.succeeded', 'session.execution.failed', 'session.execution.interrupted',
+  'session.compaction.ended', 'session.compaction.failed',
   'form.created', 'form.replied', 'form.cancelled', 'permission.asked', 'permission.replied',
   'model.updated', 'provider.updated', 'integration.updated', 'credential.updated', 'credential.switched',
 ] as const
@@ -87,6 +89,8 @@ type LiveTurn = {
   tools: Map<string, LiveTool>
   lastAgentText: string
   lastAgentItemId: string
+  /** The quiet reply that condenses the chat (thread/compact/start), which nobody asked for. */
+  condense: boolean
 }
 
 type PendingForm = {
@@ -134,6 +138,8 @@ export class OpenCodeBackend {
   private readonly pending = new Map<number, Pending>()
   private readonly contextWindows = new Map<string, number>()
   private readonly lastStepUsage = new Map<string, CodexTokenUsage>()
+  /** Inbox ids of condenses on their way, so each starts its quiet reply when OpenCode takes it in. */
+  private readonly condenseInputs = new Set<string>()
   private nextRequestId = SERVER_REQUEST_ID_BASE
   private streamAbort: AbortController | null = null
   private streamTimer: NodeJS.Timeout | null = null
@@ -256,6 +262,7 @@ export class OpenCodeBackend {
   private beginTurn(sessionId: string, turnId: string, cwd = ''): LiveTurn {
     const existing = this.live.get(sessionId)
     if (existing) return existing
+    const condense = this.condenseInputs.delete(turnId)
     const turn: LiveTurn = {
       threadId: toThreadId(sessionId),
       sessionId,
@@ -266,11 +273,13 @@ export class OpenCodeBackend {
       tools: new Map(),
       lastAgentText: '',
       lastAgentItemId: '',
+      condense,
     }
     this.live.set(sessionId, turn)
     this.emit('turn/started', {
       threadId: turn.threadId,
       turn: { id: turnId, items: [], status: 'inProgress', error: null, startedAt: new Date(turn.startedAtMs).toISOString() },
+      ...(condense ? { [CONDENSE_TURN_FLAG]: true } : {}),
     })
     this.emit('thread/status/changed', { threadId: turn.threadId, status: { type: 'active' } })
     return turn
@@ -289,6 +298,7 @@ export class OpenCodeBackend {
     const durationMs = Math.max(0, completedAtMs - turn.startedAtMs)
     this.emit('turn/completed', {
       threadId: turn.threadId,
+      ...(turn.condense ? { [CONDENSE_TURN_FLAG]: true } : {}),
       durationMs,
       turn: {
         id: turn.turnId,
@@ -318,8 +328,26 @@ export class OpenCodeBackend {
       case 'server.connected':
         this.statusCache = null
         return
-      case 'session.inbox.delivered':
-        if (sessionId) this.turnFor(sessionId, readString(data.inboxID))
+      case 'session.inbox.enqueued':
+        if (readString(asRecord(data.item)?.type) === 'compaction' && readString(data.inboxID)) this.condenseInputs.add(readString(data.inboxID))
+        return
+      case 'session.inbox.delivered': {
+        if (!sessionId) return
+        const inboxId = readString(data.inboxID)
+        const running = this.live.get(sessionId)
+        // A message sent while the chat condensed comes in once that ends, in the same run: it is a
+        // reply of its own, never part of the quiet condense reply.
+        if (running?.condense && inboxId && inboxId !== running.turnId) this.finishTurn(sessionId, 'completed')
+        this.turnFor(sessionId, inboxId)
+        return
+      }
+      case 'session.compaction.ended': {
+        const turn = this.live.get(sessionId)
+        if (turn) this.emitItem(turn, { type: 'contextCompaction', id: turn.condense ? turn.turnId : `${turn.turnId}:compaction` })
+        return
+      }
+      case 'session.compaction.failed':
+        console.warn(`[opencode-backend] OpenCode could not condense chat ${toThreadId(sessionId)}: ${readString(asRecord(data.error)?.message) || 'no reason given'}`)
         return
       case 'session.step.started':
         if (sessionId) this.turnFor(sessionId, readString(data.assistantMessageID))
@@ -469,6 +497,12 @@ export class OpenCodeBackend {
         return
       default:
     }
+  }
+
+  /** An item that starts and ends at once, such as the mark that the chat condensed. */
+  private emitItem(turn: LiveTurn, item: Record<string, unknown>): void {
+    this.emit('item/started', { threadId: turn.threadId, turnId: turn.turnId, item })
+    this.emit('item/completed', { threadId: turn.threadId, turnId: turn.turnId, item })
   }
 
   private publishUsage(sessionId: string, tokens: SessionInfo['tokens'] | null, cost: number | null): void {
@@ -792,10 +826,21 @@ export class OpenCodeBackend {
         // A reply is running: steer it, as Claude chats do. OpenCode reads it before its next step.
         delivery: 'steer',
       })
+      // While the chat condenses, the message waits for that to end and then starts its own reply.
+      if (running?.condense) return { turn: { id: sent.id, items: [], status: 'inProgress', error: null } }
       const turn = running ?? this.beginTurn(sessionId, sent.id, session.location.directory)
       if (!turn.cwd) turn.cwd = session.location.directory
       return { turn: { id: turn.turnId, items: [], status: 'inProgress', error: null } }
     })
+  }
+
+  /** Condenses a chat at rest, as a quiet reply of its own (CONDENSE_TURN_FLAG); one replying refuses. */
+  private async condense(sessionId: string): Promise<unknown> {
+    if (this.live.has(sessionId)) throw new Error('This chat is still working. It condenses once its reply ends.')
+    const queued = await this.call((client) => client.session.compact({ sessionID: sessionId }))
+    // The event stream may have started its reply already, from the inbox's own word.
+    if (this.live.get(sessionId)?.turnId !== queued.id) this.condenseInputs.add(queued.id)
+    return {}
   }
 
   async rpc(method: string, params: unknown): Promise<unknown> {
@@ -817,6 +862,8 @@ export class OpenCodeBackend {
       case 'turn/interrupt':
         await this.call((client) => client.session.interrupt({ sessionID }))
         return {}
+      case 'thread/compact/start':
+        return this.condense(sessionID)
       case 'thread/name/set': {
         const name = readString(request.name).trim()
         if (!name) throw new Error('A chat name cannot be empty.')

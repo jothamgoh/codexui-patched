@@ -101,17 +101,22 @@ export function modelRow(model: ModelInfo, providerName: string): Record<string,
   }
 }
 
+/**
+ * OpenCode's token counts as Codex's. OpenCode counts the prompt in three parts (new, read from the
+ * cache, written to it); Codex's input is the whole prompt, as Claude's is, so the context meter and
+ * the condenser read the same.
+ */
 export function toCodexUsage(tokens: SessionInfo['tokens'] | undefined): CodexTokenUsage {
-  const input = readNumber(tokens?.input)
   const cached = readNumber(tokens?.cache?.read)
+  const input = readNumber(tokens?.input) + cached + readNumber(tokens?.cache?.write)
   const output = readNumber(tokens?.output)
   const reasoning = readNumber(tokens?.reasoning)
   return {
-    inputTokens: input + cached,
+    inputTokens: input,
     cachedInputTokens: cached,
     outputTokens: output,
     reasoningOutputTokens: reasoning,
-    totalTokens: input + cached + output + reasoning,
+    totalTokens: input + output + reasoning,
   }
 }
 
@@ -330,6 +335,18 @@ export function buildTurns(messages: readonly SessionMessageInfo[], cwd: string,
           current?.items.push(toolItem(toolCallFromPart(part), cwd))
         }
       })
+      continue
+    }
+    if (message.type === 'compaction') {
+      // A condense mid-reply is part of that reply. One between replies is a turn of its own, over
+      // with its summary, so a message after it starts a reply of its own. One that failed shows
+      // nothing: the chat tries again after its next reply.
+      const turn: OpenCodeTurn = current ?? open(message.id, message.time.created)
+      if (message.status === 'completed') turn.items.push({ type: 'contextCompaction', id: message.id })
+      if (turn !== current && message.status !== 'running') {
+        turn.status = 'completed'
+        turn.completedAtMs = message.time.created
+      }
       continue
     }
     if (message.type === 'idle' && current) {

@@ -12,7 +12,7 @@ import { parseEventStreamOptions } from './eventStreamOptions'
 import { PinnedThreadsStore, type PinnedThreadsOrderResult } from './pinnedThreadsStore'
 import { TodoStore } from './todoStore'
 import { createChatTaskRoutes } from './chatTaskRoutes'
-import { archiveChatsOfDeletedTasks } from './taskChatArchive'
+import { archiveChatsOfDeletedTasks, interruptChat } from './taskChatArchive'
 import { createThreadOutcomeReader, createThreadOutcomeRoute, type ThreadOutcomeReader } from './threadOutcomes'
 import {
   ThreadMetadataStore,
@@ -1788,7 +1788,7 @@ function getSharedBridgeState(): SharedBridgeState {
     },
   })
   const mailbox = new ChatMailbox({
-    // Inbox answers and task notes go to Codex and Claude chats alike.
+    // Inbox answers and task notes go to every agent's chats alike.
     rpc: (method, params) => chatBackends.rpc(method, params),
     isReplying: (threadId) => activeTurns.replyThreadIds().includes(threadId),
     onUserWrote: (threadId) => void taskLifecycle.userWrote(threadId),
@@ -1915,8 +1915,7 @@ function getSharedBridgeState(): SharedBridgeState {
   // A deleted task's own chat goes to Archive; a channel's chat never does.
   archiveChatsOfDeletedTasks({
     todos: todoStore,
-    // Task chats run in Claude, whose interrupt leaves a chat at rest as it is.
-    interrupt: async (threadId) => { if (isClaudeThreadId(threadId)) await chatBackends.rpc('turn/interrupt', { threadId }) },
+    interrupt: (threadId) => interruptChat(threadId, (method, params) => chatBackends.rpc(method, params), (id) => activeTurns.turnIdsOf(id)),
     archive: (threadId) => chatBackends.rpc('thread/archive', { threadId }),
     keeps: async (threadId) => (await channelStore.read()).channels.some((channel) => channel.threadId === threadId),
   })
@@ -1960,9 +1959,11 @@ function getSharedBridgeState(): SharedBridgeState {
   // First of all listeners: a scheduled run's reply gets its tag (codexuiRun) before anyone reads it.
   claude.onNotification((notification) => scheduler.handleNotification(notification))
   appServer.onNotification((notification) => scheduler.handleNotification(notification))
+  opencode.onNotification((notification) => scheduler.handleNotification(notification))
   // Before the alerts too: a task chat's reply that wrote the task's line alerts with it (codexuiTaskLine).
   claude.onNotification((notification) => taskLifecycle.handleNotification(notification))
   appServer.onNotification((notification) => taskLifecycle.handleNotification(notification))
+  opencode.onNotification((notification) => taskLifecycle.handleNotification(notification))
   void taskLifecycle.start().catch((error) => {
     console.warn('[task-lifecycle] Failed to start:', getErrorMessage(error, 'Unknown task lifecycle error'))
   })
@@ -1993,15 +1994,19 @@ function getSharedBridgeState(): SharedBridgeState {
   const activeTurns = new ActiveTurnTracker()
   claude.onNotification((notification) => activeTurns.observe(notification))
   appServer.onNotification((notification) => activeTurns.observe(notification))
+  opencode.onNotification((notification) => activeTurns.observe(notification))
   // After the turn tracker, so a finished reply already counts as over.
   claude.onNotification((notification) => mailbox.handleNotification(notification))
   appServer.onNotification((notification) => mailbox.handleNotification(notification))
+  opencode.onNotification((notification) => mailbox.handleNotification(notification))
   // After the mailbox marks a reply only notes started, before anyone reads whether a reply was silent.
   const silentReplies = new SilentReplyMarker()
   claude.onNotification((notification) => silentReplies.handleNotification(notification))
   appServer.onNotification((notification) => silentReplies.handleNotification(notification))
+  opencode.onNotification((notification) => silentReplies.handleNotification(notification))
   claude.onNotification((notification) => taskFollower.handleNotification(notification))
   appServer.onNotification((notification) => taskFollower.handleNotification(notification))
+  opencode.onNotification((notification) => taskFollower.handleNotification(notification))
   void mailbox.start().catch((error) => {
     console.warn('[mailbox] Failed to start:', getErrorMessage(error, 'Unknown mailbox error'))
   })

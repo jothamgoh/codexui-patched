@@ -1,3 +1,4 @@
+import { isClaudeThreadId, isOpenCodeThreadId } from '../utils/chatProvider'
 import type { TodoStore, TodoStoreChange } from './todoStore'
 
 type TaskChatArchiveOptions = {
@@ -30,4 +31,21 @@ export function archiveChatsOfDeletedTasks(options: TaskChatArchiveOptions): () 
       console.warn(`[todos] Could not archive the chat of the deleted task "${before.text}":`, error instanceof Error ? error.message : error)
     })
   })
+}
+
+/**
+ * Stops a task chat's reply on whichever agent runs it. Claude and OpenCode stop what runs in a chat
+ * and leave one at rest as it is; Codex stops a reply by its id, so each running one is named, and a
+ * Codex chat at rest is left alone.
+ */
+export async function interruptChat(
+  threadId: string,
+  rpc: (method: string, params: unknown) => Promise<unknown>,
+  runningTurns: (threadId: string) => string[],
+): Promise<void> {
+  if (isClaudeThreadId(threadId) || isOpenCodeThreadId(threadId)) {
+    await rpc('turn/interrupt', { threadId })
+    return
+  }
+  for (const turnId of runningTurns(threadId)) await rpc('turn/interrupt', { threadId, turnId })
 }

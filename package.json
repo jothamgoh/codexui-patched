@@ -68,7 +68,7 @@
     "test:chat-tasks": "node --test tests/todoStore.test.mjs tests/taskChatArchive.test.mjs tests/chatTaskRoutes.test.mjs tests/todoTool.test.mjs tests/taskVoice.test.mjs tests/taskLinks.test.mjs tests/chatLinks.test.mjs tests/taskFollow.test.mjs tests/taskLifecycle.test.mjs",
     "test:inbox": "node --test tests/inbox.test.mjs tests/chatMailbox.test.mjs tests/taskNotes.test.mjs tests/silentReplies.test.mjs tests/plainProse.test.mjs tests/userMessage.test.mjs tests/codexChatTools.test.mjs",
     "test:channels": "node --test tests/channels.test.mjs tests/proactiveChats.test.mjs tests/proactiveModels.test.mjs tests/taskChats.test.mjs tests/checkIns.test.mjs tests/channelsTool.test.mjs tests/standingRules.test.mjs",
-    "test:proactive": "node --test tests/proactiveSettings.test.mjs tests/chatCondenser.test.mjs",
+    "test:proactive": "node --test tests/proactiveSettings.test.mjs tests/proactiveModelChoices.test.mjs tests/chatCondenser.test.mjs",
     "test:tabs": "node --test tests/taskStates.test.mjs tests/tasksView.test.mjs tests/taskSteps.test.mjs tests/taskPage.test.mjs tests/taskComposer.test.mjs tests/taskBriefEditor.test.mjs tests/appRoutes.test.mjs tests/channelsComposable.test.mjs tests/sheetGesture.test.mjs tests/rowGesture.test.mjs tests/tasksUndo.test.mjs tests/swipeContrast.test.mjs tests/closeOnLeave.test.mjs tests/chatsView.test.mjs tests/desktopSidebar.test.mjs tests/chatDelete.test.mjs tests/tasksEmpty.test.mjs tests/taskPane.test.mjs",
     "test:thread-pagination": "node --test tests/threadPagination.test.mjs",
     "test:thread-scroll": "node --test tests/threadScroll.test.mjs tests/desktopMessageHistory.test.mjs",

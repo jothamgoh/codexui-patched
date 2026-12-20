@@ -706,6 +706,25 @@ export class OpenCodeBackend {
     })
   }
 
+  /**
+   * Turns newest first, as Codex lists them. Without items (`itemsView: 'notLoaded'`), one stand-in
+   * turn from the session alone tells a caller whether anything changed, without reading history.
+   */
+  private async listTurns(threadId: string, request: Record<string, unknown>): Promise<unknown> {
+    const sessionId = toSessionId(threadId)
+    const limit = typeof request.limit === 'number' && request.limit > 0 ? request.limit : Number.POSITIVE_INFINITY
+    if (request.itemsView === 'notLoaded') {
+      const session = await this.call((client) => client.session.get({ sessionID: sessionId }))
+      const busy = this.live.has(sessionId) || ((session.time.busy ?? 0) > (session.time.idle ?? 0))
+      return {
+        data: [{ id: `${sessionId}@${String(session.time.updated)}`, items: [], status: busy ? 'inProgress' : 'completed', error: null, completedAt: busy ? null : seconds(session.time.idle) }],
+        nextCursor: null,
+      }
+    }
+    const turns = asRecord(await this.readThread(threadId, true))?.turns
+    return { data: (Array.isArray(turns) ? [...turns].reverse() : []).slice(0, limit), nextCursor: null }
+  }
+
   private configResponse(thread: Record<string, unknown>, session: SessionInfo) {
     return {
       thread,
@@ -789,7 +808,7 @@ export class OpenCodeBackend {
       case 'thread/read':
         return { thread: await this.readThread(threadId, request.includeTurns === true) }
       case 'thread/turns/list':
-        return { data: asRecord(await this.readThread(threadId, true))?.turns ?? [], nextCursor: null }
+        return this.listTurns(threadId, request)
       case 'thread/resume':
         return this.resumeThread(threadId)
       case 'turn/start':

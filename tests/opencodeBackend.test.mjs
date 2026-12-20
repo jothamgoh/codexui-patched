@@ -345,3 +345,21 @@ test('the plugin gets CodexUI tools and runs each call for the calling chat', as
   assert.equal((await openCodeToolRoute(tools, 'POST', '/codex-api/opencode/tools/todo_update', async () => ({ sessionID: '../x' }))).status, 400)
   assert.equal((await openCodeToolRoute(tools, 'POST', '/codex-api/opencode/tools/nope', async () => ({}))).status, 404)
 })
+
+test('turns list newest first, and a cheap stand-in tells whether a chat changed', async () => {
+  const messages = [
+    { id: 'msg_u1', type: 'user', text: 'one', time: { created: 1 } },
+    { id: 'msg_i1', type: 'idle', outcome: 'succeeded', time: { created: 2 } },
+    { id: 'msg_u2', type: 'user', text: 'two', time: { created: 3 } },
+    { id: 'msg_a2', type: 'assistant', time: { created: 4 }, content: [{ type: 'text', text: 'Done.' }] },
+    { id: 'msg_i2', type: 'idle', outcome: 'succeeded', time: { created: 5 } },
+  ]
+  const client = fakeClient({ message: { list: async () => ({ data: messages, cursor: {} }) } })
+  const backend = new OpenCodeBackend(async () => client)
+  const full = await backend.rpc('thread/turns/list', { threadId: 'opencode-ses_abc', limit: 1 })
+  assert.deepEqual(full.data.map((turn) => turn.id), ['msg_u2'])
+  assert.equal(full.data[0].items.at(-1).text, 'Done.')
+  const stub = await backend.rpc('thread/turns/list', { threadId: 'opencode-ses_abc', limit: 1, itemsView: 'notLoaded' })
+  assert.deepEqual([stub.data[0].id, stub.data[0].status, stub.data[0].items.length], ['ses_abc@1797000100000', 'completed', 0])
+  backend.dispose()
+})

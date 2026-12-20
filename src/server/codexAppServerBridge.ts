@@ -49,6 +49,7 @@ import { ReviewMutationConflictError, ReviewMutationGate } from './reviewMutatio
 import { BackendRouter } from './backendRouter'
 import { ClaudeBackend, isClaudeModelId, isClaudeThreadId } from './claudeBackend'
 import { OpenCodeBackend } from './opencodeBackend'
+import { isOpenCodeThreadId } from './opencodeTranscript'
 import { openCodeProviderRoute } from './opencodeRoutes'
 import { OPENCODE_TOOLS_PATH, openCodeToolRoute, type OpenCodeChatTool } from './opencodeTools'
 import { createClaudeTodoTool } from './claudeTodoTool'
@@ -1773,7 +1774,8 @@ function getSharedBridgeState(): SharedBridgeState {
   const appServer = new AppServerProcess()
   const threadOutcomes = createThreadOutcomeReader({
     locateClaudeTranscript: (threadId) => claude.locateTranscript(threadId),
-    codexRpc: (method, params) => appServer.rpc(method, params),
+    // OpenCode chats list their turns as Codex does, so their outcomes read the same way.
+    codexRpc: (method, params) => isOpenCodeThreadId(asRecord(params)?.threadId) ? opencode.rpc(method, params) : appServer.rpc(method, params),
   })
   // Approving a task chat's review closes the task; the user writing into a done task's chat opens it;
   // a new reply there starts the task's line afresh.

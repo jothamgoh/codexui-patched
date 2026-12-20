@@ -84,6 +84,8 @@ of your computer to this repository.
   the same conversation view, steering, questions, review cards, search, pins,
   goals and notifications. They are ordinary Claude Code sessions, so chats
   from the terminal or Remote Control appear here as well.
+- **Use OpenCode models too.** Chat with any model you connect in OpenCode,
+  such as DeepSeek, and see what each chat costs.
 
 ## Claude Code chats
 
@@ -215,6 +217,30 @@ through the login-session Claude host when configured. Settings are stored in
 `CODEX_HOME/codexui-claude-accounts.json`. `CODEXUI_CSWAP_PATH` can override the
 executable. Private `CLAUDE_CONFIG_DIR` profiles do not auto-discover claude-swap,
 so verification cannot change the real login.
+
+## OpenCode chats
+
+CodexUI can also run [OpenCode](https://opencode.ai) chats, with any model you
+connect in OpenCode, such as DeepSeek. Install the OpenCode app (version 2) on
+the host and leave its background service running; CodexUI finds it by itself
+(`opencode service status` shows it). Models of every provider connected in
+OpenCode appear in the composer's model picker, and you can connect more
+providers from CodexUI: Settings, then OpenCode providers. OpenCode keeps the
+keys; CodexUI never stores them.
+
+OpenCode chats are ordinary OpenCode sessions, so chats from the OpenCode app
+show here too. They run without asking for permission first, like Claude chats,
+and show what each chat has cost so far.
+
+To give OpenCode chats CodexUI's own tools (tasks and inbox cards), load the
+plugin in `opencode-plugin/codexui` from OpenCode's global `opencode.json`,
+pointing `url` at CodexUI on the same computer:
+
+```json
+"plugins": [{ "package": "/path/to/codexui/opencode-plugin/codexui", "options": { "url": "http://127.0.0.1:5999" } }]
+```
+
+Chats started in the OpenCode app get those tools as well.
 
 ## Is it only for Mac?
 

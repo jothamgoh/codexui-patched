@@ -48,8 +48,11 @@ import {
 import { ReviewMutationConflictError, ReviewMutationGate } from './reviewMutationGate'
 import { BackendRouter } from './backendRouter'
 import { ClaudeBackend, isClaudeModelId, isClaudeThreadId } from './claudeBackend'
+import { OpenCodeBackend } from './opencodeBackend'
+import { openCodeProviderRoute } from './opencodeRoutes'
+import { OPENCODE_TOOLS_PATH, openCodeToolRoute, type OpenCodeChatTool } from './opencodeTools'
 import { createClaudeTodoTool } from './claudeTodoTool'
-import { createTodoTool, type TodoTool } from './todoTool'
+import { TODO_DYNAMIC_TOOL_SPEC, TODO_TOOL_INSTRUCTIONS, createTodoTool, type TodoTool } from './todoTool'
 import { createTaskSchedules, type TaskRepeatPage } from './taskSchedules'
 import { TODO_TOOL_NAME, TODOS_UPDATED_METHOD, type TodoComment, type TodoItem } from '../api/chatTasks'
 import { taskMessageText } from '../utils/taskMessages'
@@ -66,7 +69,7 @@ import { createChannelsTool } from './channelsTool'
 import { createInboxRoutes } from './inboxRoutes'
 import { InboxService } from './inboxService'
 import { InboxStore } from './inboxStore'
-import { createInboxTool } from './inboxTool'
+import { INBOX_DYNAMIC_TOOL_SPEC, INBOX_TOOL_INSTRUCTIONS, createInboxTool } from './inboxTool'
 import { INBOX_TOOL_NAME } from '../api/inbox'
 import { readReviewClientScope, reviewScopeMatches } from './reviewScope'
 import { ActiveTurnTracker, continueInterruptedTurns, recordInterruptedTurns, takeInterruptedTurns } from './restartResume'
@@ -1720,6 +1723,9 @@ type CodexBridgeMiddleware = ((req: IncomingMessage, res: ServerResponse, next: 
 type SharedBridgeState = {
   appServer: AppServerProcess
   claude: ClaudeBackend
+  opencode: OpenCodeBackend
+  /** CodexUI's tools for OpenCode chats, which the CodexUI OpenCode plugin asks for and calls. */
+  opencodeTools: OpenCodeChatTool[]
   threadTitleGenerator: ThreadTitleGenerator
   methodCatalog: MethodCatalog
   inbox: InboxService
@@ -1900,7 +1906,24 @@ function getSharedBridgeState(): SharedBridgeState {
     // A channel's chat is told its channel's purpose, and how to coordinate its work.
     chatInstructions: (threadId) => channels.instructionsFor(threadId),
   })
-  const chatBackends = new BackendRouter(appServer, claude)
+  // OpenCode's own background service runs its chats; CodexUI talks to it over HTTP.
+  const opencode = new OpenCodeBackend()
+  // OpenCode chats get no developer instructions from CodexUI, so each description carries them, as for Claude.
+  const opencodeTools: OpenCodeChatTool[] = [
+    {
+      name: TODO_TOOL_NAME,
+      description: async () => `${await todoTool.description()} ${TODO_TOOL_INSTRUCTIONS}`,
+      inputSchema: TODO_DYNAMIC_TOOL_SPEC.inputSchema,
+      run: (threadId, args, turnId) => todoTool.run(threadId, args, turnId),
+    },
+    {
+      name: INBOX_TOOL_NAME,
+      description: async () => `${INBOX_DYNAMIC_TOOL_SPEC.description} ${INBOX_TOOL_INSTRUCTIONS}`,
+      inputSchema: INBOX_DYNAMIC_TOOL_SPEC.inputSchema,
+      run: (threadId, args) => inboxTool.run(threadId, args),
+    },
+  ]
+  const chatBackends = new BackendRouter(appServer, claude, [opencode])
   // A deleted task's own chat goes to Archive; a channel's chat never does.
   archiveChatsOfDeletedTasks({
     todos: todoStore,
@@ -1998,7 +2021,7 @@ function getSharedBridgeState(): SharedBridgeState {
   const interrupted = takeInterruptedTurns(join(getCodexHomeDir(), INTERRUPTED_TURNS_FILE))
   if (interrupted.length > 0) {
     console.log(`[restart-resume] Continuing ${String(interrupted.length)} chat(s) stopped by the last restart.`)
-    const router = new BackendRouter(appServer, claude)
+    const router = new BackendRouter(appServer, claude, [opencode])
     for (const threadId of interrupted) {
       if (isClaudeThreadId(threadId)) claude.adoptInterruptedSession(threadId)
     }
@@ -2014,6 +2037,8 @@ function getSharedBridgeState(): SharedBridgeState {
   const created: SharedBridgeState = {
     appServer,
     claude,
+    opencode,
+    opencodeTools,
     threadTitleGenerator: new ThreadTitleGenerator(),
     methodCatalog: new MethodCatalog(),
     inbox,
@@ -2043,7 +2068,7 @@ export function createCodexBridgeMiddleware(): CodexBridgeMiddleware {
   const shared = getSharedBridgeState()
   const { threadTitleGenerator, methodCatalog } = shared
   // Chat traffic goes through the router so `claude-` chats reach Claude Code.
-  const appServer = new BackendRouter(shared.appServer, shared.claude)
+  const appServer = new BackendRouter(shared.appServer, shared.claude, [shared.opencode])
   const localNotificationListeners = new Set<
     (value: { method: string; params: unknown; atIso: string }) => void
   >()
@@ -2155,7 +2180,7 @@ export function createCodexBridgeMiddleware(): CodexBridgeMiddleware {
 
       if (req.method === 'GET' && url.pathname === '/codex-api/providers') {
         const force = url.searchParams.has('force')
-        const [codex, claude] = await Promise.all([
+        const [codex, claude, opencode] = await Promise.all([
           readCodexProviderStatus(),
           shared.claude.readProviderStatus(force).catch((error) => ({
             id: 'claude' as const,
@@ -2168,8 +2193,21 @@ export function createCodexBridgeMiddleware(): CodexBridgeMiddleware {
             apiProvider: null,
             notice: getErrorMessage(error, 'Claude account status is unavailable.'),
           })),
+          shared.opencode.readProviderStatus(force),
         ])
-        setJson(res, 200, { data: { codex, claude } })
+        setJson(res, 200, { data: { codex, claude, opencode } })
+        return
+      }
+
+      if (url.pathname === OPENCODE_TOOLS_PATH || url.pathname.startsWith(`${OPENCODE_TOOLS_PATH}/`)) {
+        const result = await openCodeToolRoute(shared.opencodeTools, req.method ?? 'GET', url.pathname, () => readJsonBody(req))
+        setJson(res, result.status, result.body)
+        return
+      }
+
+      if (url.pathname.startsWith('/codex-api/providers/opencode/')) {
+        const result = await openCodeProviderRoute(shared.opencode, req.method ?? 'GET', url.pathname, () => readJsonBody(req))
+        setJson(res, result.status, result.body)
         return
       }
 

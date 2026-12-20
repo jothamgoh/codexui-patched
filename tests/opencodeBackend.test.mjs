@@ -1,0 +1,347 @@
+import assert from 'node:assert/strict'
+import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises'
+import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import test from 'node:test'
+import { build } from 'esbuild'
+
+const linkedCacheDir = new URL('../node_modules/.cache/', import.meta.url).pathname
+await mkdir(linkedCacheDir, { recursive: true })
+const bundleDir = await mkdtemp(join(await realpath(linkedCacheDir), 'codexui-opencode-test-'))
+test.after(() => rm(bundleDir, { recursive: true, force: true }))
+
+async function loadModule(relativePath) {
+  const outfile = join(bundleDir, `${relativePath.replace(/[^a-z0-9]/giu, '_')}.mjs`)
+  await build({
+    entryPoints: [new URL(relativePath, import.meta.url).pathname],
+    outfile,
+    bundle: true,
+    platform: 'node',
+    format: 'esm',
+    target: 'node18',
+    external: ['@anthropic-ai/claude-agent-sdk', 'zod', '@opencode/client', '@opencode/client/service'],
+    logLevel: 'silent',
+  })
+  return import(pathToFileURL(outfile).href)
+}
+
+const transcript = await loadModule('../src/server/opencodeTranscript.ts')
+const { OpenCodeBackend } = await loadModule('../src/server/opencodeBackend.ts')
+const { BackendRouter } = await loadModule('../src/server/backendRouter.ts')
+const { openCodeProviderRoute } = await loadModule('../src/server/opencodeRoutes.ts')
+const { openCodeToolRoute } = await loadModule('../src/server/opencodeTools.ts')
+
+const flush = () => new Promise((resolve) => setTimeout(resolve, 0))
+
+/** An OpenCode client double: records calls, and plays events pushed with `emit`. */
+function fakeClient(overrides = {}) {
+  const calls = []
+  const queue = []
+  let wake = null
+  const record = (name, result) => async (input) => {
+    calls.push({ name, input })
+    return typeof result === 'function' ? result(input) : result
+  }
+  const session = {
+    id: 'ses_abc', projectID: 'p', cost: 0.0012, tokens: { input: 100, output: 20, reasoning: 5, cache: { read: 900, write: 0 } },
+    time: { created: 1_797_000_000_000, updated: 1_797_000_100_000 }, title: 'Greeting',
+    model: { providerID: 'deepseek', id: 'deepseek-flash', variant: 'high' }, location: { directory: '/work' },
+  }
+  const client = {
+    calls,
+    emit(event) {
+      queue.push(event)
+      wake?.()
+    },
+    event: {
+      subscribe: () => ({
+        [Symbol.asyncIterator]: () => ({
+          next: async () => {
+            while (queue.length === 0) await new Promise((resolve) => { wake = resolve })
+            return { done: false, value: queue.shift() }
+          },
+          return: async () => ({ done: true, value: undefined }),
+        }),
+      }),
+    },
+    server: { info: record('server.info', { version: '2.6.5' }) },
+    session: {
+      create: record('session.create', (input) => ({ ...session, model: input.model, location: input.location })),
+      get: record('session.get', session),
+      list: record('session.list', { data: [session], cursor: {} }),
+      prompt: record('session.prompt', { id: 'msg_user1', type: 'user', delivery: 'steer' }),
+      update: record('session.update', undefined),
+      remove: record('session.remove', undefined),
+      interrupt: record('session.interrupt', { interrupted: true }),
+      switchModel: record('session.switchModel', undefined),
+      form: { reply: record('session.form.reply', undefined), cancel: record('session.form.cancel', undefined) },
+    },
+    permission: { reply: record('permission.reply', undefined) },
+    message: { list: record('message.list', { data: [], cursor: {} }) },
+    model: {
+      list: record('model.list', { data: [{
+        id: 'deepseek-flash', modelID: 'deepseek-flash', providerID: 'deepseek', name: 'DeepSeek Flash', type: 'chat', enabled: true, status: 'active',
+        capabilities: {}, variants: [{ id: 'none' }, { id: 'low' }, { id: 'high' }], experimental: { defaultVariant: 'high' },
+        time: { released: 0 }, cost: [], limit: { context: 1_048_576, output: 8192 },
+      }] }),
+    },
+    provider: { list: record('provider.list', { data: [{ id: 'deepseek', name: 'DeepSeek' }] }) },
+    integration: {
+      list: record('integration.list', { data: [{ id: 'deepseek', name: 'DeepSeek', methods: [{ type: 'key' }], connections: [{ type: 'credential', id: 'cred_1', label: 'DeepSeek', method: 'key' }] }] }),
+      connect: { key: record('integration.connect.key', undefined) },
+      oauth: {},
+    },
+    credential: { list: record('credential.list', [{ id: 'cred_1', integrationID: 'deepseek', label: 'DeepSeek', active: true, value: 'sk-secret' }]) },
+    ...overrides,
+  }
+  return client
+}
+
+function collect(backend) {
+  const notes = []
+  backend.onNotification((note) => notes.push(note))
+  return notes
+}
+
+// ── Transcript mapping ──
+
+test('model ids round-trip, keeping slashes in the model part', () => {
+  const id = transcript.toModelId({ providerID: 'openrouter', id: 'meta/llama-4' })
+  assert.equal(id, 'opencode:openrouter/meta/llama-4')
+  assert.deepEqual(transcript.parseModelId(id), { providerID: 'openrouter', id: 'meta/llama-4' })
+  assert.equal(transcript.parseModelId('opencode:deepseek'), null)
+  assert.equal(transcript.parseModelId('claude-sonnet'), null)
+})
+
+test('a model row offers its variants as efforts and its default variant', () => {
+  const row = transcript.modelRow({ id: 'deepseek-flash', providerID: 'deepseek', name: 'DeepSeek Flash', variants: [{ id: 'default' }, { id: 'low' }, { id: 'max' }], experimental: { defaultVariant: 'max' }, limit: { context: 1000, output: 10 } }, 'DeepSeek')
+  assert.equal(row.id, 'opencode:deepseek/deepseek-flash')
+  assert.equal(row.modelProvider, 'opencode')
+  assert.equal(row.providerName, 'DeepSeek')
+  assert.deepEqual(row.supportedReasoningEfforts, [{ reasoningEffort: 'low' }, { reasoningEffort: 'max' }])
+  assert.equal(row.defaultReasoningEffort, 'max')
+})
+
+test('history becomes turns: tools, text, a steer joining a reply, and a failed turn', () => {
+  const messages = [
+    { id: 'msg_u1', type: 'user', text: 'Run ls', time: { created: 1000 } },
+    { id: 'msg_a1', type: 'assistant', time: { created: 1100 }, content: [
+      { type: 'reasoning', text: 'Listing' },
+      { type: 'tool', id: 'call_1', name: 'shell', state: { status: 'completed', input: { command: 'ls' }, content: [{ type: 'text', text: 'a\nb' }], metadata: { exit: 0 } }, time: { created: 1 } },
+    ] },
+    { id: 'msg_u2', type: 'user', text: 'also count them', time: { created: 1150 } },
+    { id: 'msg_a2', type: 'assistant', time: { created: 1200 }, content: [{ type: 'text', text: 'Two files.' }] },
+    { id: 'msg_i1', type: 'idle', outcome: 'succeeded', time: { created: 1300 } },
+    { id: 'msg_s1', type: 'system', text: 'Code Mode catalog updated.', time: { created: 1350 } },
+    { id: 'msg_u3', type: 'user', text: 'again', time: { created: 2000 } },
+    { id: 'msg_i2', type: 'idle', outcome: 'failed', error: { type: 'provider.free-limit', message: 'Free usage limit reached.' }, time: { created: 2100 } },
+  ]
+  const turns = transcript.buildTurns(messages, '/work')
+  assert.equal(turns.length, 2)
+  assert.equal(turns[0].id, 'msg_u1')
+  assert.equal(turns[0].status, 'completed')
+  assert.deepEqual(turns[0].items.map((item) => item.type), ['userMessage', 'reasoning', 'commandExecution', 'userMessage', 'agentMessage'])
+  const command = turns[0].items[2]
+  assert.equal(command.command, 'ls')
+  assert.equal(command.aggregatedOutput, 'a\nb')
+  assert.equal(command.exitCode, 0)
+  assert.equal(turns[0].items[4].id, transcript.textItemId('msg_a2', 0))
+  assert.equal(turns[1].status, 'failed')
+  assert.equal(turns[1].error.message, 'Free usage limit reached.')
+})
+
+test('a history that ends mid-reply with nothing running reads as interrupted', () => {
+  const messages = [
+    { id: 'msg_u1', type: 'user', text: 'go', time: { created: 1 } },
+    { id: 'msg_a1', type: 'assistant', time: { created: 2 }, content: [{ type: 'tool', id: 'c', name: 'read', state: { status: 'running', input: { path: '/x' }, metadata: {} }, time: { created: 2 } }] },
+  ]
+  assert.equal(transcript.buildTurns(messages, '/w', { liveTurnId: null })[0].status, 'interrupted')
+  assert.equal(transcript.buildTurns(messages, '/w')[0].status, 'inProgress')
+})
+
+test('tool calls map onto Codex items', () => {
+  const failedShell = transcript.toolItem({ id: 'c1', name: 'shell', input: { command: 'false' }, outcome: { ok: true, text: '', metadata: { exit: 2 } } }, '/w')
+  assert.equal(failedShell.status, 'failed')
+  assert.equal(failedShell.exitCode, 2)
+  const edit = transcript.toolItem({ id: 'c2', name: 'edit', input: { path: '/w/a.ts', oldString: 'old', newString: 'new' }, outcome: { ok: true, text: 'Edited', metadata: {} } }, '/w')
+  assert.equal(edit.type, 'fileChange')
+  assert.deepEqual(edit.changes[0].diff.split('\n'), ['@@', '-old', '+new'])
+  const question = transcript.toolItem({ id: 'c3', name: 'question', input: { questions: [{ header: 'Pick', question: 'A or B?' }] }, outcome: { ok: true, text: '', metadata: { answers: [['A']] } } }, '/w')
+  assert.deepEqual(question.questions, [{ header: 'Pick', question: 'A or B?', answer: 'A' }])
+  const fetch = transcript.toolItem({ id: 'c4', name: 'webfetch', input: { url: 'https://x.test' }, outcome: null }, '/w')
+  assert.deepEqual([fetch.type, fetch.status, fetch.action.type], ['webSearch', 'inProgress', 'openPage'])
+  const other = transcript.toolItem({ id: 'c5', name: 'todo_update', input: { action: 'list' }, outcome: { ok: false, text: 'Nope', metadata: {} } }, '/w')
+  assert.deepEqual([other.type, other.status, other.error.message], ['mcpToolCall', 'failed', 'Nope'])
+})
+
+test('composer input becomes a prompt addressed to OpenCode, photos as files', () => {
+  const prompt = transcript.promptFromInput([
+    { type: 'text', text: '## My request for Codex:\nhello' },
+    { type: 'image', url: 'data:image/png;base64,AAAA' },
+    { type: 'localImage', path: '/tmp/a b.png' },
+  ])
+  assert.equal(prompt.text, '## My request for OpenCode:\nhello')
+  assert.deepEqual(prompt.files, [{ uri: 'data:image/png;base64,AAAA' }, { uri: 'file:///tmp/a%20b.png' }])
+  assert.equal(transcript.promptFromInput([{ type: 'text', text: '' }]), null)
+})
+
+// ── Backend ──
+
+test('a new chat starts in the chosen folder with the model, effort and no permission prompts', async () => {
+  const client = fakeClient()
+  const backend = new OpenCodeBackend(async () => client)
+  const notes = collect(backend)
+  const result = await backend.rpc('thread/start', { model: 'opencode:deepseek/deepseek-flash', effort: 'low', cwd: '/work' })
+  const create = client.calls.find((call) => call.name === 'session.create').input
+  assert.deepEqual(create.model, { providerID: 'deepseek', id: 'deepseek-flash', variant: 'low' })
+  assert.deepEqual(create.location, { directory: '/work' })
+  assert.deepEqual(create.permissions, [{ action: '*', resource: '*', effect: 'allow' }])
+  assert.equal(result.thread.id, 'opencode-ses_abc')
+  assert.equal(result.model, 'opencode:deepseek/deepseek-flash')
+  assert.ok(notes.some((note) => note.method === 'thread/started'))
+  backend.dispose()
+})
+
+test('a reply streams as Codex turn and item notifications, ending with its last text and cost', async () => {
+  const client = fakeClient()
+  const backend = new OpenCodeBackend(async () => client)
+  const notes = collect(backend)
+  await flush()
+  const started = await backend.rpc('turn/start', { threadId: 'opencode-ses_abc', input: [{ type: 'text', text: 'hi' }] })
+  assert.equal(started.turn.id, 'msg_user1')
+  assert.equal(client.calls.find((call) => call.name === 'session.prompt').input.delivery, 'steer')
+  const base = { sessionID: 'ses_abc', assistantMessageID: 'msg_a1' }
+  client.emit({ type: 'session.inbox.delivered', data: { sessionID: 'ses_abc', inboxID: 'msg_user1' } })
+  client.emit({ type: 'session.tool.input.started', data: { ...base, id: 'call_1', name: 'shell' } })
+  client.emit({ type: 'session.tool.called', data: { ...base, id: 'call_1', input: { command: 'ls' } } })
+  client.emit({ type: 'session.tool.success', data: { ...base, id: 'call_1', content: [{ type: 'text', text: 'a' }], metadata: { exit: 0 } } })
+  client.emit({ type: 'session.text.started', data: { ...base, ordinal: 0 } })
+  client.emit({ type: 'session.text.delta', data: { ...base, ordinal: 0, delta: 'Hel' } })
+  client.emit({ type: 'session.text.delta', data: { ...base, ordinal: 0, delta: 'lo' } })
+  client.emit({ type: 'session.text.ended', data: { ...base, ordinal: 0, text: 'Hello' } })
+  client.emit({ type: 'session.usage.updated', data: { sessionID: 'ses_abc', cost: 0.0023, tokens: { input: 10, output: 5, reasoning: 0, cache: { read: 0, write: 0 } } } })
+  client.emit({ type: 'session.execution.succeeded', data: { sessionID: 'ses_abc' } })
+  for (let i = 0; i < 20 && !notes.some((note) => note.method === 'turn/completed'); i++) await flush()
+  const methods = notes.map((note) => note.method)
+  assert.equal(methods.filter((method) => method === 'turn/started').length, 1)
+  const toolDone = notes.find((note) => note.method === 'item/completed' && note.params.item.type === 'commandExecution')
+  assert.equal(toolDone.params.item.aggregatedOutput, 'a')
+  assert.equal(toolDone.params.turnId, 'msg_user1')
+  assert.deepEqual(notes.filter((note) => note.method === 'item/agentMessage/delta').map((note) => note.params.delta), ['Hel', 'lo'])
+  assert.equal(notes.find((note) => note.method === 'thread/tokenUsage/updated').params.costUsd, 0.0023)
+  const completed = notes.find((note) => note.method === 'turn/completed').params
+  assert.equal(completed.turn.status, 'completed')
+  assert.equal(completed.turn.items[0].text, 'Hello')
+  assert.deepEqual(backend.activeThreadIds(), [])
+  backend.dispose()
+})
+
+test('a message sent while a reply runs steers it instead of starting another turn', async () => {
+  const client = fakeClient()
+  const backend = new OpenCodeBackend(async () => client)
+  const notes = collect(backend)
+  await backend.rpc('turn/start', { threadId: 'opencode-ses_abc', input: [{ type: 'text', text: 'one' }] })
+  const second = await backend.rpc('turn/start', { threadId: 'opencode-ses_abc', input: [{ type: 'text', text: 'two' }] })
+  assert.equal(second.turn.id, 'msg_user1')
+  assert.equal(notes.filter((note) => note.method === 'turn/started').length, 1)
+  assert.equal(client.calls.filter((call) => call.name === 'session.prompt').length, 2)
+  backend.dispose()
+})
+
+test('a question form becomes a question card, and the answer goes back as the form reply', async () => {
+  const client = fakeClient()
+  const backend = new OpenCodeBackend(async () => client)
+  const notes = collect(backend)
+  await flush()
+  client.emit({ type: 'form.created', data: { form: {
+    id: 'frm_1', sessionID: 'ses_abc', title: 'Questions', metadata: { kind: 'question', tool: { id: 'call_q' } },
+    fields: [
+      { key: 'q0', title: 'Pick one', description: 'Pick A or B.', type: 'string', options: [{ value: 'A', label: 'A' }, { value: 'B', label: 'B' }], custom: true },
+      { key: 'q1', title: 'Which', description: 'Which ones?', type: 'multiselect', options: [{ value: 'x', label: 'x' }, { value: 'y', label: 'y' }] },
+    ],
+  } } })
+  for (let i = 0; i < 20 && backend.listPendingServerRequests().length === 0; i++) await flush()
+  const [request] = backend.listPendingServerRequests()
+  assert.equal(request.method, 'item/tool/requestUserInput')
+  assert.equal(request.params.itemId, 'call_q')
+  assert.deepEqual(request.params.questions.map((question) => [question.id, question.question, question.multiSelect, question.options.length]), [['q0', 'Pick A or B.', false, 2], ['q1', 'Which ones?', true, 2]])
+  assert.ok(backend.ownsServerRequest(request.id))
+  await backend.respondToServerRequest({ id: request.id, result: { answers: { q0: { answers: ['B'] }, q1: { answers: ['x', 'y'] } } } })
+  assert.deepEqual(client.calls.find((call) => call.name === 'session.form.reply').input, { sessionID: 'ses_abc', formID: 'frm_1', answer: { q0: 'B', q1: ['x', 'y'] } })
+  assert.equal(backend.listPendingServerRequests().length, 0)
+  assert.ok(notes.some((note) => note.method === 'server/request/resolved' && note.params.mode === 'manual'))
+  backend.dispose()
+})
+
+test('provider connections never carry a stored key', async () => {
+  const client = fakeClient()
+  const backend = new OpenCodeBackend(async () => client)
+  const [deepseek] = await backend.listIntegrations()
+  assert.deepEqual(deepseek.connections, [{ id: 'cred_1', label: 'DeepSeek', method: 'key', active: true }])
+  assert.ok(!JSON.stringify(deepseek).includes('sk-secret'))
+  backend.dispose()
+})
+
+test('when OpenCode is not running, chats are empty and status says so in plain words', async () => {
+  const backend = new OpenCodeBackend(async () => null)
+  assert.deepEqual(await backend.listThreads({}), [])
+  assert.deepEqual(await backend.listModels(), [])
+  const status = await backend.readProviderStatus(true)
+  assert.equal(status.connected, false)
+  assert.match(status.notice, /OpenCode isn't running/u)
+  await assert.rejects(backend.rpc('turn/start', { threadId: 'opencode-ses_x', input: [{ type: 'text', text: 'hi' }] }), /OpenCode isn't running/u)
+})
+
+// ── Router and routes ──
+
+test('the router sends OpenCode chats and models to OpenCode and merges its lists', async () => {
+  const calls = []
+  const codex = { rpc: async (method) => { calls.push(['codex', method]); return { data: [{ id: 'codex-1', updatedAt: 1 }], nextCursor: null } }, onNotification: () => () => {}, respondToServerRequest: async () => {}, listPendingServerRequests: () => [], publishLocalNotification() {}, reserveReviewMutation: () => () => {}, dispose() {} }
+  const claude = { rpc: async () => ({}), onNotification: () => () => {}, listThreads: async () => [], listModels: async () => [], searchThreads: async () => [], listSkills: async () => ({}), listPendingServerRequests: () => [], ownsServerRequest: () => false, respondToServerRequest: async () => {}, dispose() {} }
+  const opencode = { label: 'oc', ownsThread: (id) => typeof id === 'string' && id.startsWith('opencode-'), ownsModel: (id) => typeof id === 'string' && id.startsWith('opencode:'), rpc: async (method, params) => { calls.push(['opencode', method]); return { ok: params } }, onNotification: () => () => {}, listThreads: async () => [{ id: 'opencode-ses_1', updatedAt: 5 }], listModels: async () => [{ id: 'opencode:deepseek/deepseek-flash' }], searchThreads: async () => [], listPendingServerRequests: () => [], ownsServerRequest: (id) => id === 7, respondToServerRequest: async (payload) => { calls.push(['opencode-answer', payload.id]) }, dispose() {} }
+  const router = new BackendRouter(codex, claude, [opencode])
+  await router.rpc('turn/start', { threadId: 'opencode-ses_1' })
+  await router.rpc('thread/start', { model: 'opencode:deepseek/deepseek-flash' })
+  await router.respondToServerRequest({ id: 7 })
+  assert.deepEqual(calls, [['opencode', 'turn/start'], ['opencode', 'thread/start'], ['opencode-answer', 7]])
+  const list = await router.rpc('thread/list', {})
+  assert.deepEqual(list.data.map((thread) => thread.id), ['opencode-ses_1', 'codex-1'])
+  const models = await router.rpc('model/list', {})
+  assert.ok(models.data.some((model) => model.id === 'opencode:deepseek/deepseek-flash'))
+})
+
+test('provider routes pass keys to OpenCode and say what went wrong', async () => {
+  const seen = []
+  const backend = {
+    listIntegrations: async () => [{ id: 'deepseek' }],
+    connectWithKey: async (id, key) => { seen.push(['key', id, key]); return { id } },
+    startOAuth: async (id, methodID) => ({ attemptID: 'att_1', url: 'https://x', id, methodID }),
+    oauthStatus: async () => ({ status: 'pending' }),
+    completeOAuth: async (id, attemptID, code) => { seen.push(['complete', id, attemptID, code]) },
+    cancelOAuth: async () => {},
+    removeCredential: async (id) => { seen.push(['remove', id]) },
+    activateCredential: async () => { throw new Error('No such credential.') },
+  }
+  const route = (method, path, body) => openCodeProviderRoute(backend, method, `/codex-api/providers/opencode/${path}`, async () => body)
+  assert.deepEqual((await route('GET', 'integrations')).body, { data: [{ id: 'deepseek' }] })
+  assert.equal((await route('POST', 'integrations/deepseek/key', { key: 'sk-1' })).status, 200)
+  assert.equal((await route('POST', 'integrations/openai/oauth', {})).status, 400)
+  assert.equal((await route('POST', 'integrations/openai/oauth', { methodID: 'chatgpt' })).body.data.attemptID, 'att_1')
+  await route('POST', 'integrations/openai/oauth/att_1/complete', { code: 'abc' })
+  await route('POST', 'credentials/cred_1/remove')
+  assert.deepEqual((await route('POST', 'credentials/cred_1/activate')), { status: 409, body: { error: 'No such credential.' } })
+  assert.equal((await route('POST', 'credentials/cred_1/rename')).status, 404)
+  assert.deepEqual(seen, [['key', 'deepseek', 'sk-1'], ['complete', 'openai', 'att_1', 'abc'], ['remove', 'cred_1']])
+})
+
+test('the plugin gets CodexUI tools and runs each call for the calling chat', async () => {
+  const ran = []
+  const tools = [{ name: 'todo_update', description: async () => 'Manage tasks.', inputSchema: { type: 'object' }, run: async (threadId, args, turnId) => { ran.push([threadId, args, turnId]); return 'Added.' } }]
+  const list = await openCodeToolRoute(tools, 'GET', '/codex-api/opencode/tools', async () => null)
+  assert.deepEqual(list.body.data, [{ name: 'todo_update', description: 'Manage tasks.', inputSchema: { type: 'object' } }])
+  const result = await openCodeToolRoute(tools, 'POST', '/codex-api/opencode/tools/todo_update', async () => ({ sessionID: 'ses_9', messageID: 'msg_2', arguments: { action: 'list' } }))
+  assert.deepEqual(result.body, { data: { text: 'Added.' } })
+  assert.deepEqual(ran, [['opencode-ses_9', { action: 'list' }, 'msg_2']])
+  assert.equal((await openCodeToolRoute(tools, 'POST', '/codex-api/opencode/tools/todo_update', async () => ({ sessionID: '../x' }))).status, 400)
+  assert.equal((await openCodeToolRoute(tools, 'POST', '/codex-api/opencode/tools/nope', async () => ({}))).status, 404)
+})

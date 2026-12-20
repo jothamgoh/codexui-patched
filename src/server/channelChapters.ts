@@ -104,6 +104,11 @@ type ChatState = {
   checking: boolean
   /** The window its model reported last, for a next chat on the same model. */
   contextWindow: number | null
+  /**
+   * A chat a chapter just opened: the reply to its handover, by turn ('' for its next reply), which
+   * is never weighed, so a new chat never moves on before it has answered the user.
+   */
+  handoverTurnId: string | null
 }
 
 const MAX_REMEMBERED_CHATS = 500
@@ -170,6 +175,10 @@ export class ChannelChapters {
         else chat.running.clear()
         // A condense is no reply: the chapter is weighed after the chat's own replies.
         if (isCondenseTurn(params)) return
+        if (chat.handoverTurnId !== null && (chat.handoverTurnId === '' || chat.handoverTurnId === turnId)) {
+          chat.handoverTurnId = null
+          return
+        }
         chat.lastReply = { turnId, status: readString(asRecord(params.turn)?.status) || readString(params.status) || 'completed' }
         void this.check(threadId)
         return
@@ -195,7 +204,7 @@ export class ChannelChapters {
     if (chat) {
       this.chats.delete(threadId)
     } else {
-      chat = { running: new Set(), background: false, lastReply: null, chapteredAfter: null, checking: false, contextWindow: null }
+      chat = { running: new Set(), background: false, lastReply: null, chapteredAfter: null, checking: false, contextWindow: null, handoverTurnId: null }
     }
     this.chats.set(threadId, chat)
     const oldest = this.chats.keys().next().value
@@ -272,6 +281,8 @@ export class ChannelChapters {
       message: handover.text,
       seenUntilIso: new Date(handedAtMs).toISOString(),
     })
+    // Its answer to the handover is no reply to weigh: it moves on only after replies of its own.
+    if (!this.chat(started.threadId).lastReply) this.chat(started.threadId).handoverTurnId = started.turnId
     this.log(`"${channel.name}" moved on to a new chat ${started.threadId}: chat ${threadId} held ${(bytes / 1024 / 1024).toFixed(1)} MB of history. The handover gave ${String(handover.kept)} messages${handover.condensed ? ' and a condensed version' : ''} in ${String(handover.tokens)} tokens, leaving out ${String(handover.leftOut)}.`)
     this.options.started?.({ channelId: channel.id, from: threadId, to: started.threadId, turnId: started.turnId })
   }

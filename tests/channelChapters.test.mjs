@@ -77,10 +77,11 @@ function setUp(options = {}) {
       startNextChat: async (channelId, next) => {
         heard.started.push({ channelId, ...next })
         if (options.failStart) throw new Error('OpenCode answered 503.')
+        const threadId = heard.started.length === 1 ? 'claude-new' : `claude-new-${String(heard.started.length)}`
         channels = channels.map((channel) => channel.id === channelId
-          ? { ...channel, threadId: 'claude-new', chats: [{ ...channel.chats[0], offDutyAtIso: next.seenUntilIso }, { threadId: 'claude-new', model: next.model, startedAtIso: next.seenUntilIso, offDutyAtIso: null, seenUntilIso: next.seenUntilIso }] }
+          ? { ...channel, threadId, chats: [...channel.chats.map((chat) => ({ ...chat, offDutyAtIso: chat.offDutyAtIso ?? next.seenUntilIso })), { threadId, model: next.model, startedAtIso: next.seenUntilIso, offDutyAtIso: null, seenUntilIso: next.seenUntilIso }] }
           : channel)
-        return { threadId: 'claude-new', turnId: 'turn-handover' }
+        return { threadId, turnId: 'turn-handover' }
       },
     },
     history: {
@@ -227,4 +228,19 @@ test("a chat's history is measured where its agent keeps it", async () => {
   assert.equal(await size('opencode-ses_1'), Buffer.byteLength(JSON.stringify([{ id: 't', items: [{ type: 'agentMessage', text: 'héllo' }] }])), "an OpenCode chat's history as its agent gives it")
   assert.equal(await size('019b-broken'), null, 'one that can\'t be read is no size')
   assert.deepEqual(calls.map((call) => [call.threadId, call.includeTurns]), [['019b-codex', false], ['opencode-ses_1', true], ['019b-broken', false]])
+})
+
+test("a new chat's answer to its handover is never weighed, so a chapter never starts another on its own", async () => {
+  const { heard, reply } = setUp()
+  reply('claude-old')
+  await flush()
+  assert.equal(heard.started.length, 1)
+  reply('claude-new', 'turn-handover')
+  await flush()
+  assert.equal(heard.started.length, 1, 'past the size or not, the new chat first answers the user')
+  assert.deepEqual(heard.measured, ['claude-old'], 'and is not even measured for its handover reply')
+  reply('claude-new', 'turn-user')
+  await flush()
+  assert.equal(heard.started.length, 2, 'a reply of its own is weighed as any other')
+  assert.equal(heard.started[1].channelId, 'ch_trip')
 })

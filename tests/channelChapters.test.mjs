@@ -65,12 +65,13 @@ function setUp(options = {}) {
     { id: 'everything', name: 'Everything', purpose: '', threadId: 'claude-main', chats: [{ threadId: 'claude-main', model: 'claude-default', startedAtIso: '', offDutyAtIso: null, seenUntilIso: '' }] },
     {
       id: 'ch_trip', name: 'Japan trip', purpose: 'Plan the ski week.', threadId: 'claude-old',
-      chats: [{ threadId: 'claude-old', model: '', startedAtIso: '', offDutyAtIso: null, seenUntilIso: '' }],
+      chats: [{ threadId: 'claude-old', model: '', startedAtIso: options.onDutySince ?? '', offDutyAtIso: null, seenUntilIso: '' }],
     },
   ]
   const waiting = new Set(options.waiting ?? [])
   const paused = new Set(options.paused ?? [])
   let reading = null
+  let nowMs = T0 + 90 * 60_000
   const chapters = new ChannelChapters({
     channels: {
       read: async () => ({ version: 1, channels }),
@@ -88,9 +89,11 @@ function setUp(options = {}) {
       readChats: async (threadIds) => {
         heard.read.push(...threadIds)
         await reading?.()
-        return threadIds.map((threadId) => historyOfTurns(threadId, [
-          { startedAt: sec(0), completedAt: sec(1), items: [{ type: 'userMessage', content: [{ type: 'text', text: 'Book a hotel near the lifts' }] }, { type: 'agentMessage', text: 'Hotel Hakuba is closest.' }] },
-        ]))
+        const own = options.handoverOnly
+          ? [{ type: 'userMessage', content: [{ type: 'text', text: '[Handover] You\'re picking up an ongoing conversation.' }] }, { type: 'agentMessage', text: 'NO_REPLY' }]
+          : [{ type: 'userMessage', content: [{ type: 'text', text: 'Book a hotel near the lifts' }] }, { type: 'agentMessage', text: 'Hotel Hakuba is closest.' }]
+        const earlier = [{ type: 'userMessage', content: [{ type: 'text', text: 'Plan the ski week' }] }, { type: 'agentMessage', text: 'Flights first?' }]
+        return threadIds.map((threadId) => historyOfTurns(threadId, [{ startedAt: sec(0), completedAt: sec(1), items: options.handoverOnly && threadId !== 'claude-old' ? earlier : own }]))
       },
     },
     historyBytes: async (threadId) => {
@@ -103,14 +106,15 @@ function setUp(options = {}) {
     contextWindowOf: async () => options.window ?? null,
     timeZone: () => 'Asia/Singapore',
     started: (chapter) => heard.chapters.push(chapter),
-    now: () => T0 + 90 * 60_000,
+    now: () => nowMs,
     log: (line) => heard.logs.push(line),
+    ...(options.threshold === undefined ? {} : { thresholdBytes: options.threshold }),
   })
   const reply = (threadId, turnId = 'turn-1', status = 'completed', extra = {}) => {
     chapters.handleNotification({ method: 'turn/started', params: { threadId, turn: { id: turnId } } })
     chapters.handleNotification({ method: 'turn/completed', params: { threadId, turn: { id: turnId, status }, ...extra } })
   }
-  return { chapters, heard, reply, waiting, paused, onRead: (hook) => { reading = hook } }
+  return { chapters, heard, reply, waiting, paused, onRead: (hook) => { reading = hook }, advance: (ms) => { nowMs += ms } }
 }
 
 test("after a reply past the size, the channel's chat on duty hands over to a new chat on the same model and effort", async () => {
@@ -183,8 +187,8 @@ test('a message that reaches the chat while its history is read stops the chapte
   assert.equal(heard.started.length, 1, 'the next reply tries again')
 })
 
-test('a chapter that cannot start says why and waits for the next reply, never on a timer', async () => {
-  const { heard, reply } = setUp({ failStart: true })
+test('a chapter that cannot start says why and waits for a reply an hour on, never on a timer', async () => {
+  const { heard, reply, advance } = setUp({ failStart: true })
   reply('claude-old')
   await flush()
   assert.equal(heard.started.length, 1)
@@ -193,6 +197,10 @@ test('a chapter that cannot start says why and waits for the next reply, never o
   await flush()
   assert.equal(heard.started.length, 1, 'not again after the same reply')
   reply('claude-old', 'turn-2')
+  await flush()
+  assert.equal(heard.started.length, 1, 'a start that failed may have made a chat: the channel waits an hour')
+  advance(60 * 60_000)
+  reply('claude-old', 'turn-3')
   await flush()
   assert.equal(heard.started.length, 2)
 })
@@ -231,7 +239,7 @@ test("a chat's history is measured where its agent keeps it", async () => {
 })
 
 test("a new chat's answer to its handover is never weighed, so a chapter never starts another on its own", async () => {
-  const { heard, reply } = setUp()
+  const { heard, reply, advance } = setUp()
   reply('claude-old')
   await flush()
   assert.equal(heard.started.length, 1)
@@ -241,6 +249,43 @@ test("a new chat's answer to its handover is never weighed, so a chapter never s
   assert.deepEqual(heard.measured, ['claude-old'], 'and is not even measured for its handover reply')
   reply('claude-new', 'turn-user')
   await flush()
-  assert.equal(heard.started.length, 2, 'a reply of its own is weighed as any other')
+  assert.equal(heard.started.length, 1, 'nor a reply of its own within the hour it came on duty')
+  advance(60 * 60_000)
+  reply('claude-new', 'turn-later')
+  await flush()
+  assert.equal(heard.started.length, 2, 'an hour on, a reply of its own is weighed as any other')
   assert.equal(heard.started[1].channelId, 'ch_trip')
+})
+
+test('chapters never cascade, whatever the size: a lowered size, new chats answering at once, and a restart in between', async () => {
+  // The live check that found it: a size of 1 byte, and each new chat answering its handover at once.
+  const env = setUp({ bytes: 1, threshold: 1 })
+  let opened = 0
+  const answerAtOnce = async () => {
+    for (; opened < env.heard.chapters.length; opened += 1) {
+      const { to } = env.heard.chapters[opened]
+      env.reply(to, 'turn-handover')
+      env.reply(to, `turn-user-${String(opened)}`)
+    }
+  }
+  env.reply('claude-old')
+  for (let round = 0; round < 10; round += 1) {
+    await flush()
+    await answerAtOnce()
+  }
+  assert.equal(env.heard.started.length, 1, 'one chapter, not one per new chat')
+
+  // After a restart nothing is remembered but the channel's list: its chat on duty came on duty a minute ago.
+  const fresh = setUp({ bytes: 1, threshold: 1, onDutySince: new Date(T0 + 89 * 60_000).toISOString() })
+  fresh.reply('claude-old')
+  await flush()
+  assert.deepEqual(fresh.heard.started, [], 'a chat on duty for under an hour never moves on')
+})
+
+test('a chat that holds nothing but its handover never moves on, even an hour on', async () => {
+  const env = setUp({ handoverOnly: true })
+  env.reply('claude-old')
+  await flush()
+  assert.deepEqual(env.heard.started, [])
+  assert.match(env.heard.logs[0], /its chat holds nothing but its handover yet/u)
 })

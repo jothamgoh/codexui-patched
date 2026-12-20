@@ -3,7 +3,7 @@ import type { ReasoningEffort } from '../types/codex'
 import { channelChatIds, onDutyChat } from '../utils/channelChats'
 import { isClaudeThreadId, isOpenCodeThreadId } from '../utils/chatProvider'
 import { isCondenseTurn } from '../utils/turnAlerts'
-import { buildHandover } from './channelHandover'
+import { buildHandover, type HistoryEntry } from './channelHandover'
 import type { ChannelHistory } from './channelHistory'
 import type { NextChannelChat } from './channelService'
 
@@ -22,6 +22,12 @@ import type { NextChannelChat } from './channelService'
  */
 export const CHAPTER_HISTORY_BYTES = 30 * 1024 * 1024
 
+/**
+ * At most one chapter per channel this often: a chat that came on duty less than this long ago, or a
+ * channel that started a chapter as recently, waits. Whatever the size, chapters can't cascade.
+ */
+export const CHAPTER_MIN_INTERVAL_MS = 60 * 60_000
+
 /** All the chapters know about a channel's chat whose reply just ended. */
 export type ChapterCheck = {
   /** It is a channel's chat, on duty. */
@@ -38,14 +44,21 @@ export type ChapterCheck = {
   /** Its history's size; null when it can't be read. */
   historyBytes: number | null
   thresholdBytes: number
+  /** When the chat came on duty (its entry's start); null when not recorded. */
+  onDutySinceMs: number | null
+  /** When this channel last started a chapter, as far as this server knows; null for never. */
+  lastChapterAtMs: number | null
+  nowMs: number
 }
 
 export type ChapterDecision = { chapter: true } | { chapter: false; reason: string }
 
 /**
  * Whether a channel's next chapter starts now, right after its chat on duty ended a reply: once per
- * reply, after one that finished, while nothing runs or waits on the user, and once the chat's
- * history has passed the threshold. Anything else waits for the next reply.
+ * reply, after one that finished, while nothing runs or waits on the user, at most once an hour per
+ * channel, and once the chat's history has passed the threshold. Anything else waits for the next
+ * reply. (ChannelChapters also never weighs a new chat's answer to its handover, and moves on only
+ * from a chat that holds a message besides its handover: holdsOwnMessages.)
  */
 export function chapterAfterReply(check: ChapterCheck): ChapterDecision {
   if (!check.onDuty) return { chapter: false, reason: 'it is not a channel\'s chat on duty' }
@@ -54,9 +67,19 @@ export function chapterAfterReply(check: ChapterCheck): ChapterDecision {
   if (check.busy) return { chapter: false, reason: 'it is working' }
   if (check.waitingOnUser) return { chapter: false, reason: 'a question waits on the user' }
   if (check.paused) return { chapter: false, reason: 'it is paused at a usage limit' }
+  const recent = [check.onDutySinceMs, check.lastChapterAtMs].some((atMs) => atMs !== null && check.nowMs - atMs < CHAPTER_MIN_INTERVAL_MS)
+  if (recent) return { chapter: false, reason: 'its channel moved on less than an hour ago' }
   if (check.historyBytes === null) return { chapter: false, reason: 'its history\'s size could not be read' }
   if (check.historyBytes < check.thresholdBytes) return { chapter: false, reason: 'its history is under the chapter size' }
   return { chapter: true }
+}
+
+/**
+ * Whether a chat's history holds a message besides the handover it was opened with (which history
+ * reads leave out): a chat only handed the conversation has had no exchange of its own to move on from.
+ */
+export function holdsOwnMessages(entries: readonly HistoryEntry[]): boolean {
+  return entries.some((entry) => entry.kind === 'user' || entry.kind === 'mail')
 }
 
 type Rpc = (method: string, params: unknown) => Promise<unknown>
@@ -145,6 +168,8 @@ export class ChannelChapters {
   private readonly chats = new Map<string, ChatState>()
   /** Chats whose channel is moving on to a new chat now. */
   private readonly changing = new Set<string>()
+  /** When each channel last tried a chapter, by channel id. */
+  private readonly lastChapterAt = new Map<string, number>()
   private readonly thresholdBytes: number
   private readonly now: () => number
   private readonly log: (line: string) => void
@@ -213,9 +238,13 @@ export class ChannelChapters {
   }
 
   /** The check as it stands now, with `historyBytes` as given. */
-  private async checkNow(threadId: string, chat: ChatState, reply: { turnId: string; status: string }, onDuty: boolean, historyBytes: number | null): Promise<ChapterDecision> {
+  private async checkNow(threadId: string, chat: ChatState, reply: { turnId: string; status: string }, channel: Channel | undefined, historyBytes: number | null): Promise<ChapterDecision> {
+    const since = Date.parse(channel ? onDutyChat(channel)?.startedAtIso ?? '' : '')
     return chapterAfterReply({
-      onDuty,
+      onDuty: Boolean(channel),
+      onDutySinceMs: Number.isFinite(since) ? since : null,
+      lastChapterAtMs: channel ? this.lastChapterAt.get(channel.id) ?? null : null,
+      nowMs: this.now(),
       reply,
       busy: chat.running.size > 0 || chat.background,
       waitingOnUser: await this.options.waitingOnUser(threadId),
@@ -236,9 +265,9 @@ export class ChannelChapters {
     try {
       channel = (await this.options.channels.read()).channels.find((entry) => onDutyChat(entry)?.threadId === threadId)
       // Measuring costs a read: only once nothing else stands in the way.
-      if (!(await this.checkNow(threadId, chat, reply, Boolean(channel), this.thresholdBytes)).chapter || !channel) return
+      if (!(await this.checkNow(threadId, chat, reply, channel, this.thresholdBytes)).chapter || !channel) return
       const bytes = await this.options.historyBytes(threadId)
-      const decision = await this.checkNow(threadId, chat, reply, true, bytes)
+      const decision = await this.checkNow(threadId, chat, reply, channel, bytes)
       if (!decision.chapter) return
       chat.chapteredAfter = reply.turnId
       this.changing.add(threadId)
@@ -261,6 +290,7 @@ export class ChannelChapters {
       this.options.history.readChats(channelChatIds(channel)),
       this.options.contextWindowOf(model).catch(() => null),
     ])
+    if (!holdsOwnMessages(histories[channelChatIds(channel).indexOf(threadId)] ?? [])) throw new Error('its chat holds nothing but its handover yet')
     const handover = buildHandover({
       channel,
       histories,
@@ -275,6 +305,8 @@ export class ChannelChapters {
       chat.chapteredAfter = null
       return
     }
+    // Tried, whether the new chat starts or not: the channel tries again an hour on at the earliest.
+    this.lastChapterAt.set(channel.id, this.now())
     const started = await this.options.channels.startNextChat(channel.id, {
       model,
       ...(own.effort ? { effort: own.effort } : {}),

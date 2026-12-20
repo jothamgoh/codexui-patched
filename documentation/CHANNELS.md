@@ -260,7 +260,13 @@ duty, and is written back with both, so an older server still reads it
   same model and effort, opened with the handover, goes on duty, and the old
   chat stays in the list as history. Only after a reply that finished, once
   per reply, while nothing runs, no question, permission or decision card
-  waits on the user, and no usage limit pauses the chat. Mail for the channel
+  waits on the user, and no usage limit pauses the chat. Chapters never
+  cascade, whatever the size: a new chat's answer to its handover is never
+  weighed, a chat moves on only once it holds a message besides its handover
+  (`holdsOwnMessages`), and a channel starts at most one chapter an hour, nor
+  moves on from a chat on duty for less than an hour
+  (`CHAPTER_MIN_INTERVAL_MS`, read from the chat's start, so it holds across a
+  restart). Mail for the channel
   waits while the new chat is made, then goes to it. Nothing runs on a timer:
   a chapter that can't start, or that a new message interrupts, waits for the
   next reply. Today's channels carry on unchanged until a chapter is due.

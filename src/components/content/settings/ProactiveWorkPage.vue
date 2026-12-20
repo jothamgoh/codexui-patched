@@ -5,6 +5,8 @@
     <ProactiveCondenseSettings />
 
     <ProactiveModelSettings />
+
+    <ProactiveCoverSettings />
   </section>
 </template>
 
@@ -12,6 +14,7 @@
 import { onMounted } from 'vue'
 import { useProactiveSettings } from '../../../composables/useProactiveSettings'
 import ProactiveCondenseSettings from './ProactiveCondenseSettings.vue'
+import ProactiveCoverSettings from './ProactiveCoverSettings.vue'
 import ProactiveModelSettings from './ProactiveModelSettings.vue'
 import './settings.css'
 

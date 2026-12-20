@@ -446,8 +446,10 @@
                       @copy-path="void copyText($event)"
                     />
                   </template>
-                  <template v-else-if="channelHistoryLine" #before>
+                  <template v-else-if="channelHistoryLine || channelCoverLine" #before>
+                    <ChannelCoverLine v-if="channelCoverLine" :text="channelCoverLine" />
                     <ChannelHistoryLine
+                      v-if="channelHistoryLine"
                       :note="channelHistoryLine?.note ?? ''"
                       :earlier="Boolean(channelHistoryLine?.earlier)"
                       :latest="channelHistoryLine?.latest === true"
@@ -645,6 +647,7 @@ import { EVERYTHING_CHANNEL_ID, type Channel } from './types/channels'
 import { activityLinkLanding, backAction, chatRoute, phoneTabFor, taskLandingForChat, TASKS_SPLIT_MIN_WIDTH, tasksColumnShows, tasksListFillsPage, tasksPanelFits as tasksPanelFitsOn, type PhoneTab } from './utils/appRoutes'
 import { headName, type TaskMessageSender } from './utils/taskMessages'
 import { chatBefore, channelChatIds } from './utils/channelChats'
+import { activeCover, coverLine } from './utils/channelCover'
 import { buildTasks, channelDots as channelDotsFor, EVERYTHING_SCOPE, restingRepeatLine, taskDoneByLabel, tasksDot, tasksNeedingYou, type ChannelDot } from './utils/tasksView'
 import { TASK_STATE_TONES } from './utils/taskStates'
 import { useSchedules } from './composables/useSchedules'
@@ -666,6 +669,7 @@ import { primaryModifierKey, SHORTCUT_PLATFORM, shortcutLabel } from './utils/sh
 import { taskChatIds, taskOfChat } from './utils/inboxTasks'
 import ThreadConversation from './components/content/ThreadConversation.vue'
 import ChannelHistoryLine from './components/content/chat/ChannelHistoryLine.vue'
+import ChannelCoverLine from './components/content/chat/ChannelCoverLine.vue'
 import QuietLine from './components/content/chat/QuietLine.vue'
 import ThreadComposer from './components/content/ThreadComposer.vue'
 import { useComposerDraftStore } from './stores/composerDrafts'
@@ -1014,6 +1018,17 @@ const channelHistoryLine = computed(() => {
   }
   const channel = earlierChannel.value
   return channel ? { note: `An earlier chat of “${channel.name}”`, earlier: chatBefore(channel, routeThreadId.value), latest: true } : null
+})
+
+/**
+ * While a backup covers for the channel's chat, which ran out of usage, one quiet line at the top
+ * says who answers and when the channel's own model should be back; '' otherwise.
+ */
+const channelCoverLine = computed(() => {
+  const channel = isChannelRoute.value ? routeChannel.value : null
+  const cover = channel ? activeCover(channel) : null
+  if (!cover || cover.coverThreadId !== channelThreadId.value) return ''
+  return coverLine(cover, availableModels.value, clockNow.value)
 })
 
 function openEarlierChannelChat(): void {

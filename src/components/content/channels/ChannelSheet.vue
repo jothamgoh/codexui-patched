@@ -93,6 +93,7 @@
       </div>
       <MorningBriefSettings v-if="editing && channel?.id === EVERYTHING_CHANNEL_ID" class="channel-form-brief" />
       <ChannelCheckInControl v-else-if="editing && channel" :channel-id="channel.id" />
+      <ChannelCoverControl v-if="editing && channel" :channel-id="channel.id" />
       <button
         v-if="editing && channel && channel.id !== EVERYTHING_CHANNEL_ID"
         type="button"
@@ -122,6 +123,7 @@ import DictationField from '../DictationField.vue'
 import FolderField from '../chrome/FolderField.vue'
 import MorningBriefSettings from '../settings/MorningBriefSettings.vue'
 import ChannelCheckInControl from './ChannelCheckInControl.vue'
+import ChannelCoverControl from './ChannelCoverControl.vue'
 import ChannelIcon from './ChannelIcon.vue'
 import ChannelMadeEntry from './ChannelMadeEntry.vue'
 
@@ -133,7 +135,8 @@ type FolderOption = { value: string; label: string }
  * folder its chat and tasks work in, picked as Start task picks one, Everything's until Jo picks
  * another. It sits under Everything, as every channel but Everything does, and says so. The same sheet edits a
  * channel, sets its check-in (ChannelCheckInControl, saved as it changes; Everything's is the
- * morning brief, as Settings sets it), and deletes one with a second tap.
+ * morning brief, as Settings sets it) and whether a backup may cover it (ChannelCoverControl, also
+ * saved as it changes), and deletes one with a second tap.
  */
 const props = defineProps<{
   open: boolean

@@ -3,9 +3,12 @@ import { readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { basename } from 'node:path'
 import {
   DEFAULT_PROACTIVE_SETTINGS,
+  dollars,
   MAX_BACKUP_MODELS,
   MAX_CONDENSE_AT_TOKENS,
+  MAX_COVER_CAP_USD,
   MIN_CONDENSE_AT_TOKENS,
+  MIN_COVER_CAP_USD,
   type ProactiveSettings,
 } from '../types/proactive'
 
@@ -17,7 +20,7 @@ export class ProactiveSettingsRequestError extends Error {
 type Settings = Omit<ProactiveSettings, 'updatedAtIso'>
 type StoredState = Settings & { version: number; updatedAtIso: string | null }
 
-const FIELDS = ['condenseAtTokens', 'mainModel', 'backupModels', 'coverPausedChannels'] as const satisfies ReadonlyArray<keyof Settings>
+const FIELDS = ['condenseAtTokens', 'mainModel', 'backupModels', 'coverPausedChannels', 'coverDailyCapUsd'] as const satisfies ReadonlyArray<keyof Settings>
 const tokens = (value: number) => value.toLocaleString('en-US')
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -26,6 +29,12 @@ function asRecord(value: unknown): Record<string, unknown> | null {
 
 function isSetPoint(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value >= MIN_CONDENSE_AT_TOKENS && value <= MAX_CONDENSE_AT_TOKENS
+}
+
+/** A daily cap in US dollars, to the cent, in range. */
+function isCap(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= MIN_COVER_CAP_USD && value <= MAX_COVER_CAP_USD
+    && Math.abs(Math.round(value * 100) - value * 100) < 1e-6
 }
 
 /** Model names in order, trimmed, with empty ones and repeats left out. */
@@ -41,7 +50,7 @@ export function parseProactiveSettingsPatch(body: unknown): Partial<Settings> {
   const record = asRecord(body)
   if (!record) throw new ProactiveSettingsRequestError('Send the settings as an object, such as { "condenseAtTokens": 200000 }.')
   const unknown = Object.keys(record).find((key) => key !== 'updatedAtIso' && !(FIELDS as readonly string[]).includes(key))
-  if (unknown) throw new ProactiveSettingsRequestError(`Proactive settings have no "${unknown}". Change condenseAtTokens, mainModel, backupModels or coverPausedChannels.`)
+  if (unknown) throw new ProactiveSettingsRequestError(`Proactive settings have no "${unknown}". Change condenseAtTokens, mainModel, backupModels, coverPausedChannels or coverDailyCapUsd.`)
   const patch: Partial<Settings> = {}
   if ('condenseAtTokens' in record) {
     if (!isSetPoint(record.condenseAtTokens)) {
@@ -66,6 +75,12 @@ export function parseProactiveSettingsPatch(body: unknown): Partial<Settings> {
     if (typeof record.coverPausedChannels !== 'boolean') throw new ProactiveSettingsRequestError('Set coverPausedChannels to true or false.')
     patch.coverPausedChannels = record.coverPausedChannels
   }
+  if ('coverDailyCapUsd' in record) {
+    if (!isCap(record.coverDailyCapUsd)) {
+      throw new ProactiveSettingsRequestError(`Set coverDailyCapUsd to an amount in US dollars from ${dollars(MIN_COVER_CAP_USD)} to ${dollars(MAX_COVER_CAP_USD)}, to the cent.`)
+    }
+    patch.coverDailyCapUsd = record.coverDailyCapUsd
+  }
   return patch
 }
 
@@ -86,6 +101,7 @@ function parseState(raw: string): StoredState | null {
     mainModel: typeof record.mainModel === 'string' ? record.mainModel.trim() : defaults.mainModel,
     backupModels: tidyModels(models).slice(0, MAX_BACKUP_MODELS),
     coverPausedChannels: typeof record.coverPausedChannels === 'boolean' ? record.coverPausedChannels : defaults.coverPausedChannels,
+    coverDailyCapUsd: isCap(record.coverDailyCapUsd) ? record.coverDailyCapUsd : defaults.coverDailyCapUsd,
     updatedAtIso: typeof record.updatedAtIso === 'string' ? record.updatedAtIso : null,
   }
 }
@@ -132,6 +148,7 @@ export class ProactiveSettingsStore {
       mainModel: state.mainModel,
       backupModels: state.backupModels,
       coverPausedChannels: state.coverPausedChannels,
+      coverDailyCapUsd: state.coverDailyCapUsd,
       updatedAtIso: state.updatedAtIso,
     }
   }

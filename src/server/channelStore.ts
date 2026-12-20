@@ -9,9 +9,11 @@ import {
   type ChannelColor,
   type ChannelIcon,
   type ChannelChat,
+  type ChannelCover,
   type ChannelsSnapshot,
 } from '../types/channels'
 import { channelOfChat, onDutyChat, putChatOnDuty, readStoredChats } from '../utils/channelChats'
+import { activeCover, readStoredCover } from '../utils/channelCover'
 
 export const MAX_CHANNEL_NAME_LENGTH = 40
 export const MAX_CHANNEL_PURPOSE_LENGTH = 2000
@@ -29,6 +31,13 @@ export class ChannelRequestError extends Error {
 }
 
 export type ChannelFields = { name: string; icon: ChannelIcon; color: ChannelColor; purpose: string }
+
+/** What putting a chat on duty does to the channel's cover (channelCover.ts). */
+export type CoverChange =
+  /** The chat put on duty covers for `covers`, the channel's own chat, which ran out of usage. */
+  | { covers: { threadId: string; model: string }; sinceIso: string; backAtIso: string | null; minMs: number }
+  /** The channel's own chat is back on duty: the cover ends. */
+  | { ends: true }
 
 type ChannelStoreOptions = {
   stateFilePath: string
@@ -88,8 +97,13 @@ export function parseChannelDraft(value: unknown): ChannelFields & { cwd: string
   return { name: readName(body.name), icon: readIcon(body.icon), color: readColor(body.color), purpose: readPurpose(body.purpose), cwd: readCwd(body.cwd) }
 }
 
+function readBackupCovers(value: unknown): boolean {
+  if (typeof value !== 'boolean') throw new ChannelRequestError('Set backupCovers to true or false.', 400)
+  return value
+}
+
 /** The fields an edit sets; fields it leaves out stay as they are. */
-export function parseChannelPatch(value: unknown): Partial<ChannelFields & { cwd: string }> {
+export function parseChannelPatch(value: unknown): Partial<ChannelFields & { cwd: string; backupCovers: boolean }> {
   const body = asRecord(value)
   if (!body) throw new ChannelRequestError('Send the changes as a JSON object.', 400)
   const cwd = body.cwd === undefined ? undefined : readCwd(body.cwd)
@@ -100,6 +114,7 @@ export function parseChannelPatch(value: unknown): Partial<ChannelFields & { cwd
     ...(body.color === undefined ? {} : { color: readColor(body.color) }),
     ...(body.purpose === undefined ? {} : { purpose: readPurpose(body.purpose) }),
     ...(cwd === undefined ? {} : { cwd }),
+    ...(body.backupCovers === undefined ? {} : { backupCovers: readBackupCovers(body.backupCovers) }),
   }
 }
 
@@ -115,6 +130,7 @@ function readStoredChannel(value: unknown): Channel | null {
   const cwd = storedString(record?.cwd)
   if (!record || !id || !name || !cwd || !isOneOf(CHANNEL_ICONS, record.icon) || !isOneOf(CHANNEL_COLORS, record.color)) return null
   const createdAtIso = storedString(record.createdAtIso) || NEVER_SAVED_ISO
+  const updatedAtIso = storedString(record.updatedAtIso) || createdAtIso
   const chats = readStoredChats(record, createdAtIso)
   return {
     id,
@@ -125,8 +141,11 @@ function readStoredChannel(value: unknown): Channel | null {
     cwd,
     threadId: onDutyChat({ chats })?.threadId ?? null,
     chats,
+    // Saved before channels had the switch: on, as for every channel until Jo switches it off.
+    backupCovers: record.backupCovers !== false,
+    cover: readStoredCover(record.cover, chats, updatedAtIso),
     createdAtIso,
-    updatedAtIso: storedString(record.updatedAtIso) || createdAtIso,
+    updatedAtIso,
   }
 }
 
@@ -151,6 +170,39 @@ function parseState(raw: string): StoredState | null {
 /** A channel's new chats, with the chat on duty they name. */
 function withChats(chats: ChannelChat[]): Pick<Channel, 'chats' | 'threadId'> {
   return { chats, threadId: onDutyChat({ chats })?.threadId ?? null }
+}
+
+/** The channel's cover once `next` is on duty, as `change` says; without a change it stays. */
+function coverAfter(channel: Channel, next: { threadId: string; model: string }, change: CoverChange | undefined, nowIso: string): ChannelCover | null {
+  if (!change) return channel.cover
+  if ('ends' in change) return channel.cover ? { ...channel.cover, endedAtIso: channel.cover.endedAtIso ?? nowIso } : null
+  return {
+    mainThreadId: change.covers.threadId,
+    mainModel: change.covers.model,
+    coverThreadId: next.threadId,
+    coverModel: next.model,
+    sinceIso: change.sinceIso,
+    backAtIso: change.backAtIso,
+    minMs: change.minMs,
+    endedAtIso: null,
+  }
+}
+
+/**
+ * A channel's chats and cover once a chat is gone. Its own chat gone, a cover has no chat to hand
+ * back to and is dropped: the backup's chat carries on as the channel's. The backup's chat gone while
+ * it covers, the channel's own chat comes back on duty, to wait for usage as before.
+ */
+function withoutChat(channel: Channel, threadId: string, nowIso: string): Pick<Channel, 'chats' | 'threadId' | 'cover'> {
+  const chats = channel.chats.filter((chat) => chat.threadId !== threadId)
+  const cover = channel.cover
+  if (cover?.mainThreadId === threadId) return { ...withChats(chats), cover: null }
+  const covering = activeCover(channel)
+  if (covering?.coverThreadId === threadId && !onDutyChat({ chats })) {
+    const back = putChatOnDuty(chats, { threadId: covering.mainThreadId, model: covering.mainModel }, nowIso)
+    return { ...withChats(back), cover: { ...covering, endedAtIso: nowIso } }
+  }
+  return { ...withChats(chats), cover }
 }
 
 function newChannelId(): string {
@@ -205,6 +257,8 @@ export class ChannelStore {
         cwd: cwd || everything.cwd,
         threadId: null,
         chats: [],
+        backupCovers: true,
+        cover: null,
         createdAtIso: nowIso,
         updatedAtIso: nowIso,
       }
@@ -242,28 +296,32 @@ export class ChannelStore {
 
   /**
    * Puts a chat on duty for the channel (putChatOnDuty): the chat on duty goes off and stays in the
-   * list as the channel's history, and this one joins it, or comes back on duty.
+   * list as the channel's history, and this one joins it, or comes back on duty. `cover` starts or
+   * ends a backup's cover in the same write, so a restart finds the two agreeing.
    */
-  async putOnDuty(id: string, next: { threadId: string; model: string; seenUntilIso?: string }): Promise<{ snapshot: ChannelsSnapshot; channel: Channel }> {
+  async putOnDuty(id: string, next: { threadId: string; model: string; seenUntilIso?: string }, cover?: CoverChange): Promise<{ snapshot: ChannelsSnapshot; channel: Channel }> {
     return this.enqueue(async () => {
       const state = await this.load()
       const current = (await this.withEverything(state.channels)).find((channel) => channel.id === id)
       if (!current) throw new ChannelRequestError('This channel was deleted.', 404)
-      const channel = this.changed(current, withChats(putChatOnDuty(current.chats, next, this.now().toISOString())))
+      const nowIso = this.now().toISOString()
+      const channel = this.changed(current, { ...withChats(putChatOnDuty(current.chats, next, nowIso)), cover: coverAfter(current, next, cover, nowIso) })
       return { snapshot: await this.save(state, this.replace(state.channels, channel)), channel }
     })
   }
 
   /**
    * Takes a chat that is gone (deleted, or archived while on duty) off its channel's list; the
-   * channel's next open starts a new one when it was on duty. Null when no channel had it.
+   * channel's next open starts a new one when it was on duty, unless a backup's chat covering for the
+   * channel's own chat was the one gone, which brings that chat back (withoutChat). Null when no
+   * channel had it.
    */
   async dropChat(threadId: string): Promise<{ snapshot: ChannelsSnapshot; channel: Channel } | null> {
     return this.enqueue(async () => {
       const state = await this.load()
       const found = channelOfChat(await this.withEverything(state.channels), threadId)
       if (!found) return null
-      const channel = this.changed(found.channel, withChats(found.channel.chats.filter((chat) => chat.threadId !== threadId)))
+      const channel = this.changed(found.channel, withoutChat(found.channel, threadId, this.now().toISOString()))
       return { snapshot: await this.save(state, this.replace(state.channels, channel)), channel }
     })
   }
@@ -277,7 +335,7 @@ export class ChannelStore {
   private async everything(channels: Channel[]): Promise<Channel> {
     const stored = channels.find((channel) => channel.id === EVERYTHING_CHANNEL_ID)
     if (stored) return stored
-    return { ...EVERYTHING, cwd: await this.defaultCwd(), threadId: null, chats: [], createdAtIso: NEVER_SAVED_ISO, updatedAtIso: NEVER_SAVED_ISO }
+    return { ...EVERYTHING, cwd: await this.defaultCwd(), threadId: null, chats: [], backupCovers: true, cover: null, createdAtIso: NEVER_SAVED_ISO, updatedAtIso: NEVER_SAVED_ISO }
   }
 
   /** "Everything" first, then the others in the order they were made. */

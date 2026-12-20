@@ -168,7 +168,7 @@ test('"Everything" is there before anything is saved, in the folder new chats de
         version: 0,
         channels: [{
           id: 'everything', name: 'Everything', icon: 'layers', color: 'orange', purpose: '', cwd: home,
-          threadId: null, chats: [], createdAtIso: NEVER_SAVED, updatedAtIso: NEVER_SAVED,
+          threadId: null, chats: [], backupCovers: true, cover: null, createdAtIso: NEVER_SAVED, updatedAtIso: NEVER_SAVED,
         }],
       },
     },
@@ -213,7 +213,7 @@ test('a new channel is saved, answered and published, after "Everything", in the
   assert.match(channel.id, /^ch_[0-9a-f]{12}$/u)
   assert.deepEqual({ ...channel, id: 'ch' }, {
     id: 'ch', name: 'Japan trip', icon: 'plane', color: 'blue', purpose: 'Plan the Nagano ski week.', cwd: projects,
-    threadId: null, chats: [], createdAtIso: NOW, updatedAtIso: NOW,
+    threadId: null, chats: [], backupCovers: true, cover: null, createdAtIso: NOW, updatedAtIso: NOW,
   })
   assert.equal(snapshot.version, 1)
   assert.deepEqual(snapshot.channels.map((entry) => entry.id), ['everything', channel.id])
@@ -238,7 +238,7 @@ test('an edit changes only what it sets; "Everything" can be renamed but not del
   assert.equal(renamed.status, 200)
   assert.deepEqual(renamed.body.data.channels[0], {
     id: 'everything', name: 'Main', icon: 'layers', color: 'orange', purpose: 'Run my week.', cwd: renamed.body.data.channels[0].cwd,
-    threadId: null, chats: [], createdAtIso: NOW, updatedAtIso: NOW,
+    threadId: null, chats: [], backupCovers: true, cover: null, createdAtIso: NOW, updatedAtIso: NOW,
   })
   assert.deepEqual(JSON.parse(await readFile(files.channels, 'utf8')).channels.map((entry) => entry.id), ['everything', trip.id], 'saved once changed')
 
@@ -500,7 +500,7 @@ test('stored channels that no longer fit are dropped one by one, and the rest st
   }))
   const { body } = await call('GET', '/codex-api/channels')
   assert.equal(body.data.version, 7)
-  assert.deepEqual(body.data.channels.slice(1), [{ ...kept, chats: [{ threadId: 'claude-x', model: '', startedAtIso: NOW, offDutyAtIso: null, seenUntilIso: NOW }] }])
+  assert.deepEqual(body.data.channels.slice(1), [{ ...kept, chats: [{ threadId: 'claude-x', model: '', startedAtIso: NOW, offDutyAtIso: null, seenUntilIso: NOW }], backupCovers: true, cover: null }])
 })
 
 test("channel chats and every chat with the to-do tool are told one rule for adding: act on judgment, then tell in one line, ask only when it must, and no number caps it", () => {

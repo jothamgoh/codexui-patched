@@ -35,6 +35,8 @@ const EVERYTHING_FALLBACK: Channel = {
   cwd: '',
   threadId: null,
   chats: [],
+  backupCovers: true,
+  cover: null,
   createdAtIso: '',
   updatedAtIso: '',
 }

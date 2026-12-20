@@ -92,6 +92,7 @@ test('settings start at their defaults, and a save changes only the fields it se
     mainModel: 'opencode:deepseek/deepseek-flash',
     backupModels: ['claude-sonnet', 'gpt-6.1-sol'],
     coverPausedChannels: true,
+    coverDailyCapUsd: 2,
     updatedAtIso: NOW,
   }, 'the set point stays; model names are trimmed, without empties or repeats')
   assert.deepEqual((await call('GET')).body.data, models.body.data)
@@ -100,6 +101,10 @@ test('settings start at their defaults, and a save changes only the fields it se
 
   const sentBack = await call('PUT', { ...models.body.data })
   assert.equal(sentBack.status, 200, 'a page may send the whole copy back, updatedAtIso included')
+
+  const capped = await call('PUT', { coverDailyCapUsd: 5 })
+  assert.deepEqual(capped.body.data, { ...models.body.data, coverDailyCapUsd: 5 }, 'the daily cap for backups that charge per use, $2 until changed')
+  assert.equal((await call('PUT', { coverDailyCapUsd: 0.5 })).body.data.coverDailyCapUsd, 0.5, 'any amount in range, to the cent')
 })
 
 test('a save the user can fix answers 400 with a plain sentence, and changes nothing', async (t) => {
@@ -117,6 +122,9 @@ test('a save the user can fix answers 400 with a plain sentence, and changes not
   assert.match(await refused({ backupModels: 'claude-sonnet' }), /list of model names/u)
   assert.match(await refused({ backupModels: ['a', 'b', 'c', 'd', 'e', 'f'] }), /5 backup models/u)
   assert.match(await refused({ coverPausedChannels: 'yes' }), /true or false/u)
+  assert.match(await refused({ coverDailyCapUsd: 0.25 }), /from \$0\.50 to \$100, to the cent/u)
+  assert.match(await refused({ coverDailyCapUsd: 2.005 }), /to the cent/u)
+  assert.match(await refused({ coverDailyCapUsd: '2' }), /US dollars/u)
   assert.match(await refused({ condenseAt: 100_000 }), /no "condenseAt"/u)
   await refused('not json')
   assert.deepEqual((await call('GET')).body.data, DEFAULT_PROACTIVE_SETTINGS)
@@ -137,6 +145,6 @@ test('a damaged settings file is reported and never overwritten', async (t) => {
 
 test('a stored field it cannot use takes its default, and the others stay', async (t) => {
   const { file, store } = await setUp(t)
-  await writeFile(file, JSON.stringify({ version: 3, condenseAtTokens: -5, mainModel: 'claude-sonnet', backupModels: ['a', 7, 'a'], coverPausedChannels: 'no', updatedAtIso: NOW }))
-  assert.deepEqual(await store.read(), { condenseAtTokens: 200_000, mainModel: 'claude-sonnet', backupModels: ['a'], coverPausedChannels: false, updatedAtIso: NOW })
+  await writeFile(file, JSON.stringify({ version: 3, condenseAtTokens: -5, mainModel: 'claude-sonnet', backupModels: ['a', 7, 'a'], coverPausedChannels: 'no', coverDailyCapUsd: 0, updatedAtIso: NOW }))
+  assert.deepEqual(await store.read(), { condenseAtTokens: 200_000, mainModel: 'claude-sonnet', backupModels: ['a'], coverPausedChannels: false, coverDailyCapUsd: 2, updatedAtIso: NOW })
 })

@@ -33,6 +33,16 @@ export type Channel = {
   threadId: string | null
   /** Every chat the channel has had, in the order they started; at most one is on duty. */
   chats: ChannelChat[]
+  /**
+   * Whether a backup model may answer for the channel while its chat is out of usage, when Settings ›
+   * Proactive work lets backups cover paused channels. On unless Jo switched it off for this channel.
+   */
+  backupCovers: boolean
+  /**
+   * The last time a backup's chat covered for the channel's own chat, which ran out of usage: while
+   * `endedAtIso` is null, the backup's chat is the one on duty. null when no backup ever covered.
+   */
+  cover: ChannelCover | null
   createdAtIso: string
   updatedAtIso: string
 }
@@ -56,6 +66,27 @@ export type ChannelChat = {
   seenUntilIso: string
 }
 
+/**
+ * A backup's chat answering for a channel whose own chat ran out of usage (channelCover.ts on the
+ * server). The channel's own chat comes back on duty once its model has room again.
+ */
+export type ChannelCover = {
+  /** The chat that ran out, which gets the channel back, and its model. */
+  mainThreadId: string
+  mainModel: string
+  /** The backup's chat that covers, on duty while the cover lasts, and its model. */
+  coverThreadId: string
+  coverModel: string
+  /** When a backup took the channel. */
+  sinceIso: string
+  /** When the main model's usage should be back, when its agent could tell; null when not known. */
+  backAtIso: string | null
+  /** The backup hands back no sooner than this long after `sinceIso`, so the channel never flaps. */
+  minMs: number
+  /** When the channel's own chat came back on duty; null while the cover lasts. */
+  endedAtIso: string | null
+}
+
 export type ChannelsSnapshot = {
   version: number
   /** "Everything" first, then the others in the order they were made. */
@@ -63,4 +94,4 @@ export type ChannelsSnapshot = {
 }
 
 export type ChannelDraft = Pick<Channel, 'name' | 'icon' | 'color' | 'purpose' | 'cwd'>
-export type ChannelPatch = Partial<ChannelDraft>
+export type ChannelPatch = Partial<ChannelDraft & Pick<Channel, 'backupCovers'>>

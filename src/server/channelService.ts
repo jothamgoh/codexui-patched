@@ -7,7 +7,7 @@ import { isRootChannel } from '../utils/channelTree'
 import { agentNameForThreadId, type AgentName } from '../utils/chatProvider'
 import { CURATE_RULE, FILE_NAMES_RULE } from '../utils/inboxTasks'
 import { SILENT_REPLY } from '../utils/silentReplies'
-import { ChannelRequestError, type ChannelStore } from './channelStore'
+import { ChannelRequestError, type ChannelStore, type CoverChange } from './channelStore'
 import { CLOSE_CARD_RULE } from './inboxTool'
 import { ChatUnavailableError, type ProactiveChats, type StartedChat } from './proactiveChats'
 import type { TodoStore } from './todoStore'
@@ -22,14 +22,19 @@ type ChannelServiceOptions = {
   publish: (method: string, params: unknown) => void
   /** Hears that a channel was removed, once it is gone, so what it owned goes too, such as its check-in. */
   removed?: (channelId: string) => Promise<void>
+  /** Hears that a channel's settings changed, such as its "Let a backup cover it" switch. */
+  updated?: (channelId: string) => void
   /** The user's standing rules (standingRulesStore.ts), which every channel's chat follows; none when left out. */
   standingRules?: () => Promise<string[]>
 }
 
 type OpenedChat = { threadId: string; snapshot: ChannelsSnapshot }
 
-/** A channel's next chat: on this model and effort, opened with this message (its handover). */
-export type NextChannelChat = { model: string; effort?: ReasoningEffort; message: string; seenUntilIso: string }
+/**
+ * A channel's next chat: on this model and effort, opened with this message (its handover; '' for
+ * none), and when it covers for the channel's own chat, the cover it starts (channelCover.ts).
+ */
+export type NextChannelChat = { model: string; effort?: ReasoningEffort; message: string; seenUntilIso: string; cover?: CoverChange }
 
 function warn(error: unknown): void {
   console.warn('[channels]', error instanceof Error ? error.message : error)
@@ -169,6 +174,7 @@ export class ChannelService {
   private readonly checkFolder: (path: string) => Promise<string>
   private readonly publish: (method: string, params: unknown) => void
   private readonly removed: ChannelServiceOptions['removed']
+  private readonly updated: ChannelServiceOptions['updated']
   private readonly standingRules: () => Promise<string[]>
   /** Chats being made, by channel, so two opens at once make one chat. */
   private readonly ensuring = new Map<string, Promise<OpenedChat>>()
@@ -180,6 +186,7 @@ export class ChannelService {
     this.checkFolder = options.checkFolder
     this.publish = options.publish
     this.removed = options.removed
+    this.updated = options.updated
     this.standingRules = options.standingRules ?? (async () => [])
   }
 
@@ -240,6 +247,7 @@ export class ChannelService {
     if (!changed) return snapshot
     this.publishChannels(snapshot)
     if (channel.threadId && channel.name !== before.name) void this.chats.rename(channel.threadId, channel.name).catch(warn)
+    if (channel.backupCovers !== before.backupCovers) this.updated?.(id)
     return snapshot
   }
 
@@ -283,8 +291,13 @@ export class ChannelService {
     if (!channel) throw new ChannelRequestError('This channel no longer exists.', 404)
     if (channel.threadId) {
       if (await this.chats.exists(channel.threadId)) return { threadId: channel.threadId, snapshot }
-      // Jo archived or deleted the chat on duty: it leaves the list, and a new chat starts afresh, as before.
-      await this.store.dropChat(channel.threadId)
+      // Jo archived or deleted the chat on duty: it leaves the list, and a new chat starts afresh, as
+      // before. A backup's chat that covered goes, and the channel's own chat comes back instead.
+      const dropped = await this.store.dropChat(channel.threadId)
+      if (dropped?.channel.threadId) {
+        this.publishChannels(dropped.snapshot)
+        return { threadId: dropped.channel.threadId, snapshot: dropped.snapshot }
+      }
     }
     const started = await this.startChat(channel)
     const saved = await this.store.putOnDuty(id, { threadId: started.threadId, model: started.model })
@@ -301,9 +314,19 @@ export class ChannelService {
     const channel = (await this.store.read()).channels.find((entry) => entry.id === id)
     if (!channel) throw new ChannelRequestError('This channel no longer exists.', 404)
     const started = await this.startChat(channel, next)
-    const saved = await this.store.putOnDuty(id, { threadId: started.threadId, model: started.model, seenUntilIso: next.seenUntilIso })
+    const saved = await this.store.putOnDuty(id, { threadId: started.threadId, model: started.model, seenUntilIso: next.seenUntilIso }, next.cover)
     this.publishChannels(saved.snapshot)
     return { threadId: started.threadId, turnId: started.turnId, snapshot: saved.snapshot }
+  }
+
+  /**
+   * Puts one of the channel's chats back on duty, such as a backup's earlier chat covering again or
+   * the channel's own chat once a cover ends (`cover`, channelCover.ts). The chat on duty goes off.
+   */
+  async returnToDuty(id: string, chat: { threadId: string; model: string }, cover?: CoverChange): Promise<ChannelsSnapshot> {
+    const saved = await this.store.putOnDuty(id, chat, cover)
+    this.publishChannels(saved.snapshot)
+    return saved.snapshot
   }
 
   /** A new chat for the channel, in its folder, named after it, with its instructions and tools. */
@@ -322,7 +345,7 @@ export class ChannelService {
           instructions: async (agent) => this.instructionsOf(channel, (await this.store.read()).channels, agent),
           readsChannels: isRootChannel(channel),
         },
-        ...(next ? { model: next.model, message: next.message, ...(next.effort ? { effort: next.effort } : {}) } : {}),
+        ...(next ? { model: next.model, ...(next.message ? { message: next.message } : {}), ...(next.effort ? { effort: next.effort } : {}) } : {}),
       })
     } catch (error) {
       if (error instanceof ChatUnavailableError) throw new ChannelRequestError(error.message, 503)

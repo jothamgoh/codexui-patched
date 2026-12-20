@@ -5,6 +5,7 @@
  *   this many tokens, and never later than at 60% of its model's window (condenseSetPoint).
  * - mainModel, backupModels, coverPausedChannels: which model runs proactive work, and what takes
  *   over when it runs out of usage.
+ * - coverDailyCapUsd: what backups that charge per use may spend in a day covering paused channels.
  */
 export type ProactiveSettings = {
   /** The set point: tokens of context after which a channel's chat condenses. */
@@ -15,6 +16,8 @@ export type ProactiveSettings = {
   backupModels: string[]
   /** Whether a backup model also answers channels paused at a usage limit. */
   coverPausedChannels: boolean
+  /** US dollars a day that pay-per-use backups may spend covering; past it, covering stops until the next day. */
+  coverDailyCapUsd: number
   /** When they were last saved; null before the first save. */
   updatedAtIso: string | null
 }
@@ -24,6 +27,7 @@ export const DEFAULT_PROACTIVE_SETTINGS: ProactiveSettings = {
   mainModel: '',
   backupModels: [],
   coverPausedChannels: false,
+  coverDailyCapUsd: 2,
   updatedAtIso: null,
 }
 
@@ -32,6 +36,15 @@ export const CONDENSE_CHOICES = [100_000, 150_000, 200_000, 300_000, 500_000] as
 export const MIN_CONDENSE_AT_TOKENS = 1_000
 export const MAX_CONDENSE_AT_TOKENS = 2_000_000
 export const MAX_BACKUP_MODELS = 5
+/** The daily caps Settings offers, in US dollars. The server takes any amount in range, to the cent. */
+export const COVER_CAP_CHOICES = [1, 2, 5, 10, 20] as const
+export const MIN_COVER_CAP_USD = 0.5
+export const MAX_COVER_CAP_USD = 100
+
+/** An amount as Settings and cards say it: "$2", "$0.50", "$2.04". */
+export function dollars(usd: number): string {
+  return Number.isInteger(usd) ? `$${String(usd)}` : `$${usd.toFixed(2)}`
+}
 /** A chat condenses by the time it fills this share of its model's window, whatever the set point. */
 export const CONDENSE_WINDOW_SHARE = 0.6
 

@@ -4,11 +4,7 @@
 
     <ProactiveCondenseSettings />
 
-    <!--
-      Which model runs proactive work, and the backups that take over when it runs out of usage:
-      ProactiveModelSettings.vue goes here, below condensing. It reads and saves its own fields
-      (mainModel, backupModels, coverPausedChannels) through useProactiveSettings, as condensing does.
-    -->
+    <ProactiveModelSettings />
   </section>
 </template>
 
@@ -16,6 +12,7 @@
 import { onMounted } from 'vue'
 import { useProactiveSettings } from '../../../composables/useProactiveSettings'
 import ProactiveCondenseSettings from './ProactiveCondenseSettings.vue'
+import ProactiveModelSettings from './ProactiveModelSettings.vue'
 import './settings.css'
 
 /**

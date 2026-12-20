@@ -241,6 +241,12 @@ main one all the same, which does what it always did: a Claude reply waits for
 usage and goes on by itself, and an agent that can't start a chat says why.
 Only new chats are placed so: a chat that exists stays on its model.
 
+Jo picks them in Settings › Proactive work (`ProactiveModelSettings.vue`), from
+the composer's model list, grouped the same way: the main model, or "Default",
+which says which model that is now, and up to 5 backups in order, never the
+main model or one twice. Each choice saves at once; a main model that was a
+backup leaves the backups in the same save.
+
 Whether a model can run now is what CodexUI already knows, never a test reply
 (`src/server/proactiveModels.ts`):
 

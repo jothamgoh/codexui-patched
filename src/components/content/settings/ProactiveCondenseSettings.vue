@@ -18,7 +18,7 @@
       </button>
     </div>
     <p class="settings-caption">
-      Right after a reply, a channel's chat that has grown past this sums up the conversation so far and carries on from the summary.
+      Right after a reply, a channel's chat that has grown past this sums up the chat so far and carries on from the summary.
       Each reply then reads less, so it's quicker and uses less of your Claude usage. Chats on a model with a smaller memory condense earlier, once they're 60% full.
     </p>
     <p v-if="error" class="settings-error" role="alert">{{ error }}</p>

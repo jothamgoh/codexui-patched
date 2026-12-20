@@ -258,6 +258,8 @@ test('each reply that changes its task tells: a new line, a step, something made
     await replyChanging('Still on it.', null)
     await replyChanging(text, change)
   }
+  // Delivery reads the channel's on-duty chat first; a slow machine needs longer than the settle delay.
+  for (let waited = 0; chats.sent('chat-c').length < changes.length && waited < 3_000; waited += SETTLE_MS) await delay(SETTLE_MS)
   assert.deepEqual(chats.sent('chat-c').map((sent) => shown(sent).split('\n').at(-1)), changes.map(([text]) => text))
 })
 

@@ -26,10 +26,34 @@ export type Channel = {
   purpose: string
   /** The folder the channel's chat and the tasks started from it run in. */
   cwd: string
-  /** The channel's Claude chat; null until it is first opened. */
+  /**
+   * The chat on duty: the one everything addressed to the channel's chat goes to. null until the
+   * channel is first opened. Always the on-duty entry of `chats` (onDutyChat in utils/channelChats.ts).
+   */
   threadId: string | null
+  /** Every chat the channel has had, in the order they started; at most one is on duty. */
+  chats: ChannelChat[]
   createdAtIso: string
   updatedAtIso: string
+}
+
+/**
+ * One chat of a channel. Each provider keeps the chat's history; CodexUI keeps only this record. A
+ * channel moves on to a new chat when its chat grows too big (a chapter), and the old one stays here
+ * as its history.
+ */
+export type ChannelChat = {
+  threadId: string
+  /** The model it started on; '' for a chat from before channels kept this list. */
+  model: string
+  startedAtIso: string
+  /** When it stopped being on duty; null while it is. */
+  offDutyAtIso: string | null
+  /**
+   * How far it has seen the channel's conversation: it holds, or was handed, everything said in the
+   * channel before this time. A chat coming back on duty needs only what the others said since.
+   */
+  seenUntilIso: string
 }
 
 export type ChannelsSnapshot = {

@@ -102,7 +102,7 @@ const channelSetup = (readsChannels) => ({ instructions: async (agent) => `You a
 test("until Jo picks a main model, CodexUI starts its own chats exactly as before: Claude chats on the default model, named, with any first message, and no usage read", async () => {
   const { chats, router, asked } = proactive()
 
-  assert.deepEqual(await chats.start({ cwd: '/work/trip', name: 'Japan trip', channel: channelSetup(true) }), { threadId: 'claude-new', turnId: '' }, 'no message, no reply')
+  assert.deepEqual(await chats.start({ cwd: '/work/trip', name: 'Japan trip', channel: channelSetup(true) }), { threadId: 'claude-new', model: 'claude-default', turnId: '' }, 'no message, no reply')
   assert.deepEqual(router.calls, [
     { method: 'thread/start', params: { model: 'claude-default', cwd: '/work/trip', effort: 'high' } },
     { method: 'thread/name/set', params: { threadId: 'claude-new', name: 'Japan trip' } },
@@ -112,7 +112,7 @@ test("until Jo picks a main model, CodexUI starts its own chats exactly as befor
   router.calls.length = 0
   assert.deepEqual(
     await chats.start({ cwd: '/work/trip', name: 'Book the car', message: 'Book the car\n\nCompare winter cars.' }),
-    { threadId: 'claude-new', turnId: 'turn-first' },
+    { threadId: 'claude-new', model: 'claude-default', turnId: 'turn-first' },
     'the reply the first message started',
   )
   assert.deepEqual(router.methods(), ['thread/start', 'thread/name/set', 'turn/start'])
@@ -143,7 +143,7 @@ test('a new chat can start at its own effort, which only its thread/start carrie
   assert.deepEqual(effortless.router.calls[0].params, { model: 'claude-model:fable', cwd: '/work', effort: 'max' }, 'also without a default effort')
 
   const quiet = proactive({ router: fakeRouter({ turn: {} }) })
-  assert.deepEqual(await quiet.chats.start({ cwd: '/work', name: 'x', message: 'Go' }), { threadId: 'claude-new', turnId: '' }, 'a reply the agent did not name')
+  assert.deepEqual(await quiet.chats.start({ cwd: '/work', name: 'x', message: 'Go' }), { threadId: 'claude-new', model: 'claude-default', turnId: '' }, 'a reply the agent did not name')
 })
 
 test('a chat that cannot take its first message is deleted again', async () => {
@@ -209,7 +209,7 @@ test("a channel's chat on OpenCode gets the channel's instructions as OpenCode k
     defaults: () => ({ model: 'claude-default', effort: 'none' }),
     models: [{ id: model, supportedReasoningEfforts: [{ reasoningEffort: 'none' }, { reasoningEffort: 'high' }] }],
   })
-  assert.deepEqual(await chats.start({ cwd: '/work/trip', name: 'Japan trip', channel: channelSetup(false) }), { threadId: 'opencode-ses_new', turnId: '' })
+  assert.deepEqual(await chats.start({ cwd: '/work/trip', name: 'Japan trip', channel: channelSetup(false) }), { threadId: 'opencode-ses_new', model, turnId: '' })
   assert.deepEqual(router.calls[0], { method: 'thread/start', params: { model, cwd: '/work/trip', effort: 'none' } })
   assert.deepEqual(asked.instructed, [{ threadId: 'opencode-ses_new', text: 'You are OpenCode in the user\'s CodexUI channel “Japan trip”.' }])
 

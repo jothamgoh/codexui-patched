@@ -1799,6 +1799,8 @@ function getSharedBridgeState(): SharedBridgeState {
     rpc: (method, params) => chatBackends.rpc(method, params),
     isReplying: (threadId) => activeTurns.replyThreadIds().includes(threadId),
     onUserWrote: (threadId) => void taskLifecycle.userWrote(threadId),
+    // Mail for a chat a channel moved on from goes to the chat on duty now.
+    onDuty: (threadId) => channels.onDutyFor(threadId),
   })
   const sendUserMessage = createUserMessageSender({ rpc: (method, params) => chatBackends.rpc(method, params), mailbox })
   const inbox = new InboxService({
@@ -1962,7 +1964,7 @@ function getSharedBridgeState(): SharedBridgeState {
     todos: todoStore,
     interrupt: (threadId) => interruptChat(threadId, (method, params) => chatBackends.rpc(method, params), (id) => activeTurns.turnIdsOf(id)),
     archive: (threadId) => chatBackends.rpc('thread/archive', { threadId }),
-    keeps: async (threadId) => (await channelStore.read()).channels.some((channel) => channel.threadId === threadId),
+    keeps: async (threadId) => Boolean(await channelStore.forChat(threadId)),
   })
   const scheduler = new Scheduler({
     store: new ScheduleStore({ stateFilePath: join(getCodexHomeDir(), SCHEDULES_STATE_FILENAME) }),
@@ -2015,6 +2017,12 @@ function getSharedBridgeState(): SharedBridgeState {
     rpc: (method, params) => chatBackends.rpc(method, params),
   })
   chatBackends.onNotification((notification) => condenser.handleNotification(notification))
+  // A deleted chat leaves its channel's list of chats.
+  chatBackends.onNotification((notification) => {
+    if (notification.method !== 'thread/deleted') return
+    const threadId = readNestedString(notification.params, 'threadId')
+    if (threadId) void channels.chatDeleted(threadId).catch((error: unknown) => console.warn('[channels]', getErrorMessage(error, 'Could not update the channel of a deleted chat')))
+  })
   // Before the alerts too: a task chat's reply that wrote the task's line alerts with it (codexuiTaskLine).
   claude.onNotification((notification) => taskLifecycle.handleNotification(notification))
   appServer.onNotification((notification) => taskLifecycle.handleNotification(notification))

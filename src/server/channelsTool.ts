@@ -2,6 +2,7 @@ import type { ThreadOutcome } from '../api/threadOutcomes'
 import type { TodoItem } from '../api/chatTasks'
 import type { Channel } from '../types/channels'
 import type { InboxItem } from '../types/inbox'
+import { channelChatIds, channelOfChat, earlierChats } from '../utils/channelChats'
 import { findChannel, homesByChat, isRootChannel, subChannels, taskHome } from '../utils/channelTree'
 import { parseChatMail } from '../utils/chatMail'
 import { checkInWhen } from '../utils/checkIns'
@@ -191,14 +192,16 @@ export function recentReplies(turns: readonly unknown[], limit: number, timeZone
  * and handleDynamicToolCall a Codex chat's.
  */
 export function createChannelsTool(options: ChannelsToolOptions) {
-  /** Whether this chat is Everything's, the only one that reads and messages other channels. */
-  const availableIn = async (threadId: string): Promise<boolean> => (
-    Boolean(threadId) && (await options.channels()).some((channel) => isRootChannel(channel) && channel.threadId === threadId)
-  )
+  /** Whether this chat is Everything's, the only one that reads and messages other channels: on duty, or one it had before. */
+  const isEverythingChat = (channels: Channel[], threadId: string): boolean => {
+    const own = channelOfChat(channels, threadId)?.channel
+    return Boolean(own && isRootChannel(own))
+  }
+  const availableIn = async (threadId: string): Promise<boolean> => isEverythingChat(await options.channels(), threadId)
 
   /** Why a chat that isn't Everything's can't use the tool. */
   const refusal = (channels: Channel[], threadId: string): string => {
-    const own = threadId ? channels.find((channel) => channel.threadId === threadId) : null
+    const own = channelOfChat(channels, threadId)?.channel
     return "Only Everything, the user's main channel, reads and messages other channels."
       + (own ? ` This chat is the channel "${own.name}": work with its own tasks through todo_update.` : '')
   }
@@ -264,12 +267,18 @@ export function createChannelsTool(options: ChannelsToolOptions) {
     const channel = subChannelNamed(channels, args.channel)
     if (args.limit !== undefined && (typeof args.limit !== 'number' || !Number.isInteger(args.limit) || args.limit < 1)) throw new Error('limit must be a whole number from 1 to 10.')
     const limit = Math.min(typeof args.limit === 'number' ? args.limit : DEFAULT_READ_LIMIT, MAX_READ_LIMIT)
-    if (!channel.threadId) return `"${channel.name}" has no replies yet: its chat hasn't been opened.`
-    let turns: unknown[]
-    try {
-      turns = await options.readTurns(channel.threadId)
-    } catch (error) {
-      throw new Error(`The chat of "${channel.name}" couldn't be read: ${errorMessage(error)}`)
+    if (channelChatIds(channel).length === 0) return `"${channel.name}" has no replies yet: its chat hasn't been opened.`
+    // The chat on duty first, then the channel's earlier chats, newest first, until there are enough replies.
+    const chatIds = [...(channel.threadId ? [channel.threadId] : []), ...earlierChats(channel).map((chat) => chat.threadId)]
+    let turns: unknown[] = []
+    for (const chatId of chatIds) {
+      try {
+        turns = [...await options.readTurns(chatId), ...turns]
+      } catch (error) {
+        if (chatId === channel.threadId) throw new Error(`The chat of "${channel.name}" couldn't be read: ${errorMessage(error)}`)
+        continue
+      }
+      if (recentReplies(turns, limit, options.timeZone()).total >= limit) break
     }
     const { shown, total } = recentReplies(turns, limit, options.timeZone())
     if (shown.length === 0) return `"${channel.name}" has no replies yet.`
@@ -302,7 +311,7 @@ export function createChannelsTool(options: ChannelsToolOptions) {
       throw new Error(`${action} doesn't take ${listed(extra)}. ${takes}`)
     }
     const channels = await options.channels()
-    if (!channels.some((channel) => isRootChannel(channel) && channel.threadId === threadId && Boolean(threadId))) throw new Error(refusal(channels, threadId))
+    if (!isEverythingChat(channels, threadId)) throw new Error(refusal(channels, threadId))
     if (action === 'list') return list(channels)
     if (action === 'read') return read(channels, args)
     return message(channels, threadId, args)

@@ -7,6 +7,7 @@ import type { TodoItem, TodoMade } from '../api/chatTasks'
 import type { Channel } from '../types/channels'
 import { fileExtension, madeFileKind, type MadeItem, type MadePreviewKind } from '../types/made'
 import type { SchedulesSnapshot } from '../types/schedules'
+import { channelChatIds, earlierChats, type WithChats } from '../utils/channelChats'
 import { linkFallbackLabel } from '../utils/taskLinks'
 import { todoInScope } from '../utils/tasksView'
 import { LruCache } from './threadOutcomes'
@@ -285,10 +286,10 @@ function mergeMadeEntries(lists: readonly MadeEntry[][], declared: readonly Made
  */
 export function sharedChats(
   todos: readonly Pick<TodoItem, 'threadId' | 'runHere'>[],
-  channels: readonly Pick<Channel, 'threadId'>[] = [],
+  channels: readonly WithChats[] = [],
 ): Set<string> {
   const shared = new Set<string>()
-  const taken = new Set(channels.flatMap((channel) => (channel.threadId ? [channel.threadId] : [])))
+  const taken = new Set(channels.flatMap(channelChatIds))
   for (const { threadId, runHere } of todos) {
     if (!threadId) continue
     if (runHere || taken.has(threadId)) shared.add(threadId)
@@ -329,12 +330,12 @@ export function madePlanOfTodo(
 }
 
 /**
- * A channel's list: its own chat's files, then its tasks' lists (Everything's: every task's), the
- * tasks changed most recently first. At most MAX_CHANNEL_CHATS chats are read; what chats listed
- * costs no reading and is always in.
+ * A channel's list: its own chats' files (the chat on duty, then the earlier ones, newest first),
+ * then its tasks' lists (Everything's: every task's), the tasks changed most recently first. At
+ * most MAX_CHANNEL_CHATS chats are read; what chats listed costs no reading and is always in.
  */
 export function madePlanOfChannel(
-  channel: Pick<Channel, 'id' | 'threadId' | 'cwd'>,
+  channel: Pick<Channel, 'id' | 'threadId' | 'cwd'> & WithChats,
   todos: readonly TodoItem[],
   runChats: ReadonlyMap<string, readonly string[]> = new Map(),
   shared: ReadonlySet<string> = new Set(),
@@ -344,7 +345,8 @@ export function madePlanOfChannel(
     .filter((todo) => todoInScope(todo, scope))
     .sort((left, right) => right.updatedAtIso.localeCompare(left.updatedAtIso))
     .map((todo) => madePlanOfTodo(todo, runChats.get(todo.id), shared))
-  const own: MadeSource[] = channel.threadId ? [{ threadId: channel.threadId, folders: channel.cwd ? [channel.cwd] : [] }] : []
+  const ownChats = [...(channel.threadId ? [channel.threadId] : []), ...earlierChats(channel).map((chat) => chat.threadId)]
+  const own: MadeSource[] = ownChats.map((threadId) => ({ threadId, folders: channel.cwd ? [channel.cwd] : [] }))
   const seen = new Set<string>()
   const chats = [...own, ...plans.flatMap((plan) => plan.chats)].filter((source) => {
     if (seen.has(source.threadId)) return false

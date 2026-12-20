@@ -33,6 +33,7 @@ const EVERYTHING_FALLBACK: Channel = {
   purpose: '',
   cwd: '',
   threadId: null,
+  chats: [],
   createdAtIso: '',
   updatedAtIso: '',
 }

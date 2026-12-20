@@ -1,5 +1,6 @@
 import { TODO_STEP_STATUSES, TODO_TOOL_NAME, todoPageHref, type TodoItem, type TodoMadeDraft, type TodoQueue, type TodoResource, type TodoUpdateDraft } from '../api/chatTasks'
 import { EVERYTHING_CHANNEL_ID, type Channel } from '../types/channels'
+import { channelOfChat } from '../utils/channelChats'
 import { findChannel, isRootChannel, taskHome } from '../utils/channelTree'
 import type { ReasoningEffort } from '../types/codex'
 import { DEFAULT_HOME_TIME_ZONE } from '../types/schedules'
@@ -416,9 +417,9 @@ function listedTodos(todos: TodoItem[]): TodoItem[] {
   return [...todos.filter((todo) => !todo.completedAtIso), ...todos.filter((todo) => todo.completedAtIso)].slice(0, LIST_LIMIT)
 }
 
-/** The channel this chat coordinates, when it is a channel's chat. */
+/** The channel this chat coordinates, when it is a channel's chat, on duty or one it had before. */
 function channelOf(channels: Channel[], threadId: string): Channel | null {
-  return threadId ? channels.find((channel) => channel.threadId === threadId) ?? null : null
+  return channelOfChat(channels, threadId)?.channel ?? null
 }
 
 /** The channel a task gets from the chat that adds or starts it: null for Everything and every other chat. */

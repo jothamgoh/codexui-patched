@@ -5,8 +5,11 @@ import { agentForModel, chooseProactiveModel, type ModelCheck, type ProactiveMod
 /** No agent can start the chat now; the message says why, for the user to read as is. */
 export class ChatUnavailableError extends Error {}
 
-/** A chat CodexUI started, and the reply its first message started: '' without a message, or when the agent named none. */
-export type StartedChat = { threadId: string; turnId: string }
+/**
+ * A chat CodexUI started, the model it runs on, and the reply its first message started: '' without
+ * a message, or when the agent named none.
+ */
+export type StartedChat = { threadId: string; model: string; turnId: string }
 
 /**
  * What a channel's chat gets beyond any chat CodexUI starts: its instructions, in words for the agent
@@ -25,6 +28,8 @@ export type ProactiveChatStart = {
   message?: string
   effort?: ReasoningEffort
   channel?: ChannelChatSetup
+  /** This model instead of the one chosen now, as a channel's next chapter keeps its model. */
+  model?: string
 }
 
 type ProactiveChatsOptions = {
@@ -150,7 +155,7 @@ export function createProactiveChats(options: ProactiveChatsOptions) {
    * deleted again.
    */
   const start = async (input: ProactiveChatStart): Promise<StartedChat> => {
-    const model = await choose()
+    const model = input.model?.trim() || await choose()
     await readyFor(model)
     const agent = agentForModel(model)
     const effort = await effortFor(model, agent, input.effort)
@@ -158,7 +163,7 @@ export function createProactiveChats(options: ProactiveChatsOptions) {
     await rename(threadId, input.name).catch((error: unknown) => {
       console.warn(`[proactive-chats] Could not name chat ${threadId}:`, errorMessage(error))
     })
-    if (!input.message) return { threadId, turnId: '' }
+    if (!input.message) return { threadId, model, turnId: '' }
     let turn: unknown
     try {
       turn = await rpc('turn/start', { threadId, input: [{ type: 'text', text: input.message }], ...(agent === 'Codex' && effort ? { effort } : {}) })
@@ -167,7 +172,7 @@ export function createProactiveChats(options: ProactiveChatsOptions) {
       throw error
     }
     const turnId = asRecord(asRecord(turn)?.turn)?.id
-    return { threadId, turnId: typeof turnId === 'string' ? turnId : '' }
+    return { threadId, model, turnId: typeof turnId === 'string' ? turnId : '' }
   }
 
   return { ready, start, rename, exists: options.exists }

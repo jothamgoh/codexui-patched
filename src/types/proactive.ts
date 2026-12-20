@@ -44,5 +44,10 @@ export function condenseSetPoint(condenseAtTokens: number, contextWindow: number
   return Math.min(condenseAtTokens, Math.floor(contextWindow * CONDENSE_WINDOW_SHARE))
 }
 
+/** A set point as Settings says it: "200K", "1.5K". */
+export function setPointWords(tokens: number): string {
+  return `${(tokens / 1000).toLocaleString('en-US', { maximumFractionDigits: 1 })}K`
+}
+
 /** GET reads the settings; PUT with any of their fields changes those. Both answer { data: ProactiveSettings }. */
 export const PROACTIVE_SETTINGS_PATH = '/codex-api/proactive-settings'

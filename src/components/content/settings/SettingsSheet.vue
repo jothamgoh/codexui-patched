@@ -30,6 +30,12 @@
             <SettingsRow kind="link" :icon="ShieldCheck" title="What Claude can do without asking" :value="rulesWords" @open="page = 'standingRules'" />
           </div>
         </section>
+        <section class="settings-section" aria-labelledby="settings-proactive-title">
+          <p id="settings-proactive-title" class="settings-label">Proactive work</p>
+          <div class="settings-group">
+            <SettingsRow kind="link" :icon="Gauge" title="Keep channels running" :description="proactiveLine" @open="page = 'proactive'" />
+          </div>
+        </section>
         <section v-if="openCodeStatus" class="settings-section" aria-labelledby="settings-opencode-title">
           <p id="settings-opencode-title" class="settings-label">OpenCode</p>
           <div class="settings-group">
@@ -55,6 +61,7 @@
       </div>
       <QuietHoursPage v-else-if="page === 'quietHours'" class="settings-sheet-page" />
       <StandingRulesPage v-else-if="page === 'standingRules'" class="settings-sheet-page" />
+      <ProactiveWorkPage v-else-if="page === 'proactive'" class="settings-sheet-page" />
       <OpenCodeProvidersPage v-else-if="page === 'opencode'" class="settings-sheet-page" @open="openProvider" />
       <OpenCodeProviderPage v-else-if="page === 'opencodeProvider'" class="settings-sheet-page" @changed="onProvidersChanged" />
       <MorningBriefSettings v-else class="settings-sheet-page" />
@@ -64,18 +71,21 @@
 
 <script setup lang="ts">
 import { computed, watch } from 'vue'
-import { ArrowLeft, Boxes, ChevronRight, ShieldCheck, UserRound } from '@lucide/vue'
+import { ArrowLeft, Boxes, ChevronRight, Gauge, ShieldCheck, UserRound } from '@lucide/vue'
 import BottomSheet from '@/components/ui/sheet/BottomSheet.vue'
 import { refreshNotificationSettings } from '../../../composables/useNotificationSettings'
 import { useOpenCodeProviders } from '../../../composables/useOpenCodeProviders'
 import { refreshProviderHealth, useAccountIdentity, useOpenCodeStatus } from '../../../composables/useProviderHealth'
 import { useSettingsSheet, type SettingsPage } from '../../../composables/useSettingsSheet'
+import { useProactiveSettings } from '../../../composables/useProactiveSettings'
+import { setPointWords } from '../../../types/proactive'
 import { useStandingRules } from '../../../composables/useStandingRules'
 import { useWebPushNotifications } from '../../../composables/useWebPushNotifications'
 import MorningBriefSettings from './MorningBriefSettings.vue'
 import NotificationSettings from './NotificationSettings.vue'
 import OpenCodeProviderPage from './OpenCodeProviderPage.vue'
 import OpenCodeProvidersPage from './OpenCodeProvidersPage.vue'
+import ProactiveWorkPage from './ProactiveWorkPage.vue'
 import QuietHoursPage from './QuietHoursPage.vue'
 import SettingsRow from './SettingsRow.vue'
 import StandingRulesPage from './StandingRulesPage.vue'
@@ -85,7 +95,8 @@ import './settings.css'
 
 /**
  * Settings, as Claude Duet shows them from the round button with Jo's initial: who is signed in,
- * what Claude can do without asking (his standing rules, on a page of its own), OpenCode's model
+ * what Claude can do without asking (his standing rules, on a page of its own), how channels keep
+ * going on their own (Proactive work, on a page of its own), OpenCode's model
  * providers (a list, and a page for each), Notifications (with Quiet hours and the Morning brief on
  * pages of their own), voice commands, and the app's own settings, which App passes in as `general`. A sheet on a phone, a dialog on a wider screen.
  */
@@ -100,8 +111,9 @@ const { open, page } = useSettingsSheet()
 const { email, initial } = useAccountIdentity()
 const { initializeWebPushNotifications } = useWebPushNotifications()
 const { standingRules, refresh: refreshStandingRules } = useStandingRules()
+const { settings: proactiveSettings, refresh: refreshProactiveSettings } = useProactiveSettings()
 
-const TITLES: Record<SettingsPage, string> = { main: 'Settings', quietHours: 'Quiet hours', morningBrief: 'Morning brief', standingRules: 'Without asking', opencode: 'Model providers', opencodeProvider: 'Provider' }
+const TITLES: Record<SettingsPage, string> = { main: 'Settings', quietHours: 'Quiet hours', morningBrief: 'Morning brief', standingRules: 'Without asking', proactive: 'Proactive work', opencode: 'Model providers', opencodeProvider: 'Provider' }
 const title = computed(() => (page.value === 'opencodeProvider' ? openIntegration.value?.name : '') || TITLES[page.value])
 
 /** "3 rules", "1 rule" or "None"; nothing while they load. */
@@ -110,6 +122,12 @@ const rulesWords = computed(() => {
   if (count === undefined) return ''
   if (count === 0) return 'None'
   return `${String(count)} ${count === 1 ? 'rule' : 'rules'}`
+})
+
+/** "Condenses long chats past 200K tokens"; nothing while the settings load. */
+const proactiveLine = computed(() => {
+  const tokens = proactiveSettings.value?.condenseAtTokens
+  return tokens === undefined ? '' : `Condenses long chats past ${setPointWords(tokens)} tokens`
 })
 
 const openCodeStatus = useOpenCodeStatus()
@@ -147,6 +165,7 @@ watch(open, (isOpen) => {
   void refreshNotificationSettings()
   void refreshProviderHealth()
   void refreshStandingRules()
+  void refreshProactiveSettings()
 })
 </script>
 

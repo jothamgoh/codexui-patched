@@ -188,12 +188,13 @@ test('rows say what they wait on or do and keep the unread mark', () => {
   assert.deepEqual(pick('login'), { state: 'finished', detail: '', kind: 'chat', title: 'Chat login', unread: false, pinned: false })
 })
 
-test("a row marks only what sets a chat apart: a glyph for a helper, and Codex in a word, never Claude", () => {
+test("a row marks only what sets a chat apart: a glyph for a helper, and Codex or OpenCode in a word, never Claude", () => {
   const claude = (name) => `claude-${name}-0000-4000-8000-000000000000`
   const codex = '019b1e2f-3a4b-7c5d-8e6f-7a8b9c0d1e2f'
-  assert.deepEqual(chatRowMarks({ threadId: claude('a'), kind: 'chat' }), { glyph: null, codex: false }, 'a Claude chat of his own carries no mark')
-  assert.deepEqual(chatRowMarks({ threadId: claude('d'), kind: 'helper' }), { glyph: 'helper', codex: false }, 'a helper has a glyph, not the word HELPER')
-  assert.deepEqual(chatRowMarks({ threadId: codex, kind: 'chat' }), { glyph: null, codex: true }, 'Codex is the exception, so it says so')
+  assert.deepEqual(chatRowMarks({ threadId: claude('a'), kind: 'chat' }), { glyph: null, agent: null }, 'a Claude chat of his own carries no mark')
+  assert.deepEqual(chatRowMarks({ threadId: claude('d'), kind: 'helper' }), { glyph: 'helper', agent: null }, 'a helper has a glyph, not the word HELPER')
+  assert.deepEqual(chatRowMarks({ threadId: codex, kind: 'chat' }), { glyph: null, agent: 'Codex' }, 'Codex is an exception, so it says so')
+  assert.deepEqual(chatRowMarks({ threadId: 'opencode-ses_d6d8a1', kind: 'chat' }), { glyph: null, agent: 'OpenCode' }, 'so is OpenCode')
 })
 
 test('Chats lists only live states: no Done group, and a chat at rest says when it finished or failed, never Ready for review or Done', () => {

@@ -66,7 +66,7 @@
           -->
           <span v-if="isMobile" class="thread-row-title-box">
             <span class="thread-row-title"><span class="thread-row-title-text"><span v-if="hasMarks" class="thread-row-tags-room" :style="{ width: `${tagsWidth}px` }" />{{ row.title }}</span></span>
-            <span v-if="hasMarks" ref="tagsRef" class="thread-row-tags" data-thread-row-tags><span v-if="glyph" class="thread-row-kind" :data-thread-kind="glyph" :title="GLYPHS_BY_KIND[glyph].title" role="img" :aria-label="GLYPHS_BY_KIND[glyph].word"><component :is="GLYPHS_BY_KIND[glyph].icon" aria-hidden="true" /></span><span v-if="codex" class="thread-row-tag" :title="CODEX_TITLE">Codex</span></span>
+            <span v-if="hasMarks" ref="tagsRef" class="thread-row-tags" data-thread-row-tags><span v-if="glyph" class="thread-row-kind" :data-thread-kind="glyph" :title="GLYPHS_BY_KIND[glyph].title" role="img" :aria-label="GLYPHS_BY_KIND[glyph].word"><component :is="GLYPHS_BY_KIND[glyph].icon" aria-hidden="true" /></span><span v-if="agentTag" class="thread-row-tag" :title="`${agentTag} chat`">{{ agentTag }}</span></span>
           </span>
           <span v-else class="thread-row-title">{{ row.title }}</span>
           <!-- A pinned chat listed under Needs you or Running, or in the desktop sidebar's short list, says it is pinned. -->
@@ -81,7 +81,7 @@
           </span>
           <template v-if="!isMobile">
             <span v-if="glyph" class="thread-row-kind" :data-thread-kind="glyph" :title="GLYPHS_BY_KIND[glyph].title" role="img" :aria-label="GLYPHS_BY_KIND[glyph].word"><component :is="GLYPHS_BY_KIND[glyph].icon" aria-hidden="true" /></span>
-            <span v-if="codex" class="thread-row-tag" :title="CODEX_TITLE">Codex</span>
+            <span v-if="agentTag" class="thread-row-tag" :title="`${agentTag} chat`">{{ agentTag }}</span>
           </template>
         </span>
       </button>
@@ -232,12 +232,11 @@ const LIVE_STATES: ReadonlySet<ChatRowState> = new Set(['needs_ok', 'needs_answe
 const GLYPHS_BY_KIND: Record<ChatRowGlyph, { icon: Component; word: string; title: string }> = {
   helper: { icon: Bot, word: 'Helper', title: 'A helper of another chat' },
 }
-const CODEX_TITLE = 'Codex chat'
 
 const marks = computed(() => chatRowMarks(props.row))
 const glyph = computed(() => marks.value.glyph)
-const codex = computed(() => marks.value.codex)
-const hasMarks = computed(() => glyph.value !== null || codex.value)
+const agentTag = computed(() => marks.value.agent)
+const hasMarks = computed(() => glyph.value !== null || agentTag.value !== null)
 
 /** Read aloud as "Ship the payments cache, Needs input: Run the tests, payments-api". */
 const accessibleName = computed(() => [
@@ -247,7 +246,7 @@ const accessibleName = computed(() => [
   [props.line.state, props.line.detail].filter(Boolean).join(': '),
   props.where,
   glyph.value ? GLYPHS_BY_KIND[glyph.value].word : '',
-  codex.value ? 'Codex' : '',
+  agentTag.value ?? '',
 ].filter(Boolean).join(', '))
 
 const tooltip = computed(() => {
@@ -261,7 +260,7 @@ const tagsWidth = ref(0)
 function measureTags(): void {
   tagsWidth.value = tagsRef.value?.offsetWidth ?? 0
 }
-watch([tagsRef, glyph, codex], () => void nextTick(measureTags), { flush: 'post' })
+watch([tagsRef, glyph, agentTag], () => void nextTick(measureTags), { flush: 'post' })
 onMounted(() => { void document.fonts?.ready.then(measureTags) })
 
 const canSwipe = computed(() => isMobile.value && props.actions && !props.renaming)

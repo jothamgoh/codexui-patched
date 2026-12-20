@@ -79,6 +79,8 @@ export type UiThread = UiThreadSource & {
   hasBackgroundTasks?: boolean
   /** A Claude chat stopped at a usage limit, which goes on by itself once usage is back. */
   needsLimitContinuation?: boolean
+  /** An OpenCode chat's spend so far, in US dollars; 0 on a free model. Not set for Codex or Claude. */
+  costUsd?: number
 }
 
 export type CommandExecutionData = {

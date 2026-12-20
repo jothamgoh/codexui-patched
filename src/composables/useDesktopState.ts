@@ -94,7 +94,8 @@ import {
   OPEN_CHAT_CONTEXT_KEY, THREAD_MESSAGES_KEY, insertTurnSummaryMessages, readCodexPlanUpdate, sortMessagesByOrder,
   type CodexPlanUpdate, type OpenChatContext,
 } from '../utils/conversationMessages'
-import { providerForModelId, providerForThreadId, type ChatProvider } from '../utils/chatProvider'
+import { effortTitle, isOpenCodeThreadId, providerForModelId, providerForThreadId, type ChatProvider } from '../utils/chatProvider'
+import { latestCostUsd } from '../utils/chatCost'
 import { readTurnContinuation } from '../utils/turnContinuation'
 import { isSilentReply } from '../utils/silentReplies'
 import { isSilentCompletion, turnAlerts } from '../utils/turnAlerts'
@@ -1311,6 +1312,8 @@ export function useDesktopState() {
   const threadTokenUsageByThreadId = ref<Record<string, UiThreadTokenUsage>>({})
   const backgroundTasksByThreadId = ref<Record<string, UiBackgroundTask[]>>({})
   const limitContinuationByThreadId = ref<Record<string, true>>({})
+  /** OpenCode chats' spend so far, from their pages and token-usage updates. */
+  const costUsdByThreadId = ref<Record<string, number>>({})
   const activeTurnIdByThreadId = ref<Record<string, string>>(persistedRuntimeState.activeTurnIdByThreadId)
   const pendingServerRequestsByThreadId = ref<Record<string, UiServerRequest[]>>({})
 
@@ -1508,7 +1511,7 @@ export function useDesktopState() {
   function reasoningEffortForModel(modelId: string, requested: ReasoningEffort | ''): ReasoningEffort | '' {
     const model = availableModels.value.find((candidate) => candidate.id === modelId)
     if (!model) return requested
-    if (model.reasoningEfforts.length === 0) return model.provider === 'anthropic' ? '' : requested
+    if (model.reasoningEfforts.length === 0) return model.provider === 'openai' ? requested : ''
     if (requested && model.reasoningEfforts.includes(requested)) return requested
     return model.defaultReasoningEffort || model.reasoningEfforts[0] || ''
   }
@@ -1620,7 +1623,7 @@ export function useDesktopState() {
       return
     }
     const selectedModel = availableModels.value.find((model) => model.id === selectedModelId.value)
-    if (selectedModel && (selectedModel.reasoningEfforts.length > 0 || selectedModel.provider === 'anthropic') && (
+    if (selectedModel && (selectedModel.reasoningEfforts.length > 0 || selectedModel.provider !== 'openai') && (
       (!effort && selectedModel.reasoningEfforts.length > 0) ||
       (effort && !selectedModel.reasoningEfforts.includes(effort))
     )) return
@@ -1677,7 +1680,7 @@ export function useDesktopState() {
     const model = availableModels.value.find((candidate) => candidate.id === modelId.trim())
     const modelLabel = model?.label || modelId.trim() || 'default'
     const effortLabel = effort || 'default'
-    return [`Model: ${modelLabel}`, `${model?.provider === 'anthropic' ? 'Effort' : 'Thinking'}: ${effortLabel}`]
+    return [`Model: ${modelLabel}`, `${effortTitle(model?.provider)}: ${effortLabel}`]
   }
 
   async function refreshModelPreferences(): Promise<void> {
@@ -1797,9 +1800,16 @@ export function useDesktopState() {
       : omitKey(limitContinuationByThreadId.value, threadId)
   }
 
+  function setCostUsdForThread(threadId: string, costUsd: number): void {
+    const next = latestCostUsd(costUsdByThreadId.value[threadId], costUsd)
+    if (next === null || costUsdByThreadId.value[threadId] === next) return
+    costUsdByThreadId.value = { ...costUsdByThreadId.value, [threadId]: next }
+  }
+
   function applyPageThreadSource(threadId: string, page: ThreadMessagePage): void {
     setBackgroundTasksForThread(threadId, page.backgroundTasks)
     setLimitContinuationForThread(threadId, page.needsLimitContinuation)
+    if (page.costUsd !== null) setCostUsdForThread(threadId, page.costUsd)
     if (page.threadSource?.threadId === threadId && rememberThreadSource(threadId, page.threadSource)) applyThreadFlags()
   }
 
@@ -3777,6 +3787,8 @@ export function useDesktopState() {
       if (threadId && normalizedUsage) {
         setThreadTokenUsageForState(threadId, normalizedUsage)
       }
+      const costUsd = params?.costUsd
+      if (threadId && typeof costUsd === 'number' && Number.isFinite(costUsd)) setCostUsdForThread(threadId, costUsd)
     }
 
     if (notification.method === 'thread/backgroundTasks/updated') {
@@ -5485,6 +5497,12 @@ export function useDesktopState() {
   const selectedThreadNeedsLimitContinuation = computed(
     () => limitContinuationByThreadId.value[selectedThreadId.value] === true,
   )
+  /** The open OpenCode chat's spend so far in US dollars; null for Codex and Claude chats. */
+  const selectedThreadCostUsd = computed<number | null>(() => {
+    const threadId = selectedThreadId.value
+    if (!isOpenCodeThreadId(threadId)) return null
+    return latestCostUsd(selectedThread.value?.costUsd, costUsdByThreadId.value[threadId])
+  })
 
   async function continueSelectedThreadAfterLimit(): Promise<void> {
     await sendMessageToSelectedThread(LIMIT_CONTINUE_TEXT)
@@ -5554,6 +5572,7 @@ export function useDesktopState() {
     selectedThread,
     selectedThreadGoal,
     selectedThreadTokenUsage,
+    selectedThreadCostUsd,
     selectedThreadScrollState,
     selectedThreadServerRequests,
     pendingServerRequests,

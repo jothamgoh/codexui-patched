@@ -500,6 +500,7 @@
                   :skills="installedSkills"
                   :threads="composerThreadMentions"
                   :thread-token-usage="composerThreadTokenUsage"
+                  :cost-usd="composerCostUsd"
                   :show-context-usage="true"
                   :goal="selectedThreadGoal"
                   :turn-activity-label="composerTurnActivityLabel"
@@ -538,7 +539,7 @@
   />
   <InboxCardSheet :threads="notificationThreads" @open-chat="onSelectThread" />
   <ChatPip :pip="shownPip" @open="openPip" @dismiss="chatPip.dismiss" />
-  <SettingsSheet @open-accounts="openAccountsFromSettings">
+  <SettingsSheet @open-accounts="openAccountsFromSettings" @providers-changed="onProvidersChanged">
     <template #general>
       <AppearanceSetting :model-value="themePreference" @update:model-value="setThemePreference" />
       <UiFontSizeControl :model-value="uiFontSize" @update:model-value="setUiFontSize" />
@@ -676,7 +677,7 @@ import { useWebPushNotifications } from './composables/useWebPushNotifications'
 import Button from './components/ui/button/Button.vue'
 import ChatSearchDialog from './components/content/ChatSearchDialog.vue'
 import UnifiedProviderStatus from './components/content/UnifiedProviderStatus.vue'
-import { isClaudeThreadId, providerForModelId, providerForThreadId, type ChatProvider } from './utils/chatProvider'
+import { providerForModelId, providerForThreadId, type ChatProvider } from './utils/chatProvider'
 import AppearanceSetting from './components/content/AppearanceSetting.vue'
 import UiFontSizeControl from './components/content/UiFontSizeControl.vue'
 import SpeedSettingControl from './components/content/SpeedSettingControl.vue'
@@ -741,6 +742,7 @@ const {
   selectedThread,
   selectedThreadGoal,
   selectedThreadTokenUsage,
+  selectedThreadCostUsd,
   selectedThreadScrollState,
   selectedThreadServerRequests,
   pendingServerRequests,
@@ -1324,8 +1326,9 @@ const chatsShowing = computed(() => (isMobile.value ? isChatsRoute.value : !isSi
 const macHealth = useProviderHealth({
   open: chatsShowing,
   inUse: computed(() => ({
-    claude: notificationThreads.value.some((thread) => isClaudeThreadId(thread.id)),
-    codex: notificationThreads.value.some((thread) => !isClaudeThreadId(thread.id)),
+    claude: notificationThreads.value.some((thread) => providerForThreadId(thread.id) === 'anthropic'),
+    codex: notificationThreads.value.some((thread) => providerForThreadId(thread.id) === 'openai'),
+    opencode: notificationThreads.value.some((thread) => providerForThreadId(thread.id) === 'opencode'),
   })),
 })
 const tabDots = computed(() => {
@@ -1472,11 +1475,12 @@ const composerTurnActivityLabel = computed(() => liveOverlay.value?.activityLabe
 const composerThreadContextId = computed(() => (isNewChatRoute.value ? '__new-thread__' : selectedThreadId.value))
 const composerBackgroundTasks = computed(() => (isNewChatRoute.value ? [] : selectedThreadBackgroundTasks.value))
 const composerThreadTokenUsage = computed(() => (isNewChatRoute.value ? null : selectedThreadTokenUsage.value))
+const composerCostUsd = computed(() => (isNewChatRoute.value ? null : selectedThreadCostUsd.value))
 const composerCwd = computed(() => {
   if (isNewChatRoute.value) return newThreadCwd.value.trim()
   return selectedThread.value?.cwd?.trim() ?? ''
 })
-// A chat keeps its provider: Codex chats offer Codex models, Claude chats Claude models.
+// A chat keeps its provider: Codex chats offer Codex models, Claude chats Claude models, OpenCode chats OpenCode models.
 const composerProvider = computed<ChatProvider>(() => (isNewChatRoute.value || !selectedThreadId.value)
   ? providerForModelId(selectedModelId.value, availableModels.value)
   : providerForThreadId(selectedThreadId.value))

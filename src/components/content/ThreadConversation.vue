@@ -370,7 +370,7 @@
             <ApprovalCard
               v-if="isApprovalRequest(request)"
               :request="request"
-              :agent-name="isClaudeThreadId(request.threadId) ? 'Claude' : 'Codex'"
+              :agent-name="agentNameForThreadId(request.threadId)"
               :command="requestCommand(request)"
               :description="requestCommandDescription(request)"
               @respond="onRespondApproval(request.id, $event)"
@@ -475,7 +475,7 @@
           <ApprovalCard
             v-else-if="isApprovalRequest(request)"
             :request="request"
-            :agent-name="isClaudeThreadId(request.threadId) ? 'Claude' : 'Codex'"
+            :agent-name="agentNameForThreadId(request.threadId)"
             :command="requestCommand(request)"
             :description="requestCommandDescription(request)"
             @respond="onRespondApproval(request.id, $event)"
@@ -957,7 +957,7 @@ import { taskBriefView } from './chat/taskBrief'
 import { fileLinkFromClick } from './chat/appLinks'
 import { fetchChatMade } from '../../api/madeFiles'
 import type { MadeItem } from '../../types/made'
-import { isClaudeThreadId } from '../../utils/chatProvider'
+import { agentNameForThreadId } from '../../utils/chatProvider'
 import { plainErrorText } from '../../utils/plainErrors'
 import MessageMenuSheet from './chat/MessageMenuSheet.vue'
 import { replyQuote, useMessageMenu } from './chat/useMessageMenu'
@@ -1422,7 +1422,7 @@ function requestQuickReplies(request: UiServerRequest) {
 }
 
 function waitNoteFor(request: UiServerRequest): string {
-  return requestWaitNote(request.params, isClaudeThreadId(request.threadId) ? 'Claude' : 'Codex')
+  return requestWaitNote(request.params, agentNameForThreadId(request.threadId))
 }
 
 function answerRequestQuickly(request: UiServerRequest, answer: string): void {
@@ -1622,7 +1622,7 @@ async function openReviewForFile(file: ChangedFile): Promise<void> {
   // Let the details sheet close before the review dialog opens.
   window.setTimeout(() => reviewCards.get(file.messageId)?.openReview(file.path), 200)
 }
-const agentName = computed(() => isClaudeThreadId(props.activeThreadId) ? 'Claude' : 'Codex')
+const agentName = computed(() => agentNameForThreadId(props.activeThreadId))
 
 const turnTimes = computed(() => turnTimesFrom(sourceMessages.value))
 /** The channel whose chat this is: each check-in's reply opens with a greeting under its drawing. */

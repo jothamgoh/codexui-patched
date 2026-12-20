@@ -2,12 +2,12 @@ import type { ProviderStatuses } from '../api/providerAccounts'
 import type { ClaudeAccountPool } from '../types/claudeAccounts'
 
 /**
- * Whether Codex and Claude can run chats, the way Duet shows its computers ("mac-mini · On").
+ * Whether Codex, Claude and OpenCode can run chats, the way Duet shows its computers ("mac-mini · On").
  * The inbox only speaks up when something is wrong: all is well says nothing.
  */
 
 export type ProviderHealthProblem = {
-  provider: 'claude' | 'codex'
+  provider: 'claude' | 'codex' | 'opencode'
   /** What is wrong, as the card's first line. */
   title: string
   /** Why, in one sentence without its full stop; '' when there is nothing to add. */
@@ -20,7 +20,7 @@ export type ProviderHealthInput = {
   /** GET /codex-api/providers/claude/accounts; null until it has answered. */
   accounts: ClaudeAccountPool | null
   /** The providers Jo has chats with: one he never set up is not a problem. */
-  inUse: { claude: boolean; codex: boolean }
+  inUse: { claude: boolean; codex: boolean; opencode?: boolean }
 }
 
 const MAX_DETAIL_LENGTH = 160
@@ -55,6 +55,14 @@ export function providerHealthProblems(input: ProviderHealthInput): ProviderHeal
     problems.push(codex.notice
       ? { provider: 'codex', title: 'Codex is unreachable', detail: firstSentence(codex.notice) }
       : { provider: 'codex', title: "Codex isn't signed in", detail: '' })
+  }
+  const opencode = statuses.opencode
+  if (inUse.opencode && opencode && !opencode.connected) {
+    problems.push({
+      provider: 'opencode',
+      title: "OpenCode isn't running",
+      detail: opencode.notice ? firstSentence(opencode.notice) : 'Open the OpenCode app on this Mac',
+    })
   }
   return problems
 }

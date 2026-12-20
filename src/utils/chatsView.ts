@@ -1,5 +1,5 @@
 import type { UiProjectGroup, UiThread } from '../types/codex'
-import { isClaudeThreadId } from './chatProvider'
+import { agentNameForThreadId, type AgentName } from './chatProvider'
 import {
   activityThreadTitle,
   chatStatusReader,
@@ -281,11 +281,12 @@ export type ChatRowGlyph = Exclude<ChatRowKind, 'chat'>
 
 /**
  * What a Chats row says of the kind of chat it is. Only what sets a chat apart is marked, as Duet's
- * rows carry no tags: a helper has a small glyph (`glyph`), and a Codex chat says Codex in a word
- * (`codex`), since chats are Claude's unless they say otherwise.
+ * rows carry no tags: a helper has a small glyph (`glyph`), and a Codex or OpenCode chat says so in
+ * a word (`agent`), since chats are Claude's unless they say otherwise.
  */
-export function chatRowMarks(row: Pick<ChatRow, 'threadId' | 'kind'>): { glyph: ChatRowGlyph | null; codex: boolean } {
-  return { glyph: row.kind === 'chat' ? null : row.kind, codex: !isClaudeThreadId(row.threadId) }
+export function chatRowMarks(row: Pick<ChatRow, 'threadId' | 'kind'>): { glyph: ChatRowGlyph | null; agent: Exclude<AgentName, 'Claude'> | null } {
+  const agent = agentNameForThreadId(row.threadId)
+  return { glyph: row.kind === 'chat' ? null : row.kind, agent: agent === 'Claude' ? null : agent }
 }
 
 export type ChatRowLine = { state: string; tone: InboxTone; detail: string }

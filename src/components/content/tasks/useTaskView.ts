@@ -7,6 +7,7 @@ import { useTaskStates } from '../../../composables/useTaskStates'
 import { useTodos } from '../../../composables/useTodos'
 import type { UiThread } from '../../../types/codex'
 import { chatResourceView, resourcesListChat, todoResources } from '../../../utils/inboxTasks'
+import { agentNameForThreadId } from '../../../utils/chatProvider'
 import type { InboxTone } from '../../../utils/notificationActivity'
 import { displayFolderPath } from '../../../utils/phoneChrome'
 import { linkFallbackLabel } from '../../../utils/taskLinks'
@@ -53,7 +54,7 @@ export function useTaskView(todoId: Readonly<Ref<string | null>>, options: { thr
     if (!item?.threadId) return null
     const row = taskStates?.rowsById.value.get(item.id)
     const state = row ? { label: row.stateLabel, state: row.state, tone: TASK_STATE_TONES[row.state], update: row.update } : { label: TASK_STATE_NAMES.idle, state: 'idle' as const, tone: 'quiet' as const, update: '' }
-    return { ...state, agent: item.threadId.startsWith('claude-') ? 'Claude' : 'Codex' }
+    return { ...state, agent: agentNameForThreadId(item.threadId) }
   })
 
   const timeZone = computed(() => schedules.snapshot.value?.timeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone)

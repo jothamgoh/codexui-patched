@@ -1,7 +1,7 @@
 <template>
   <form class="thread-composer" ref="composerRootRef" :class="{ 'is-duet': isPhone, 'is-card': !isPhone }" @submit.prevent>
     <ComposerSettingsChips
-      v-if="isPhone && settingsLayout.chips && (modelChoiceOptions.length > 0 || effortChoiceOptions.length > 0 || contextUsageChip)"
+      v-if="isPhone && settingsLayout.chips && (modelChoiceOptions.length > 0 || effortChoiceOptions.length > 0 || contextUsageChip || costText)"
       :model-options="modelChoiceOptions"
       :selected-model="selectedModel"
       :model-disabled="modelPickerDisabled"
@@ -10,6 +10,7 @@
       :effort-title="reasoningPlaceholder"
       :effort-disabled="effortPickerDisabled"
       :context="contextUsageChip"
+      :cost="costText"
       @update:model="onModelSelect"
       @update:effort="onReasoningEffortSelect"
     />
@@ -478,6 +479,12 @@
           </span>
           <span v-if="contextUsageChip.percentText" class="thread-composer-context-usage-text" aria-hidden="true">{{ contextUsageChip.percentText }}</span>
         </div>
+        <span
+          v-if="costText && !isPhone && settingsLayout.chips"
+          class="thread-composer-cost"
+          :aria-label="`Cost so far: ${costText}`"
+          title="What this chat has cost so far"
+        >{{ costText }}</span>
 
         <div class="thread-composer-actions">
           <button
@@ -637,6 +644,9 @@ import type {
 } from '../../types/codex'
 import { useDictation } from '../../composables/useDictation'
 import { useComposerDraftStore } from '../../stores/composerDrafts'
+import { effortTitle, type ChatProvider } from '../../utils/chatProvider'
+import { formatCostUsd } from '../../utils/chatCost'
+import { modelChoices } from '../../utils/modelChoices'
 import { composerActions, composerLook, composerPlaceholder, composerSettingsLayout, contextNote, REASONING_EFFORT_LABELS, shortModelLabel } from '../../utils/phoneChrome'
 import { shouldSubmitComposerWithCommandEnter } from '../../utils/composerKeyboard'
 import { SHORTCUT_PLATFORM } from '../../utils/shortcutKeys'
@@ -686,12 +696,14 @@ const props = defineProps<{
   cwd?: string
   models: string[]
   modelOptions?: AvailableModel[]
-  provider?: 'openai' | 'anthropic'
+  provider?: ChatProvider
   selectedModel: string
   selectedReasoningEffort: ReasoningEffort | ''
   skills?: SkillItem[]
   threads?: ThreadMentionParam[]
   threadTokenUsage?: UiThreadTokenUsage | null
+  /** An OpenCode chat's spend so far in US dollars, shown beside the context ring; null elsewhere. */
+  costUsd?: number | null
   showContextUsage?: boolean
   goal?: UiThreadGoal | null
   isTurnInProgress?: boolean
@@ -743,7 +755,7 @@ const isPhone = computed(() => props.phone === true)
  * "@ to mention" hint. Its skills, model and effort sit in the "+" menu.
  */
 const isCalmDesk = computed(() => !isPhone.value && props.calm === true)
-const look = computed(() => composerLook({ phone: isPhone.value, calm: props.calm === true }))
+const look = computed(() => composerLook({ phone: isPhone.value, calm: props.calm === true, skills: props.provider !== 'opencode' }))
 /** Duet's one-line pill, which stacks once the message needs more room: phones, and calm chats on wide screens. */
 const usesPill = computed(() => look.value.pill)
 const composerDraftStore = useComposerDraftStore()
@@ -838,9 +850,7 @@ const reasoningOptions = computed(() => {
   if (!model || (model.provider === 'openai' && model.reasoningEfforts.length === 0)) return allReasoningOptions
   return allReasoningOptions.filter((option) => model.reasoningEfforts.includes(option.value))
 })
-const reasoningPlaceholder = computed(() =>
-  selectedModelMetadata.value?.provider === 'anthropic' ? 'Effort' : 'Thinking',
-)
+const reasoningPlaceholder = computed(() => effortTitle(selectedModelMetadata.value?.provider ?? props.provider))
 const REASONING_DESCRIPTIONS: Record<ReasoningEffort, string> = {
   none: 'Answers without thinking first',
   minimal: 'Barely thinks before answering',
@@ -852,15 +862,7 @@ const REASONING_DESCRIPTIONS: Record<ReasoningEffort, string> = {
   ultra: 'The most thinking there is',
 }
 // The model and effort pickers, with a line of description each: sheet rows on phones, menu rows on wide screens.
-const modelChoiceOptions = computed(() => {
-  const rows = props.models.map((modelId) => {
-    const metadata = props.modelOptions?.find((model) => model.id === modelId)
-    const provider = metadata?.provider ?? (modelId.startsWith('claude-') ? 'anthropic' : 'openai')
-    return { value: modelId, label: metadata?.label || modelId, description: metadata?.description ?? '', provider }
-  })
-  const mixed = new Set(rows.map((row) => row.provider)).size > 1
-  return rows.map(({ provider, ...row }) => ({ ...row, group: mixed ? (provider === 'anthropic' ? 'Claude' : 'Codex') : '' }))
-})
+const modelChoiceOptions = computed(() => modelChoices(props.models, props.modelOptions ?? []))
 const effortChoiceOptions = computed(() => reasoningOptions.value.map((option) => ({
   ...option,
   description: REASONING_DESCRIPTIONS[option.value],
@@ -876,7 +878,8 @@ const goalSlashCommand = computed<SkillItem>(() => ({
     : 'Set a goal this chat will keep working toward',
   path: GOAL_SLASH_COMMAND_PATH,
 }))
-const skillOptions = computed<SkillItem[]>(() => [goalSlashCommand.value, ...(props.skills ?? [])])
+// OpenCode chats have no goals yet, so /goal isn't offered there.
+const skillOptions = computed<SkillItem[]>(() => [...(props.provider === 'opencode' ? [] : [goalSlashCommand.value]), ...(props.skills ?? [])])
 const selectedSkillPaths = computed(() => selectedSkills.value.map((s) => s.path))
 const selectedPluginIds = computed(() => new Set(selectedPlugins.value.map((plugin) => plugin.id)))
 const selectedThreadMentionIds = computed(() => new Set(selectedThreads.value.map((thread) => thread.id)))
@@ -891,8 +894,8 @@ const skillDropdownOptions = computed(() =>
   })),
 )
 const pluginMentionSuggestions = computed(() => {
-  // Codex plugins are not available to Claude Code chats.
-  if (props.provider === 'anthropic') return []
+  // Codex plugins are not available to Claude Code or OpenCode chats.
+  if (props.provider && props.provider !== 'openai') return []
   const query = mentionQuery.value.trim().toLocaleLowerCase()
   const matches = query
     ? installedPlugins.value.filter((plugin) =>
@@ -1057,7 +1060,9 @@ let composerResizeObserver: ResizeObserver | null = null
 const placeholderText = computed(() => {
   if (!props.activeThreadId) return 'Choose a chat to send a message'
   const name = props.placeholder?.trim() || composerPlaceholder(props.provider)
-  return look.value.mentionHint && composerWidth.value >= 560 ? `${name} · @ to mention, / for commands` : name
+  // OpenCode chats have no skills or commands, so "/" does nothing there.
+  const hint = props.provider === 'opencode' ? '@ to mention' : '@ to mention, / for commands'
+  return look.value.mentionHint && composerWidth.value >= 560 ? `${name} · ${hint}` : name
 })
 
 const contextUsage = computed(() => {
@@ -1129,6 +1134,9 @@ const contextUsageChip = computed<ComposerContextUsage | null>(() => {
   }
 })
 
+/** An OpenCode chat's cost so far, "$0.0023"; '' for a free chat and for Codex and Claude chats. */
+const costText = computed(() => formatCostUsd(props.costUsd))
+
 const settingsLayout = computed(() => composerSettingsLayout({
   calm: props.calm === true,
   contextPercent: contextUsageChip.value ? contextUsage.value?.roundedPercent ?? null : null,
@@ -1142,7 +1150,7 @@ const settingsEntry = computed<ComposerSettingsEntry | null>(() => {
   const usage = contextUsage.value
   const tone = contextUsageChip.value?.tone
   return {
-    summary: [modelLabel ? shortModelLabel(modelLabel) : '', effortLabel].filter(Boolean).join(' · ') || 'Default',
+    summary: [modelLabel ? shortModelLabel(modelLabel) : '', effortLabel, costText.value].filter(Boolean).join(' · ') || 'Default',
     disabled: effortPickerDisabled.value,
     note: settingsLayout.value.contextNote && usage ? contextNote(usage.roundedPercent) : '',
     tone: tone === 'warning' || tone === 'critical' ? tone : 'normal',
@@ -1280,7 +1288,7 @@ function cancelGoalReplacement(): void {
 
 function tryHandleGoalSlashCommand(): boolean {
   const text = draft.value.trim()
-  if (!text.startsWith('/')) return false
+  if (!text.startsWith('/') || props.provider === 'opencode') return false
   if (!GOAL_SLASH_COMMAND_PATTERN.test(text)) return false
 
   const objective = text.replace(GOAL_SLASH_COMMAND_PREFIX_PATTERN, '').trim()
@@ -2754,6 +2762,12 @@ watch(
 /* The context ring and its percentage, as in the phone's chip row. */
 .thread-composer-context-usage {
   @apply inline-flex shrink-0 items-center gap-1.5 px-1.5 text-xs tabular-nums;
+  color: var(--text-tertiary);
+}
+
+/* An OpenCode chat's cost so far, quiet beside the ring. */
+.thread-composer-cost {
+  @apply shrink-0 px-1 text-xs tabular-nums;
   color: var(--text-tertiary);
 }
 

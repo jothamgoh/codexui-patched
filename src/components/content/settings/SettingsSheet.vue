@@ -2,7 +2,7 @@
   <BottomSheet :open="open" :title="title" hide-header max-height="94dvh" width="520px" @update:open="setOpen">
     <div class="settings-sheet" data-settings-sheet>
       <header class="settings-sheet-head">
-        <button v-if="page !== 'main'" type="button" class="settings-sheet-back" aria-label="Back to Settings" @click="page = 'main'">
+        <button v-if="page !== 'main'" type="button" class="settings-sheet-back" :aria-label="page === 'opencodeProvider' ? 'Back to Model providers' : 'Back to Settings'" @click="goBack">
           <ArrowLeft aria-hidden="true" />
         </button>
         <span v-else class="settings-sheet-back is-empty" aria-hidden="true" />
@@ -30,6 +30,20 @@
             <SettingsRow kind="link" :icon="ShieldCheck" title="What Claude can do without asking" :value="rulesWords" @open="page = 'standingRules'" />
           </div>
         </section>
+        <section v-if="openCodeStatus" class="settings-section" aria-labelledby="settings-opencode-title">
+          <p id="settings-opencode-title" class="settings-label">OpenCode</p>
+          <div class="settings-group">
+            <SettingsRow
+              kind="link"
+              :icon="Boxes"
+              title="Model providers"
+              :description="openCodeLine"
+              :value="openCodeStatus.connected ? '' : 'Not running'"
+              :tone="openCodeStatus.connected ? '' : 'attention'"
+              @open="page = 'opencode'"
+            />
+          </div>
+        </section>
         <NotificationSettings @open="page = $event" />
         <VoiceSettings />
         <section class="settings-section" aria-labelledby="settings-general-title">
@@ -41,6 +55,8 @@
       </div>
       <QuietHoursPage v-else-if="page === 'quietHours'" class="settings-sheet-page" />
       <StandingRulesPage v-else-if="page === 'standingRules'" class="settings-sheet-page" />
+      <OpenCodeProvidersPage v-else-if="page === 'opencode'" class="settings-sheet-page" @open="openProvider" />
+      <OpenCodeProviderPage v-else-if="page === 'opencodeProvider'" class="settings-sheet-page" @changed="onProvidersChanged" />
       <MorningBriefSettings v-else class="settings-sheet-page" />
     </div>
   </BottomSheet>
@@ -48,30 +64,36 @@
 
 <script setup lang="ts">
 import { computed, watch } from 'vue'
-import { ArrowLeft, ChevronRight, ShieldCheck, UserRound } from '@lucide/vue'
+import { ArrowLeft, Boxes, ChevronRight, ShieldCheck, UserRound } from '@lucide/vue'
 import BottomSheet from '@/components/ui/sheet/BottomSheet.vue'
 import { refreshNotificationSettings } from '../../../composables/useNotificationSettings'
-import { refreshProviderHealth, useAccountIdentity } from '../../../composables/useProviderHealth'
+import { useOpenCodeProviders } from '../../../composables/useOpenCodeProviders'
+import { refreshProviderHealth, useAccountIdentity, useOpenCodeStatus } from '../../../composables/useProviderHealth'
 import { useSettingsSheet, type SettingsPage } from '../../../composables/useSettingsSheet'
 import { useStandingRules } from '../../../composables/useStandingRules'
 import { useWebPushNotifications } from '../../../composables/useWebPushNotifications'
 import MorningBriefSettings from './MorningBriefSettings.vue'
 import NotificationSettings from './NotificationSettings.vue'
+import OpenCodeProviderPage from './OpenCodeProviderPage.vue'
+import OpenCodeProvidersPage from './OpenCodeProvidersPage.vue'
 import QuietHoursPage from './QuietHoursPage.vue'
 import SettingsRow from './SettingsRow.vue'
 import StandingRulesPage from './StandingRulesPage.vue'
+import { providerNames } from '../../../utils/opencodeIntegrations'
 import VoiceSettings from './VoiceSettings.vue'
 import './settings.css'
 
 /**
  * Settings, as Claude Duet shows them from the round button with Jo's initial: who is signed in,
- * what Claude can do without asking (his standing rules, on a page of its own), Notifications (with
- * Quiet hours and the Morning brief on pages of their own), voice commands, and the app's own
- * settings, which App passes in as `general`. A sheet on a phone, a dialog on a wider screen.
+ * what Claude can do without asking (his standing rules, on a page of its own), OpenCode's model
+ * providers (a list, and a page for each), Notifications (with Quiet hours and the Morning brief on
+ * pages of their own), voice commands, and the app's own settings, which App passes in as `general`. A sheet on a phone, a dialog on a wider screen.
  */
 const emit = defineEmits<{
   /** "Accounts and usage": the accounts card, where Codex and Claude sign in. */
   (event: 'openAccounts'): void
+  /** An OpenCode provider was connected, switched or removed: its models come and go. */
+  (event: 'providersChanged'): void
 }>()
 
 const { open, page } = useSettingsSheet()
@@ -79,8 +101,8 @@ const { email, initial } = useAccountIdentity()
 const { initializeWebPushNotifications } = useWebPushNotifications()
 const { standingRules, refresh: refreshStandingRules } = useStandingRules()
 
-const TITLES: Record<SettingsPage, string> = { main: 'Settings', quietHours: 'Quiet hours', morningBrief: 'Morning brief', standingRules: 'Without asking' }
-const title = computed(() => TITLES[page.value])
+const TITLES: Record<SettingsPage, string> = { main: 'Settings', quietHours: 'Quiet hours', morningBrief: 'Morning brief', standingRules: 'Without asking', opencode: 'Model providers', opencodeProvider: 'Provider' }
+const title = computed(() => (page.value === 'opencodeProvider' ? openIntegration.value?.name : '') || TITLES[page.value])
 
 /** "3 rules", "1 rule" or "None"; nothing while they load. */
 const rulesWords = computed(() => {
@@ -89,6 +111,30 @@ const rulesWords = computed(() => {
   if (count === 0) return 'None'
   return `${String(count)} ${count === 1 ? 'rule' : 'rules'}`
 })
+
+const openCodeStatus = useOpenCodeStatus()
+const { openId, openIntegration } = useOpenCodeProviders()
+/** "DeepSeek and OpenRouter", or what to do when none is connected or OpenCode isn't running. */
+const openCodeLine = computed(() => {
+  const status = openCodeStatus.value
+  if (!status) return ''
+  if (!status.connected) return 'Open the OpenCode app on this Mac to use OpenCode chats'
+  return providerNames(status.providers) || 'Connect one to use its models'
+})
+
+function openProvider(integrationId: string): void {
+  openId.value = integrationId
+  page.value = 'opencodeProvider'
+}
+
+function goBack(): void {
+  page.value = page.value === 'opencodeProvider' ? 'opencode' : 'main'
+}
+
+function onProvidersChanged(): void {
+  void refreshProviderHealth(true)
+  emit('providersChanged')
+}
 
 function setOpen(value: boolean): void {
   open.value = value

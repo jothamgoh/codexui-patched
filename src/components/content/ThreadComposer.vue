@@ -755,7 +755,7 @@ const isPhone = computed(() => props.phone === true)
  * "@ to mention" hint. Its skills, model and effort sit in the "+" menu.
  */
 const isCalmDesk = computed(() => !isPhone.value && props.calm === true)
-const look = computed(() => composerLook({ phone: isPhone.value, calm: props.calm === true }))
+const look = computed(() => composerLook({ phone: isPhone.value, calm: props.calm === true, skills: props.provider !== 'opencode' }))
 /** Duet's one-line pill, which stacks once the message needs more room: phones, and calm chats on wide screens. */
 const usesPill = computed(() => look.value.pill)
 const composerDraftStore = useComposerDraftStore()
@@ -1060,7 +1060,9 @@ let composerResizeObserver: ResizeObserver | null = null
 const placeholderText = computed(() => {
   if (!props.activeThreadId) return 'Choose a chat to send a message'
   const name = props.placeholder?.trim() || composerPlaceholder(props.provider)
-  return look.value.mentionHint && composerWidth.value >= 560 ? `${name} · @ to mention, / for commands` : name
+  // OpenCode chats have no skills or commands, so "/" does nothing there.
+  const hint = props.provider === 'opencode' ? '@ to mention' : '@ to mention, / for commands'
+  return look.value.mentionHint && composerWidth.value >= 560 ? `${name} · ${hint}` : name
 })
 
 const contextUsage = computed(() => {

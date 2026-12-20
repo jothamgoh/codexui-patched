@@ -75,6 +75,7 @@ test("a wide screen gives a channel's or a task's chat Duet's calm pill, without
   assert.deepEqual(composerLook({ phone: false, calm: false }), { pill: false, skillsChip: true, mentionHint: true }, 'a coding chat keeps its chips and the hint')
   assert.deepEqual(composerLook({ phone: true, calm: true }), { pill: true, skillsChip: false, mentionHint: false })
   assert.deepEqual(composerLook({ phone: true, calm: false }), { pill: true, skillsChip: false, mentionHint: false }, 'a phone always has the pill')
+  assert.deepEqual(composerLook({ phone: false, calm: false, skills: false }), { pill: false, skillsChip: false, mentionHint: true }, 'an OpenCode chat has no skills to pick')
   assert.match(threadComposerSource, /v-if="look\.skillsChip"/, 'the Skills chip follows the look')
   assert.match(threadComposerSource, /look\.value\.mentionHint && composerWidth\.value >= 560/, 'so does the hint')
 })
@@ -82,6 +83,7 @@ test("a wide screen gives a channel's or a task's chat Duet's calm pill, without
 test('the phone placeholder names the agent of the chosen model', () => {
   assert.equal(composerPlaceholder('anthropic'), 'Message Claude')
   assert.equal(composerPlaceholder('openai'), 'Message Codex')
+  assert.equal(composerPlaceholder('opencode'), 'Message OpenCode')
 })
 
 test('the phone composer shows Send only with something to send, and Stop while a turn runs', () => {

@@ -90,11 +90,12 @@ export type ComposerLook = {
 /**
  * How the composer looks. A phone always has Duet's calm pill. A wide screen gives a calm chat
  * (isCalmChat: a channel's or a task's own chat) the same pill, as Duet's desktop does, without
- * the Skills chip or the "@" hint; every other chat keeps the card with its chips and the hint.
+ * the Skills chip or the "@" hint; every other chat keeps the card with its chips and the hint. A
+ * chat whose agent has no skills (OpenCode, `skills: false`) has no Skills chip anywhere.
  */
-export function composerLook(chat: { phone: boolean; calm: boolean }): ComposerLook {
+export function composerLook(chat: { phone: boolean; calm: boolean; skills?: boolean }): ComposerLook {
   if (chat.phone) return { pill: true, skillsChip: false, mentionHint: false }
-  return chat.calm ? { pill: true, skillsChip: false, mentionHint: false } : { pill: false, skillsChip: true, mentionHint: true }
+  return chat.calm ? { pill: true, skillsChip: false, mentionHint: false } : { pill: false, skillsChip: chat.skills !== false, mentionHint: true }
 }
 
 /** The note a calm chat's "+" sheet shows once its context fills up: how full, and what happens next. */

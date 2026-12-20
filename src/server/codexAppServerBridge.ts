@@ -47,6 +47,7 @@ import {
 } from './reviewPatch'
 import { ReviewMutationConflictError, ReviewMutationGate } from './reviewMutationGate'
 import { BackendRouter } from './backendRouter'
+import { ChatCondenser } from './chatCondenser'
 import { ClaudeBackend, isClaudeModelId, isClaudeThreadId } from './claudeBackend'
 import { OpenCodeBackend } from './opencodeBackend'
 import { isOpenCodeThreadId } from './opencodeTranscript'
@@ -1976,7 +1977,17 @@ function getSharedBridgeState(): SharedBridgeState {
     quietHoursChanged: () => checkIns.quietHoursChanged(),
     useQuietHours: (quietHours) => { awaySummary.take = () => quietHours.takeAwaySummary() },
   }
-  // First of all listeners: a scheduled run's reply gets its tag (codexuiRun) before anyone reads it.
+  // After each reply, a channel's chat whose context passed the set point condenses at once. Before
+  // every other listener, since it marks a Codex chat's condense reply (codexuiCondense) for them.
+  const condenser = new ChatCondenser({
+    chatKind: async (threadId) => ((await channelStore.forChat(threadId)) ? 'channel' : 'other'),
+    settings: () => proactiveSettingsStore.read(),
+    waitingOnUser: (threadId) => chatBackends.listPendingServerRequests().some((request) => readNestedString(request.params, 'threadId') === threadId),
+    paused: (threadId) => isClaudeThreadId(threadId) && claude.needsLimitContinuation(threadId),
+    rpc: (method, params) => chatBackends.rpc(method, params),
+  })
+  chatBackends.onNotification((notification) => condenser.handleNotification(notification))
+  // Then a scheduled run's reply gets its tag (codexuiRun) before anyone else reads it.
   claude.onNotification((notification) => scheduler.handleNotification(notification))
   appServer.onNotification((notification) => scheduler.handleNotification(notification))
   // Before the alerts too: a task chat's reply that wrote the task's line alerts with it (codexuiTaskLine).

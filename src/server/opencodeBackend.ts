@@ -144,6 +144,8 @@ export class OpenCodeBackend {
   private streamAbort: AbortController | null = null
   private streamTimer: NodeJS.Timeout | null = null
   private reconnectMs = RECONNECT_MIN_MS
+  /** The stream's end was logged: CodexUI always listens, so an OpenCode that stays away is logged once. */
+  private streamEndLogged = false
   private disposed = false
   private statusCache: { at: number; value: OpenCodeProviderStatus } | null = null
   private modelsCache: { at: number; value: Record<string, unknown>[] } | null = null
@@ -225,10 +227,12 @@ export class OpenCodeBackend {
           const next = await iterator.next()
           if (next.done || abort.signal.aborted) break
           this.reconnectMs = RECONNECT_MIN_MS
+          this.streamEndLogged = false
           this.handleEvent(next.value)
         }
       } catch (error) {
-        if (!abort.signal.aborted) console.warn('[opencode-backend] Event stream ended:', errorMessage(error, 'unknown error'))
+        if (!abort.signal.aborted && !this.streamEndLogged) console.warn('[opencode-backend] Event stream ended; trying again until OpenCode is back:', errorMessage(error, 'unknown error'))
+        this.streamEndLogged = true
       } finally {
         if (this.streamAbort === abort) {
           this.streamAbort = null

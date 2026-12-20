@@ -57,6 +57,18 @@ const flush = async () => {
   for (let i = 0; i < 20; i += 1) await new Promise((resolve) => setImmediate(resolve))
 }
 
+/** Waits until `condition` holds, up to 3 s: a slow machine (CI) takes longer than a few ticks. */
+const until = async (condition, ms = 3_000) => {
+  const end = Date.now() + ms
+  while (!(await condition()) && Date.now() < end) await new Promise((resolve) => setTimeout(resolve, 5))
+}
+
+/** Gives a wrong delivery time to happen before checking it didn't. */
+const settle = async () => {
+  await flush()
+  await new Promise((resolve) => setTimeout(resolve, 50))
+}
+
 /** A reply's end as an agent reports it: stopped at a usage limit, or finished. */
 const ended = (threadId, { limit = false, id = 'turn-x' } = {}) => ({
   method: 'turn/completed',
@@ -254,7 +266,8 @@ test('a Claude chat paused at its limit is covered too, and never goes on by its
   const { covers, make, world, channel, read } = await setUp(t, { mainModel: 'claude-default' })
   world.paused.add(MAIN)
   covers.handleNotification({ method: 'thread/limitContinuation/updated', params: { threadId: MAIN, needed: true } })
-  for (let i = 0; i < 20 && world.started.length === 0; i += 1) await new Promise((resolve) => setTimeout(resolve, 5))
+  // The paused chat is released right after the backup starts.
+  await until(() => world.started.length > 0 && world.released.length > 0)
   assert.equal(world.started.length, 1, 'heard from the pause itself, once it settled')
   assert.equal(world.started[0].model, FLASH)
   assert.deepEqual(world.released, [MAIN])
@@ -297,19 +310,19 @@ test('mail for the chat that ran out waits while the backup takes over, then rea
   covers.options.history = { readChats: async (ids) => { await stalled; return reads(ids) } }
   runOut(covers, world)
   const weighing = covers.weigh(channel.id)
-  for (let i = 0; i < 20 && !covers.isChanging(MAIN); i += 1) await flush()
+  await until(() => covers.isChanging(MAIN))
   assert.equal(covers.isChanging(MAIN), true)
   mailbox.wake(MAIN)
-  await flush()
+  await settle()
   assert.deepEqual(turns, [], 'nothing reaches the chat going off duty')
 
   readHistory()
   await weighing
-  await flush()
+  await until(() => turns.length > 0)
   const backup = world.started[0].threadId
   assert.deepEqual(turns, [backup], 'the note reaches the backup, once')
   mailbox.wake(MAIN)
-  await flush()
+  await settle()
   assert.deepEqual(turns, [backup], 'and is not sent twice')
 })
 
@@ -343,7 +356,7 @@ test('the main chat comes back once its model has room, the backup idle and cove
 
   world.room.add(BIG_PICKLE)
   covers.handleNotification(ended(backup))
-  for (let i = 0; i < 20 && onDutyChat(await read()).threadId === backup; i += 1) await new Promise((resolve) => setTimeout(resolve, 5))
+  await until(async () => onDutyChat(await read()).threadId !== backup)
   const after = await read()
   assert.equal(onDutyChat(after).threadId, MAIN, 'checked after the backup\'s reply')
   assert.equal(after.cover.endedAtIso, new Date(clock.now()).toISOString())

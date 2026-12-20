@@ -3326,7 +3326,9 @@ html[data-theme='dark'] .pinned-question {
   @apply ml-auto items-end;
   align-self: flex-end;
   width: max-content;
-  max-width: 100%;
+  /* The bubble's cap sits here, against the full-width row: on the bubble, 85% of this
+     shrink-to-fit box made every bubble narrower than its own text ("h" over "i"). */
+  max-width: min(85%, 600px);
 }
 
 .message-image-list {
@@ -4011,7 +4013,7 @@ html[data-theme='dark'] .tool-call-row--warning .tool-call-status {
 
 .message-card[data-role='user'] {
   width: max-content;
-  max-width: min(85%, 600px);
+  max-width: 100%;
   margin-left: auto;
   align-self: flex-end;
   padding: 10px 16px;

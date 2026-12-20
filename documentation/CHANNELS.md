@@ -159,6 +159,44 @@ each reply, so a change reaches every channel's chat at its next reply, which
 starts a new Claude Code process because its instructions changed. Rules that
 can't be read leave the chat its other instructions.
 
+### Condensing a channel's chat
+
+A channel's chat replies all day and never starts afresh, so its context
+grows with every reply, and each reply reads all of it again. Claude only
+condenses near the end of its window (1M tokens), so Everything's chat once
+read over 300K tokens a reply. Instead, right after a reply ends, while the
+provider's cache of the context is still warm and the user waits for nothing,
+CodexUI condenses the chat once its context has passed the set point
+(`src/server/chatCondenser.ts`):
+
+- The set point is 200,000 tokens unless Settings › Proactive work says
+  otherwise (100K to 500K there), and never more than 60% of the chat's model
+  window, so a chat on a 128K model condenses at about 77K (`condenseSetPoint`
+  in `src/types/proactive.ts`). The context is the last request's whole prompt,
+  cached reads included, and its answer, as the composer's meter reads it.
+- `condenseAfterReply` decides, in one place: only a channel's chat (any
+  channel; `CONDENSING_KINDS`, which task chats could join), after a reply that
+  finished, once per reply, never while a reply or background work runs, a
+  question or permission waits on the user, or a Claude chat is paused at a
+  usage limit. Nothing runs on a timer: a condense that fails, as when the
+  model is out of usage, waits for the chat's next reply, and is never retried
+  in a loop.
+- `thread/compact/start` goes through the router to the chat's own backend,
+  which condenses in its own way: Claude Code's `/compact`, Codex's own
+  compaction, OpenCode's `session.compact`. The condense is a quiet reply of its
+  own, marked `codexuiCondense` (`CONDENSE_TURN_FLAG` in `src/utils/turnAlerts.ts`):
+  it alerts no device, even when it fails, marks no chat unread, shows no error,
+  and is no reply to a task. Claude and OpenCode mark it themselves; Codex marks
+  nothing, so the condenser, which hears turn events right after the scheduler
+  and before the rest, marks the turn it starts next.
+- A message sent while the chat condenses waits for that to end and starts a
+  reply of its own. The chat shows one quiet line where it condensed, "Earlier
+  messages condensed", live and when its history is read again, never a
+  "/compact" bubble.
+
+`npm run test:proactive` covers the rule and the decision; each backend's tests
+cover its condense and how history reads it.
+
 ## Everything and the channels under it
 
 As in Duet, Everything is the root, the user's main channel, and every other
@@ -413,8 +451,9 @@ Channels live in `$CODEX_HOME/codexui-channels.json` (mode 600, written
 atomically). Everything is not saved until it changes; until then it runs in
 the folder new chats default to as far as the server knows: the active
 project, else the first saved one, else the home folder. Messages on their way
-to task chats wait in `$CODEX_HOME/codexui-task-messages.json`, and the
-standing rules in `$CODEX_HOME/codexui-standing-rules.json`, never in the
+to task chats wait in `$CODEX_HOME/codexui-task-messages.json`, the
+standing rules in `$CODEX_HOME/codexui-standing-rules.json`, and the proactive
+work settings in `$CODEX_HOME/codexui-proactive.json`, never in the
 repository. A damaged file is reported and never overwritten.
 
 | Request | Answer |
@@ -426,10 +465,16 @@ repository. A damaged file is reported and never overwritten.
 | `POST /codex-api/channels/<id>/chat` | `{ data: { threadId, snapshot } }` |
 | `GET /codex-api/standing-rules` | `{ data: { rules, updatedAtIso } }` |
 | `PUT /codex-api/standing-rules` `{ rules }` | `{ data: { rules, updatedAtIso } }` |
+| `GET /codex-api/proactive-settings` | `{ data: ProactiveSettings }` |
+| `PUT /codex-api/proactive-settings` with any of `condenseAtTokens`, `mainModel`, `backupModels`, `coverPausedChannels` | `{ data: ProactiveSettings }`, the other fields kept |
 
 A save of the standing rules keeps each as one line, in the order given,
 leaving out empty ones and repeats in any case; it takes at most 20 rules of
-at most 300 characters (`src/types/standingRules.ts`).
+at most 300 characters (`src/types/standingRules.ts`). The proactive settings
+take a set point that is a whole number from 1,000 to 2,000,000 tokens, a main
+model name ('' for each chat's own), at most 5 backup model names, and whether
+backups cover paused channels; a value it can't take answers 400 with a plain
+sentence (`src/types/proactive.ts`).
 
 A name is required, at most 40 characters, and unique ignoring case. The icon
 and colour come from the lists in `src/types/channels.ts`. A purpose is at

@@ -51,6 +51,14 @@ const INTERRUPT_MARKERS = [
 /** Marks the prompt CodexUI sends to keep a Claude chat working on its goal. */
 export const GOAL_CONTINUATION_TAG = '<codexui-goal-continuation>'
 
+/** What condenses a Claude chat: Claude Code's own command, which sums up the chat so far. */
+export const CONDENSE_COMMAND = '/compact'
+
+/** Whether a message, as normalizeCommandText reads it, is the condense command, with or without words for it. */
+export function isCondenseCommand(text: string): boolean {
+  return text === CONDENSE_COMMAND || text.startsWith(`${CONDENSE_COMMAND} `)
+}
+
 export const MY_REQUEST_MARKER = /(#{1,6}\s*my request for (?:codex|claude)\s*:?\s*)/iu
 
 export function asRecord(value: unknown): Record<string, unknown> | null {
@@ -603,6 +611,19 @@ export function buildTurnsFromChain(
   }
   const ensureTurn = (entry: TranscriptEntry, at: number | null): ClaudeTurn =>
     current ?? startTurn(`${readString(entry.uuid)}:turn`, at)
+  /**
+   * A condense the chat was asked for (/compact) is a turn of its own with no message in it: its
+   * command and its boundary come in either order, and the second joins the first.
+   */
+  let condensing: { turn: ClaudeTurn; command: boolean; boundary: boolean } | null = null
+  const condenseTurn = (entry: TranscriptEntry, at: number | null, part: 'command' | 'boundary'): ClaudeTurn => {
+    if (condensing && condensing.turn === current && !condensing[part]) {
+      condensing[part] = true
+      return condensing.turn
+    }
+    condensing = { turn: startTurn(readString(entry.uuid), at), command: part === 'command', boundary: part === 'boundary' }
+    return condensing.turn
+  }
 
   for (const entry of chain) {
     const at = timestampMs(entry)
@@ -615,7 +636,9 @@ export function buildTurnsFromChain(
         continue
       }
       if (entry.isCompactSummary === true) {
-        ensureTurn(entry, at).items.push({ type: 'contextCompaction', id: readString(entry.uuid) })
+        // The summary follows its boundary, which already marked the chat condensed.
+        const turn = ensureTurn(entry, at)
+        if (turn.items.at(-1)?.type !== 'contextCompaction') turn.items.push({ type: 'contextCompaction', id: readString(entry.uuid) })
         continue
       }
       const content = readUserContent(asRecord(entry.message)?.content)
@@ -634,6 +657,10 @@ export function buildTurnsFromChain(
         ? 'Continue working toward the goal'
         : normalizeCommandText(content.text)
       if (text === null) continue
+      if (isCondenseCommand(text)) {
+        condenseTurn(entry, at, 'command')
+        continue
+      }
       const turn = startTurn(readString(entry.uuid), at)
       turn.items.push(userMessageItem(readString(entry.uuid), { text, images: content.images }))
       continue
@@ -654,7 +681,10 @@ export function buildTurnsFromChain(
       // Hooks such as Stop run after the last message and still belong to the turn.
       if (current && at !== null) current.completedAtMs = at
       if (entry.subtype === 'compact_boundary') {
-        ensureTurn(entry, at).items.push({ type: 'contextCompaction', id: readString(entry.uuid) })
+        // Claude Code condensing mid-reply belongs to that reply; one it was asked for is its own turn.
+        const manual = asRecord(entry.compactMetadata)?.trigger === 'manual'
+        const turn = manual ? condenseTurn(entry, at, 'boundary') : ensureTurn(entry, at)
+        turn.items.push({ type: 'contextCompaction', id: readString(entry.uuid) })
       }
       continue
     }

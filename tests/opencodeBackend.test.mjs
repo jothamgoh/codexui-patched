@@ -73,6 +73,7 @@ function fakeClient(overrides = {}) {
       update: record('session.update', undefined),
       remove: record('session.remove', undefined),
       interrupt: record('session.interrupt', { interrupted: true }),
+      compact: record('session.compact', { id: 'msg_compact1', sessionID: 'ses_abc', type: 'compaction', payload: {}, delivery: 'steer', time: { created: 1_797_000_200_000 } }),
       switchModel: record('session.switchModel', undefined),
       form: { reply: record('session.form.reply', undefined), cancel: record('session.form.cancel', undefined) },
     },
@@ -148,6 +149,42 @@ test('history becomes turns: tools, text, a steer joining a reply, and a failed 
   assert.equal(turns[0].items[4].id, transcript.textItemId('msg_a2', 0))
   assert.equal(turns[1].status, 'failed')
   assert.equal(turns[1].error.message, 'Free usage limit reached.')
+})
+
+test('a condense between replies is a quiet turn of its own; one mid-reply stays in that reply; one that failed shows nothing', () => {
+  const shape = (messages) => transcript.buildTurns(messages, '/work').map((turn) => [turn.status, turn.items.map((item) => item.type).join(' ')])
+  const hi = [
+    { id: 'msg_u1', type: 'user', text: 'Say hi', time: { created: 1000 } },
+    { id: 'msg_a1', type: 'assistant', time: { created: 1100 }, content: [{ type: 'text', text: 'Hello there, friend.' }] },
+    { id: 'msg_i1', type: 'idle', outcome: 'succeeded', time: { created: 1200 } },
+  ]
+  // As OpenCode 2.6.5 records it when a message comes while the chat condenses: one idle for both.
+  const condensed = [
+    ...hi,
+    { id: 'msg_c1', type: 'compaction', status: 'completed', reason: 'manual', summary: '## Objective', time: { created: 2000 } },
+    { id: 'msg_u2', type: 'user', text: 'Say bye', time: { created: 2100 } },
+    { id: 'msg_a2', type: 'assistant', time: { created: 2200 }, content: [{ type: 'text', text: 'Bye, friend.' }] },
+    { id: 'msg_i2', type: 'idle', outcome: 'succeeded', time: { created: 2300 } },
+  ]
+  assert.deepEqual(shape(condensed), [['completed', 'userMessage agentMessage'], ['completed', 'contextCompaction'], ['completed', 'userMessage agentMessage']])
+  assert.equal(transcript.buildTurns(condensed, '/work')[1].id, 'msg_c1', 'the turn has the id its live reply had: the condense input')
+
+  const failed = [...hi, { id: 'msg_c1', type: 'compaction', status: 'failed', reason: 'manual', error: { type: 'provider', message: 'Insufficient balance' }, time: { created: 2000 } }, { id: 'msg_i2', type: 'idle', outcome: 'failed', time: { created: 2050 } }]
+  assert.deepEqual(shape(failed), [['completed', 'userMessage agentMessage'], ['completed', '']])
+
+  const midReply = [
+    { id: 'msg_u1', type: 'user', text: 'Sort the inbox', time: { created: 1000 } },
+    { id: 'msg_c1', type: 'compaction', status: 'completed', reason: 'auto', summary: '…', time: { created: 1050 } },
+    { id: 'msg_a1', type: 'assistant', time: { created: 1100 }, content: [{ type: 'text', text: 'Sorted.' }] },
+    { id: 'msg_i1', type: 'idle', outcome: 'succeeded', time: { created: 1200 } },
+  ]
+  assert.deepEqual(shape(midReply), [['completed', 'userMessage contextCompaction agentMessage']])
+})
+
+test('the whole prompt counts as input, cached or not, as for Claude and Codex', () => {
+  assert.deepEqual(transcript.toCodexUsage({ input: 191, output: 5, reasoning: 2, cache: { read: 17_792, write: 300 } }), {
+    inputTokens: 18_283, cachedInputTokens: 17_792, outputTokens: 5, reasoningOutputTokens: 2, totalTokens: 18_290,
+  })
 })
 
 test('a history that ends mid-reply with nothing running reads as interrupted', () => {
@@ -370,4 +407,99 @@ test('a second key for a provider gets its own name', async () => {
   await backend.connectWithKey('deepseek', ' sk-2 ')
   assert.deepEqual(client.calls.find((call) => call.name === 'integration.connect.key').input, { integrationID: 'deepseek', key: 'sk-2', label: 'DeepSeek 2' })
   backend.dispose()
+})
+
+test('condensing an OpenCode chat runs as a quiet reply of its own, marked from start to end', async () => {
+  const client = fakeClient()
+  const backend = new OpenCodeBackend(async () => client)
+  const notes = collect(backend)
+  await flush()
+  assert.deepEqual(await backend.rpc('thread/compact/start', { threadId: 'opencode-ses_abc' }), {})
+  assert.deepEqual(client.calls.find((call) => call.name === 'session.compact').input, { sessionID: 'ses_abc' })
+  // As OpenCode 2.6.5 sends them for a manual condense.
+  client.emit({ type: 'session.inbox.enqueued', data: { sessionID: 'ses_abc', inboxID: 'msg_compact1', item: { type: 'compaction', payload: {}, delivery: 'steer' } } })
+  client.emit({ type: 'session.inbox.delivered', data: { sessionID: 'ses_abc', inboxID: 'msg_compact1' } })
+  client.emit({ type: 'session.compaction.started', data: { sessionID: 'ses_abc', reason: 'manual', inputID: 'msg_compact1' } })
+  client.emit({ type: 'session.usage.updated', data: { sessionID: 'ses_abc', cost: 0.0003, tokens: { input: 1018, output: 109, reasoning: 0, cache: { read: 35_968, write: 0 } } } })
+  client.emit({ type: 'session.compaction.ended', data: { sessionID: 'ses_abc', reason: 'manual', text: '## Objective' } })
+  client.emit({ type: 'session.execution.succeeded', data: { sessionID: 'ses_abc' } })
+  for (let i = 0; i < 20 && !notes.some((note) => note.method === 'turn/completed'); i++) await flush()
+  const started = notes.find((note) => note.method === 'turn/started').params
+  assert.equal(started.turn.id, 'msg_compact1')
+  assert.equal(started.codexuiCondense, true)
+  const marked = notes.find((note) => note.method === 'item/completed').params
+  assert.deepEqual([marked.turnId, marked.item.type], ['msg_compact1', 'contextCompaction'])
+  const completed = notes.find((note) => note.method === 'turn/completed').params
+  assert.equal(completed.codexuiCondense, true)
+  assert.equal(completed.turn.status, 'completed')
+  backend.dispose()
+})
+
+test('an OpenCode chat refuses to condense while it replies', async () => {
+  const client = fakeClient()
+  const backend = new OpenCodeBackend(async () => client)
+  collect(backend)
+  await backend.rpc('turn/start', { threadId: 'opencode-ses_abc', input: [{ type: 'text', text: 'hi' }] })
+  await assert.rejects(backend.rpc('thread/compact/start', { threadId: 'opencode-ses_abc' }), /still working/u)
+  assert.equal(client.calls.filter((call) => call.name === 'session.compact').length, 0)
+  backend.dispose()
+})
+
+test('a message sent while an OpenCode chat condenses is a reply of its own, never part of the quiet one', async () => {
+  const client = fakeClient({})
+  client.session.prompt = async (input) => { client.calls.push({ name: 'session.prompt', input }); return { id: 'msg_user2', type: 'user', delivery: 'steer' } }
+  const backend = new OpenCodeBackend(async () => client)
+  const notes = collect(backend)
+  await flush()
+  await backend.rpc('thread/compact/start', { threadId: 'opencode-ses_abc' })
+  client.emit({ type: 'session.inbox.delivered', data: { sessionID: 'ses_abc', inboxID: 'msg_compact1' } })
+  for (let i = 0; i < 20 && !notes.some((note) => note.method === 'turn/started'); i++) await flush()
+  const sent = await backend.rpc('turn/start', { threadId: 'opencode-ses_abc', input: [{ type: 'text', text: 'Say bye' }] })
+  assert.equal(sent.turn.id, 'msg_user2', 'it has its own id, not the condense one')
+  // OpenCode takes the message in once the condense ends, in the same run.
+  const base = { sessionID: 'ses_abc', assistantMessageID: 'msg_a2' }
+  client.emit({ type: 'session.compaction.ended', data: { sessionID: 'ses_abc', reason: 'manual', text: '## Objective' } })
+  client.emit({ type: 'session.inbox.delivered', data: { sessionID: 'ses_abc', inboxID: 'msg_user2' } })
+  client.emit({ type: 'session.text.started', data: { ...base, ordinal: 0 } })
+  client.emit({ type: 'session.text.ended', data: { ...base, ordinal: 0, text: 'Bye, friend.' } })
+  client.emit({ type: 'session.execution.succeeded', data: { sessionID: 'ses_abc' } })
+  for (let i = 0; i < 20 && notes.filter((note) => note.method === 'turn/completed').length < 2; i++) await flush()
+  const completions = notes.filter((note) => note.method === 'turn/completed').map((note) => note.params)
+  assert.deepEqual(completions.map((params) => [params.turn.id, params.codexuiCondense === true, params.turn.items.map((item) => item.text).join('')]), [
+    ['msg_compact1', true, ''],
+    ['msg_user2', false, 'Bye, friend.'],
+  ])
+  backend.dispose()
+})
+
+test('a message that goes out just as the condense begins still gets its own reply, not the condense one', async () => {
+  const client = fakeClient({})
+  const backend = new OpenCodeBackend(async () => client)
+  const notes = collect(backend)
+  await flush()
+  await backend.rpc('thread/compact/start', { threadId: 'opencode-ses_abc' })
+  // OpenCode takes the condense in while the message is still on its way.
+  client.session.prompt = async (input) => {
+    client.calls.push({ name: 'session.prompt', input })
+    client.emit({ type: 'session.inbox.delivered', data: { sessionID: 'ses_abc', inboxID: 'msg_compact1' } })
+    for (let i = 0; i < 20 && !notes.some((note) => note.method === 'turn/started'); i++) await flush()
+    return { id: 'msg_user2', type: 'user', delivery: 'steer' }
+  }
+  const sent = await backend.rpc('turn/start', { threadId: 'opencode-ses_abc', input: [{ type: 'text', text: 'Say bye' }] })
+  assert.equal(sent.turn.id, 'msg_user2')
+  assert.equal(notes.filter((note) => note.method === 'turn/started').length, 1, 'only the condense has started')
+  backend.dispose()
+})
+
+test('the router sends a condense to whichever backend owns the chat', async () => {
+  const calls = []
+  const target = (name) => ({ rpc: async (method, params) => { calls.push([name, method, params.threadId]); return {} } })
+  const codex = { ...target('codex'), onNotification: () => () => {}, respondToServerRequest: async () => {}, listPendingServerRequests: () => [], publishLocalNotification() {}, reserveReviewMutation: () => () => {}, dispose() {} }
+  const claude = { ...target('claude'), onNotification: () => () => {}, listThreads: async () => [], listModels: async () => [], searchThreads: async () => [], listSkills: async () => ({}), listPendingServerRequests: () => [], ownsServerRequest: () => false, respondToServerRequest: async () => {}, dispose() {} }
+  const opencode = { ...target('opencode'), label: 'oc', ownsThread: (id) => typeof id === 'string' && id.startsWith('opencode-'), ownsModel: () => false, onNotification: () => () => {}, listThreads: async () => [], listModels: async () => [], searchThreads: async () => [], listPendingServerRequests: () => [], ownsServerRequest: () => false, respondToServerRequest: async () => {}, dispose() {} }
+  const router = new BackendRouter(codex, claude, [opencode])
+  for (const threadId of ['opencode-ses_1', 'claude-11111111-2222-3333-4444-555555555555', '019b0000-aaaa-7bbb-8ccc-dddddddddddd']) {
+    await router.rpc('thread/compact/start', { threadId })
+  }
+  assert.deepEqual(calls.map(([name, method]) => [name, method]), [['opencode', 'thread/compact/start'], ['claude', 'thread/compact/start'], ['codex', 'thread/compact/start']])
 })

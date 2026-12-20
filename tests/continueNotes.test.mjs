@@ -121,6 +121,15 @@ test('a limit and the switch that followed it read as one line, and a real wait 
   ]), ['Hit the 5-hour limit · switched to another Claude account and continued', null, 'folded'])
 })
 
+test('where a chat condensed reads as one quiet line, whatever the row says', () => {
+  const { notes } = quietNotesFor([
+    { id: 'u1', role: 'user', text: 'Check my mail' },
+    { id: 'k1', role: 'system', text: 'Context compacted', messageType: 'contextCompaction' },
+    { id: 'a1', role: 'assistant', text: 'Two bills due.' },
+  ])
+  assert.deepEqual([...notes], [['k1', 'Earlier messages condensed']])
+})
+
 test('the senders and the watch take their words from the one module', () => {
   const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8')
   for (const path of ['../src/server/restartResume.ts', '../src/server/claudeBackend.ts', '../src/composables/useDesktopState.ts', '../src/server/watch/watchMapping.ts']) {

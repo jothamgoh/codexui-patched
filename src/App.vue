@@ -2631,7 +2631,7 @@ function shouldShowConversationMessage(message: UiMessage): boolean {
   if (type === 'webSearch' || type === 'collabAgentToolCall') {
     return message.toolCall?.status === 'failed'
   }
-  if (type === 'fileChange' || type === 'contextCompaction') return false
+  if (type === 'fileChange') return false
   if (type === 'turnDiff') return (message.reviewChanges?.fileCount ?? 0) > 0
   return true
 }

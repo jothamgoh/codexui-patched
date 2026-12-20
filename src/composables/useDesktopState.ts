@@ -98,7 +98,7 @@ import { effortTitle, isOpenCodeThreadId, providerForModelId, providerForThreadI
 import { latestCostUsd } from '../utils/chatCost'
 import { readTurnContinuation } from '../utils/turnContinuation'
 import { isSilentReply } from '../utils/silentReplies'
-import { isSilentCompletion, turnAlerts } from '../utils/turnAlerts'
+import { isCondenseTurn, isSilentCompletion, turnAlerts } from '../utils/turnAlerts'
 
 function flattenThreads(groups: UiProjectGroup[]): UiThread[] {
   return groups.flatMap((group) => group.threads)
@@ -3905,7 +3905,8 @@ export function useDesktopState() {
       void continueActiveThreadGoal(completedTurn.threadId)
     }
 
-    const turnErrorMessage = readTurnErrorMessage(notification)
+    // A condense that failed is nobody's error: the chat tries again after its next reply.
+    const turnErrorMessage = isCondenseTurn(notification.params) ? '' : readTurnErrorMessage(notification)
     if (turnErrorMessage) {
       const failedThreadId = completedTurn?.threadId || extractThreadIdFromNotification(notification)
       if (failedThreadId) {

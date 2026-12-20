@@ -71,6 +71,8 @@ const GPT_6_1_SOL_MODEL = {
  * Sends each request to Codex, Claude or another chat backend. Requests about a `claude-` chat, and
  * new chats started with a Claude model, go to Claude; an `opencode-` chat or model goes to
  * OpenCode; chat lists, search and model lists merge them all; everything else stays with Codex.
+ * A request about one chat, such as condensing it (thread/compact/start), goes to its owner, each
+ * of which condenses in its own way.
  */
 export class BackendRouter<PendingRequest> implements CodexBackend<PendingRequest> {
   constructor(

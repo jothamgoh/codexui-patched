@@ -4,6 +4,7 @@
  * chat gave only because CodexUI handed it [Task] notes alerts only when it fails: the task's own
  * chat already alerted the user, and a chat that needs them posts an inbox card, which alerts by
  * itself. Nor does a reply that said nothing to the user (silentReplies.ts) alert, unless it failed.
+ * The quiet reply that condensed a chat never alerts, even when it failed.
  */
 
 /** Set on the `turn/completed` of a reply that only [Task] notes started (see chatMailbox.ts). */
@@ -15,6 +16,13 @@ export const FOLLOW_UP_TURN_FLAG = 'codexuiFollowUp'
  * marks no chat unread for it.
  */
 export const SILENT_TURN_FLAG = 'codexuiSilent'
+
+/**
+ * Set on the `turn/started` and `turn/completed` of the quiet reply that condensed a chat
+ * (chatCondenser.ts): nobody asked for it, so it alerts no device, even when it fails, marks no
+ * chat unread, shows no error, and is no reply to a task or a note.
+ */
+export const CONDENSE_TURN_FLAG = 'codexuiCondense'
 
 /**
  * Set on the `turn/completed` of the reply a scheduled run started, matched by turn id: when it
@@ -47,8 +55,13 @@ export function isFollowUpTurn(params: unknown): boolean {
   return asRecord(params)?.[FOLLOW_UP_TURN_FLAG] === true
 }
 
+export function isCondenseTurn(params: unknown): boolean {
+  return asRecord(params)?.[CONDENSE_TURN_FLAG] === true
+}
+
+/** A reply that said nothing to the user, or the quiet one that condensed the chat. */
 export function isSilentCompletion(params: unknown): boolean {
-  return asRecord(params)?.[SILENT_TURN_FLAG] === true
+  return asRecord(params)?.[SILENT_TURN_FLAG] === true || isCondenseTurn(params)
 }
 
 /** A completion's run tag; null when it has none, or one without a known `notify`. */
@@ -72,6 +85,7 @@ export function runAlertBody(params: unknown): string {
 
 /** For a `turn/completed`'s params and its turn's status. */
 export function turnAlerts(params: unknown, status: string): boolean {
+  if (isCondenseTurn(params)) return false
   const policy = readRunTag(params)?.notify ?? (isFollowUpTurn(params) ? 'failure' : 'always')
   if (policy === 'never') return false
   if (status === 'failed') return true

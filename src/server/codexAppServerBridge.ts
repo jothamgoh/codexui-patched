@@ -47,6 +47,7 @@ import {
 } from './reviewPatch'
 import { ReviewMutationConflictError, ReviewMutationGate } from './reviewMutationGate'
 import { BackendRouter } from './backendRouter'
+import { ChatCondenser } from './chatCondenser'
 import { ClaudeBackend, isClaudeModelId, isClaudeThreadId } from './claudeBackend'
 import { OpenCodeBackend } from './opencodeBackend'
 import { isOpenCodeThreadId } from './opencodeTranscript'
@@ -97,6 +98,8 @@ import type { CustomNotification } from './webPushTurnNotifier'
 import { migrateAutomations } from './automationMigration'
 import { createCheckInRoutes } from './checkInRoutes'
 import { createStandingRulesRoutes } from './standingRulesRoutes'
+import { createProactiveSettingsRoutes } from './proactiveSettingsRoutes'
+import { ProactiveSettingsStore } from './proactiveSettingsStore'
 import { StandingRulesStore } from './standingRulesStore'
 import { createScheduleRoutes } from './scheduleRoutes'
 
@@ -610,6 +613,8 @@ const TASK_NOTES_STATE_FILENAME = 'codexui-task-notes.json'
 const CHANNELS_STATE_FILENAME = 'codexui-channels.json'
 /** What the user tells Claude once it may do without asking, which every channel's chat follows. */
 const STANDING_RULES_STATE_FILENAME = 'codexui-standing-rules.json'
+/** How proactive work runs: when channels' chats condense, and which models they use. */
+const PROACTIVE_SETTINGS_STATE_FILENAME = 'codexui-proactive.json'
 const TASK_MESSAGES_STATE_FILENAME = 'codexui-task-messages.json'
 /** Names the pid of the one CodexUI process that runs schedules on this CODEX_HOME. */
 const SCHEDULER_LEASE_FILENAME = 'codexui-scheduler.lock'
@@ -715,6 +720,7 @@ const channelStore = new ChannelStore({
 })
 
 const standingRulesStore = new StandingRulesStore({ stateFilePath: join(getCodexHomeDir(), STANDING_RULES_STATE_FILENAME) })
+const proactiveSettingsStore = new ProactiveSettingsStore({ stateFilePath: join(getCodexHomeDir(), PROACTIVE_SETTINGS_STATE_FILENAME) })
 
 async function readPinnedThreadIds(): Promise<string[]> {
   return (await pinnedThreadsStore.read()).threadIds
@@ -1974,6 +1980,16 @@ function getSharedBridgeState(): SharedBridgeState {
   // First of all listeners: a scheduled run's reply gets its tag (codexuiRun) before anyone reads it.
   claude.onNotification((notification) => scheduler.handleNotification(notification))
   appServer.onNotification((notification) => scheduler.handleNotification(notification))
+  // Next, after each reply, a channel's chat whose context passed the set point condenses at once.
+  // Before the listeners below, since it marks a Codex chat's condense reply (codexuiCondense) for them.
+  const condenser = new ChatCondenser({
+    chatKind: async (threadId) => ((await channelStore.forChat(threadId)) ? 'channel' : 'other'),
+    settings: () => proactiveSettingsStore.read(),
+    waitingOnUser: (threadId) => chatBackends.listPendingServerRequests().some((request) => readNestedString(request.params, 'threadId') === threadId),
+    paused: (threadId) => isClaudeThreadId(threadId) && claude.needsLimitContinuation(threadId),
+    rpc: (method, params) => chatBackends.rpc(method, params),
+  })
+  chatBackends.onNotification((notification) => condenser.handleNotification(notification))
   // Before the alerts too: a task chat's reply that wrote the task's line alerts with it (codexuiTaskLine).
   claude.onNotification((notification) => taskLifecycle.handleNotification(notification))
   appServer.onNotification((notification) => taskLifecycle.handleNotification(notification))
@@ -2102,6 +2118,7 @@ export function createCodexBridgeMiddleware(): CodexBridgeMiddleware {
   const handleChannelRoute = createChannelRoutes(shared.channels)
   const handleCheckInRoute = createCheckInRoutes(shared.checkIns)
   const handleStandingRulesRoute = createStandingRulesRoutes(standingRulesStore)
+  const handleProactiveSettingsRoute = createProactiveSettingsRoutes(proactiveSettingsStore)
   const handleScheduleRoute = createScheduleRoutes({ scheduler: shared.scheduler, repeats: shared.taskRepeats })
   const handleInboxRoute = createInboxRoutes(shared.inbox)
   const handleThreadOutcomeRoute = createThreadOutcomeRoute(shared.threadOutcomes)
@@ -2852,6 +2869,7 @@ export function createCodexBridgeMiddleware(): CodexBridgeMiddleware {
       if (await handleChannelRoute(req, res, url)) return
       if (await handleCheckInRoute(req, res, url)) return
       if (await handleStandingRulesRoute(req, res, url)) return
+      if (await handleProactiveSettingsRoute(req, res, url)) return
       if (await handleScheduleRoute(req, res, url)) return
       if (await handleInboxRoute(req, res, url)) return
       if (await handleThreadOutcomeRoute(req, res, url)) return

@@ -25,6 +25,13 @@ export const SWITCH_CONTINUE_TEXT = `Continue where you left off on another Clau
  */
 export const RESTART_CONTINUE_TEXT = 'Continue where you left off. A restart interrupted this session; restart any background task that is still needed.'
 
+/**
+ * Where a chat condensed: the agent summed up the conversation so far and goes on from the summary,
+ * whether CodexUI asked for it (chatCondenser.ts) or the agent did it by itself near the end of its
+ * window. Never a "/compact" bubble.
+ */
+export const CONDENSED_NOTE = 'Earlier messages condensed'
+
 export const CONTINUED_AFTER_LIMIT = 'Continued when the limit reset'
 export const CONTINUED_AFTER_SWITCH = 'Switched to another Claude account and continued'
 export const CONTINUED_AFTER_RESTART = 'Continued after a restart'
@@ -157,10 +164,11 @@ export function limitStopNote(text: string, options: LimitNoteOptions = {}): str
 
 // ── A chat's quiet lines ──────────────────────────────────────────────────────
 
-export type QuietRow = { id: string; role: string; text: string; turnStartedAtMs?: number | null }
+export type QuietRow = { id: string; role: string; text: string; messageType?: string; turnStartedAtMs?: number | null }
 
 /**
- * Which of a chat's rows read as a quiet line, and which show nothing. A limit notice and the
+ * Which of a chat's rows read as a quiet line, and which show nothing. Where the chat condensed
+ * reads as CONDENSED_NOTE. A limit notice and the
  * message that continued the chat on another Claude account are one event, so they read as one
  * line on the notice's row, "Hit the 5-hour limit · switched to another Claude account and
  * continued", with no reset time, since nothing waited for it; the message's own row is folded.
@@ -170,6 +178,10 @@ export function quietNotesFor(rows: readonly QuietRow[], options: LimitNoteOptio
   const folded = new Set<string>()
   let stopped: { id: string; limit: string } | null = null
   for (const row of rows) {
+    if (row.messageType === 'contextCompaction') {
+      notes.set(row.id, CONDENSED_NOTE)
+      continue
+    }
     if (row.role === 'user') {
       const note = continueNote(row.text)
       if (note === CONTINUED_AFTER_SWITCH && stopped) {

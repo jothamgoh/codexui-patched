@@ -292,6 +292,20 @@ test("a new reply in a task's chat puts it back to work: its line and its wait f
   assert.equal((await find(job.id)).headline.text, 'Reading new postings')
 })
 
+test("the quiet reply that condensed a task's chat leaves the task's line and its wait for review as they were", async (t) => {
+  const { todos, lifecycle, task, find } = await lineSetUp(t)
+  const job = await task('Job radar daily summary')
+  await todos.update(job.id, { ready: true, headline: 'Your job list for Sat 12 Dec: 6 new roles' })
+  await lifecycle.start()
+
+  lifecycle.handleNotification({ method: 'turn/started', params: { threadId: 'chat-t', turn: { id: 'condense-1' }, codexuiCondense: true } })
+  lifecycle.handleNotification({ method: 'turn/completed', params: { threadId: 'chat-t', turn: { id: 'condense-1', status: 'completed', items: [] }, codexuiCondense: true } })
+  await delay(20)
+  const after = await find(job.id)
+  assert.equal(after.headline.text, 'Your job list for Sat 12 Dec: 6 new roles')
+  assert.ok(after.readyAtIso, 'it still waits for review')
+})
+
 test('a reply that wrote the line alerts with it; a task with no line gets its first plain sentence, skipping headings and list markers', async (t) => {
   const { todos, lifecycle, task, find, started, replied, completed } = await lineSetUp(t)
   const job = await task('Job radar daily summary')

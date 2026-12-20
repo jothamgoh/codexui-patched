@@ -508,7 +508,7 @@ function describeStep(item: RawRecord): string | null {
     case 'askedQuestions':
       return 'Waiting for your answer'
     case 'contextCompaction':
-      return 'Compacting the conversation'
+      return 'Condensing the chat'
     case 'imageView':
       return 'Looking at an image'
     case 'sleep':

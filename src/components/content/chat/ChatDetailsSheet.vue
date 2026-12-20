@@ -9,6 +9,7 @@ import { setThreadName, type AvailableModel } from '../../../api/codexGateway'
 import { useCloseOnLeave } from '../../../composables/useCloseOnLeave'
 import { useHomeDirectory } from '../../../composables/useHomeDirectory'
 import { displayFolderPath, effortLabel, shortModelLabel } from '../../../utils/phoneChrome'
+import { formatCostUsd } from '../../../utils/chatCost'
 import { formatDayTime, formatWhen } from '../../../utils/relativeTime'
 import ChatDetailsBody, { type ChatDetailsView } from './ChatDetailsBody.vue'
 import {
@@ -78,12 +79,14 @@ const view = computed<ChatDetailsView>(() => {
   }
   const context = props.context
   const createdMs = thread ? Date.parse(thread.createdAtIso) : Number.NaN
+  const cost = formatCostUsd(thread?.costUsd)
   const session = [
     { label: 'Runs with', value: props.agentName },
     ...(context?.model ? [{ label: 'Model', value: displayModel(context.model) }] : []),
     ...(context?.reasoningEffort ? [{ label: 'Effort', value: effortLabel(context.reasoningEffort) }] : []),
     ...(thread?.cwd ? [{ label: 'Folder', value: displayFolderPath(thread.cwd, homeDirectory.value) }] : []),
     ...(Number.isFinite(createdMs) ? [{ label: 'Started', value: formatDayTime(createdMs, { nowMs: Date.now() }) }] : []),
+    ...(cost ? [{ label: 'Cost so far', value: cost }] : []),
   ]
   return {
     threadId: props.threadId,

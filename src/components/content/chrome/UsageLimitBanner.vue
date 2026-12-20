@@ -11,6 +11,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { AccountRateLimitsState } from '../../../api/codexGateway'
 import type { RateLimitWindow } from '../../../api/appServerDtos'
 import { getClaudeUsage, type ClaudeUsage } from '../../../api/providerAccounts'
+import type { ChatProvider } from '../../../utils/chatProvider'
 import { claudeLimitWindowMinutes, usageWarning, type UsageLimit } from '../../../utils/phoneChrome'
 import { createVisibilityAwareInterval } from '../../../utils/visibilityAwareInterval'
 
@@ -20,7 +21,7 @@ import { createVisibilityAwareInterval } from '../../../utils/visibilityAwareInt
  * state; Claude's from the same usage read as the sidebar. Nothing shows without data.
  */
 const props = defineProps<{
-  provider: 'openai' | 'anthropic'
+  provider: ChatProvider
   codexRateLimits: AccountRateLimitsState | null
 }>()
 
@@ -48,6 +49,8 @@ onBeforeUnmount(() => refresher.stop())
 watch(() => props.provider, () => { void refreshClaudeUsage() })
 
 const limits = computed<UsageLimit[]>(() => {
+  // OpenCode's providers bill per use, with no plan limits to warn about.
+  if (props.provider === 'opencode') return []
   if (props.provider === 'anthropic') {
     return (claudeUsage.value?.limits ?? []).map((limit) => ({
       windowMinutes: claudeLimitWindowMinutes(limit.label),

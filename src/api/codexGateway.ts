@@ -26,6 +26,7 @@ import type {
 import { callBridgeEndpoint } from './bridgeEndpoint'
 import { normalizeCodexApiError } from './codexErrors'
 import { getInProgressTurnStateV2, normalizeThreadGroupsV2, normalizeThreadMessagesV2, normalizeThreadSourceV2, normalizeThreadV2 } from './normalizers/v2'
+import { providerForModelId, type ChatProvider } from '../utils/chatProvider'
 import { chatPreviewText } from '../utils/chatMail'
 import { compactNotificationText } from '../utils/notificationText'
 import {
@@ -86,7 +87,9 @@ export type AvailableModel = {
   id: string
   label: string
   description: string
-  provider: 'openai' | 'anthropic'
+  provider: ChatProvider
+  /** For an OpenCode model, the provider it runs on ("DeepSeek"); '' otherwise. */
+  providerName: string
   reasoningEfforts: ReasoningEffort[]
   defaultReasoningEffort: ReasoningEffort | ''
 }
@@ -118,6 +121,8 @@ export type ThreadMessagePage = {
   backgroundTasks: UiBackgroundTask[]
   /** A Claude chat whose automatic continuation after a usage limit gave up. */
   needsLimitContinuation: boolean
+  /** An OpenCode chat's spend so far in US dollars; null for Codex and Claude chats. */
+  costUsd: number | null
   messages: UiMessage[]
   isInProgress: boolean
   activeTurnId: string
@@ -639,6 +644,10 @@ export async function getThreadMessages(threadId: string): Promise<UiMessage[]> 
   }
 }
 
+function readCostUsd(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null
+}
+
 export async function getThreadMessagesWithStatus(
   threadId: string,
   options: { beforeTurnIndex?: number; limit?: number } = {},
@@ -663,6 +672,7 @@ export async function getThreadMessagesWithStatus(
       threadSource: { threadId: payload.thread.id, ...normalizeThreadSourceV2(payload.thread) },
       backgroundTasks: readBackgroundTasks((payload.thread as unknown as Record<string, unknown>).backgroundTasks),
       needsLimitContinuation: (payload.thread as unknown as Record<string, unknown>).needsLimitContinuation === true,
+      costUsd: readCostUsd((payload.thread as unknown as Record<string, unknown>).costUsd),
       messages: normalizeThreadMessagesV2(payload, payload.page.startTurnIndex),
       isInProgress: turnState.isInProgress,
       activeTurnId: turnState.activeTurnId,
@@ -1246,15 +1256,17 @@ export async function getAvailableModelCatalog(): Promise<AvailableModelCatalog>
         .map((entry) => normalizeReasoningEffort(asRecord(entry)?.reasoningEffort))
         .filter((effort): effort is ReasoningEffort => Boolean(effort))
       : []
-    const provider = readString(record?.modelProvider) === 'anthropic' || candidate.startsWith('claude-')
-      ? 'anthropic'
-      : 'openai'
+    const listedProvider = readString(record?.modelProvider)
+    const provider: ChatProvider = listedProvider === 'anthropic' || listedProvider === 'opencode'
+      ? listedProvider
+      : providerForModelId(candidate, [])
     if (!defaultModelId && provider === 'openai' && record?.isDefault === true) defaultModelId = candidate
     modelOptions.push({
       id: candidate,
       label: readString(record?.displayName) || candidate,
       description: readString(record?.description),
       provider,
+      providerName: provider === 'opencode' ? readString(record?.providerName) : '',
       reasoningEfforts: supported,
       defaultReasoningEffort: normalizeReasoningEffort(record?.defaultReasoningEffort),
     })
@@ -1814,7 +1826,9 @@ type SkillsListResponseEntry = {
   errors: unknown[]
 }
 
-export async function getSkillsList(cwds?: string[], provider: 'openai' | 'anthropic' = 'openai'): Promise<SkillInfo[]> {
+export async function getSkillsList(cwds?: string[], provider: ChatProvider = 'openai'): Promise<SkillInfo[]> {
+  // OpenCode chats have no skills list.
+  if (provider === 'opencode') return []
   try {
     const params: Record<string, unknown> = {}
     if (cwds && cwds.length > 0) params.cwds = cwds

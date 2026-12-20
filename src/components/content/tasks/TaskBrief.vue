@@ -240,6 +240,7 @@ import type { Channel } from '../../../types/channels'
 import { useTaskPage } from '../../../composables/useTaskPage'
 import { useTodos } from '../../../composables/useTodos'
 import { checklistProgress, isSuggestedTodo, stepsAreChecklist, taskCreatedWord, taskDueLine, taskTimeLabel, todoLinkState } from '../../../utils/inboxTasks'
+import type { AgentName } from '../../../utils/chatProvider'
 import { capitalized } from '../../../utils/relativeTime'
 import type { InboxTone } from '../../../utils/notificationActivity'
 import { notYetBackLine, putOffUntil, TASK_STATE_LABELS, type TaskState } from '../../../utils/taskStates'
@@ -252,7 +253,7 @@ import { createBriefEditor, type TaskEdit as BriefEdit } from './taskBriefEditor
 import { calmSteps, checklistCountWords, checklistItemViews, stepLandedLabel, stepsFolded, stepsHeading, stepsPhase, stepViews, type ChecklistItemView, type StepState } from './taskSteps'
 import TaskMadeSection from './TaskMadeSection.vue'
 
-export type TaskChatState = { label: string; state: TaskState; tone: InboxTone; update: string; agent: 'Claude' | 'Codex' }
+export type TaskChatState = { label: string; state: TaskState; tone: InboxTone; update: string; agent: AgentName }
 /** A resource as the page lists it; a channel's chat carries its channel's icon and colour for its tile. */
 export type TaskResourceView = { key: string; title: string; detail: string; link: TodoLink; channel: Pick<Channel, 'icon' | 'color'> | null }
 /** An edit to one task, named by id (taskBriefEditor.ts). */

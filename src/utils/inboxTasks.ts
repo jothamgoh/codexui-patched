@@ -397,9 +397,9 @@ export function chatResourceView(
   return { title: resource.label ?? (chat.title || 'A chat'), detail: resource.detail ?? chatResourceDetail(chat.threadId, chat.createdAtIso, now), channel: null }
 }
 
-/** A chat as Resources names it under its title: "Claude Code, 11 Dec" or "Codex, 11 Dec". */
+/** A chat as Resources names it under its title: "Claude Code, 11 Dec", "Codex, 11 Dec" or "OpenCode, 11 Dec". */
 export function chatResourceDetail(threadId: string, createdAtIso: string | null | undefined, now: Date): string {
-  const agent = threadId.startsWith('claude-') ? 'Claude Code' : 'Codex'
+  const agent = threadId.startsWith('claude-') ? 'Claude Code' : threadId.startsWith('opencode-') ? 'OpenCode' : 'Codex'
   const time = Date.parse(createdAtIso ?? '')
   if (!Number.isFinite(time)) return agent
   const date = new Date(time)

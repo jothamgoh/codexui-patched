@@ -22,6 +22,7 @@
       <span class="composer-chip-text">{{ selectedEffortLabel }}</span>
       <ChevronDown class="composer-chip-chevron" aria-hidden="true" />
     </button>
+    <span v-if="cost" class="composer-cost" :aria-label="`Cost so far: ${cost}`" title="What this chat has cost so far">{{ cost }}</span>
     <span
       v-if="context"
       class="composer-context"
@@ -68,7 +69,8 @@ export type ComposerContextUsage = {
 }
 
 /**
- * The phone composer's settings, above its pill: "Opus 5.5 ⌄", "High ⌄" and the context ring.
+ * The phone composer's settings, above its pill: "Opus 5.5 ⌄", "High ⌄" and the context ring,
+ * after an OpenCode chat's cost so far.
  * The chips open Claude Duet style sheets instead of the desktop dropdowns.
  */
 const props = defineProps<{
@@ -80,6 +82,8 @@ const props = defineProps<{
   effortTitle: string
   effortDisabled?: boolean
   context?: ComposerContextUsage | null
+  /** An OpenCode chat's cost so far, "$0.0023"; '' or missing for none. */
+  cost?: string
 }>()
 
 const emit = defineEmits<{
@@ -179,6 +183,19 @@ const selectedEffortLabel = computed(() =>
   color: var(--text-tertiary);
   font-size: 12px;
   font-variant-numeric: tabular-nums;
+}
+
+.composer-cost {
+  flex: none;
+  margin-left: auto;
+  padding: 0 2px 0 6px;
+  color: var(--text-tertiary);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.composer-cost + .composer-context {
+  margin-left: 0;
 }
 
 .composer-context-ring {

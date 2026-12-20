@@ -5,7 +5,7 @@ import { Button } from '../ui/button'
 import { Input } from '../ui/input'
 import DictationField from './DictationField.vue'
 import { readRequestQuestions, requestQuestionAnswerValues, requestWaitNote, type RequestQuestionDraft } from '../../api/requestUserInput'
-import { isClaudeThreadId } from '../../utils/chatProvider'
+import { agentNameForThreadId } from '../../utils/chatProvider'
 import type { UiServerRequest, UiServerRequestReply } from '../../types/codex'
 
 const props = defineProps<{ request: UiServerRequest; draft: RequestQuestionDraft }>()
@@ -24,7 +24,7 @@ const answer = computed(() => {
   }
   return answers.value.get(id)!
 })
-const agentName = computed(() => isClaudeThreadId(props.request.threadId) ? 'Claude' : 'Codex')
+const agentName = computed(() => agentNameForThreadId(props.request.threadId))
 const waitNote = computed(() => requestWaitNote(props.request.params, agentName.value))
 const sending = computed(() => props.request.replyState === 'sending')
 const busy = computed(() => sending.value || dictationBusy.value)

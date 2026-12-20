@@ -1,11 +1,12 @@
 import type { ReasoningEffort } from '../types/codex'
+import type { ChatProvider } from './chatProvider'
 
 /**
  * Small decisions behind the phone header and composer, kept free of Vue so the tests can load
  * this file on its own.
  */
 
-export type ComposerProvider = 'openai' | 'anthropic'
+export type ComposerProvider = ChatProvider
 
 /**
  * A model's name without its provider, short enough for the phone composer's chip:
@@ -35,9 +36,12 @@ export function effortLabel(effort: string): string {
   return REASONING_EFFORT_LABELS[effort as ReasoningEffort] ?? effort.charAt(0).toUpperCase() + effort.slice(1)
 }
 
-/** The phone composer's placeholder names the agent that will answer. */
+/**
+ * The phone composer's placeholder names the agent that will answer. (The names are spelled out
+ * here, not taken from chatProvider, so the tests can load this file on its own.)
+ */
 export function composerPlaceholder(provider: ComposerProvider | undefined): string {
-  return provider === 'anthropic' ? 'Message Claude' : 'Message Codex'
+  return provider === 'anthropic' ? 'Message Claude' : provider === 'opencode' ? 'Message OpenCode' : 'Message Codex'
 }
 
 /** How full a calm chat's context gets before its "+" sheet mentions it. */

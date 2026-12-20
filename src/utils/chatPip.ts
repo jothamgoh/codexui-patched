@@ -1,4 +1,4 @@
-import { isClaudeThreadId } from './chatProvider'
+import { agentNameForThreadId } from './chatProvider'
 import type { InboxPriority } from '../types/inbox'
 import type { RequestAttentionItem } from './notificationActivity'
 
@@ -44,7 +44,7 @@ function timestamp(value: string): number {
 
 /** Every chat waiting on Jo, newest request or card first, each once. The open chat is included. */
 export function chatPipCandidates(input: ChatPipInput): ChatPip[] {
-  const needsYou = (threadId: string) => `${isClaudeThreadId(threadId) ? 'Claude' : 'Codex'} needs you`
+  const needsYou = (threadId: string) => `${agentNameForThreadId(threadId)} needs you`
   const waiting = [
     ...input.waiting.map((item) => {
       const pip: ChatPip = {

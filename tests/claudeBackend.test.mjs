@@ -205,6 +205,42 @@ test('shows slash commands as typed and keeps the composer marker first', () => 
   assert.equal(transcript.normalizeCommandText('<local-command-stdout>ok</local-command-stdout>'), null)
 })
 
+test('a condense the chat was asked for reads as one quiet mark of its own, never a "/compact" bubble', () => {
+  const reply = (uuid, parent, seconds, text) => assistant(uuid, parent, seconds, `msg_${uuid}`, { type: 'text', text })
+  const prompt = (uuid, parent, seconds, text) => entry(uuid, parent, { type: 'user', timestamp: at(seconds), message: { role: 'user', content: text } })
+  const boundary = (uuid, logicalParentUuid, seconds, trigger) => entry(uuid, null, {
+    type: 'system', subtype: 'compact_boundary', timestamp: at(seconds), logicalParentUuid, content: 'Conversation compacted',
+    compactMetadata: { trigger, preTokens: 307_000, postTokens: 20_000 },
+  })
+  const summary = (uuid, parent, seconds) => entry(uuid, parent, { type: 'user', isCompactSummary: true, isVisibleInTranscriptOnly: true, timestamp: at(seconds), message: { role: 'user', content: 'This session is being continued from a previous conversation.' } })
+  const command = (uuid, parent, seconds) => prompt(uuid, parent, seconds, '<command-name>/compact</command-name>\n<command-message>compact</command-message>\n<command-args></command-args>')
+  const stdout = (uuid, parent, seconds) => prompt(uuid, parent, seconds, '<local-command-stdout>Compacted</local-command-stdout>')
+  const shape = (rows) => transcript.buildTurnsFromChain(transcript.resolveMainChain(rows), cwd).turns
+    .map((turn) => turn.items.map((item) => item.type === 'userMessage' ? `user:${item.content[0].text}` : item.type).join(' '))
+
+  // Claude Code writes the boundary and its summary first, then the command and its output.
+  assert.deepEqual(shape([
+    prompt('u1', null, 0, 'Check my mail'), reply('a1', 'u1', 1, 'Two bills due.'),
+    boundary('b1', 'a1', 10, 'manual'), summary('s1', 'b1', 10), command('c1', 's1', 11), stdout('o1', 'c1', 11),
+    prompt('u2', 'o1', 20, 'Thanks'), reply('a2', 'u2', 21, 'Any time.'),
+  ]), ['user:Check my mail agentMessage', 'contextCompaction', 'user:Thanks agentMessage'])
+
+  // In the other order the command opens the turn and its boundary joins it.
+  assert.deepEqual(shape([
+    prompt('u1', null, 0, 'Check my mail'), reply('a1', 'u1', 1, 'Two bills due.'),
+    command('c1', 'a1', 10), boundary('b1', 'c1', 11, 'manual'), summary('s1', 'b1', 11),
+  ]), ['user:Check my mail agentMessage', 'contextCompaction'])
+
+  // A condense that never happened leaves nothing to see.
+  assert.deepEqual(shape([prompt('u1', null, 0, 'Hi'), reply('a1', 'u1', 1, 'Hello.'), command('c1', 'a1', 10), stdout('o1', 'c1', 11)]), ['user:Hi agentMessage', ''])
+
+  // Claude Code condensing by itself mid-reply stays part of that reply, marked once.
+  assert.deepEqual(shape([
+    prompt('u1', null, 0, 'Sort the inbox'), reply('a1', 'u1', 1, 'Reading.'),
+    boundary('b1', 'a1', 5, 'auto'), summary('s1', 'b1', 5), reply('a2', 's1', 9, 'Sorted.'),
+  ]), ['user:Sort the inbox agentMessage contextCompaction agentMessage'])
+})
+
 test('maps Claude tools onto the closest Codex item', () => {
   const item = (name, input, outcome = null) => transcript.toolUseItem({ id: 't', name, input }, cwd, outcome)
   assert.equal(item('Read', { file_path: `${cwd}/src/a.ts` }).server, 'src/a.ts')
@@ -1803,4 +1839,114 @@ test('sends Claude skill lookups to Claude', async () => {
   })
   const result = await new BackendRouter(codex, claude).rpc('skills/list', { provider: 'claude', cwds: ['/work'] })
   assert.equal(result.data[0].cwd, '/work')
+})
+
+/** A Claude chat at rest whose Claude Code process takes each message it is sent; `sent` lists their words. */
+async function withQuietRunner(run) {
+  const directory = await mkdtemp(join(tmpdir(), 'codexui-claude-condense-'))
+  const backend = new ClaudeBackend(join(directory, 'threads.json'), { accountSwitcherPath: null, claudeConfigDir: directory })
+  backend.readRuntime = async () => ({ connected: true, account: {}, models: [] })
+  backend.refreshClaudeSessionStates = async () => ({ uncertain: false, states: new Map() })
+  const sessionId = '12121212-3434-5656-7878-909090909090'
+  const threadId = `claude-${sessionId}`
+  const sent = []
+  backend.createRunner = async (runnerThreadId, runnerSessionId, stored, runnerCwd, settingsKey) => {
+    const runner = {
+      sessionId: runnerSessionId, threadId: runnerThreadId, cwd: runnerCwd, settingsKey, closed: false, cuaTurnFile: null,
+      query: { close: () => {}, interrupt: async () => {} },
+      input: { push: (message) => { sent.push(message.message.content.map((block) => block.text).join('')); return true }, release: () => {} },
+      activeTurn: null, pushedCommands: new Map(), backgroundTasks: [], idleTimer: null, interruptTimer: null,
+      totalUsage: { inputTokens: 0, cachedInputTokens: 0, outputTokens: 0, reasoningOutputTokens: 0, totalTokens: 0 },
+      lastUsage: null, contextWindow: 1_000_000, model: '', wakeAtMs: null,
+    }
+    backend.runners.set(runnerSessionId, runner)
+    return runner
+  }
+  const notes = []
+  const unsubscribe = backend.onNotification((note) => notes.push(note))
+  const warn = console.warn
+  console.warn = () => {}
+  try {
+    await run({ backend, sessionId, threadId, sent, notes, runner: () => backend.runners.get(sessionId) })
+  } finally {
+    console.warn = warn
+    unsubscribe()
+    backend.runners.clear()
+    backend.dispose()
+    await backend.store.writeChain
+    await rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 20 })
+  }
+}
+
+const settle = async (until) => {
+  for (let attempt = 0; attempt < 100 && !until(); attempt += 1) await new Promise((resolve) => setTimeout(resolve, 5))
+}
+
+test('condensing a Claude chat sends /compact as a quiet reply of its own, marked from start to end', async () => {
+  await withQuietRunner(async ({ backend, threadId, sent, notes, runner }) => {
+    await backend.rpc('turn/start', { threadId, cwd, input: [{ type: 'text', text: 'Check my mail' }] })
+    backend.handleMessage(runner(), finishedReply)
+    await backend.rpc('thread/compact/start', { threadId })
+    assert.deepEqual(sent, ['Check my mail', '/compact'])
+    const started = notes.filter((note) => note.method === 'turn/started')
+    assert.equal(started.at(-1).params.codexuiCondense, true)
+    assert.equal(started[0].params.codexuiCondense, undefined, 'a reply Jo asked for is not marked')
+
+    const { thread } = await backend.rpc('thread/read', { threadId, includeTurns: true })
+    assert.deepEqual(thread.turns.at(-1).items, [], 'the condense shows no "/compact" bubble while it runs')
+
+    backend.handleMessage(runner(), { type: 'system', subtype: 'compact_boundary', uuid: 'boundary-1', compact_metadata: { trigger: 'manual', pre_tokens: 307_000 } })
+    backend.handleMessage(runner(), finishedReply)
+    const completed = notes.filter((note) => note.method === 'turn/completed').at(-1).params
+    assert.equal(completed.codexuiCondense, true)
+    assert.equal(completed.codexuiContinuation, undefined)
+    assert.equal(completed.turn.status, 'completed')
+    assert.ok(notes.some((note) => note.method === 'item/completed' && note.params.item.type === 'contextCompaction' && note.params.turnId === completed.turn.id))
+  })
+})
+
+test('a Claude chat refuses to condense while it replies or has background work', async () => {
+  await withQuietRunner(async ({ backend, threadId, sent, runner }) => {
+    await backend.rpc('turn/start', { threadId, cwd, input: [{ type: 'text', text: 'Run the tests' }] })
+    await assert.rejects(backend.rpc('thread/compact/start', { threadId }), /still working/u)
+    backend.handleMessage(runner(), { type: 'system', subtype: 'background_tasks_changed', tasks: [{ task_id: 'tests', task_type: 'local_bash', description: 'npm test' }] })
+    backend.handleMessage(runner(), finishedReply)
+    await assert.rejects(backend.rpc('thread/compact/start', { threadId }), /still working/u)
+    assert.deepEqual(sent, ['Run the tests'], 'nothing was steered into the reply')
+  })
+})
+
+test('a message sent while a Claude chat condenses waits, then starts a reply of its own', async () => {
+  await withQuietRunner(async ({ backend, threadId, sent, notes, runner }) => {
+    await backend.rpc('thread/compact/start', { threadId })
+    const condenseTurn = runner().activeTurn.turnId
+    const answer = await backend.rpc('turn/start', { threadId, cwd, input: [{ type: 'text', text: 'Also book the car' }] })
+    assert.deepEqual(sent, ['/compact'], 'the message is not steered into the condense')
+    assert.notEqual(answer.turn.id, condenseTurn)
+
+    backend.handleMessage(runner(), finishedReply)
+    await settle(() => sent.length === 2)
+    assert.deepEqual(sent, ['/compact', 'Also book the car'])
+    const started = notes.filter((note) => note.method === 'turn/started').at(-1).params
+    assert.equal(started.turn.id, answer.turn.id, 'the reply has the id the message was given')
+    assert.equal(started.codexuiCondense, undefined)
+    assert.equal(runner().activeTurn.condense, false)
+  })
+})
+
+test('a condense that hits a usage limit gives up quietly: no limit recovery, no continue message', async () => {
+  await withQuietRunner(async ({ backend, threadId, sent, notes, runner }) => {
+    await backend.rpc('thread/compact/start', { threadId })
+    let recovered = false
+    backend.recoverLimitedTurn = async () => { recovered = true }
+    backend.handleMessage(runner(), { type: 'result', subtype: 'error_during_execution', is_error: true, errors: ["You've hit your session limit · resets 4pm"], modelUsage: {} })
+    const completed = notes.filter((note) => note.method === 'turn/completed').at(-1).params
+    assert.equal(completed.turn.status, 'failed')
+    assert.equal(completed.codexuiCondense, true)
+    assert.equal(completed.codexuiContinuation, undefined, 'nothing carries on by itself')
+    assert.equal(recovered, false)
+    assert.equal(backend.needsLimitContinuation(threadId), false)
+    assert.equal(runner(), undefined, 'the process on the exhausted account retires')
+    assert.deepEqual(sent, ['/compact'])
+  })
 })

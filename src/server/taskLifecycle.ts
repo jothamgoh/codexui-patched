@@ -4,7 +4,7 @@ import { isSuggestedTodo } from '../utils/inboxTasks'
 import { firstPlainSentence } from '../utils/notificationText'
 import { taskNoteTitle } from '../utils/taskNotes'
 import { isSilentReply } from '../utils/silentReplies'
-import { isFollowUpTurn, TASK_LINE_TAG } from '../utils/turnAlerts'
+import { isCondenseTurn, isFollowUpTurn, TASK_LINE_TAG } from '../utils/turnAlerts'
 import type { TodoStore, TodoStoreChange } from './todoStore'
 
 type Notification = { method: string; params: unknown }
@@ -124,12 +124,13 @@ export class TaskLifecycle {
 
   /**
    * Turn events, before the alerts read them: a task's chat starting a reply, its reply's text, and
-   * its reply ending, whose completion gets the task's line when the reply wrote one.
+   * its reply ending, whose completion gets the task's line when the reply wrote one. The quiet
+   * reply that condensed the chat is none of these: the task keeps its line and its review.
    */
   handleNotification(notification: Notification): void {
     const params = asRecord(notification.params)
     const threadId = readThreadId(params)
-    if (!params || !threadId) return
+    if (!params || !threadId || isCondenseTurn(params)) return
     switch (notification.method) {
       case 'turn/started':
         this.replies.delete(threadId)

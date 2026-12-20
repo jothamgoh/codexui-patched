@@ -26,6 +26,7 @@ import { LIMIT_CONTINUE_TEXT, SWITCH_CONTINUE_TEXT } from '../utils/continueNote
 import { isTaskNotesOnly } from '../utils/chatMail'
 import { isSilentTurn } from '../utils/silentReplies'
 import { withoutTaskNoteReminders } from '../utils/taskNotes'
+import { CONDENSE_TURN_FLAG } from '../utils/turnAlerts'
 import { getCodexUiChildEnv } from './envFile'
 import { claudeComputerUseNeedsApproval, loadClaudeComputerUseMcpConfig } from './claudeComputerUse'
 import { CLAUDE_HOST_DOWN_MESSAGE, isClaudeHostReachable, spawnThroughHost } from './claudeProcessHost'
@@ -46,6 +47,7 @@ import {
   asRecord,
   buildTurnsFromChain,
   capToolOutput,
+  CONDENSE_COMMAND,
   emptyUsage,
   GOAL_CONTINUATION_TAG,
   MY_REQUEST_MARKER,
@@ -104,6 +106,7 @@ const COMMANDS_CACHE_MS = 10 * 60_000
 // A chat resumed in a new process starts in under a second and still reads
 // Claude's prompt cache, so close idle ones soon.
 const RUNNER_IDLE_MS = 5 * 60_000
+const CONDENSE_BUSY_MESSAGE = 'This chat is still working. It condenses once its reply and background work end.'
 /** How long past a scheduled wakeup an idle process stays, in case it fires late. */
 const WAKEUP_GRACE_MS = 60_000
 const INTERRUPT_SETTLE_MS = 8_000
@@ -767,13 +770,22 @@ type LiveTurn = {
   goalContinuation: boolean
   limitRecoveryAccountNumbers: number[]
   settled: boolean
+  /** The quiet reply that condenses the chat (thread/compact/start), which nobody asked for. */
+  condense: boolean
 }
 
 type StartTurnExtra = {
   goalContinuation?: boolean
   /** Set only by limit recovery, whose continuation must not join a reply someone else resumed. */
   limitRecoveryAccountNumbers?: readonly number[]
+  /** Condense the chat: a reply of its own, never steered into one running. */
+  condense?: boolean
+  /** The message as built when it came, for one held while the chat condensed. */
+  userMessage?: SDKUserMessage
 }
+
+/** A message that came while the chat condensed, sent once that ends as a reply of its own. */
+type HeldMessage = { request: Record<string, unknown>; userMessage: SDKUserMessage }
 
 class ClaudeSessionActiveElsewhereError extends Error {
   constructor() {
@@ -897,6 +909,8 @@ type SessionRunner = {
   backgroundTasks: ClaudeBackgroundTask[]
   /** When a ScheduleWakeup call resumes the chat; the process must outlive it. */
   wakeAtMs: number | null
+  /** Messages that came while the chat condensed. */
+  heldForCondense?: HeldMessage[]
   closed: boolean
 }
 
@@ -1885,6 +1899,8 @@ export class ClaudeBackend {
         return this.startTurn(request)
       case 'turn/interrupt':
         return this.interrupt(threadId)
+      case 'thread/compact/start':
+        return this.condense(threadId)
       case 'thread/backgroundTask/stop':
         return this.stopBackgroundTask(threadId, readString(request.taskId))
       case 'thread/name/set':
@@ -1989,7 +2005,7 @@ export class ClaudeBackend {
     if (live && !turns.some((turn) => turn.id === live.turnId)) {
       // Claude has not written the new prompt yet; keep the turn visible as running, with the
       // message as sent, photos included, so the chat can match it to the copy it shows.
-      const content = live.userMessage ? readUserContent(live.userMessage.message.content) : null
+      const content = live.userMessage && !live.condense ? readUserContent(live.userMessage.message.content) : null
       turns.push({
         id: live.turnId,
         items: content?.text || content?.images.length ? [userMessageItem(live.turnId, content)] : [],
@@ -2253,13 +2269,20 @@ export class ClaudeBackend {
   private async startTurnUnlocked(request: Record<string, unknown>, extra: StartTurnExtra = {}): Promise<unknown> {
     const threadId = readString(request.threadId)
     const sessionId = toSessionId(threadId)
-    const userMessage = await buildUserMessage(request.input, sessionId)
+    const userMessage = extra.userMessage ?? await buildUserMessage(request.input, sessionId)
     if (!userMessage) throw new Error('The message is empty.')
 
     // A reply is running: steer it. Claude reads the message at its next step.
     const running = this.runners.get(sessionId)
     // Limit recovery closed this chat's process. A runner now means the user resumed it already.
     if (extra.limitRecoveryAccountNumbers && running) throw new ClaudeSessionAlreadyResumedError()
+    if (extra.condense && running && !running.closed && runnerIsBusy(running)) throw new Error(CONDENSE_BUSY_MESSAGE)
+    if (running?.activeTurn?.condense && !running.closed) {
+      // The chat is condensing: the message waits for that to end, then starts a reply of its own,
+      // so it never joins the quiet condense reply.
+      (running.heldForCondense ??= []).push({ request, userMessage })
+      return { turn: { id: readString(userMessage.uuid), items: [], status: 'inProgress', error: null } }
+    }
     if (running?.activeTurn && !running.closed) {
       if (!running.input.push(userMessage)) throw new Error('The Claude reply just finished. Send the message again.')
       running.pushedCommands.set(readString(userMessage.uuid), userMessage)
@@ -2301,7 +2324,7 @@ export class ClaudeBackend {
     }
     if (!runner) runner = await this.createRunner(threadId, sessionId, stored, cwd, settingsKey, instructions, descriptions)
 
-    const turn = this.beginTurn(runner, readString(userMessage.uuid), cwd, userMessage)
+    const turn = this.beginTurn(runner, readString(userMessage.uuid), cwd, userMessage, { condense: extra.condense === true })
     turn.goalContinuation = extra.goalContinuation === true
     turn.limitRecoveryAccountNumbers = [...new Set(extra.limitRecoveryAccountNumbers ?? [])]
     this.setLimitContinuationNeeded(sessionId, false)
@@ -2551,7 +2574,7 @@ export class ClaudeBackend {
     return runner
   }
 
-  private beginTurn(runner: SessionRunner, turnId: string, cwd: string, userMessage: SDKUserMessage | null): LiveTurn {
+  private beginTurn(runner: SessionRunner, turnId: string, cwd: string, userMessage: SDKUserMessage | null, options: { condense?: boolean } = {}): LiveTurn {
     if (runner.cuaTurnFile) this.queueCuaTurn(runner.cuaTurnFile, turnId)
     if (runner.idleTimer) clearTimeout(runner.idleTimer)
     runner.idleTimer = null
@@ -2576,10 +2599,11 @@ export class ClaudeBackend {
       goalContinuation: false,
       limitRecoveryAccountNumbers: [],
       settled: false,
+      condense: options.condense === true,
     }
     runner.activeTurn = turn
     const turnPayload = { id: turnId, items: [], status: 'inProgress', error: null, startedAt: new Date(turn.startedAtMs).toISOString() }
-    this.emit('turn/started', { threadId: runner.threadId, turn: turnPayload })
+    this.emit('turn/started', { threadId: runner.threadId, turn: turnPayload, ...(turn.condense ? { [CONDENSE_TURN_FLAG]: true } : {}) })
     this.emit('thread/status/changed', { threadId: runner.threadId, status: { type: 'active' } })
     this.invalidateList()
     return turn
@@ -2605,7 +2629,7 @@ export class ClaudeBackend {
       ? [{ type: 'agentMessage', id: turn.lastAgentItemId, text: turn.lastAgentText, phase: 'final_answer' }]
       : []
     const threadTitle = this.titleFor(turn.sessionId)
-    const continuation = continuationAfter(runner, turn, status, {
+    const continuation = turn.condense ? null : continuationAfter(runner, turn, status, {
       limitRetry: options.limitRetry === true,
       unreadMessage: options.unreadMessage === true,
     })
@@ -2613,6 +2637,7 @@ export class ClaudeBackend {
       threadId: turn.threadId,
       ...(threadTitle ? { threadTitle } : {}),
       ...(continuation ? { codexuiContinuation: continuation } : {}),
+      ...(turn.condense ? { [CONDENSE_TURN_FLAG]: true } : {}),
       durationMs,
       turn: {
         id: turn.turnId,
@@ -2630,10 +2655,59 @@ export class ClaudeBackend {
     this.cancelRequests(turn.turnId)
     this.scheduleIdleClose(runner)
     if (options.checkAccounts !== false) void this.accounts.tick()
+    if (turn.condense) this.sendHeldMessages(runner)
+  }
+
+  /**
+   * Condenses a chat at rest with Claude Code's /compact, as a quiet reply of its own
+   * (CONDENSE_TURN_FLAG). A chat replying, waiting on background work or paused at a usage limit
+   * refuses; the condenser tries again after its next reply.
+   */
+  private async condense(threadId: string): Promise<unknown> {
+    if (this.limitContinuationNeeded.has(toSessionId(threadId))) throw new Error('This chat is paused at a usage limit. It condenses after its next reply.')
+    return this.startTurn({ threadId, input: [{ type: 'text', text: CONDENSE_COMMAND }] }, { condense: true })
+  }
+
+  /** The messages that came while the chat condensed, now as a reply of their own, in order. */
+  private sendHeldMessages(runner: SessionRunner): void {
+    const held = runner.heldForCondense?.splice(0) ?? []
+    if (held.length === 0) return
+    void (async () => {
+      for (const { request, userMessage } of held) {
+        try {
+          await this.startTurn(request, { userMessage })
+        } catch (error) {
+          const why = error instanceof Error ? error.message : String(error)
+          console.warn(`[claude-backend] A message held while chat ${runner.threadId} condensed could not be sent: ${why}`)
+          this.failHeldMessage(runner.threadId, userMessage, why)
+        }
+      }
+    })()
+  }
+
+  /** A held message that could not go out, as a failed reply holding it, so it shows and can be sent again. */
+  private failHeldMessage(threadId: string, userMessage: SDKUserMessage, why: string): void {
+    const turnId = readString(userMessage.uuid)
+    const at = new Date().toISOString()
+    const content = readUserContent(userMessage.message.content)
+    const items = content ? [userMessageItem(turnId, content)] : []
+    this.emit('turn/started', { threadId, turn: { id: turnId, items: [], status: 'inProgress', error: null, startedAt: at } })
+    this.emit('turn/completed', {
+      threadId,
+      turn: { id: turnId, items, status: 'failed', error: turnError(`Couldn't send your message after the chat condensed: ${why} Send it again.`), startedAt: at, completedAt: at, durationMs: 0 },
+    })
   }
 
   private failTurn(runner: SessionRunner, turn: LiveTurn, errorMessage: string): void {
     const hardLimit = isClaudeHardLimitError(errorMessage)
+    if (turn.condense) {
+      // Condensing never waits for usage or switches accounts to carry on: the condenser tries
+      // again after the chat's next reply. A process on an exhausted account still retires.
+      console.warn(`[claude-backend] Could not condense chat ${turn.threadId}: ${errorMessage}`)
+      this.finishTurn(runner, 'failed', errorMessage)
+      if (hardLimit) this.closeRunner(runner.sessionId, { expected: runner, immediately: true })
+      return
+    }
     const stoppedAtMs = Date.now()
     const exhaustedAccountNumber = hardLimit ? this.accounts.limitedAccountNumber(runner.accountNumber ?? null) : null
     this.finishTurn(runner, 'failed', errorMessage, { checkAccounts: !hardLimit, limitRetry: hardLimit })
@@ -3025,6 +3099,9 @@ export class ClaudeBackend {
         return
       }
       const turn = runner.activeTurn
+      if (record.subtype === 'status' && record.compact_result === 'failed') {
+        console.warn(`[claude-backend] Claude Code could not condense chat ${runner.threadId}: ${readString(record.compact_error) || 'no reason given'}`)
+      }
       if (record.subtype === 'compact_boundary' && turn) {
         const item = { type: 'contextCompaction', id: readString(record.uuid) || randomUUID() }
         this.emit('item/started', { threadId: turn.threadId, turnId: turn.turnId, item })

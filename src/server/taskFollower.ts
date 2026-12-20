@@ -4,7 +4,7 @@ import { taskState, type TaskChatPhase, type TaskState } from '../utils/taskStat
 import { compactNotificationText, replySummary } from '../utils/notificationText'
 import { isSilentTurn } from '../utils/silentReplies'
 import { taskNoteExcerpt, taskNoteText, taskNoteTitle } from '../utils/taskNotes'
-import { isFollowUpTurn } from '../utils/turnAlerts'
+import { isCondenseTurn, isFollowUpTurn } from '../utils/turnAlerts'
 import { readTurnContinuation } from '../utils/turnContinuation'
 import type { ChatMailbox, MailSource } from './chatMailbox'
 import type { NewTaskNote, StoredTaskNote, TaskNoteStore } from './taskNoteStore'
@@ -233,11 +233,14 @@ export class TaskFollower {
     this.runs.clear()
   }
 
-  /** Turn events from Codex and Claude, after the mailbox and the turn tracker saw them. */
+  /**
+   * Turn events from Codex and Claude, after the mailbox and the turn tracker saw them. The quiet
+   * reply that condensed a chat tells its followers nothing.
+   */
   handleNotification(notification: Notification): void {
     const params = asRecord(notification.params)
     const threadId = readThreadId(params)
-    if (!threadId) return
+    if (!threadId || isCondenseTurn(params)) return
     switch (notification.method) {
       case 'turn/started':
         // A note due now waits: fire finds the chat working, and this reply's end arms it again.

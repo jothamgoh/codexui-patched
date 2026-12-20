@@ -18,7 +18,7 @@ async function loadModule(path) {
   return import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].contents).toString('base64')}`)
 }
 
-const { turnAlerts, isFollowUpTurn, isSilentCompletion, FOLLOW_UP_TURN_FLAG, RUN_TURN_TAG, SILENT_TURN_FLAG, readRunTag, runAlertTitle, runAlertBody, TASK_LINE_TAG, taskAlertLine } = await loadModule('../src/utils/turnAlerts.ts')
+const { turnAlerts, isFollowUpTurn, isSilentCompletion, isCondenseTurn, CONDENSE_TURN_FLAG, FOLLOW_UP_TURN_FLAG, RUN_TURN_TAG, SILENT_TURN_FLAG, readRunTag, runAlertTitle, runAlertBody, TASK_LINE_TAG, taskAlertLine } = await loadModule('../src/utils/turnAlerts.ts')
 const { createTelegramTurnNotifier } = await loadModule('../src/server/telegramTurnNotifier.ts')
 const { SilentReplyMarker } = await loadModule('../src/server/silentReplyMarker.ts')
 
@@ -37,6 +37,15 @@ test('a reply that said nothing to the user alerts no device unless it failed, w
   assert.equal(isSilentCompletion({}), false)
   assert.deepEqual(['completed', 'failed'].map((status) => turnAlerts(silent, status)), [false, true])
   assert.deepEqual(['completed', 'failed'].map((status) => turnAlerts({ ...silent, [RUN_TURN_TAG]: { notify: 'always', title: 'Check-in · Work' } }, status)), [false, true])
+})
+
+test('the quiet reply that condensed a chat alerts no device, even when it failed, and marks no chat unread', () => {
+  const condense = { [CONDENSE_TURN_FLAG]: true }
+  assert.equal(isCondenseTurn(condense), true)
+  assert.equal(isCondenseTurn({}), false)
+  assert.deepEqual(['completed', 'failed'].map((status) => turnAlerts(condense, status)), [false, false])
+  assert.deepEqual(['completed', 'failed'].map((status) => turnAlerts({ ...condense, [RUN_TURN_TAG]: { notify: 'always', title: 'Check-in' } }, status)), [false, false])
+  assert.equal(isSilentCompletion(condense), true, 'the page keeps the chat where it was, as for a silent reply')
 })
 
 test('the marker marks a reply that said only NO_REPLY, or nothing in answer to notes alone, and no other', () => {

@@ -1,0 +1,48 @@
+/**
+ * How CodexUI keeps proactive work going: the channels' chats, which reply on their own all day.
+ * One settings file serves the whole feature, kept on the server in CODEX_HOME:
+ * - condenseAtTokens: a channel's chat condenses right after a reply that leaves its context past
+ *   this many tokens, and never later than at 60% of its model's window (condenseSetPoint).
+ * - mainModel, backupModels, coverPausedChannels: which model runs proactive work, and what takes
+ *   over when it runs out of usage.
+ */
+export type ProactiveSettings = {
+  /** The set point: tokens of context after which a channel's chat condenses. */
+  condenseAtTokens: number
+  /** The model proactive work runs on; '' for each chat's own. */
+  mainModel: string
+  /** Models that take over, in order, when the main one runs out of usage. */
+  backupModels: string[]
+  /** Whether a backup model also answers channels paused at a usage limit. */
+  coverPausedChannels: boolean
+  /** When they were last saved; null before the first save. */
+  updatedAtIso: string | null
+}
+
+export const DEFAULT_PROACTIVE_SETTINGS: ProactiveSettings = {
+  condenseAtTokens: 200_000,
+  mainModel: '',
+  backupModels: [],
+  coverPausedChannels: false,
+  updatedAtIso: null,
+}
+
+/** The set points Settings offers. The server takes any whole number in range. */
+export const CONDENSE_CHOICES = [100_000, 150_000, 200_000, 300_000, 500_000] as const
+export const MIN_CONDENSE_AT_TOKENS = 1_000
+export const MAX_CONDENSE_AT_TOKENS = 2_000_000
+export const MAX_BACKUP_MODELS = 5
+/** A chat condenses by the time it fills this share of its model's window, whatever the set point. */
+export const CONDENSE_WINDOW_SHARE = 0.6
+
+/**
+ * The context, in tokens, past which a chat condenses: the set point, or 60% of its model's window
+ * when that is less, so a chat with a 128K window condenses at about 77K.
+ */
+export function condenseSetPoint(condenseAtTokens: number, contextWindow: number | null | undefined): number {
+  if (!contextWindow || contextWindow <= 0) return condenseAtTokens
+  return Math.min(condenseAtTokens, Math.floor(contextWindow * CONDENSE_WINDOW_SHARE))
+}
+
+/** GET reads the settings; PUT with any of their fields changes those. Both answer { data: ProactiveSettings }. */
+export const PROACTIVE_SETTINGS_PATH = '/codex-api/proactive-settings'

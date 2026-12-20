@@ -116,10 +116,14 @@ function readTurnId(params: unknown): string {
   return typeof value === 'string' ? value : ''
 }
 
+/** A reasoning effort, or null for anything else. */
+export function readReasoningEffort(value: unknown): ReasoningEffort | null {
+  return EFFORTS.find((effort) => effort === value) ?? null
+}
+
 /** The chat's effort as `thread/resume` answers it; null when it names none. */
 function readEffort(resumed: unknown): ReasoningEffort | null {
-  const value = asRecord(resumed)?.reasoningEffort
-  return EFFORTS.find((effort) => effort === value) ?? null
+  return readReasoningEffort(asRecord(resumed)?.reasoningEffort)
 }
 
 /**
@@ -228,6 +232,14 @@ export class ChatMailbox {
     if (!threadId || !this.waitingThreadIds.has(threadId)) return
     const timer = setTimeout(() => void this.send(threadId), this.settleDelayMs)
     timer.unref?.()
+  }
+
+  /**
+   * A reply CodexUI started itself with a message only it wrote, such as a channel's new chat
+   * answering its handover: like one quiet mail started, it alerts the user only if it fails.
+   */
+  quietReply(threadId: string, turnId: string): void {
+    if (threadId && turnId) this.quietTurnIds.set(threadId, turnId)
   }
 
   /** The user wrote to the chat, perhaps into a reply mail started: that reply alerts as usual. */

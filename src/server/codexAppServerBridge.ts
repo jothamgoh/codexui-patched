@@ -60,7 +60,7 @@ import { createTaskSchedules, type TaskRepeatPage } from './taskSchedules'
 import { TODO_TOOL_NAME, TODOS_UPDATED_METHOD, type TodoComment, type TodoItem } from '../api/chatTasks'
 import { taskMessageText } from '../utils/taskMessages'
 import { waitingInboxItems } from '../utils/inbox'
-import { ChatMailbox } from './chatMailbox'
+import { ChatMailbox, readReasoningEffort } from './chatMailbox'
 import { createUserMessageSender, type SendUserMessage } from './userMessage'
 import { SilentReplyMarker } from './silentReplyMarker'
 import { TaskFollower } from './taskFollower'
@@ -72,6 +72,7 @@ import { createClaudeChannelHistoryTool } from './claudeChannelHistoryTool'
 import { CHANNELS_TOOL_NAME, createChannelsTool } from './channelsTool'
 import { createChannelHistory } from './channelHistory'
 import { CHANNEL_HISTORY_TOOL_NAME, createChannelHistoryTool } from './channelHistoryTool'
+import { ChannelChapters, createHistorySizer } from './channelChapters'
 import { createInboxRoutes } from './inboxRoutes'
 import { InboxService } from './inboxService'
 import { InboxStore } from './inboxStore'
@@ -1800,7 +1801,8 @@ function getSharedBridgeState(): SharedBridgeState {
   const mailbox = new ChatMailbox({
     // Inbox answers and task notes go to every agent's chats alike.
     rpc: (method, params) => chatBackends.rpc(method, params),
-    isReplying: (threadId) => activeTurns.replyThreadIds().includes(threadId),
+    // A channel moving on to its next chapter takes no mail until its new chat is on duty.
+    isReplying: (threadId): boolean => activeTurns.replyThreadIds().includes(threadId) || chapters.isChanging(threadId),
     onUserWrote: (threadId) => void taskLifecycle.userWrote(threadId),
     // Mail for a chat a channel moved on from goes to the chat on duty now.
     onDuty: (threadId) => channels.onDutyFor(threadId),
@@ -2027,6 +2029,35 @@ function getSharedBridgeState(): SharedBridgeState {
     rpc: (method, params) => chatBackends.rpc(method, params),
   })
   chatBackends.onNotification((notification) => condenser.handleNotification(notification))
+  // Then, a channel's chat whose history grew past the chapter size moves the channel on to a new chat.
+  const chapters: ChannelChapters = new ChannelChapters({
+    channels,
+    history: channelHistory,
+    historyBytes: createHistorySizer({
+      rpc: (method, params) => chatBackends.rpc(method, params),
+      locateClaudeTranscript: (threadId) => claude.locateTranscript(threadId),
+      fileBytes: async (path) => (await stat(path)).size,
+    }),
+    waitingOnUser: async (threadId): Promise<boolean> => chatBackends.listPendingServerRequests().some((request) => readNestedString(request.params, 'threadId') === threadId)
+      || waitingInboxItems((await inbox.read()).items, Date.now()).some((item) => item.kind === 'decision' && item.threadId === threadId),
+    paused: (threadId) => isClaudeThreadId(threadId) && claude.needsLimitContinuation(threadId),
+    modelOf: async (threadId) => {
+      const resumed = asRecord(await chatBackends.rpc('thread/resume', { threadId }))
+      return { model: typeof resumed?.model === 'string' ? resumed.model : '', effort: readReasoningEffort(resumed?.reasoningEffort) }
+    },
+    contextWindowOf: async (model) => {
+      const rows = asRecord(await chatBackends.rpc('model/list', {}))?.data
+      const row = Array.isArray(rows) ? rows.map(asRecord).find((entry) => entry?.id === model || entry?.model === model) : null
+      return typeof row?.contextWindow === 'number' ? row.contextWindow : null
+    },
+    timeZone: () => readHomeTimeZone(getCodexHomeDir()),
+    // The new chat's answer to its handover alerts nobody; mail held for the old chat goes to it.
+    started: ({ from, to, turnId }) => {
+      mailbox.quietReply(to, turnId)
+      mailbox.wake(from)
+    },
+  })
+  chatBackends.onNotification((notification) => chapters.handleNotification(notification))
   // A deleted chat leaves its channel's list of chats.
   chatBackends.onNotification((notification) => {
     if (notification.method !== 'thread/deleted') return

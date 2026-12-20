@@ -57,7 +57,7 @@
     "test:schedules": "node --test tests/scheduleRules.test.mjs tests/morningBrief.test.mjs tests/schedules.test.mjs tests/scheduler.test.mjs tests/processLease.test.mjs tests/scheduleParts.test.mjs tests/taskSchedules.test.mjs tests/scheduleRoutes.test.mjs tests/schedulesView.test.mjs tests/automationMigration.test.mjs",
     "test:e2e": "node --test --test-concurrency=1 \"tests/*.e2e.mjs\"",
     "test:e2e:chat-reliability": "node tests/chatReliability.e2e.mjs",
-    "test:composer-drafts": "node --test tests/composerDrafts.test.mjs tests/dictationSend.test.mjs",
+    "test:composer-drafts": "node --test tests/appVersion.test.mjs tests/composerDrafts.test.mjs tests/dictationSend.test.mjs",
     "test:composer-mobile": "node --test tests/mobileComposer.test.mjs tests/composerSettings.test.mjs tests/keyboardViewport.test.mjs tests/shortcutKeys.test.mjs",
     "test:response-selection": "node --test tests/responseSelection.test.mjs tests/messageTap.test.mjs",
     "test:thread-references": "node --test tests/threadReferences.test.mjs",

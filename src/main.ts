@@ -4,6 +4,7 @@ import App from './App.vue'
 import router from './router'
 import { initializeTheme } from './composables/useTheme'
 import { initializeUiFontSize } from './composables/useUiFontSize'
+import { watchForAppUpdates } from './composables/useAppUpdates'
 // The app's one face (see --font-sans in style.css).
 import '@fontsource-variable/inter'
 import './style.css'
@@ -11,7 +12,10 @@ import './style.css'
 initializeTheme()
 initializeUiFontSize()
 
-createApp(App).use(createPinia()).use(router).mount('#app')
+const pinia = createPinia()
+createApp(App).use(pinia).use(router).mount('#app')
+// An app left open on a phone picks up a new version by itself.
+watchForAppUpdates(pinia)
 
 if ('serviceWorker' in navigator) {
   // Forward push receipts from the service worker (see public/sw.js).

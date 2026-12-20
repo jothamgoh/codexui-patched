@@ -363,3 +363,11 @@ test('turns list newest first, and a cheap stand-in tells whether a chat changed
   assert.deepEqual([stub.data[0].id, stub.data[0].status, stub.data[0].items.length], ['ses_abc@1797000100000', 'completed', 0])
   backend.dispose()
 })
+
+test('a second key for a provider gets its own name', async () => {
+  const client = fakeClient()
+  const backend = new OpenCodeBackend(async () => client)
+  await backend.connectWithKey('deepseek', ' sk-2 ')
+  assert.deepEqual(client.calls.find((call) => call.name === 'integration.connect.key').input, { integrationID: 'deepseek', key: 'sk-2', label: 'DeepSeek 2' })
+  backend.dispose()
+})

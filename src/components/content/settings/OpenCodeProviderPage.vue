@@ -85,7 +85,7 @@
             <p v-if="!signIn.wantsPaste" class="opencode-form-text is-quiet" role="status">Waiting for the sign-in to finish…</p>
           </template>
           <template v-else>
-            <label v-for="question in option.questions" :key="question.key" class="opencode-field">
+            <label v-for="question in option.questions" v-show="questionApplies(question, answers)" :key="question.key" class="opencode-field">
               <span class="opencode-field-label">{{ question.label }}</span>
               <select v-if="question.kind === 'select'" v-model="answers[question.key]" class="opencode-select">
                 <option v-for="choice in question.options" :key="choice.value" :value="choice.value">{{ choice.label }}</option>
@@ -129,7 +129,7 @@ import {
   startOpenCodeSignIn,
 } from '../../../api/opencodeProviders'
 import { refreshOpenCodeIntegrations, replaceOpenCodeIntegration, useOpenCodeProviders } from '../../../composables/useOpenCodeProviders'
-import { connectOptions, type ConnectOption, type FormQuestion, type OpenCodeConnection } from '../../../utils/opencodeIntegrations'
+import { connectOptions, formAnswer, questionApplies, type ConnectOption, type FormQuestion, type OpenCodeConnection } from '../../../utils/opencodeIntegrations'
 import SettingsRow from './SettingsRow.vue'
 import './settings.css'
 
@@ -212,7 +212,7 @@ async function startSignIn(methodID: string, questions: FormQuestion[]): Promise
   // Open the tab while the tap still counts as one, or the browser blocks it once the address arrives.
   const tab = window.open('about:blank', '_blank')
   if (tab) tab.opener = null
-  const answer = questions.length > 0 ? Object.fromEntries(questions.map((question) => [question.key, answers[question.key] ?? ''])) : undefined
+  const answer = questions.length > 0 ? formAnswer(questions, answers) : undefined
   await run('signIn', async () => {
     try {
       const attempt = await startOpenCodeSignIn(id, methodID, answer)
@@ -319,7 +319,7 @@ watch(options, (list) => {
   for (const option of list) {
     if (option.kind !== 'oauth') continue
     for (const question of option.questions) {
-      if (question.kind === 'select' && !answers[question.key]) answers[question.key] = question.options[0]?.value ?? ''
+      if (answers[question.key] === undefined && question.initial) answers[question.key] = question.initial
     }
   }
 }, { immediate: true })

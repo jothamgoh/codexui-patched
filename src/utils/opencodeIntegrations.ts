@@ -48,9 +48,22 @@ function normalize(text: string): string {
   return text.toLocaleLowerCase().replace(/[\s_-]+/gu, ' ').trim()
 }
 
+/** Shown only while every earlier answer named matches, as OpenCode's `when: [{ key, op: 'eq', value }]`. */
+export type FormCondition = { key: string; value: string }
+
 export type FormQuestion =
-  | { kind: 'text'; key: string; label: string; placeholder: string }
-  | { kind: 'select'; key: string; label: string; options: Array<{ value: string; label: string }> }
+  | { kind: 'text'; key: string; label: string; placeholder: string; initial: string; when: FormCondition[] }
+  | { kind: 'select'; key: string; label: string; options: Array<{ value: string; label: string }>; initial: string; when: FormCondition[] }
+
+/** Whether a question applies, given the answers so far. */
+export function questionApplies(question: Pick<FormQuestion, 'when'>, answers: Record<string, string>): boolean {
+  return question.when.every((condition) => (answers[condition.key] ?? '') === condition.value)
+}
+
+/** The sign-in's answer: each question that applies, with what was typed or chosen. */
+export function formAnswer(questions: FormQuestion[], answers: Record<string, string>): Record<string, string> {
+  return Object.fromEntries(questions.filter((question) => questionApplies(question, answers)).map((question) => [question.key, answers[question.key] ?? question.initial]))
+}
 
 export type ConnectOption =
   | { kind: 'key'; label: string }
@@ -87,8 +100,9 @@ export function connectOptions(integration: Pick<OpenCodeIntegration, 'name' | '
 }
 
 /**
- * A sign-in's questions, as OpenCode's plugins ask them: a text box or a choice, each with a key
- * its answer goes under. Ones in another shape are left out.
+ * A sign-in's questions, as OpenCode's integration forms ask them: `{ key, title, description?,
+ * type, options?, hidden? }`. A field with options is a choice, any other a text box; hidden fields
+ * keep the default OpenCode gives them. Ones in another shape are left out.
  */
 export function formQuestions(form: unknown[] | undefined): FormQuestion[] {
   if (!Array.isArray(form)) return []
@@ -96,17 +110,22 @@ export function formQuestions(form: unknown[] | undefined): FormQuestion[] {
     if (!entry || typeof entry !== 'object') return []
     const record = entry as Record<string, unknown>
     const key = typeof record.key === 'string' ? record.key : ''
-    if (!key) return []
-    const label = text(record.message) || text(record.label) || key
-    if (record.type === 'select' && Array.isArray(record.options)) {
+    if (!key || record.hidden === true) return []
+    const label = text(record.title) || text(record.message) || text(record.label) || key
+    const initial = text(record.default)
+    const when = (Array.isArray(record.when) ? record.when : []).flatMap((condition): FormCondition[] => {
+      const entry = condition && typeof condition === 'object' ? condition as Record<string, unknown> : null
+      return entry && (entry.op ?? 'eq') === 'eq' && typeof entry.key === 'string' ? [{ key: entry.key, value: text(entry.value) }] : []
+    })
+    if (Array.isArray(record.options) && record.options.length > 0) {
       const options = record.options.flatMap((option) => {
         if (!option || typeof option !== 'object') return []
         const value = text((option as Record<string, unknown>).value)
         return value ? [{ value, label: text((option as Record<string, unknown>).label) || value }] : []
       })
-      return options.length > 0 ? [{ kind: 'select', key, label, options }] : []
+      return options.length > 0 ? [{ kind: 'select', key, label, options, initial: initial || (options[0]?.value ?? ''), when }] : []
     }
-    return [{ kind: 'text', key, label, placeholder: text(record.placeholder) }]
+    return [{ kind: 'text', key, label, placeholder: text(record.placeholder) || text(record.description), initial, when }]
   })
 }
 

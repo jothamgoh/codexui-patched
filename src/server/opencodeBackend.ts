@@ -919,7 +919,11 @@ export class OpenCodeBackend {
 
   async connectWithKey(integrationID: string, key: string, label?: string): Promise<unknown> {
     if (!key.trim()) throw new Error('Paste the API key first.')
-    await this.call((client) => client.integration.connect.key({ integrationID, key: key.trim(), ...(label ? { label } : {}) }))
+    // A second key for the same provider gets its own name ("DeepSeek 2"), so the two can be told apart.
+    const existing = asRecord(await this.integration(integrationID))
+    const count = Array.isArray(existing?.connections) ? existing.connections.length : 0
+    const name = label || (count > 0 ? `${readString(existing?.name) || integrationID} ${String(count + 1)}` : '')
+    await this.call((client) => client.integration.connect.key({ integrationID, key: key.trim(), ...(name ? { label: name } : {}) }))
     this.changed()
     return this.integration(integrationID)
   }

@@ -15,7 +15,7 @@ async function loadModule(path) {
   return import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].contents).toString('base64')}`)
 }
 
-const { connectOptions, formQuestions, integrationLine, providerNames, visibleIntegrations } = await loadModule('../src/utils/opencodeIntegrations.ts')
+const { connectOptions, formAnswer, formQuestions, integrationLine, providerNames, questionApplies, visibleIntegrations } = await loadModule('../src/utils/opencodeIntegrations.ts')
 const { providerHealthProblems } = await loadModule('../src/utils/providerHealth.ts')
 
 const integration = (id, name, extra = {}) => ({ id, name, methods: [{ type: 'key' }], connections: [], ...extra })
@@ -59,17 +59,31 @@ test('a provider offers its key and sign-ins, and says plainly what only works o
   assert.deepEqual(connectOptions(integration('x', 'X', { methods: [{ type: 'oauth' }] })), [], 'a sign-in without an id cannot start')
 })
 
-test("a sign-in's questions become text boxes and choices; other shapes are left out", () => {
-  assert.deepEqual(formQuestions([
-    { type: 'text', key: 'enterpriseUrl', message: 'Your GitHub Enterprise address', placeholder: 'company.ghe.com' },
-    { type: 'select', key: 'deployment', message: 'Where', options: [{ label: 'GitHub.com', value: 'github.com' }, { value: 'enterprise' }] },
-    { type: 'select', key: 'empty', options: [] },
-    { message: 'no key' },
+test("a sign-in's questions become text boxes and choices, in OpenCode's form shape", () => {
+  // GitHub Copilot's and GitLab's forms, as OpenCode 2.6 lists them.
+  const questions = formQuestions([
+    { key: 'deploymentType', title: 'Select GitHub deployment type', required: true, type: 'string', options: [{ value: 'github.com', label: 'GitHub.com', description: 'Public' }, { value: 'enterprise', label: 'GitHub Enterprise' }] },
+    { key: 'enterpriseUrl', title: 'Enter your GitHub Enterprise URL or domain', required: true, when: [{ key: 'deploymentType', op: 'eq', value: 'enterprise' }], type: 'string', placeholder: 'company.ghe.com' },
+    { key: 'instanceUrl', title: 'GitLab instance URL', type: 'string', placeholder: 'https://gitlab.com', default: 'https://gitlab.com' },
+    { key: 'server', hidden: true, type: 'string', default: 'https://opencode.ai/console' },
+    { key: 'profile', title: 'AWS profile', type: 'string', options: [], custom: true },
+    { title: 'no key' },
     'nonsense',
-  ]), [
-    { kind: 'text', key: 'enterpriseUrl', label: 'Your GitHub Enterprise address', placeholder: 'company.ghe.com' },
-    { kind: 'select', key: 'deployment', label: 'Where', options: [{ value: 'github.com', label: 'GitHub.com' }, { value: 'enterprise', label: 'enterprise' }] },
   ])
+  assert.deepEqual(questions.map((question) => [question.kind, question.key, question.label]), [
+    ['select', 'deploymentType', 'Select GitHub deployment type'],
+    ['text', 'enterpriseUrl', 'Enter your GitHub Enterprise URL or domain'],
+    ['text', 'instanceUrl', 'GitLab instance URL'],
+    ['text', 'profile', 'AWS profile'],
+  ])
+  assert.equal(questions[0].initial, 'github.com')
+  assert.equal(questions[2].initial, 'https://gitlab.com')
+  const answers = { deploymentType: 'github.com' }
+  assert.equal(questionApplies(questions[1], answers), false)
+  assert.deepEqual(formAnswer(questions.slice(0, 2), answers), { deploymentType: 'github.com' })
+  answers.deploymentType = 'enterprise'
+  answers.enterpriseUrl = 'acme.ghe.com'
+  assert.deepEqual(formAnswer(questions.slice(0, 2), answers), { deploymentType: 'enterprise', enterpriseUrl: 'acme.ghe.com' })
   assert.deepEqual(formQuestions(undefined), [])
 })
 

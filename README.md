@@ -225,7 +225,7 @@ connect in OpenCode, such as DeepSeek. Install the OpenCode app (version 2) on
 the host and leave its background service running; CodexUI finds it by itself
 (`opencode service status` shows it). Models of every provider connected in
 OpenCode appear in the composer's model picker, and you can connect more
-providers from CodexUI: Settings, then OpenCode providers. OpenCode keeps the
+providers from CodexUI: Settings, then OpenCode, then Model providers. OpenCode keeps the
 keys; CodexUI never stores them.
 
 OpenCode chats are ordinary OpenCode sessions, so chats from the OpenCode app

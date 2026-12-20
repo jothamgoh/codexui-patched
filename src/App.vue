@@ -446,6 +446,15 @@
                       @copy-path="void copyText($event)"
                     />
                   </template>
+                  <template v-else-if="channelHistoryLine" #before>
+                    <ChannelHistoryLine
+                      :note="channelHistoryLine?.note ?? ''"
+                      :earlier="Boolean(channelHistoryLine?.earlier)"
+                      :latest="channelHistoryLine?.latest === true"
+                      @earlier="openEarlierChannelChat"
+                      @latest="openChannelOfEarlierChat"
+                    />
+                  </template>
                   <template v-if="(isTaskRoute && routeTodo) || (isChannelRoute && routeChannel)" #empty>
                     <p v-if="isTaskRoute" class="task-chat-empty">Nothing in this task’s chat yet.</p>
                     <div v-else-if="routeChannel" class="channel-intro">
@@ -490,6 +499,7 @@
                   @dismiss="voiceBanner = null"
                 />
                 <UsageLimitBanner :provider="composerProvider" :codex-rate-limits="accountRateLimits" @see-usage="showUsage" />
+                <QuietLine v-if="earlierChannel" class="earlier-chat-note" :text="`What you send here goes to ${earlierChannel.name}, in its current chat.`" />
                 <ThreadComposer ref="threadComposerRef" :active-thread-id="composerThreadContextId"
                   :phone="isMobile"
                   :cwd="composerCwd"
@@ -505,7 +515,7 @@
                   :goal="selectedThreadGoal"
                   :turn-activity-label="composerTurnActivityLabel"
                   :is-turn-in-progress="isSelectedThreadInProgress" :is-interrupting-turn="isInterruptingTurn"
-                  :placeholder="isTaskRoute ? 'Add a reply' : isChannelRoute && routeChannel ? `Message ${routeChannel.name}` : undefined"
+                  :placeholder="isTaskRoute ? 'Add a reply' : isChannelRoute && routeChannel ? `Message ${routeChannel.name}` : earlierChannel ? `Message ${earlierChannel.name}` : undefined"
                   :calm="calmChat"
                   new-chat-available
                   @new-chat="onStartNewThreadFromToolbar"
@@ -634,6 +644,7 @@ import { useTaskSeen } from './composables/useTaskSeen'
 import { EVERYTHING_CHANNEL_ID, type Channel } from './types/channels'
 import { activityLinkLanding, backAction, chatRoute, phoneTabFor, taskLandingForChat, TASKS_SPLIT_MIN_WIDTH, tasksColumnShows, tasksListFillsPage, tasksPanelFits as tasksPanelFitsOn, type PhoneTab } from './utils/appRoutes'
 import { headName, type TaskMessageSender } from './utils/taskMessages'
+import { chatBefore, channelChatIds } from './utils/channelChats'
 import { buildTasks, channelDots as channelDotsFor, EVERYTHING_SCOPE, restingRepeatLine, taskDoneByLabel, tasksDot, tasksNeedingYou, type ChannelDot } from './utils/tasksView'
 import { TASK_STATE_TONES } from './utils/taskStates'
 import { useSchedules } from './composables/useSchedules'
@@ -654,6 +665,8 @@ import { checklistReady } from './utils/taskPane'
 import { primaryModifierKey, SHORTCUT_PLATFORM, shortcutLabel } from './utils/shortcutKeys'
 import { taskChatIds, taskOfChat } from './utils/inboxTasks'
 import ThreadConversation from './components/content/ThreadConversation.vue'
+import ChannelHistoryLine from './components/content/chat/ChannelHistoryLine.vue'
+import QuietLine from './components/content/chat/QuietLine.vue'
 import ThreadComposer from './components/content/ThreadComposer.vue'
 import { useComposerDraftStore } from './stores/composerDrafts'
 import { collectThreadHelpers } from './utils/threadHelpers'
@@ -849,8 +862,8 @@ const decisionCardThreadIds = computed(() => {
   const replying = new Set(notificationThreads.value.flatMap((thread) => thread.inProgress ? [thread.id] : []))
   return Object.keys(openDecisionByThreadId.value).filter((threadId) => !replying.has(threadId))
 })
-/** Channels' chats, by the channel's name. */
-const channelNameByThreadId = computed(() => Object.fromEntries(channelList.value.flatMap((channel) => channel.threadId ? [[channel.threadId, channel.name]] : [])))
+/** Channels' chats, on duty or earlier, by the channel's name. */
+const channelNameByThreadId = computed(() => Object.fromEntries(channelList.value.flatMap((channel) => channelChatIds(channel).map((threadId) => [threadId, channel.name]))))
 /** Started tasks' chats; a chat that took a task on itself (runHere) stays one of Jo's chats. */
 const taskChatThreadIdSet = computed(() => taskChatIds(todosForTasks.value))
 const taskChatThreadIds = computed(() => [...taskChatThreadIdSet.value])
@@ -960,6 +973,7 @@ const {
   setCurrent: setCurrentChannel,
   channelById,
   channelForThread,
+  earlierChannelOf,
   openChat: openChannelChat,
   loaded: channelsLoaded,
 } = useChannels()
@@ -985,6 +999,33 @@ const channelChatProblem = computed(() => {
   if (!routeChannel.value || channelThreadId.value) return null
   return state && state.status !== 'ready' ? state : { status: 'opening' as const }
 })
+/** The channel the chat on show was on duty for earlier, when Jo opened one of its earlier chats to read. */
+const earlierChannel = computed(() => (route.name === 'thread' ? earlierChannelOf(routeThreadId.value) : null))
+/**
+ * The quiet line at the top of a channel's conversation once the channel has moved on to a new chat:
+ * "Earlier in this channel" opens the chat before; an earlier chat also says whose it is, with the
+ * way back. Shown once the chat's top is loaded, so it sits above its first message.
+ */
+const channelHistoryLine = computed(() => {
+  if (selectedThreadHasEarlierMessages.value) return null
+  if (isChannelRoute.value && routeChannel.value) {
+    const earlier = chatBefore(routeChannel.value, channelThreadId.value)
+    return earlier ? { note: '', earlier, latest: false } : null
+  }
+  const channel = earlierChannel.value
+  return channel ? { note: `An earlier chat of “${channel.name}”`, earlier: chatBefore(channel, routeThreadId.value), latest: true } : null
+})
+
+function openEarlierChannelChat(): void {
+  const threadId = channelHistoryLine.value?.earlier
+  if (threadId) void router.push({ name: 'thread', params: { threadId }, query: { earlier: '1' } })
+}
+
+function openChannelOfEarlierChat(): void {
+  const channel = earlierChannel.value
+  if (channel) void router.push({ name: 'channel', params: { channelId: channel.id } })
+}
+
 const routeTodoId = computed(() => isTaskRoute.value && typeof route.params.todoId === 'string' ? route.params.todoId : null)
 const taskStates = provideTaskStates({
   threads: computed(() => notificationThreads.value),
@@ -2373,6 +2414,12 @@ function onSubmitThreadMessage(payload: { text: string; imageUrls: string[]; fil
     )
     return
   }
+  // A message typed into a channel's earlier chat goes to the channel's chat on duty, which the page opens.
+  const channel = earlierChannel.value
+  if (channel) {
+    void sendToChannelOnDuty(channel.id, () => sendMessageToSelectedThread(text, payload.imageUrls, payload.skills, payload.mode, payload.fileAttachments, payload.responseTextAnnotations, payload.plugins, payload.threads))
+    return
+  }
   void sendMessageToSelectedThread(
     text,
     payload.imageUrls,
@@ -2383,6 +2430,32 @@ function onSubmitThreadMessage(payload: { text: string; imageUrls: string[]; fil
     payload.plugins,
     payload.threads,
   )
+}
+
+/** Opens the channel, and sends once its chat on duty is the chat on show. */
+async function sendToChannelOnDuty(channelId: string, send: () => Promise<void>): Promise<void> {
+  const threadId = await openChannelChat(channelId)
+  if (!threadId) return
+  await router.push({ name: 'channel', params: { channelId } })
+  if (await whenSelected(threadId)) await send()
+}
+
+/** Resolves true once `threadId` is the chat on show, or false after a few seconds. */
+function whenSelected(threadId: string, timeoutMs = 5_000): Promise<boolean> {
+  if (selectedThreadId.value === threadId) return Promise.resolve(true)
+  return new Promise((resolve) => {
+    let stop: (() => void) | null = null
+    const timer = setTimeout(() => {
+      stop?.()
+      resolve(false)
+    }, timeoutMs)
+    stop = watch(selectedThreadId, (selected) => {
+      if (selected !== threadId) return
+      clearTimeout(timer)
+      stop?.()
+      resolve(true)
+    })
+  })
 }
 
 async function onSetGoal(payload: { objective: string }): Promise<void> {
@@ -2695,10 +2768,11 @@ async function syncThreadSelectionWithRoute(loadInitialMessages = false): Promis
   const requestedTarget = routeTargetThreadId.value
 
   try {
-    // A channel's chat lives in its Chat tab, so a link to it opens the channel.
+    // A channel's chat lives in its Chat tab, so a link to it opens the channel. An earlier chat of
+    // the channel opens as itself only from "Earlier in this channel", to be read.
     if (route.name === 'thread') {
       const channel = channelForThread(routeThreadId.value)
-      if (channel) {
+      if (channel && !(route.query.earlier === '1' && earlierChannelOf(routeThreadId.value))) {
         await router.replace({ name: 'channel', params: { channelId: channel.id }, query: route.query })
         return
       }
@@ -3003,6 +3077,12 @@ async function submitFirstMessageForNewThread(
 .composer-with-queue {
   @apply w-full;
   overscroll-behavior: none;
+}
+
+/* In a channel's earlier chat: where a message typed here goes. */
+.earlier-chat-note {
+  margin: 0 auto 8px;
+  padding: 0 16px;
 }
 
 .content-thread :deep(.conversation-list),

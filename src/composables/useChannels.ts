@@ -9,6 +9,7 @@ import {
 } from '../api/channels'
 import { subscribeCodexInPageNotifications } from '../api/codexGateway'
 import { EVERYTHING_CHANNEL_ID, type Channel, type ChannelDraft, type ChannelPatch, type ChannelsSnapshot } from '../types/channels'
+import { channelOfChat, onDutyChat } from '../utils/channelChats'
 
 /**
  * Jo's channels, one copy for the page: the server's list kept live by `codexui/channels/updated`,
@@ -172,8 +173,16 @@ export function useChannels() {
     /** Each channel's chat: opening, ready with its id, or why it could not open. */
     chatStates: computed(() => chatStates.value),
     channelById: (id: string): Channel | null => channels.value.find((channel) => channel.id === id) ?? null,
-    /** The channel whose chat this is, if any. */
-    channelForThread: (threadId: string): Channel | null => threadId ? channels.value.find((channel) => channel.threadId === threadId) ?? null : null,
+    /** The channel whose chat this is, if any: its chat on duty, or one it had before. */
+    channelForThread: (threadId: string): Channel | null => channelOfChat(channels.value, threadId)?.channel ?? null,
+    /**
+     * The channel this chat was on duty for earlier, when it is one of a channel's earlier chats; null
+     * for its chat on duty and every other chat.
+     */
+    earlierChannelOf: (threadId: string): Channel | null => {
+      const found = channelOfChat(channels.value, threadId)
+      return found && onDutyChat(found.channel)?.threadId !== threadId && found.channel.threadId !== threadId ? found.channel : null
+    },
     refresh,
     openChat,
     create,

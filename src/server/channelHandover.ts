@@ -1,3 +1,4 @@
+import { HANDOVER_HEAD, isHandoverMessage } from '../utils/channelChats'
 import { parseChatMail } from '../utils/chatMail'
 import { checkInWhen } from '../utils/checkIns'
 import { clipAtWord } from '../utils/clipText'
@@ -18,13 +19,7 @@ import { withoutTaskNoteReminders } from '../utils/taskNotes'
  * Its words never name an agent or a provider. Pure, so tests load it.
  */
 
-/** Marks the handover message, so history reads skip it and the chat shows it as one quiet line. */
-export const HANDOVER_HEAD = '[Handover]'
-
-/** Whether a message is a handover CodexUI wrote. */
-export function isHandoverMessage(text: string): boolean {
-  return text.trimStart().startsWith(`${HANDOVER_HEAD} `)
-}
+export { HANDOVER_HEAD, isHandoverMessage }
 
 /** The share of the receiving model's context window a handover may take. */
 export const HANDOVER_WINDOW_SHARE = 0.25

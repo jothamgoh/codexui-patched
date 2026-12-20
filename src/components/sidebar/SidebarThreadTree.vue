@@ -244,7 +244,7 @@
         </button>
         <button type="button" class="thread-row-menu-item" data-danger="true" :disabled="deleteBusy !== null" @click="onRowMenuDelete">
           <Trash2 class="thread-row-menu-icon" />
-          <span>{{ deleteBusy === 'deleting' ? 'Deleting…' : rowMenuDeleteConfirm ? 'Tap again to delete for good' : 'Delete chat' }}</span>
+          <span>{{ deleteBusy === 'deleting' ? 'Deleting…' : rowMenuDeleteConfirm ? deleteConfirmWords('tap', channelNames[rowMenuRow.threadId]) : 'Delete chat' }}</span>
         </button>
       </div>
       <!-- Why the chat is still here, where Jo tapped Delete, with what he can do about it. -->
@@ -286,7 +286,7 @@ import { useRelativeTimeClock } from '../../composables/useRelativeTimeClock'
 import { readThreadSummaryOnce } from '../../api/threadSummaryCache'
 import { togglePinIntent, type SetThreadPinnedIntent } from '../../utils/pinnedThreads'
 import type { UiProjectGroup, UiThread } from '../../types/codex'
-import type { DeleteRefusal } from '../../utils/chatDelete'
+import { deleteConfirmWords, type DeleteRefusal } from '../../utils/chatDelete'
 import { hasPrimaryModifier, SHORTCUT_PLATFORM, shortcutLabel } from '../../utils/shortcutKeys'
 import type { ChatActivityInput } from '../../utils/notificationActivity'
 import {
@@ -792,6 +792,7 @@ function rowProps(row: ChatRow, scope: ThreadDragScope | null, projectName = '',
     onRenameBusy: (busy: boolean) => onRenameDictation(row, busy),
     onArchive: () => onArchiveClick(row),
     deleteConfirm: !isMobile.value && deleteConfirmThreadId.value === threadId,
+    channelName: props.channelNames[threadId],
     refusal: isMobile.value ? null : deleteRefusals.value[threadId] ?? null,
     deleting: deletingThreadId.value === threadId,
     onDelete: () => void onDeleteClick(row),

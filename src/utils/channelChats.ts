@@ -1,6 +1,17 @@
 import type { ChannelChat } from '../types/channels'
 
 /**
+ * Marks the handover a channel's new chat is opened with (channelHandover.ts): history reads leave
+ * it out, and the chat shows it as one quiet line (HANDED_OVER_NOTE in continueNotes.ts).
+ */
+export const HANDOVER_HEAD = '[Handover]'
+
+/** Whether a message is a handover CodexUI wrote. */
+export function isHandoverMessage(text: string): boolean {
+  return text.trimStart().startsWith(`${HANDOVER_HEAD} `)
+}
+
+/**
  * A channel's chats, in the order they started, with one on duty: the chat that everything
  * addressed to "the channel's chat" goes to at the moment it is sent (mail, check-ins, Everything's
  * messages, task notes). The older ones are the channel's history, read and searched where they
@@ -38,6 +49,13 @@ export function channelChatIds(channel: WithChats): string[] {
 /** The channel's earlier chats, newest first: every one but the chat on duty. */
 export function earlierChats(channel: WithChats): ChannelChat[] {
   return chatsOf(channel).filter((chat) => chat.offDutyAtIso !== null).reverse()
+}
+
+/** The chat the channel started before this one, to read from "Earlier in this channel"; null for its first. */
+export function chatBefore(channel: WithChats, threadId: string): string | null {
+  const chats = chatsOf(channel)
+  const index = chats.findIndex((chat) => chat.threadId === threadId)
+  return index > 0 ? chats[index - 1]?.threadId ?? null : null
 }
 
 /** The channel a chat belongs to, on duty or not, with its entry; null for any other chat. */

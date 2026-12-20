@@ -54,3 +54,20 @@ test('Claude signed out: a channel without a chat says why, in the server’s wo
   assert.equal(await channels.openChat('ch_trip'), '')
   assert.deepEqual(channels.chatStates.value.ch_trip, { status: 'failed', error: "Claude isn't signed in on this computer. Sign in under Accounts, then try again." })
 })
+
+test("a channel's earlier chat still opens its channel, and reads as an earlier one; its chat on duty does not", async () => {
+  const chats = [
+    { threadId: 'claude-old', model: 'claude-default', startedAtIso: '2026-12-01T00:00:00.000Z', offDutyAtIso: '2026-12-14T00:00:00.000Z', seenUntilIso: '2026-12-14T00:00:00.000Z' },
+    { threadId: 'opencode-ses_new', model: 'opencode:deepseek/deepseek-flash', startedAtIso: '2026-12-14T00:00:00.000Z', offDutyAtIso: null, seenUntilIso: '2026-12-14T00:00:00.000Z' },
+  ]
+  chatAnswer = () => ({ status: 200, body: { data: { threadId: 'opencode-ses_new', snapshot: { version: 9, channels: [channel('everything', { threadId: 'opencode-ses_new', chats }), channel('ch_trip', { name: 'Trip', threadId: 'claude-trip' })] } } } })
+  const channels = useChannels()
+  assert.equal(await channels.openChat('everything'), 'opencode-ses_new')
+  assert.equal(channels.channelForThread('claude-old')?.id, 'everything')
+  assert.equal(channels.channelForThread('opencode-ses_new')?.id, 'everything')
+  assert.equal(channels.earlierChannelOf('claude-old')?.id, 'everything')
+  assert.equal(channels.earlierChannelOf('opencode-ses_new'), null, 'the chat on duty is the channel itself')
+  assert.equal(channels.channelForThread('claude-trip')?.id, 'ch_trip', 'a snapshot without a list reads its one chat as on duty')
+  assert.equal(channels.earlierChannelOf('claude-trip'), null)
+  assert.equal(channels.channelForThread('claude-ordinary'), null)
+})

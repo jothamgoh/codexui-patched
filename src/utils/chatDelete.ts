@@ -18,6 +18,16 @@ export type DeleteRefusal = {
 export const DELETE_WHILE_WORKING = 'Couldn’t delete this chat while it’s working. Stop it, then delete it.'
 export const DELETE_OPEN_ELSEWHERE = 'Couldn’t delete this chat: it’s open in another Claude app on this Mac, such as a terminal. Close it there, or archive it instead.'
 
+/**
+ * What Delete says while it waits for the second tap or click. A chat that holds part of a
+ * channel's conversation warns first: deleting it takes those messages out of the channel's history.
+ */
+export function deleteConfirmWords(pointer: 'tap' | 'click', channelName?: string): string {
+  const again = pointer === 'tap' ? 'Tap again' : 'Click again'
+  if (channelName) return `This chat holds part of “${channelName}”. ${again} to delete it and its messages for good`
+  return pointer === 'tap' ? 'Tap again to delete for good' : 'Click again to delete it for good'
+}
+
 export function deleteRefusal(cause: unknown): DeleteRefusal {
   const text = (cause instanceof Error ? cause.message : typeof cause === 'string' ? cause : '').trim()
   if (/still working/iu.test(text)) return { message: DELETE_WHILE_WORKING, remedy: 'stop' }

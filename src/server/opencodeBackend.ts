@@ -1,7 +1,7 @@
 import { homedir } from 'node:os'
 import { OpenCode, type ModelInfo, type OpenCodeEvent, type SessionInfo, type SessionMessageInfo } from '@opencode/client'
 import { Service } from '@opencode/client/service'
-import { CONDENSE_TURN_FLAG } from '../utils/turnAlerts'
+import { CONDENSE_TURN_FLAG, EXTERNAL_TURN_FLAG } from '../utils/turnAlerts'
 import {
   OPENCODE_LIMIT_MEMORY_MS,
   OPENCODE_MODEL_PROVIDER,
@@ -104,6 +104,11 @@ type LiveTurn = {
   lastAgentItemId: string
   /** The quiet reply that condenses the chat (thread/compact/start), which nobody asked for. */
   condense: boolean
+  /**
+   * CodexUI sent a message into it. A reply only the OpenCode app or another CodexUI (a test copy)
+   * started shows in the chat but never alerts (EXTERNAL_TURN_FLAG), as with Claude's terminal chats.
+   */
+  own: boolean
 }
 
 type PendingForm = {
@@ -148,6 +153,8 @@ export class OpenCodeBackend {
   private connecting: Promise<OpenCodeClient | null> | null = null
   private readonly listeners = new Set<NotificationListener>()
   private readonly live = new Map<string, LiveTurn>()
+  /** Messages CodexUI sent whose reply hasn't started yet. */
+  private readonly ownInputs = new Set<string>()
   private readonly pending = new Map<number, Pending>()
   private readonly contextWindows = new Map<string, number>()
   private readonly lastStepUsage = new Map<string, CodexTokenUsage>()
@@ -287,6 +294,7 @@ export class OpenCodeBackend {
     const existing = this.live.get(sessionId)
     if (existing) return existing
     const condense = this.condenseInputs.delete(turnId)
+    const own = this.ownInputs.delete(turnId)
     const turn: LiveTurn = {
       threadId: toThreadId(sessionId),
       sessionId,
@@ -298,6 +306,7 @@ export class OpenCodeBackend {
       lastAgentText: '',
       lastAgentItemId: '',
       condense,
+      own,
     }
     this.live.set(sessionId, turn)
     this.emit('turn/started', {
@@ -323,6 +332,7 @@ export class OpenCodeBackend {
     this.emit('turn/completed', {
       threadId: turn.threadId,
       ...(turn.condense ? { [CONDENSE_TURN_FLAG]: true } : {}),
+      ...(turn.own || turn.condense ? {} : { [EXTERNAL_TURN_FLAG]: true }),
       durationMs,
       turn: {
         id: turn.turnId,
@@ -902,7 +912,7 @@ export class OpenCodeBackend {
             console.warn('[opencode-backend] Could not update a chat\'s instructions; it keeps the ones it has:', errorMessage(error, 'unknown error'))
           })
       }
-      const sent = await client.session.prompt({
+      const sent = await this.sendOwn(client, sessionId, {
         sessionID: sessionId,
         text: prompt.text,
         ...(prompt.files.length > 0 ? { files: prompt.files } : {}),
@@ -913,10 +923,27 @@ export class OpenCodeBackend {
       // the message waits for that to end and then starts its own reply.
       const running = this.live.get(sessionId)
       if (running?.condense) return { turn: { id: sent.id, items: [], status: 'inProgress', error: null } }
+      // A message CodexUI steers into a reply makes that reply one to alert about.
+      if (running && !running.condense) {
+        running.own = true
+        this.ownInputs.delete(sent.id)
+      }
       const turn = running ?? this.beginTurn(sessionId, sent.id, session.location.directory)
       if (!turn.cwd) turn.cwd = session.location.directory
       return { turn: { id: turn.turnId, items: [], status: 'inProgress', error: null } }
     })
+  }
+
+  /**
+   * Sends a message as CodexUI, remembering its id before OpenCode can start the reply with it: the
+   * event stream may open the turn (inbox delivered) before the prompt call returns.
+   */
+  private async sendOwn(client: OpenCodeClient, sessionId: string, input: Parameters<OpenCodeClient['session']['prompt']>[0]) {
+    const sent = await client.session.prompt(input)
+    const live = this.live.get(sessionId)
+    if (live?.turnId === sent.id) live.own = true
+    else this.ownInputs.add(sent.id)
+    return sent
   }
 
   /** Condenses a chat at rest, as a quiet reply of its own (CONDENSE_TURN_FLAG); one replying refuses. */

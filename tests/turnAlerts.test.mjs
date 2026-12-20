@@ -18,7 +18,7 @@ async function loadModule(path) {
   return import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].contents).toString('base64')}`)
 }
 
-const { turnAlerts, isFollowUpTurn, isSilentCompletion, isCondenseTurn, CONDENSE_TURN_FLAG, FOLLOW_UP_TURN_FLAG, RUN_TURN_TAG, SILENT_TURN_FLAG, readRunTag, runAlertTitle, runAlertBody, TASK_LINE_TAG, taskAlertLine } = await loadModule('../src/utils/turnAlerts.ts')
+const { turnAlerts, isFollowUpTurn, isSilentCompletion, isCondenseTurn, CONDENSE_TURN_FLAG, EXTERNAL_TURN_FLAG, FOLLOW_UP_TURN_FLAG, RUN_TURN_TAG, SILENT_TURN_FLAG, readRunTag, runAlertTitle, runAlertBody, TASK_LINE_TAG, taskAlertLine } = await loadModule('../src/utils/turnAlerts.ts')
 const { createTelegramTurnNotifier } = await loadModule('../src/server/telegramTurnNotifier.ts')
 const { SilentReplyMarker } = await loadModule('../src/server/silentReplyMarker.ts')
 
@@ -208,4 +208,11 @@ test("a task's chat that wrote the task's line alerts with it; Telegram puts it 
     'Failed · Fix the missed runs\nhttps://agents.example.test/#/thread/chat-broken',
     'Ready for review · Find newsletters you no longer read · Your unsubscribe reply to Citibank is ready to send\nhttps://agents.example.test/#/thread/chat-news',
   ])
+})
+
+test("an OpenCode reply CodexUI didn't start alerts no device, even when it failed", () => {
+  const external = { [EXTERNAL_TURN_FLAG]: true }
+  assert.equal(turnAlerts(external, 'completed'), false)
+  assert.equal(turnAlerts(external, 'failed'), false)
+  assert.equal(turnAlerts({}, 'completed'), true)
 })

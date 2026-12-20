@@ -4,7 +4,8 @@
  * chat gave only because CodexUI handed it [Task] notes alerts only when it fails: the task's own
  * chat already alerted the user, and a chat that needs them posts an inbox card, which alerts by
  * itself. Nor does a reply that said nothing to the user (silentReplies.ts) alert, unless it failed.
- * The quiet reply that condensed a chat never alerts, even when it failed.
+ * The quiet reply that condensed a chat never alerts, even when it failed. Nor does an OpenCode reply
+ * CodexUI didn't start: the OpenCode app's own chats, or a test copy of CodexUI's, share its service.
  */
 
 /** Set on the `turn/completed` of a reply that only [Task] notes started (see chatMailbox.ts). */
@@ -23,6 +24,12 @@ export const SILENT_TURN_FLAG = 'codexuiSilent'
  * chat unread, shows no error, and is no reply to a task or a note.
  */
 export const CONDENSE_TURN_FLAG = 'codexuiCondense'
+
+/**
+ * Set on the `turn/completed` of an OpenCode reply that no message from this CodexUI started (the
+ * OpenCode app's chats, another CodexUI's): it shows in the chat but alerts no device.
+ */
+export const EXTERNAL_TURN_FLAG = 'codexuiExternal'
 
 /**
  * Set on the `turn/completed` of the reply a scheduled run started, matched by turn id: when it
@@ -59,6 +66,10 @@ export function isCondenseTurn(params: unknown): boolean {
   return asRecord(params)?.[CONDENSE_TURN_FLAG] === true
 }
 
+export function isExternalTurn(params: unknown): boolean {
+  return asRecord(params)?.[EXTERNAL_TURN_FLAG] === true
+}
+
 /** A reply that said nothing to the user, or the quiet one that condensed the chat. */
 export function isSilentCompletion(params: unknown): boolean {
   return asRecord(params)?.[SILENT_TURN_FLAG] === true || isCondenseTurn(params)
@@ -85,7 +96,7 @@ export function runAlertBody(params: unknown): string {
 
 /** For a `turn/completed`'s params and its turn's status. */
 export function turnAlerts(params: unknown, status: string): boolean {
-  if (isCondenseTurn(params)) return false
+  if (isCondenseTurn(params) || isExternalTurn(params)) return false
   const policy = readRunTag(params)?.notify ?? (isFollowUpTurn(params) ? 'failure' : 'always')
   if (policy === 'never') return false
   if (status === 'failed') return true

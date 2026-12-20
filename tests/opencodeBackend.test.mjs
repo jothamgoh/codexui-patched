@@ -608,3 +608,27 @@ test("every OpenCode chat gets CodexUI's to-dos, cards and the channels tool, ea
   assert.deepEqual(result.body, { data: { text: 'Channels.' } })
   assert.deepEqual(ran, [['channels', 'opencode-ses_9', { action: 'list' }]])
 })
+
+test("a reply CodexUI didn't start (the OpenCode app's, a test copy's) is marked external, so it alerts no device; one CodexUI started or steered is not", async () => {
+  const client = fakeClient()
+  const backend = new OpenCodeBackend(async () => client)
+  const notes = collect(backend)
+  await flush()
+  // Started elsewhere: OpenCode delivers a message CodexUI never sent.
+  client.emit({ type: 'session.inbox.delivered', data: { sessionID: 'ses_abc', inboxID: 'msg_elsewhere' } })
+  client.emit({ type: 'session.execution.succeeded', data: { sessionID: 'ses_abc' } })
+  for (let i = 0; i < 20 && !notes.some((note) => note.method === 'turn/completed'); i++) await flush()
+  assert.equal(notes.find((note) => note.method === 'turn/completed').params.codexuiExternal, true)
+  // Started here; OpenCode's event can come before the send returns.
+  client.session.prompt = async (input) => {
+    client.calls.push({ name: 'session.prompt', input })
+    client.emit({ type: 'session.inbox.delivered', data: { sessionID: 'ses_abc', inboxID: 'msg_user1' } })
+    for (let i = 0; i < 20 && notes.filter((note) => note.method === 'turn/started').length < 2; i++) await flush()
+    return { id: 'msg_user1', type: 'user', delivery: 'steer' }
+  }
+  await backend.rpc('turn/start', { threadId: 'opencode-ses_abc', input: [{ type: 'text', text: 'hi' }] })
+  client.emit({ type: 'session.execution.succeeded', data: { sessionID: 'ses_abc' } })
+  for (let i = 0; i < 20 && notes.filter((note) => note.method === 'turn/completed').length < 2; i++) await flush()
+  assert.equal(notes.filter((note) => note.method === 'turn/completed')[1].params.codexuiExternal, undefined)
+  backend.dispose()
+})

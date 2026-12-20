@@ -5,8 +5,8 @@ tasks and files. A channel has a name, an icon, a colour, a purpose ("What
 should Claude know about this channel?") and a folder. **Everything** is the
 main channel and always exists.
 
-A channel is a Claude chat that knows the channel's purpose and coordinates
-the topic's work. It answers quick questions itself, starts a task for real
+A channel is a chat that knows the channel's purpose and coordinates the
+topic's work. It answers quick questions itself, starts a task for real
 work the user asks for, sends follow-ups about a started task to that task's
 chat, and suggests work nobody asked for. Ordinary chats are not channels and
 work as before.
@@ -81,10 +81,12 @@ makes the channel's chat; later calls return the same chat until it is
 archived or deleted, when the next call makes a new one. Two calls at once
 make one chat.
 
-- It is always a Claude chat on the default model (the configured default
-  when it is a Claude model, else Claude's default), never a Codex chat. It
-  starts in the channel's folder and is named after the channel.
-- When Claude is signed out or cannot run, the call answers 503 with a
+- It starts on the model new work runs on (see [Which model runs new
+  work](#which-model-runs-new-work)): until Jo picks one, a Claude chat on the
+  default model (the configured default when it is a Claude model, else
+  Claude's default). It starts in the channel's folder and is named after the
+  channel.
+- When that model's agent can't start a chat, the call answers 503 with a
   message for the page, such as "Claude isn't signed in on this computer."
 - Renaming a channel renames its chat. A new folder applies to chats started
   later; an existing chat keeps the folder it started in.
@@ -106,11 +108,15 @@ keeps coming back. Every other channel's chat is told: "You're part of
 Everything, the user's main channel. Everything can read your tasks and recent
 replies, and may hand you work", a task it then follows, or a `[From channel
 “Everything”]` message it acts on as the user's ask (by Everything's name, if
-it was renamed). The Claude backend reads them at
-the start of every reply. When the name or purpose changes, the next reply
-starts a new Claude Code process with the new prompt. No chat's prompt is
+it was renamed). The instructions open by naming the agent that runs the chat
+("You are Claude in the user's CodexUI channel …"). The Claude backend reads
+them at the start of every reply. When the name or purpose changes, the next
+reply starts a new Claude Code process with the new prompt. No chat's prompt is
 recorded in its session (`snapshot: false`), so the change applies to a resumed
-chat too. Ordinary chats get no system prompt, as before.
+chat too. A channel's chat on OpenCode keeps them in OpenCode's session
+instructions, renewed when CodexUI sends it a message and they changed; one on
+Codex gets them as its developer instructions when it starts, and keeps those.
+Ordinary chats get no system prompt, as before.
 
 When the user asks a channel's chat to check their mail or what they have to
 do, its instructions say to check their calendar too, reading it with the mail
@@ -214,13 +220,44 @@ Reading flows up and work stays where it belongs:
   a channel's chat a request or a note through the chat mailbox, headed
   `[From channel “Everything”]`, as a task's chat gets a follow-up, and the
   answer stays in that channel. The tool loads with every request, so its
-  description stays short. Other chats never get it (`availableIn`), and the
-  tool refuses a call from one. A channel's chat is always a Claude chat, so
-  no Codex chat gets it.
+  description stays short. Other Claude chats never get it (`availableIn`),
+  and the tool refuses a call from any chat but Everything's. Everything's
+  chat on Codex gets it as a dynamic tool when it starts; on OpenCode, CodexUI's
+  plugin lists it in every chat, so its description there says it's
+  Everything's.
 - Nothing a channel does is copied into Everything's chat: a task's `[Task]`
   notes go only to the chat that follows it. Everything reads on demand, and
   its morning brief covers every channel, and the user's mail and calendar
   (see [Schedules](SCHEDULES.md)).
+
+## Which model runs new work
+
+The chats CodexUI starts on its own, a channel's, a task's and a repeat's
+fresh run, start on Jo's main model: any model the composer lists, Claude,
+Codex or OpenCode's `opencode:<provider>/<model>`. Until he picks one, it is the
+model new Claude chats always had. When the main model can't run now, a new
+chat starts on the first of his backup models that can; when none can, on the
+main one all the same, which does what it always did: a Claude reply waits for
+usage and goes on by itself, and an agent that can't start a chat says why.
+Only new chats are placed so: a chat that exists stays on its model.
+
+Whether a model can run now is what CodexUI already knows, never a test reply
+(`src/server/proactiveModels.ts`):
+
+- Claude: signed in with its host up, and a saved account with room by
+  claude-swap's last reading (the active account, or with automatic switching
+  on, any not switched off); without claude-swap, while no chat waits for usage.
+- Codex: signed in, and its own usage read (`account/rateLimits/read`) shows no
+  limit reached, or credits to go on with.
+- OpenCode: its service answers, it lists the model (its provider is
+  connected), and no reply on that provider failed for credit or at a limit
+  (`provider.*-limit`, `provider.quota`, HTTP 402 or 429) in the last 30
+  minutes.
+
+With no backup, nothing beyond whether the main model's agent can start a chat
+is checked, as before. A channel's or a task's chat on Codex or OpenCode gets
+what a Claude one gets: the channel's instructions in that agent's name, the
+to-do and card tools, and for Everything's chat, the channels tool.
 
 ## Tasks in channels
 
@@ -251,12 +288,13 @@ through the channel list.
 
 ## Starting and messaging tasks
 
-Every chat CodexUI hosts, Claude or Codex, has two more `todo_update`
+Every chat CodexUI hosts, Claude, Codex or OpenCode, has two more `todo_update`
 actions. Codex accepts dynamic tools only when a chat starts, so older Codex
 chats do not have them.
 
 - `start` runs a task now: give `todoId`, or the fields `add` takes to create
-  the task first. Its chat is always a new Claude chat, in the task's folder,
+  the task first. Its chat is always a new chat, on the model new work runs
+  on, in the task's folder,
   else the channel's, else the calling chat's. Its first message is the task's
   brief, as Start task writes it: the user's part (title, note, steps,
   decisions and updates, resources), then what only its chat is told (the
@@ -285,12 +323,12 @@ chats do not have them.
 - Tasks' composer and a row's Start call `POST /codex-api/todos/start`:
   `{ todoId }` starts a task the user has, and `{ text, note?, dueAtIso?,
   channelId?, steps? }` adds one in their words and starts it, as Duet's Tasks composer
-  does. Its chat is a new Claude chat in the task's folder, else its channel's
+  does. Its chat is a new chat in the task's folder, else its channel's
   (Everything's for none); no chat follows it. Every brief, from a page or a
   chat, ends with how its chat runs the task to the end, since a task started as
   a chat of its own is work Claude does for the user, whoever wrote it down.
   When it can't start, the answer is `{ error }` in words the page shows (503
-  while Claude can't run), and nothing is added. Words typed in the composer
+  while no chat can start), and nothing is added. Words typed in the composer
   get a capital first letter when their first word is all lower case, and a
   task added from them asks its chat, in the brief, to give it a short title in
   its first reply ("Make a beach day packing list"); the user's words stay in
@@ -491,7 +529,8 @@ The shared types and client are `src/types/channels.ts` and
 `src/api/channels.ts`; the tree (`isRootChannel`, `subChannels`, where each
 task and card lives) is `src/utils/channelTree.ts`. The server side is
 `src/server/channelService.ts` with its store and routes,
-`src/server/claudeChats.ts` for the chats CodexUI makes, `start`, `message` and
+`src/server/proactiveChats.ts` for the chats CodexUI makes and
+`src/server/proactiveModels.ts` for which model runs them, `start`, `message` and
 `channel` in `src/server/todoTool.ts`, and Everything's `channels` tool in
 `src/server/channelsTool.ts` with `claudeChannelsTool.ts`. The message format
 is `src/utils/taskMessages.ts`. `npm run test:channels` covers it.

@@ -3,10 +3,12 @@ import { OpenCode, type ModelInfo, type OpenCodeEvent, type SessionInfo, type Se
 import { Service } from '@opencode/client/service'
 import { CONDENSE_TURN_FLAG } from '../utils/turnAlerts'
 import {
+  OPENCODE_LIMIT_MEMORY_MS,
   OPENCODE_MODEL_PROVIDER,
   asRecord,
   buildTurns,
   firstPrompt,
+  isOpenCodeLimitError,
   isOpenCodeModelId,
   isOpenCodeThreadId,
   modelRow,
@@ -22,6 +24,7 @@ import {
   toolItem,
   toolOutcomeFromEvent,
   type CodexTokenUsage,
+  type OpenCodeLimitFailure,
   type OpenCodeToolCall,
 } from './opencodeTranscript'
 
@@ -31,6 +34,14 @@ export type OpenCodeClient = ReturnType<typeof OpenCode.make>
 
 /** How the backend reaches the OpenCode service; tests pass their own. */
 export type OpenCodeConnector = () => Promise<OpenCodeClient | null>
+
+export type OpenCodeBackendOptions = {
+  /**
+   * A chat's own instructions, such as a channel's, or null for none. Read as CodexUI sends the chat
+   * a message, so a change reaches it at its next reply, as a Claude chat's does.
+   */
+  chatInstructions?: (threadId: string) => Promise<string | null>
+}
 
 export type OpenCodeProviderStatus = {
   id: 'opencode'
@@ -69,6 +80,8 @@ const STREAM_EVENTS = [
 ] as const
 /** OpenCode chats run without asking first, like Claude chats in CodexUI (bypass permissions). */
 const ALLOW_ALL = [{ action: '*', resource: '*', effect: 'allow' as const }]
+/** The one entry of a chat's instructions CodexUI owns. */
+const INSTRUCTIONS_KEY = 'codexui'
 
 /** Finds the background service the OpenCode app (or `opencode service start`) runs. */
 export const discoverOpenCode: OpenCodeConnector = async () => {
@@ -149,8 +162,15 @@ export class OpenCodeBackend {
   private disposed = false
   private statusCache: { at: number; value: OpenCodeProviderStatus } | null = null
   private modelsCache: { at: number; value: Record<string, unknown>[] } | null = null
+  /** Replies that failed for want of credit or at a limit in the last 30 minutes, oldest first. */
+  private limitFailed: OpenCodeLimitFailure[] = []
+  /** The instructions CodexUI last gave each chat, by session, so an unchanged text isn't sent again. */
+  private readonly instructed = new Map<string, string>()
+  private readonly chatInstructions: OpenCodeBackendOptions['chatInstructions']
 
-  constructor(private readonly connect: OpenCodeConnector = discoverOpenCode) {}
+  constructor(private readonly connect: OpenCodeConnector = discoverOpenCode, options: OpenCodeBackendOptions = {}) {
+    this.chatInstructions = options.chatInstructions
+  }
 
   // ── Connection ──
 
@@ -468,6 +488,7 @@ export class OpenCodeBackend {
         return
       case 'session.execution.failed':
         this.finishTurn(sessionId, 'failed', readString(asRecord(data.error)?.message))
+        if (sessionId && isOpenCodeLimitError(data.error)) void this.rememberLimit(sessionId, readString(asRecord(data.error)?.type))
         return
       case 'session.archived':
         if (sessionId) this.emit('thread/archived', { threadId: toThreadId(sessionId) })
@@ -507,6 +528,24 @@ export class OpenCodeBackend {
   private emitItem(turn: LiveTurn, item: Record<string, unknown>): void {
     this.emit('item/started', { threadId: turn.threadId, turnId: turn.turnId, item })
     this.emit('item/completed', { threadId: turn.threadId, turnId: turn.turnId, item })
+  }
+
+  /** Remembers that the session's model hit a limit, so new work passes its provider over for a while. */
+  private async rememberLimit(sessionId: string, type: string): Promise<void> {
+    try {
+      const model = (await this.call((client) => client.session.get({ sessionID: sessionId }))).model
+      if (!model) return
+      const now = Date.now()
+      this.limitFailed = [...this.limitFailed.filter((failure) => now - failure.atMs < OPENCODE_LIMIT_MEMORY_MS), { providerID: model.providerID, modelID: model.id, type, atMs: now }]
+    } catch (error) {
+      console.warn('[opencode-backend] Could not tell which model hit a limit:', errorMessage(error, 'unknown error'))
+    }
+  }
+
+  /** The replies that failed for want of credit or at a limit in the last 30 minutes. */
+  limitFailures(): OpenCodeLimitFailure[] {
+    const now = Date.now()
+    return this.limitFailed.filter((failure) => now - failure.atMs < OPENCODE_LIMIT_MEMORY_MS)
   }
 
   private publishUsage(sessionId: string, tokens: SessionInfo['tokens'] | null, cost: number | null): void {
@@ -781,6 +820,39 @@ export class OpenCodeBackend {
     if (typeof row?.contextWindow === 'number') this.contextWindows.set(sessionId, row.contextWindow)
   }
 
+  /**
+   * Gives a chat its instructions, which OpenCode keeps with the chat and shows its model at every
+   * step; null takes CodexUI's away. Only a change is sent.
+   */
+  private async instruct(client: OpenCodeClient, sessionId: string, text: string | null): Promise<void> {
+    const known = this.instructed.get(sessionId)
+    if (text === null) {
+      if (known === undefined) return
+      await client.experimental.session.instructions.entry.remove({ sessionID: sessionId, key: INSTRUCTIONS_KEY })
+      this.instructed.delete(sessionId)
+      return
+    }
+    if (known === text) return
+    await client.experimental.session.instructions.entry.put({ sessionID: sessionId, key: INSTRUCTIONS_KEY, value: text })
+    this.instructed.set(sessionId, text)
+  }
+
+  /** Gives a chat CodexUI started its instructions, such as a channel's. */
+  async setInstructions(threadId: string, text: string): Promise<void> {
+    await this.call((client) => this.instruct(client, toSessionId(threadId), text))
+  }
+
+  /** A chat that is still there: OpenCode has it, not archived. Any other failure than a missing chat is passed on. */
+  async isListedChat(threadId: string): Promise<boolean> {
+    try {
+      const session = await this.call((client) => client.session.get({ sessionID: toSessionId(threadId) }))
+      return !session.time.archived
+    } catch (error) {
+      if (error instanceof Error && error.name === 'SessionNotFoundError') return false
+      throw error
+    }
+  }
+
   private async startThread(request: Record<string, unknown>): Promise<unknown> {
     const model = parseModelId(readString(request.model))
     if (!model) throw new Error('Choose an OpenCode model for this chat.')
@@ -821,6 +893,14 @@ export class OpenCodeBackend {
         await this.rememberContextWindow(sessionId, { ...wanted })
       } else if (!wanted && effort && current && effort !== current.variant) {
         await client.session.switchModel({ sessionID: sessionId, model: { providerID: current.providerID, id: current.id, variant: effort } })
+      }
+      // As a Claude chat reads its instructions at each reply, a channel's chat gets a changed purpose or rule now.
+      if (this.chatInstructions) {
+        await this.chatInstructions(threadId)
+          .then((instructions) => this.instruct(client, sessionId, instructions))
+          .catch((error: unknown) => {
+            console.warn('[opencode-backend] Could not update a chat\'s instructions; it keeps the ones it has:', errorMessage(error, 'unknown error'))
+          })
       }
       const sent = await client.session.prompt({
         sessionID: sessionId,

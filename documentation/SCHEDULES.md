@@ -13,7 +13,8 @@ an RRULE, such as `FREQ=MONTHLY;BYMONTHDAY=1;BYHOUR=9;BYMINUTE=0`.
 
 - **Where a run goes.** `same` sends the run to the task's own chat as a
   `[Repeat]` message, once that chat isn't replying; the first run starts the
-  task. `fresh` starts a new Claude chat for every run, at the repeat's effort;
+  task. `fresh` starts a new chat for every run, on the model new work runs on
+  (see [Channels](CHANNELS.md#which-model-runs-new-work)), at the repeat's effort;
   the run log keeps the earlier chats.
 - **The task opens again once the run starts.** A run's reply that has started
   reopens a done task, or one whose last result still waits for review, and

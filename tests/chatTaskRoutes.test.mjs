@@ -19,13 +19,13 @@ async function loadModule(path) {
   return import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].contents).toString('base64')}`)
 }
 
-/** The routes and the server modules they meet, from one bundle, so a ClaudeUnavailableError is the class the routes know. */
+/** The routes and the server modules they meet, from one bundle, so a ChatUnavailableError is the class the routes know. */
 async function loadKit() {
   const { outputFiles } = await build({
     stdin: {
       contents: [
         "export { createChatTaskRoutes } from './src/server/chatTaskRoutes.ts'",
-        "export { ClaudeUnavailableError } from './src/server/claudeChats.ts'",
+        "export { ChatUnavailableError } from './src/server/proactiveChats.ts'",
         "export { createTodoTool } from './src/server/todoTool.ts'",
         "export { TodoStore } from './src/server/todoStore.ts'",
         "export { TASK_BRIEF_LIFECYCLE, TASK_BRIEF_RETITLE } from './src/utils/inboxTasks.ts'",
@@ -44,7 +44,7 @@ async function loadKit() {
   return import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].contents).toString('base64')}`)
 }
 
-const { createChatTaskRoutes, ClaudeUnavailableError, createTodoTool, TodoStore, TASK_BRIEF_LIFECYCLE, TASK_BRIEF_RETITLE, titleFromWords } = await loadKit()
+const { createChatTaskRoutes, ChatUnavailableError, createTodoTool, TodoStore, TASK_BRIEF_LIFECYCLE, TASK_BRIEF_RETITLE, titleFromWords } = await loadKit()
 
 const NOW = '2026-12-12T09:00:00.000Z'
 
@@ -109,7 +109,7 @@ function pageStarts(started, { claudeDown = '', folders = { everything: '/work/h
       publish() {},
       readThreadCwd: async () => null,
       taskChats: {
-        ready: async () => { if (claudeDown) throw new ClaudeUnavailableError(claudeDown) },
+        ready: async () => { if (claudeDown) throw new ChatUnavailableError(claudeDown) },
         checkFolder: async (cwd) => cwd,
         start: async (input) => { started.push(input); return { threadId: `claude-task-${String(started.length)}`, turnId: 'turn-1' } },
         send: async () => undefined,
@@ -311,6 +311,11 @@ test("POST /codex-api/todos/start adds a task in Jo's words and starts it at onc
   const again = await call('POST', '/codex-api/todos/start', { text: 'Research  Nagano', channelId: 'ch_trip' })
   assert.deepEqual([again.status, again.body.error], [409, '“Research nagano” is on your list already, and Claude is on it.'])
   assert.equal(started.length, 2, 'nothing started twice')
+
+  // A task that runs on another agent says which.
+  await todos.update(todo.id, { threadId: 'opencode-ses_research' })
+  const onOpenCode = await call('POST', '/codex-api/todos/start', { text: 'research nagano', channelId: 'ch_trip' })
+  assert.deepEqual([onOpenCode.status, onOpenCode.body.error], [409, '“Research nagano” is on your list already, and OpenCode is on it.'])
 })
 
 test("POST /codex-api/todos/start starts a task Jo has, and says why it can't in words the page shows", async (t) => {

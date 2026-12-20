@@ -4,6 +4,7 @@ import { findChannel, isRootChannel, taskHome } from '../utils/channelTree'
 import type { ReasoningEffort } from '../types/codex'
 import { DEFAULT_HOME_TIME_ZONE } from '../types/schedules'
 import { CHAT_MAIL_SEPARATOR } from '../utils/chatMail'
+import { agentNameForThreadId } from '../utils/chatProvider'
 import { shortenedNote, type Shortening } from '../utils/clipText'
 import { CURATE_RULE, stepsAreChecklist, todoChatMessage } from '../utils/inboxTasks'
 import { formatClock, formatDay, formatDayTime } from '../utils/relativeTime'
@@ -11,7 +12,7 @@ import { SILENT_REPLY } from '../utils/silentReplies'
 import { todoMarkdownLink } from '../utils/taskLinks'
 import { taskMessageText, type TaskMessageSender } from '../utils/taskMessages'
 import { taskNoteTitle } from '../utils/taskNotes'
-import type { StartedChat } from './claudeChats'
+import type { StartedChat } from './proactiveChats'
 import { chatStateLegend, chatStateWords, repeatingState, type TaskState } from '../utils/taskStates'
 import { plainTaskProgress, type TaskProgress } from './taskFollower'
 import { REPEAT_INPUT_SCHEMA, type RepeatSummary, type TaskRepeats } from './taskSchedules'
@@ -104,7 +105,7 @@ export const TODO_DYNAMIC_TOOL_SPEC = {
   description:
     "Manage the user's Tasks list in CodexUI. Every task is the user's: work they asked for (one task per piece of work), something only they can do, or an idea they'd want for their own life or work. Never add one for your own steps, fixes, tests, checks or follow-ups: those go in the steps and updates of the task you're working on. "
     + "Write to the user in plain words, with the real numbers and dates: they read text, note and steps as written. text is their outcome as one plain action, with no file names or paths (\"Book the Nagano rental car\", not \"Car booking\" or \"Run the car search\"); the note speaks to them about why it matters now, what you'll do, and what stays theirs (\"Your Madarao stay runs 23 to 30 Jan. Once you start, I'll compare winter cars and pickup points, and leave the booking to you.\"). How the task's chat should do the work, such as files to write or how to finish, goes in instructions, which only that chat reads. "
-    + 'add puts an idea on their list for them to start, or with userDoes: true their own to-do (paying a bill, signing in on their phone, a reminder they asked for). start runs work the user asked for in a new Claude chat whose first message is the task\'s brief; with here: true, you work on it in this chat; add with queue: true and a queueReason starts it later. message sends a follow-up to a started task\'s chat once it is not replying. repeat runs a task again on a schedule the user asks for. '
+    + 'add puts an idea on their list for them to start, or with userDoes: true their own to-do (paying a bill, signing in on their phone, a reminder they asked for). start runs work the user asked for in a new chat whose first message is the task\'s brief; with here: true, you work on it in this chat; add with queue: true and a queueReason starts it later. message sends a follow-up to a started task\'s chat once it is not replying. repeat runs a task again on a schedule the user asks for. '
     + `${BRIEF_RULE} `
     + "While you work on a task, keep its headline current: one line on their list about what matters now, such as what you're doing (\"Comparing winter cars for 23 to 30 Jan\"), what you need from them (\"Which car should I book, the JR Fit or the Toyota?\"), or what's ready (\"Your unsubscribe reply to Citibank is ready to send\"). Tick its steps as you go, and add decisions and updates with update. "
     + "Finish with complete and a headline saying what's ready when the work leaves the user something to look at, such as a report, draft, answer, file or list; a chore with nothing for them to see, such as a restart or a clean-up, completes with review: false. Your replies give the result itself, never the bookkeeping: don't describe the Tasks list, task states or clearing a task. "
@@ -290,8 +291,9 @@ export type TaskChats = {
   /** Checks the folder a task's chat would start in and answers the path to use, or throws why it can't. */
   checkFolder: (cwd: string) => Promise<string>
   /**
-   * Starts a task's chat: always a new Claude chat in `cwd`, at `effort` when given, named `name`,
-   * sent `message` first. Resolves its id and the reply that message started.
+   * Starts a task's chat: always a new chat in `cwd`, on the model new work starts on
+   * (proactiveChats.ts), at `effort` when given, named `name`, sent `message` first. Resolves its id
+   * and the reply that message started.
    */
   start: (input: { cwd: string; name: string; message: string; effort?: ReasoningEffort }) => Promise<StartedChat>
   /** Queues a message for a task's chat; the chat mailbox sends it once that chat is not replying. */
@@ -368,7 +370,7 @@ export type StartTaskInput = ({ todoId: string } | { create: NewTodo }) & {
 }
 
 /**
- * A started task, its new chat, and the reply its brief started there ('' when Claude named none).
+ * A started task, its new chat, and the reply its brief started there ('' when its agent named none).
  * `duplicate`: the task to create was open already, with the same text in the same channel, and
  * that one was started instead.
  */
@@ -735,7 +737,7 @@ export function createTodoTool(options: TodoToolOptions) {
   }
 
   /**
-   * Runs a to-do now as a new Claude chat with its brief, created first from `create`. The chat
+   * Runs a to-do now as a new chat with its brief, created first from `create`. The chat
    * that starts a task follows it; one that suggested it before stays linked on its page.
    */
   const startTask = async (input: StartTaskInput): Promise<StartedTask> => {
@@ -877,7 +879,7 @@ export function createTodoTool(options: TodoToolOptions) {
     const follows = todo.follow && todo.suggestedByThreadId === threadId
     const handed = placement.handedTo ? `It's in "${placement.handedTo.name}", whose chat follows it, not this one: its [Task] notes go there. ` : ''
     return (duplicate ? `"${todo.text}" was open already (to-do id ${todo.id}), so no new task was added: that one started. ` : '')
-      + `Started "${todo.text}" in a new Claude chat, ${chatId}, with its brief as the first message.${briefNudge(todo, true)}${shortenedNote(shortened)} `
+      + `Started "${todo.text}" in a new ${agentNameForThreadId(chatId)} chat, ${chatId}, with its brief as the first message.${briefNudge(todo, true)}${shortenedNote(shortened)} `
       + (handed || (follows ? 'You follow it: a [Task] note comes each time its chat finishes a reply that changes it. ' : "You don't follow it, so no [Task] notes come here. "))
       + 'Send it follow-ups with message. '
       + `Its task page is ${todoPageHref(todo.id)}; link it in your reply as ${todoMarkdownLink(todo.text, todo.id)}`

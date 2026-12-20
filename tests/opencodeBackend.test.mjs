@@ -29,7 +29,7 @@ const transcript = await loadModule('../src/server/opencodeTranscript.ts')
 const { OpenCodeBackend } = await loadModule('../src/server/opencodeBackend.ts')
 const { BackendRouter } = await loadModule('../src/server/backendRouter.ts')
 const { openCodeProviderRoute } = await loadModule('../src/server/opencodeRoutes.ts')
-const { openCodeToolRoute } = await loadModule('../src/server/opencodeTools.ts')
+const { openCodeToolRoute, createOpenCodeChatTools } = await loadModule('../src/server/opencodeTools.ts')
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0))
 
@@ -502,4 +502,107 @@ test('the router sends a condense to whichever backend owns the chat', async () 
     await router.rpc('thread/compact/start', { threadId })
   }
   assert.deepEqual(calls.map(([name, method]) => [name, method]), [['opencode', 'thread/compact/start'], ['claude', 'thread/compact/start'], ['codex', 'thread/compact/start']])
+/** A client double that also keeps chat instructions, as OpenCode's experimental session API does. */
+function instructedClient(overrides = {}) {
+  const entries = new Map()
+  const client = fakeClient(overrides)
+  const record = (name, work) => async (input) => {
+    client.calls.push({ name, input })
+    return work(input)
+  }
+  client.experimental = {
+    session: {
+      instructions: {
+        entry: {
+          put: record('instructions.put', ({ sessionID, key, value }) => { entries.set(`${sessionID}/${key}`, value) }),
+          remove: record('instructions.remove', ({ sessionID, key }) => { entries.delete(`${sessionID}/${key}`) }),
+          list: record('instructions.list', () => [...entries].map(([key, value]) => ({ key, value }))),
+        },
+      },
+    },
+  }
+  return { client, entries }
+}
+
+test("a channel's OpenCode chat keeps its instructions in OpenCode, renewed when they change as CodexUI sends it a message, and dropped once it is no channel's", async () => {
+  const { client, entries } = instructedClient()
+  let instructions = 'You are OpenCode in the user\'s CodexUI channel “Japan trip”.'
+  const backend = new OpenCodeBackend(async () => client, { chatInstructions: async (threadId) => (threadId === 'opencode-ses_abc' ? instructions : null) })
+  await backend.setInstructions('opencode-ses_abc', instructions)
+  assert.equal(entries.get('ses_abc/codexui'), instructions)
+  const puts = () => client.calls.filter((call) => call.name === 'instructions.put').length
+
+  await backend.rpc('turn/start', { threadId: 'opencode-ses_abc', input: [{ type: 'text', text: 'What is left?' }] })
+  assert.equal(puts(), 1, 'unchanged instructions are not sent again')
+  const order = client.calls.map((call) => call.name)
+  assert.ok(order.lastIndexOf('instructions.put') < order.indexOf('session.prompt'))
+
+  instructions = 'You are OpenCode in the user\'s CodexUI channel “Ski week”.'
+  await backend.rpc('turn/start', { threadId: 'opencode-ses_abc', input: [{ type: 'text', text: 'And now?' }] })
+  assert.equal(entries.get('ses_abc/codexui'), instructions, 'a renamed channel reaches the next reply')
+  const prompts = client.calls.filter((call) => call.name === 'session.prompt')
+  assert.ok(client.calls.findIndex((call) => call.name === 'instructions.put' && call.input.value === instructions) < client.calls.indexOf(prompts[1]))
+
+  instructions = null
+  await backend.rpc('turn/start', { threadId: 'opencode-ses_abc', input: [{ type: 'text', text: 'Still here?' }] })
+  assert.equal(entries.has('ses_abc/codexui'), false, 'a deleted channel leaves an ordinary chat')
+  backend.dispose()
+})
+
+test('instructions that cannot be read or sent never stop a message', async () => {
+  const { client } = instructedClient()
+  client.experimental.session.instructions.entry.put = async () => { throw new Error('OpenCode answered 500.') }
+  const backend = new OpenCodeBackend(async () => client, { chatInstructions: async () => 'You are OpenCode in a channel.' })
+  const started = await backend.rpc('turn/start', { threadId: 'opencode-ses_abc', input: [{ type: 'text', text: 'hi' }] })
+  assert.equal(started.turn.id, 'msg_user1')
+  const unreadable = new OpenCodeBackend(async () => client, { chatInstructions: async () => { throw new Error('channels file damaged') } })
+  assert.equal((await unreadable.rpc('turn/start', { threadId: 'opencode-ses_abc', input: [{ type: 'text', text: 'hi' }] })).turn.id, 'msg_user1')
+  backend.dispose()
+  unreadable.dispose()
+})
+
+test("a reply that fails for credit or at a limit is remembered against its model's provider; other failures are not", async () => {
+  const client = fakeClient()
+  const backend = new OpenCodeBackend(async () => client)
+  collect(backend)
+  await flush()
+  await backend.rpc('turn/start', { threadId: 'opencode-ses_abc', input: [{ type: 'text', text: 'hi' }] })
+  client.emit({ type: 'session.execution.failed', data: { sessionID: 'ses_abc', error: { type: 'provider.auth', message: 'Bad key', status: 401 } } })
+  for (let i = 0; i < 10; i++) await flush()
+  assert.deepEqual(backend.limitFailures(), [])
+
+  await backend.rpc('turn/start', { threadId: 'opencode-ses_abc', input: [{ type: 'text', text: 'again' }] })
+  client.emit({ type: 'session.execution.failed', data: { sessionID: 'ses_abc', error: { type: 'provider.unknown', message: 'Insufficient Balance', status: 402 } } })
+  for (let i = 0; i < 20 && backend.limitFailures().length === 0; i++) await flush()
+  const [failure] = backend.limitFailures()
+  assert.deepEqual([failure.providerID, failure.modelID, failure.type], ['deepseek', 'deepseek-flash', 'provider.unknown'])
+  assert.ok(Date.now() - failure.atMs < 1_000)
+  backend.dispose()
+})
+
+test('a chat is still there while OpenCode has it unarchived; a lost one is gone, and OpenCode being down is not taken for a lost chat', async () => {
+  const missing = Object.assign(new Error('Session not found: ses_gone'), { name: 'SessionNotFoundError' })
+  const session = (archived) => ({ id: 'ses_abc', time: { created: 1, updated: 2, ...(archived ? { archived: 3 } : {}) } })
+  const answer = (get) => new OpenCodeBackend(async () => fakeClient({ session: { get } }))
+  assert.equal(await answer(async () => session(false)).isListedChat('opencode-ses_abc'), true)
+  assert.equal(await answer(async () => session(true)).isListedChat('opencode-ses_abc'), false)
+  assert.equal(await answer(async () => { throw missing }).isListedChat('opencode-ses_gone'), false)
+  await assert.rejects(answer(async () => { throw new Error('OpenCode answered 500.') }).isListedChat('opencode-ses_abc'), /500/u)
+})
+
+test("every OpenCode chat gets CodexUI's to-dos, cards and the channels tool, each description carrying its instructions; the channels tool says whose it is", async () => {
+  const ran = []
+  const tools = createOpenCodeChatTools({
+    todo: { description: async () => 'Manage tasks.', run: async (...args) => { ran.push(['todo', ...args]); return 'Listed.' } },
+    inbox: { run: async (...args) => { ran.push(['inbox', ...args]); return 'Posted.' } },
+    channels: { run: async (...args) => { ran.push(['channels', ...args]); return 'Channels.' } },
+  })
+  const list = (await openCodeToolRoute(tools, 'GET', '/codex-api/opencode/tools', async () => null)).body.data
+  assert.deepEqual(list.map((tool) => tool.name), ['todo_update', 'inbox_post', 'channels'])
+  assert.match(list[0].description, /^Manage tasks\. You can manage the user's tasks with todo_update\./u)
+  assert.match(list[2].description, /Only Everything's chat, the user's main channel, can use it\.$/u)
+  assert.deepEqual(list[2].inputSchema.required, ['action'])
+  const result = await openCodeToolRoute(tools, 'POST', '/codex-api/opencode/tools/channels', async () => ({ sessionID: 'ses_9', arguments: { action: 'list' } }))
+  assert.deepEqual(result.body, { data: { text: 'Channels.' } })
+  assert.deepEqual(ran, [['channels', 'opencode-ses_9', { action: 'list' }]])
 })

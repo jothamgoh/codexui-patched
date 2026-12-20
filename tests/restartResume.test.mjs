@@ -47,6 +47,16 @@ test('a completion for another turn does not hide a reply that is still running'
   assert.deepEqual(tracker.threadIds(), [])
 })
 
+test("a chat's running replies are known by id, so a Codex reply can be stopped by it", () => {
+  const tracker = new ActiveTurnTracker()
+  tracker.observe({ method: 'turn/started', params: { threadId: 'codex-1', turn: { id: 't1' } } })
+  tracker.observe({ method: 'turn/started', params: { threadId: 'codex-1', turn: { id: 't2' } } })
+  assert.deepEqual(tracker.turnIdsOf('codex-1'), ['t1', 't2'])
+  tracker.observe({ method: 'turn/completed', params: { threadId: 'codex-1', turn: { id: 't1' } } })
+  assert.deepEqual(tracker.turnIdsOf('codex-1'), ['t2'])
+  assert.deepEqual(tracker.turnIdsOf('codex-2'), [])
+})
+
 test('the chat that asked for the restart is continued even though its reply has finished', () => {
   const tracker = new ActiveTurnTracker()
   tracker.observe({ method: 'turn/started', params: { threadId: 'claude-caller', turn: { id: 't1' } } })
@@ -70,6 +80,9 @@ test('an interruption record is continued once, and never when stale', async () 
   recordInterruptedTurns(path, ['claude-a'], 0)
   recordInterruptedTurns(path, [], 0)
   assert.deepEqual(takeInterruptedTurns(path, 1), [], 'a clean shutdown clears an older record')
+
+  recordInterruptedTurns(path, ['opencode-ses_a', 'claude-a'], 1_000)
+  assert.deepEqual(takeInterruptedTurns(path, 2_000), ['claude-a'], "an OpenCode chat's reply goes on in OpenCode's own service")
 })
 
 test('continues direct chats only, and one failure does not stop the rest', async () => {

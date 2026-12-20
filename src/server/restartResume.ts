@@ -1,4 +1,5 @@
 import { readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { isOpenCodeThreadId } from '../utils/chatProvider'
 import { isInternalSubagentThread } from '../utils/codexThreadSource'
 import { RESTART_CONTINUE_TEXT } from '../utils/continueNotes'
 
@@ -76,13 +77,23 @@ export class ActiveTurnTracker {
     return [...this.active.keys()]
   }
 
+  /** The replies running in a chat now, by turn id; none for a chat at rest. */
+  turnIdsOf(threadId: string): string[] {
+    return [...this.active.get(threadId) ?? []].filter(Boolean)
+  }
+
   /** Chats whose Claude background tasks are still running. */
   backgroundThreadIds(): string[] {
     return [...this.background]
   }
 }
 
-export function recordInterruptedTurns(path: string, threadIds: string[], now = Date.now()): void {
+/**
+ * Saves the chats to continue after the restart. OpenCode chats are left out: OpenCode's own
+ * service runs their replies, which go on through a restart of CodexUI.
+ */
+export function recordInterruptedTurns(path: string, allThreadIds: string[], now = Date.now()): void {
+  const threadIds = allThreadIds.filter((threadId) => !isOpenCodeThreadId(threadId))
   if (threadIds.length === 0) {
     rmSync(path, { force: true })
     return

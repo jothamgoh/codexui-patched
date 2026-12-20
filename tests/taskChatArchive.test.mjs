@@ -10,7 +10,7 @@ async function loadKit() {
   const { outputFiles } = await build({
     stdin: {
       contents: [
-        "export { archiveChatsOfDeletedTasks } from './src/server/taskChatArchive.ts'",
+        "export { archiveChatsOfDeletedTasks, interruptChat } from './src/server/taskChatArchive.ts'",
         "export { TodoStore } from './src/server/todoStore.ts'",
       ].join('\n'),
       resolveDir: fileURLToPath(new URL('..', import.meta.url)),
@@ -26,7 +26,7 @@ async function loadKit() {
   return import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].contents).toString('base64')}`)
 }
 
-const { archiveChatsOfDeletedTasks, TodoStore } = await loadKit()
+const { archiveChatsOfDeletedTasks, interruptChat, TodoStore } = await loadKit()
 const draft = (text, fields = {}) => ({ text, note: null, cwd: null, dueAtIso: null, ...fields })
 const settle = () => new Promise((resolve) => setTimeout(resolve, 10))
 
@@ -56,4 +56,21 @@ test("deleting a task sends its own chat to Archive, whoever deletes it; a chat 
   await settle()
   assert.deepEqual(archived, ['claude-task'], 'only the deleted task’s own chat, once no other task runs in it')
   assert.deepEqual(calls, ['interrupt claude-task', 'archive claude-task'], 'a reply still running stops before the chat goes to Archive')
+})
+
+test("a deleted task's reply stops on whichever agent runs its chat: Codex by each reply's id, Claude and OpenCode by the chat", async () => {
+  const calls = []
+  const rpc = async (method, params) => { calls.push([method, params]) }
+  const running = new Map([['019b0000-0000-7000-8000-codexchat001', ['turn-1', 'turn-2']]])
+  const runningTurns = (threadId) => running.get(threadId) ?? []
+  await interruptChat('claude-task', rpc, runningTurns)
+  await interruptChat('opencode-ses_task', rpc, runningTurns)
+  await interruptChat('019b0000-0000-7000-8000-codexchat001', rpc, runningTurns)
+  await interruptChat('019b0000-0000-7000-8000-codexrest002', rpc, runningTurns)
+  assert.deepEqual(calls, [
+    ['turn/interrupt', { threadId: 'claude-task' }],
+    ['turn/interrupt', { threadId: 'opencode-ses_task' }],
+    ['turn/interrupt', { threadId: '019b0000-0000-7000-8000-codexchat001', turnId: 'turn-1' }],
+    ['turn/interrupt', { threadId: '019b0000-0000-7000-8000-codexchat001', turnId: 'turn-2' }],
+  ], 'a Codex chat at rest is left alone')
 })

@@ -2065,6 +2065,11 @@ export class ClaudeBackend {
     return this.limitContinuationNeeded.has(toSessionId(threadId))
   }
 
+  /** How many chats wait at a usage limit now, a sign that Claude has no usage left when no account usage can be read. */
+  chatsWaitingForUsage(): number {
+    return this.limitContinuationNeeded.size
+  }
+
   /** A chat CodexUI started or continued, and the user has not archived. */
   async isListedChat(threadId: string): Promise<boolean> {
     const stored = await this.store.get(toSessionId(threadId))

@@ -23,7 +23,7 @@ async function loadModules(...paths) {
 }
 
 const {
-  createChannelsTool, createClaudeChannelsTool, recentReplies, CHANNELS_TOOL_DESCRIPTION,
+  createChannelsTool, createClaudeChannelsTool, recentReplies, CHANNELS_TOOL_DESCRIPTION, CHANNELS_DYNAMIC_TOOL_SPEC,
   TaskMessageStore, taskMessageMail, ChatMailbox, parseChatMail, InboxStore,
 } = await loadModules(
   '../src/server/channelsTool.ts',
@@ -257,6 +257,19 @@ test("only Everything's chat gets the tool; a channel's chat or an ordinary chat
   assert.equal(await claudeTool.availableIn(EVERYTHING_CHAT), true)
   assert.equal(await claudeTool.availableIn(HOLIDAY_CHAT), false)
   assert.deepEqual(Object.keys(claudeTool.shape), ['action', 'channel', 'message', 'limit'])
+})
+
+test("Everything's chat on Codex gets the same tool as a dynamic tool: the same fields, a call answered for the calling chat, and any other chat refused", async (t) => {
+  const { tool, channels } = await setUp(t)
+  assert.deepEqual(Object.keys(CHANNELS_DYNAMIC_TOOL_SPEC.inputSchema.properties), Object.keys(createClaudeChannelsTool(tool).shape))
+  assert.equal(CHANNELS_DYNAMIC_TOOL_SPEC.description, CHANNELS_TOOL_DESCRIPTION)
+  const codexEverything = '019b0000-0000-7000-8000-codexevery01'
+  channels[0].threadId = codexEverything
+  const listed = await tool.handleDynamicToolCall({ threadId: codexEverything, turnId: 'turn-1', callId: 'call-1', tool: 'channels', arguments: { action: 'list' } })
+  assert.equal(listed.success, true)
+  assert.equal(listed.contentItems[0].type, 'inputText')
+  assert.deepEqual(JSON.parse(listed.contentItems[0].text).channels.map((entry) => entry.name), ['holiday plans', 'work'])
+  await assert.rejects(tool.handleDynamicToolCall({ threadId: ORDINARY_CHAT, arguments: { action: 'list' } }), /Only Everything/u, 'the app-server answers a refusal as a failed call')
 })
 
 test("Everything messages a channel's chat through the mailbox, headed from Everything, and a channel with no chat gets one", async (t) => {

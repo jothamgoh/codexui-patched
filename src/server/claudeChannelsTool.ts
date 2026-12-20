@@ -4,8 +4,8 @@ import { CHANNELS_ACTIONS, CHANNELS_FIELD_DESCRIPTIONS, CHANNELS_TOOL_DESCRIPTIO
 
 /**
  * The channels tool as an in-process MCP tool, for Everything's chat alone: availableIn leaves it
- * out of every other chat's tools, and the tool refuses a call from one all the same. A channel's
- * chat is always a Claude chat, so no Codex chat gets it.
+ * out of every other chat's tools, and the tool refuses a call from one all the same. Everything's
+ * chat on Codex or OpenCode gets it as CHANNELS_DYNAMIC_TOOL_SPEC.
  */
 export function createClaudeChannelsTool(tool: ChannelsTool): ClaudeHostTool {
   return {

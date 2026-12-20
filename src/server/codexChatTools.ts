@@ -1,3 +1,4 @@
+import { CHANNELS_DYNAMIC_TOOL_SPEC } from './channelsTool'
 import { INBOX_DYNAMIC_TOOL_SPEC, INBOX_TOOL_INSTRUCTIONS } from './inboxTool'
 import { TODO_DYNAMIC_TOOL_SPEC, TODO_TOOL_INSTRUCTIONS } from './todoTool'
 
@@ -14,6 +15,15 @@ export type CodexChatTool = {
 export const CODEX_CHAT_TOOLS: readonly CodexChatTool[] = [
   { spec: TODO_DYNAMIC_TOOL_SPEC, instructions: TODO_TOOL_INSTRUCTIONS },
   { spec: INBOX_DYNAMIC_TOOL_SPEC, instructions: INBOX_TOOL_INSTRUCTIONS },
+]
+
+/**
+ * Everything's chat on Codex also reads and messages the channels under it: the channels tool,
+ * whose description says all a chat needs.
+ */
+export const EVERYTHING_CODEX_CHAT_TOOLS: readonly CodexChatTool[] = [
+  ...CODEX_CHAT_TOOLS,
+  { spec: CHANNELS_DYNAMIC_TOOL_SPEC, instructions: '' },
 ]
 
 function asRecord(value: unknown): Record<string, unknown> | null {

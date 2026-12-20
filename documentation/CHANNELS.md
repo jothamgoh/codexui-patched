@@ -176,9 +176,11 @@ Reading flows up and work stays where it belongs:
   a channel's chat a request or a note through the chat mailbox, headed
   `[From channel “Everything”]`, as a task's chat gets a follow-up, and the
   answer stays in that channel. The tool loads with every request, so its
-  description stays short. Other chats never get it (`availableIn`), and the
-  tool refuses a call from one. A channel's chat is always a Claude chat, so
-  no Codex chat gets it.
+  description stays short. Other Claude chats never get it (`availableIn`),
+  and the tool refuses a call from any chat but Everything's. Everything's
+  chat on Codex gets it as a dynamic tool when it starts; on OpenCode, CodexUI's
+  plugin lists it in every chat, so its description there says it's
+  Everything's.
 - Nothing a channel does is copied into Everything's chat: a task's `[Task]`
   notes go only to the chat that follows it. Everything reads on demand, and
   its morning brief covers every channel, and the user's mail and calendar

@@ -39,6 +39,30 @@ export const CHANNELS_FIELD_DESCRIPTIONS = {
   limit: 'For read: how many replies, newest first, 1 to 10; 5 unless set.',
 } as const
 
+/**
+ * The tool as Codex takes it at a chat's start (a dynamic tool) and OpenCode from CodexUI's plugin,
+ * for Everything's chat on those agents. OpenCode lists its plugin's tools in every chat, so there
+ * its description says whose it is.
+ */
+export const CHANNELS_DYNAMIC_TOOL_SPEC = {
+  name: CHANNELS_TOOL_NAME,
+  description: CHANNELS_TOOL_DESCRIPTION,
+  inputSchema: {
+    type: 'object',
+    additionalProperties: false,
+    required: ['action'],
+    properties: {
+      action: { type: 'string', enum: [...CHANNELS_ACTIONS] },
+      channel: { type: 'string', description: CHANNELS_FIELD_DESCRIPTIONS.channel },
+      message: { type: 'string', description: CHANNELS_FIELD_DESCRIPTIONS.message },
+      limit: { type: 'integer', description: CHANNELS_FIELD_DESCRIPTIONS.limit },
+    },
+  },
+}
+
+/** What OpenCode chats read of the tool, which every one of them lists. */
+export const CHANNELS_TOOL_DESCRIPTION_EVERYWHERE = `${CHANNELS_TOOL_DESCRIPTION} Only Everything's chat, the user's main channel, can use it.`
+
 const ACTION_FIELDS: Readonly<Record<ChannelsAction, readonly string[]>> = {
   list: [],
   read: ['channel', 'limit'],
@@ -162,7 +186,10 @@ export function recentReplies(turns: readonly unknown[], limit: number, timeZone
   return { shown, total: replies.length }
 }
 
-/** The channels tool: availableIn says which chat gets it (Everything's), run carries out a call. */
+/**
+ * The channels tool: availableIn says which chat gets it (Everything's), run carries out a call,
+ * and handleDynamicToolCall a Codex chat's.
+ */
 export function createChannelsTool(options: ChannelsToolOptions) {
   /** Whether this chat is Everything's, the only one that reads and messages other channels. */
   const availableIn = async (threadId: string): Promise<boolean> => (
@@ -281,5 +308,13 @@ export function createChannelsTool(options: ChannelsToolOptions) {
     return message(channels, threadId, args)
   }
 
-  return { availableIn, run }
+  /** A Codex chat's call (item/tool/call), answered as Codex takes a dynamic tool's result. */
+  const handleDynamicToolCall = async (params: unknown) => {
+    const record = params !== null && typeof params === 'object' && !Array.isArray(params) ? params as Record<string, unknown> : {}
+    const args = record.arguments !== null && typeof record.arguments === 'object' && !Array.isArray(record.arguments) ? record.arguments as Record<string, unknown> : {}
+    const text = await run(typeof record.threadId === 'string' ? record.threadId : '', args)
+    return { contentItems: [{ type: 'inputText' as const, text }], success: true }
+  }
+
+  return { availableIn, run, handleDynamicToolCall }
 }

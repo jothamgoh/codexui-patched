@@ -51,9 +51,9 @@ import { ClaudeBackend, isClaudeModelId, isClaudeThreadId } from './claudeBacken
 import { OpenCodeBackend } from './opencodeBackend'
 import { isOpenCodeThreadId } from './opencodeTranscript'
 import { openCodeProviderRoute } from './opencodeRoutes'
-import { OPENCODE_TOOLS_PATH, openCodeToolRoute, type OpenCodeChatTool } from './opencodeTools'
+import { createOpenCodeChatTools, OPENCODE_TOOLS_PATH, openCodeToolRoute, type OpenCodeChatTool } from './opencodeTools'
 import { createClaudeTodoTool } from './claudeTodoTool'
-import { TODO_DYNAMIC_TOOL_SPEC, TODO_TOOL_INSTRUCTIONS, createTodoTool, type TodoTool } from './todoTool'
+import { createTodoTool, type TodoTool } from './todoTool'
 import { createTaskSchedules, type TaskRepeatPage } from './taskSchedules'
 import { TODO_TOOL_NAME, TODOS_UPDATED_METHOD, type TodoComment, type TodoItem } from '../api/chatTasks'
 import { taskMessageText } from '../utils/taskMessages'
@@ -66,11 +66,11 @@ import { TaskLifecycle } from './taskLifecycle'
 import { TaskNoteStore } from './taskNoteStore'
 import { createClaudeInboxTool } from './claudeInboxTool'
 import { createClaudeChannelsTool } from './claudeChannelsTool'
-import { createChannelsTool } from './channelsTool'
+import { CHANNELS_TOOL_NAME, createChannelsTool } from './channelsTool'
 import { createInboxRoutes } from './inboxRoutes'
 import { InboxService } from './inboxService'
 import { InboxStore } from './inboxStore'
-import { INBOX_DYNAMIC_TOOL_SPEC, INBOX_TOOL_INSTRUCTIONS, createInboxTool } from './inboxTool'
+import { createInboxTool } from './inboxTool'
 import { INBOX_TOOL_NAME } from '../api/inbox'
 import { readReviewClientScope, reviewScopeMatches } from './reviewScope'
 import { ActiveTurnTracker, continueInterruptedTurns, recordInterruptedTurns, takeInterruptedTurns } from './restartResume'
@@ -1910,21 +1910,7 @@ function getSharedBridgeState(): SharedBridgeState {
   })
   // OpenCode's own background service runs its chats; CodexUI talks to it over HTTP.
   const opencode = new OpenCodeBackend()
-  // OpenCode chats get no developer instructions from CodexUI, so each description carries them, as for Claude.
-  const opencodeTools: OpenCodeChatTool[] = [
-    {
-      name: TODO_TOOL_NAME,
-      description: async () => `${await todoTool.description()} ${TODO_TOOL_INSTRUCTIONS}`,
-      inputSchema: TODO_DYNAMIC_TOOL_SPEC.inputSchema,
-      run: (threadId, args, turnId) => todoTool.run(threadId, args, turnId),
-    },
-    {
-      name: INBOX_TOOL_NAME,
-      description: async () => `${INBOX_DYNAMIC_TOOL_SPEC.description} ${INBOX_TOOL_INSTRUCTIONS}`,
-      inputSchema: INBOX_DYNAMIC_TOOL_SPEC.inputSchema,
-      run: (threadId, args) => inboxTool.run(threadId, args),
-    },
-  ]
+  const opencodeTools = createOpenCodeChatTools({ todo: todoTool, inbox: inboxTool, channels: channelsTool })
   const chatBackends = new BackendRouter(appServer, claude, [opencode])
   // A deleted task's own chat goes to Archive; a channel's chat never does.
   archiveChatsOfDeletedTasks({
@@ -2001,6 +1987,8 @@ function getSharedBridgeState(): SharedBridgeState {
   appServer.registerDynamicToolHandler(RETIRED_AUTOMATION_TOOL_NAME, async () => answerRetiredAutomationTool())
   appServer.registerDynamicToolHandler(TODO_TOOL_NAME, (params) => todoTool.handleDynamicToolCall(params))
   appServer.registerDynamicToolHandler(INBOX_TOOL_NAME, (params) => inboxTool.handleDynamicToolCall(params))
+  // Everything's chat on Codex reads the channels under it; any other chat's call is refused.
+  appServer.registerDynamicToolHandler(CHANNELS_TOOL_NAME, (params) => channelsTool.handleDynamicToolCall(params))
 
   const activeTurns = new ActiveTurnTracker()
   claude.onNotification((notification) => activeTurns.observe(notification))

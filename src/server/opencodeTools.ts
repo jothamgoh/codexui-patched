@@ -1,7 +1,12 @@
+import { INBOX_TOOL_NAME } from '../api/inbox'
+import { TODO_TOOL_NAME } from '../api/chatTasks'
+import { CHANNELS_DYNAMIC_TOOL_SPEC, CHANNELS_TOOL_DESCRIPTION_EVERYWHERE, CHANNELS_TOOL_NAME } from './channelsTool'
+import { INBOX_DYNAMIC_TOOL_SPEC, INBOX_TOOL_INSTRUCTIONS } from './inboxTool'
 import { asRecord, readString, toThreadId } from './opencodeTranscript'
+import { TODO_DYNAMIC_TOOL_SPEC, TODO_TOOL_INSTRUCTIONS } from './todoTool'
 
 /**
- * CodexUI's own tools (to-dos, inbox cards) for OpenCode chats. OpenCode has no way for CodexUI to
+ * CodexUI's own tools (to-dos, inbox cards, channels) for OpenCode chats. OpenCode has no way for CodexUI to
  * hand a chat tools, so a small OpenCode plugin (opencode-plugin/codexui) asks for them here, and
  * runs each call here with the chat's session id. Chats started in the OpenCode app get them too.
  */
@@ -14,6 +19,42 @@ export type OpenCodeChatTool = {
 }
 
 type RouteResult = { status: number; body: unknown }
+
+type ToolRun = (threadId: string, args: Record<string, unknown>, turnId: string) => Promise<string>
+
+/**
+ * The tools every OpenCode chat gets from CodexUI: to-dos and inbox cards, as Codex and Claude chats
+ * have them, and the channels tool for Everything's chat when it runs on OpenCode. OpenCode chats
+ * get no developer instructions from CodexUI, so each description carries them, as for Claude.
+ * OpenCode lists a plugin's tools in every chat, so the channels tool is listed in each and refuses
+ * any chat but Everything's.
+ */
+export function createOpenCodeChatTools(tools: {
+  todo: { description: () => Promise<string>; run: ToolRun }
+  inbox: { run: (threadId: string, args: Record<string, unknown>) => Promise<string> }
+  channels: { run: (threadId: string, args: Record<string, unknown>) => Promise<string> }
+}): OpenCodeChatTool[] {
+  return [
+    {
+      name: TODO_TOOL_NAME,
+      description: async () => `${await tools.todo.description()} ${TODO_TOOL_INSTRUCTIONS}`,
+      inputSchema: TODO_DYNAMIC_TOOL_SPEC.inputSchema,
+      run: (threadId, args, turnId) => tools.todo.run(threadId, args, turnId),
+    },
+    {
+      name: INBOX_TOOL_NAME,
+      description: async () => `${INBOX_DYNAMIC_TOOL_SPEC.description} ${INBOX_TOOL_INSTRUCTIONS}`,
+      inputSchema: INBOX_DYNAMIC_TOOL_SPEC.inputSchema,
+      run: (threadId, args) => tools.inbox.run(threadId, args),
+    },
+    {
+      name: CHANNELS_TOOL_NAME,
+      description: async () => CHANNELS_TOOL_DESCRIPTION_EVERYWHERE,
+      inputSchema: CHANNELS_DYNAMIC_TOOL_SPEC.inputSchema,
+      run: (threadId, args) => tools.channels.run(threadId, args),
+    },
+  ]
+}
 
 export const OPENCODE_TOOLS_PATH = '/codex-api/opencode/tools'
 

@@ -29,7 +29,7 @@ const transcript = await loadModule('../src/server/opencodeTranscript.ts')
 const { OpenCodeBackend } = await loadModule('../src/server/opencodeBackend.ts')
 const { BackendRouter } = await loadModule('../src/server/backendRouter.ts')
 const { openCodeProviderRoute } = await loadModule('../src/server/opencodeRoutes.ts')
-const { openCodeToolRoute } = await loadModule('../src/server/opencodeTools.ts')
+const { openCodeToolRoute, createOpenCodeChatTools } = await loadModule('../src/server/opencodeTools.ts')
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0))
 
@@ -458,4 +458,21 @@ test('a chat is still there while OpenCode has it unarchived; a lost one is gone
   assert.equal(await answer(async () => session(true)).isListedChat('opencode-ses_abc'), false)
   assert.equal(await answer(async () => { throw missing }).isListedChat('opencode-ses_gone'), false)
   await assert.rejects(answer(async () => { throw new Error('OpenCode answered 500.') }).isListedChat('opencode-ses_abc'), /500/u)
+})
+
+test("every OpenCode chat gets CodexUI's to-dos, cards and the channels tool, each description carrying its instructions; the channels tool says whose it is", async () => {
+  const ran = []
+  const tools = createOpenCodeChatTools({
+    todo: { description: async () => 'Manage tasks.', run: async (...args) => { ran.push(['todo', ...args]); return 'Listed.' } },
+    inbox: { run: async (...args) => { ran.push(['inbox', ...args]); return 'Posted.' } },
+    channels: { run: async (...args) => { ran.push(['channels', ...args]); return 'Channels.' } },
+  })
+  const list = (await openCodeToolRoute(tools, 'GET', '/codex-api/opencode/tools', async () => null)).body.data
+  assert.deepEqual(list.map((tool) => tool.name), ['todo_update', 'inbox_post', 'channels'])
+  assert.match(list[0].description, /^Manage tasks\. You can manage the user's tasks with todo_update\./u)
+  assert.match(list[2].description, /Only Everything's chat, the user's main channel, can use it\.$/u)
+  assert.deepEqual(list[2].inputSchema.required, ['action'])
+  const result = await openCodeToolRoute(tools, 'POST', '/codex-api/opencode/tools/channels', async () => ({ sessionID: 'ses_9', arguments: { action: 'list' } }))
+  assert.deepEqual(result.body, { data: { text: 'Channels.' } })
+  assert.deepEqual(ran, [['channels', 'opencode-ses_9', { action: 'list' }]])
 })

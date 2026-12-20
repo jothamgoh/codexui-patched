@@ -23,13 +23,15 @@ async function loadModules(...paths) {
 const {
   withCodexChatTools,
   CODEX_CHAT_TOOLS,
+  EVERYTHING_CODEX_CHAT_TOOLS,
+  CHANNELS_DYNAMIC_TOOL_SPEC,
   answerRetiredAutomationTool,
   RETIRED_AUTOMATION_TOOL_TEXT,
   TODO_DYNAMIC_TOOL_SPEC,
   TODO_TOOL_INSTRUCTIONS,
   INBOX_DYNAMIC_TOOL_SPEC,
   INBOX_TOOL_INSTRUCTIONS,
-} = await loadModules('../src/server/codexChatTools.ts', '../src/server/automationTool.ts', '../src/server/todoTool.ts', '../src/server/inboxTool.ts')
+} = await loadModules('../src/server/codexChatTools.ts', '../src/server/automationTool.ts', '../src/server/todoTool.ts', '../src/server/inboxTool.ts', '../src/server/channelsTool.ts')
 
 const names = (params) => params.dynamicTools.map((spec) => spec.name)
 
@@ -66,4 +68,11 @@ test('the bridge still answers automation_update on both sides: a handler for ol
   const source = await readFile(new URL('../src/server/codexAppServerBridge.ts', import.meta.url), 'utf8')
   assert.match(source, /appServer\.registerDynamicToolHandler\(RETIRED_AUTOMATION_TOOL_NAME, async \(\) => answerRetiredAutomationTool\(\)\)/u)
   assert.match(source, /tools: \[createRetiredAutomationTool\(\), createClaudeTodoTool\(todoTool\), createClaudeInboxTool\(inboxTool\), createClaudeChannelsTool\(channelsTool\)\]/u, "and Everything's channels tool beside them")
+})
+
+test("Everything's chat on Codex also gets the channels tool, whose description says all it needs", () => {
+  const params = withCodexChatTools({ cwd: '/work/home', developerInstructions: 'You are Codex in the user\'s CodexUI channel “Everything”.' }, EVERYTHING_CODEX_CHAT_TOOLS)
+  assert.deepEqual(names(params), ['todo_update', 'inbox_post', 'channels'])
+  assert.deepEqual(params.dynamicTools[2], CHANNELS_DYNAMIC_TOOL_SPEC)
+  assert.equal(params.developerInstructions, ['You are Codex in the user\'s CodexUI channel “Everything”.', TODO_TOOL_INSTRUCTIONS, INBOX_TOOL_INSTRUCTIONS].join('\n\n'), 'no instructions of its own')
 })

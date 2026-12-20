@@ -822,7 +822,6 @@ export class OpenCodeBackend {
       } else if (!wanted && effort && current && effort !== current.variant) {
         await client.session.switchModel({ sessionID: sessionId, model: { providerID: current.providerID, id: current.id, variant: effort } })
       }
-      const running = this.live.get(sessionId)
       const sent = await client.session.prompt({
         sessionID: sessionId,
         text: prompt.text,
@@ -830,7 +829,9 @@ export class OpenCodeBackend {
         // A reply is running: steer it, as Claude chats do. OpenCode reads it before its next step.
         delivery: 'steer',
       })
-      // While the chat condenses, the message waits for that to end and then starts its own reply.
+      // Read once the message is in: a condense may have begun meanwhile. While the chat condenses,
+      // the message waits for that to end and then starts its own reply.
+      const running = this.live.get(sessionId)
       if (running?.condense) return { turn: { id: sent.id, items: [], status: 'inProgress', error: null } }
       const turn = running ?? this.beginTurn(sessionId, sent.id, session.location.directory)
       if (!turn.cwd) turn.cwd = session.location.directory

@@ -472,6 +472,25 @@ test('a message sent while an OpenCode chat condenses is a reply of its own, nev
   backend.dispose()
 })
 
+test('a message that goes out just as the condense begins still gets its own reply, not the condense one', async () => {
+  const client = fakeClient({})
+  const backend = new OpenCodeBackend(async () => client)
+  const notes = collect(backend)
+  await flush()
+  await backend.rpc('thread/compact/start', { threadId: 'opencode-ses_abc' })
+  // OpenCode takes the condense in while the message is still on its way.
+  client.session.prompt = async (input) => {
+    client.calls.push({ name: 'session.prompt', input })
+    client.emit({ type: 'session.inbox.delivered', data: { sessionID: 'ses_abc', inboxID: 'msg_compact1' } })
+    for (let i = 0; i < 20 && !notes.some((note) => note.method === 'turn/started'); i++) await flush()
+    return { id: 'msg_user2', type: 'user', delivery: 'steer' }
+  }
+  const sent = await backend.rpc('turn/start', { threadId: 'opencode-ses_abc', input: [{ type: 'text', text: 'Say bye' }] })
+  assert.equal(sent.turn.id, 'msg_user2')
+  assert.equal(notes.filter((note) => note.method === 'turn/started').length, 1, 'only the condense has started')
+  backend.dispose()
+})
+
 test('the router sends a condense to whichever backend owns the chat', async () => {
   const calls = []
   const target = (name) => ({ rpc: async (method, params) => { calls.push([name, method, params.threadId]); return {} } })

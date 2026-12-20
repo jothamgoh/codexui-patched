@@ -33,7 +33,7 @@ async function loadModules(...paths) {
 
 const {
   createProactiveChats, codexChatListed, ChatUnavailableError, createModelChecks, CLAUDE_SIGNED_OUT_MESSAGE,
-  ClaudeBackend, CLAUDE_HOST_DOWN_MESSAGE, withCodexChatTools, CODEX_CHAT_TOOLS, EVERYTHING_CODEX_CHAT_TOOLS,
+  ClaudeBackend, CLAUDE_HOST_DOWN_MESSAGE, withCodexChatTools, codexChatToolsFor,
   CHANNELS_DYNAMIC_TOOL_SPEC, TODO_TOOL_INSTRUCTIONS, INBOX_TOOL_INSTRUCTIONS,
 } = await loadModules(
   '../src/server/proactiveChats.ts',
@@ -88,7 +88,7 @@ function proactive({ router = fakeRouter(), checks = {}, settings = async () => 
     settings,
     defaults,
     saveTitle: async (threadId, name) => { asked.titles.push({ threadId, name }) },
-    codexTools: (params, readsChannels) => withCodexChatTools(params, readsChannels ? EVERYTHING_CODEX_CHAT_TOOLS : CODEX_CHAT_TOOLS),
+    codexTools: (params, set) => withCodexChatTools(params, codexChatToolsFor(set)),
     instructOpenCode: async (threadId, text) => { asked.instructed.push({ threadId, text }) },
     listModels: async () => { asked.modelLists += 1; return models },
     exists,
@@ -102,7 +102,7 @@ const channelSetup = (readsChannels) => ({ instructions: async (agent) => `You a
 test("until Jo picks a main model, CodexUI starts its own chats exactly as before: Claude chats on the default model, named, with any first message, and no usage read", async () => {
   const { chats, router, asked } = proactive()
 
-  assert.deepEqual(await chats.start({ cwd: '/work/trip', name: 'Japan trip', channel: channelSetup(true) }), { threadId: 'claude-new', turnId: '' }, 'no message, no reply')
+  assert.deepEqual(await chats.start({ cwd: '/work/trip', name: 'Japan trip', channel: channelSetup(true) }), { threadId: 'claude-new', model: 'claude-default', turnId: '' }, 'no message, no reply')
   assert.deepEqual(router.calls, [
     { method: 'thread/start', params: { model: 'claude-default', cwd: '/work/trip', effort: 'high' } },
     { method: 'thread/name/set', params: { threadId: 'claude-new', name: 'Japan trip' } },
@@ -112,7 +112,7 @@ test("until Jo picks a main model, CodexUI starts its own chats exactly as befor
   router.calls.length = 0
   assert.deepEqual(
     await chats.start({ cwd: '/work/trip', name: 'Book the car', message: 'Book the car\n\nCompare winter cars.' }),
-    { threadId: 'claude-new', turnId: 'turn-first' },
+    { threadId: 'claude-new', model: 'claude-default', turnId: 'turn-first' },
     'the reply the first message started',
   )
   assert.deepEqual(router.methods(), ['thread/start', 'thread/name/set', 'turn/start'])
@@ -143,7 +143,7 @@ test('a new chat can start at its own effort, which only its thread/start carrie
   assert.deepEqual(effortless.router.calls[0].params, { model: 'claude-model:fable', cwd: '/work', effort: 'max' }, 'also without a default effort')
 
   const quiet = proactive({ router: fakeRouter({ turn: {} }) })
-  assert.deepEqual(await quiet.chats.start({ cwd: '/work', name: 'x', message: 'Go' }), { threadId: 'claude-new', turnId: '' }, 'a reply the agent did not name')
+  assert.deepEqual(await quiet.chats.start({ cwd: '/work', name: 'x', message: 'Go' }), { threadId: 'claude-new', model: 'claude-default', turnId: '' }, 'a reply the agent did not name')
 })
 
 test('a chat that cannot take its first message is deleted again', async () => {
@@ -184,13 +184,13 @@ test("a channel's chat on Codex starts with the channel's instructions and Codex
   const started = router.calls[0].params
   assert.deepEqual([started.model, started.cwd, 'effort' in started], [model, '/work/home', false], 'Codex takes the effort with a first message')
   assert.equal(started.developerInstructions, ['You are Codex in the user\'s CodexUI channel “Japan trip”.', TODO_TOOL_INSTRUCTIONS, INBOX_TOOL_INSTRUCTIONS].join('\n\n'))
-  assert.deepEqual(started.dynamicTools.map((tool) => tool.name), ['todo_update', 'inbox_post', 'channels'])
-  assert.deepEqual(started.dynamicTools[2], CHANNELS_DYNAMIC_TOOL_SPEC)
+  assert.deepEqual(started.dynamicTools.map((tool) => tool.name), ['todo_update', 'inbox_post', 'channel_history', 'channels'])
+  assert.deepEqual(started.dynamicTools[3], CHANNELS_DYNAMIC_TOOL_SPEC)
   assert.deepEqual(router.methods(), ['thread/start', 'thread/name/set'])
 
   router.calls.length = 0
   await chats.start({ cwd: '/work/trip', name: 'Japan trip', channel: channelSetup(false) })
-  assert.deepEqual(router.calls[0].params.dynamicTools.map((tool) => tool.name), ['todo_update', 'inbox_post'], 'only Everything reads other channels')
+  assert.deepEqual(router.calls[0].params.dynamicTools.map((tool) => tool.name), ['todo_update', 'inbox_post', 'channel_history'], 'every channel searches its own history; only Everything reads other channels')
 
   router.calls.length = 0
   await chats.start({ cwd: '/work/trip', name: 'Book the car', message: 'Book the car', effort: 'low' })
@@ -209,7 +209,7 @@ test("a channel's chat on OpenCode gets the channel's instructions as OpenCode k
     defaults: () => ({ model: 'claude-default', effort: 'none' }),
     models: [{ id: model, supportedReasoningEfforts: [{ reasoningEffort: 'none' }, { reasoningEffort: 'high' }] }],
   })
-  assert.deepEqual(await chats.start({ cwd: '/work/trip', name: 'Japan trip', channel: channelSetup(false) }), { threadId: 'opencode-ses_new', turnId: '' })
+  assert.deepEqual(await chats.start({ cwd: '/work/trip', name: 'Japan trip', channel: channelSetup(false) }), { threadId: 'opencode-ses_new', model, turnId: '' })
   assert.deepEqual(router.calls[0], { method: 'thread/start', params: { model, cwd: '/work/trip', effort: 'none' } })
   assert.deepEqual(asked.instructed, [{ threadId: 'opencode-ses_new', text: 'You are OpenCode in the user\'s CodexUI channel “Japan trip”.' }])
 

@@ -1,3 +1,4 @@
+import { CHANNEL_HISTORY_DYNAMIC_TOOL_SPEC } from './channelHistoryTool'
 import { CHANNELS_DYNAMIC_TOOL_SPEC } from './channelsTool'
 import { INBOX_DYNAMIC_TOOL_SPEC, INBOX_TOOL_INSTRUCTIONS } from './inboxTool'
 import { TODO_DYNAMIC_TOOL_SPEC, TODO_TOOL_INSTRUCTIONS } from './todoTool'
@@ -18,13 +19,31 @@ export const CODEX_CHAT_TOOLS: readonly CodexChatTool[] = [
 ]
 
 /**
+ * A channel's chat on Codex also searches what was said in its channel, across its chats: the
+ * channel history tool, whose description says all a chat needs.
+ */
+export const CHANNEL_CODEX_CHAT_TOOLS: readonly CodexChatTool[] = [
+  ...CODEX_CHAT_TOOLS,
+  { spec: CHANNEL_HISTORY_DYNAMIC_TOOL_SPEC, instructions: '' },
+]
+
+/**
  * Everything's chat on Codex also reads and messages the channels under it: the channels tool,
  * whose description says all a chat needs.
  */
 export const EVERYTHING_CODEX_CHAT_TOOLS: readonly CodexChatTool[] = [
-  ...CODEX_CHAT_TOOLS,
+  ...CHANNEL_CODEX_CHAT_TOOLS,
   { spec: CHANNELS_DYNAMIC_TOOL_SPEC, instructions: '' },
 ]
+
+/** Which chat a Codex chat CodexUI starts is: Everything's, another channel's, or any other (null). */
+export type CodexChatToolSet = 'everything' | 'channel' | null
+
+/** The tools a Codex chat CodexUI starts gets, by which chat it is. */
+export function codexChatToolsFor(set: CodexChatToolSet): readonly CodexChatTool[] {
+  if (set === 'everything') return EVERYTHING_CODEX_CHAT_TOOLS
+  return set === 'channel' ? CHANNEL_CODEX_CHAT_TOOLS : CODEX_CHAT_TOOLS
+}
 
 function asRecord(value: unknown): Record<string, unknown> | null {
   return value !== null && typeof value === 'object' && !Array.isArray(value)

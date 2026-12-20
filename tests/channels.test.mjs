@@ -83,7 +83,7 @@ function fakeChats() {
       started.push({ cwd, name })
       live.add(threadId)
       // A channel's chat starts without a message, so no reply.
-      return { threadId, turnId: '' }
+      return { threadId, model: 'claude-default', turnId: '' }
     },
     rename: async (threadId, name) => {
       renamed.push({ threadId, name })
@@ -168,7 +168,7 @@ test('"Everything" is there before anything is saved, in the folder new chats de
         version: 0,
         channels: [{
           id: 'everything', name: 'Everything', icon: 'layers', color: 'orange', purpose: '', cwd: home,
-          threadId: null, createdAtIso: NEVER_SAVED, updatedAtIso: NEVER_SAVED,
+          threadId: null, chats: [], createdAtIso: NEVER_SAVED, updatedAtIso: NEVER_SAVED,
         }],
       },
     },
@@ -213,7 +213,7 @@ test('a new channel is saved, answered and published, after "Everything", in the
   assert.match(channel.id, /^ch_[0-9a-f]{12}$/u)
   assert.deepEqual({ ...channel, id: 'ch' }, {
     id: 'ch', name: 'Japan trip', icon: 'plane', color: 'blue', purpose: 'Plan the Nagano ski week.', cwd: projects,
-    threadId: null, createdAtIso: NOW, updatedAtIso: NOW,
+    threadId: null, chats: [], createdAtIso: NOW, updatedAtIso: NOW,
   })
   assert.equal(snapshot.version, 1)
   assert.deepEqual(snapshot.channels.map((entry) => entry.id), ['everything', channel.id])
@@ -238,7 +238,7 @@ test('an edit changes only what it sets; "Everything" can be renamed but not del
   assert.equal(renamed.status, 200)
   assert.deepEqual(renamed.body.data.channels[0], {
     id: 'everything', name: 'Main', icon: 'layers', color: 'orange', purpose: 'Run my week.', cwd: renamed.body.data.channels[0].cwd,
-    threadId: null, createdAtIso: NOW, updatedAtIso: NOW,
+    threadId: null, chats: [], createdAtIso: NOW, updatedAtIso: NOW,
   })
   assert.deepEqual(JSON.parse(await readFile(files.channels, 'utf8')).channels.map((entry) => entry.id), ['everything', trip.id], 'saved once changed')
 
@@ -395,11 +395,11 @@ test("a channel's chat on any agent starts with the channel's instructions in th
   assert.match(await everything.instructions('Codex'), /Every other channel sits under you/u)
 
   // A chat CodexUI keeps in the channel store is told by its agent's name too, at each reply.
-  await store.setThread(trip.id, 'opencode-ses_trip')
+  await store.putOnDuty(trip.id, { threadId: 'opencode-ses_trip', model: 'opencode:deepseek/deepseek-flash' })
   assert.match(await service.instructionsFor('opencode-ses_trip'), /^You are OpenCode in the user's CodexUI channel “Japan trip”\./u)
-  await store.setThread(trip.id, '019b0000-0000-7000-8000-codexchat001')
+  await store.putOnDuty(trip.id, { threadId: '019b0000-0000-7000-8000-codexchat001', model: 'gpt-6.1-sol' })
   assert.match(await service.instructionsFor('019b0000-0000-7000-8000-codexchat001'), /^You are Codex in /u)
-  assert.equal(await service.instructionsFor(threadId), null, 'the channel no longer names its old chat')
+  assert.match(await service.instructionsFor(threadId), /^You are Claude in the user's CodexUI channel “Japan trip”\./u, 'an earlier chat of the channel keeps its instructions, for a reply it finishes off duty')
 })
 
 test("a channel's instructions name it, carry its purpose, and say how it coordinates the topic's work", () => {
@@ -500,7 +500,7 @@ test('stored channels that no longer fit are dropped one by one, and the rest st
   }))
   const { body } = await call('GET', '/codex-api/channels')
   assert.equal(body.data.version, 7)
-  assert.deepEqual(body.data.channels.slice(1), [kept])
+  assert.deepEqual(body.data.channels.slice(1), [{ ...kept, chats: [{ threadId: 'claude-x', model: '', startedAtIso: NOW, offDutyAtIso: null, seenUntilIso: NOW }] }])
 })
 
 test("channel chats and every chat with the to-do tool are told one rule for adding: act on judgment, then tell in one line, ask only when it must, and no number caps it", () => {

@@ -67,12 +67,12 @@ test('new Codex chats no longer get the retired automation_update; an older chat
 test('the bridge still answers automation_update on both sides: a handler for older Codex chats, and the tool on the Claude chats\' codexui server', async () => {
   const source = await readFile(new URL('../src/server/codexAppServerBridge.ts', import.meta.url), 'utf8')
   assert.match(source, /appServer\.registerDynamicToolHandler\(RETIRED_AUTOMATION_TOOL_NAME, async \(\) => answerRetiredAutomationTool\(\)\)/u)
-  assert.match(source, /tools: \[createRetiredAutomationTool\(\), createClaudeTodoTool\(todoTool\), createClaudeInboxTool\(inboxTool\), createClaudeChannelsTool\(channelsTool\)\]/u, "and Everything's channels tool beside them")
+  assert.match(source, /tools: \[createRetiredAutomationTool\(\), createClaudeTodoTool\(todoTool\), createClaudeInboxTool\(inboxTool\), createClaudeChannelsTool\(channelsTool\), createClaudeChannelHistoryTool\(channelHistoryTool\)\]/u, "and Everything's channels tool and every channel's history tool beside them")
 })
 
 test("Everything's chat on Codex also gets the channels tool, whose description says all it needs", () => {
   const params = withCodexChatTools({ cwd: '/work/home', developerInstructions: 'You are Codex in the user\'s CodexUI channel “Everything”.' }, EVERYTHING_CODEX_CHAT_TOOLS)
-  assert.deepEqual(names(params), ['todo_update', 'inbox_post', 'channels'])
-  assert.deepEqual(params.dynamicTools[2], CHANNELS_DYNAMIC_TOOL_SPEC)
+  assert.deepEqual(names(params), ['todo_update', 'inbox_post', 'channel_history', 'channels'])
+  assert.deepEqual(params.dynamicTools[3], CHANNELS_DYNAMIC_TOOL_SPEC)
   assert.equal(params.developerInstructions, ['You are Codex in the user\'s CodexUI channel “Everything”.', TODO_TOOL_INSTRUCTIONS, INBOX_TOOL_INSTRUCTIONS].join('\n\n'), 'no instructions of its own')
 })

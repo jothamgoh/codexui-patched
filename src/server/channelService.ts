@@ -1,13 +1,15 @@
 import { CHANNELS_UPDATED_METHOD } from '../api/channels'
 import { TODOS_UPDATED_METHOD } from '../api/chatTasks'
 import { EVERYTHING_CHANNEL_ID, type Channel, type ChannelsSnapshot } from '../types/channels'
+import type { ReasoningEffort } from '../types/codex'
+import { channelOfChat, chatOnDutyFor } from '../utils/channelChats'
 import { isRootChannel } from '../utils/channelTree'
 import { agentNameForThreadId, type AgentName } from '../utils/chatProvider'
 import { CURATE_RULE, FILE_NAMES_RULE } from '../utils/inboxTasks'
 import { SILENT_REPLY } from '../utils/silentReplies'
 import { ChannelRequestError, type ChannelStore } from './channelStore'
 import { CLOSE_CARD_RULE } from './inboxTool'
-import { ChatUnavailableError, type ProactiveChats } from './proactiveChats'
+import { ChatUnavailableError, type ProactiveChats, type StartedChat } from './proactiveChats'
 import type { TodoStore } from './todoStore'
 
 type ChannelServiceOptions = {
@@ -24,7 +26,10 @@ type ChannelServiceOptions = {
   standingRules?: () => Promise<string[]>
 }
 
-type ChannelChat = { threadId: string; snapshot: ChannelsSnapshot }
+type OpenedChat = { threadId: string; snapshot: ChannelsSnapshot }
+
+/** A channel's next chat: on this model and effort, opened with this message (its handover). */
+export type NextChannelChat = { model: string; effort?: ReasoningEffort; message: string; seenUntilIso: string }
 
 function warn(error: unknown): void {
   console.warn('[channels]', error instanceof Error ? error.message : error)
@@ -166,7 +171,7 @@ export class ChannelService {
   private readonly removed: ChannelServiceOptions['removed']
   private readonly standingRules: () => Promise<string[]>
   /** Chats being made, by channel, so two opens at once make one chat. */
-  private readonly ensuring = new Map<string, Promise<ChannelChat>>()
+  private readonly ensuring = new Map<string, Promise<OpenedChat>>()
 
   constructor(options: ChannelServiceOptions) {
     this.store = options.store
@@ -182,21 +187,36 @@ export class ChannelService {
     return this.store.read()
   }
 
-  /** The channel whose chat this is, or null for any other chat. */
+  /** The channel whose chat this is, on duty or one it had before, or null for any other chat. */
   forChat(threadId: string): Promise<Channel | null> {
     return this.store.forChat(threadId)
   }
 
   /**
+   * The chat that takes what is sent to this one now (chatOnDutyFor): a channel's chat on duty for
+   * any of its chats, every other chat itself.
+   */
+  async onDutyFor(threadId: string): Promise<string> {
+    return chatOnDutyFor((await this.store.read()).channels, threadId)
+  }
+
+  /**
    * A channel chat's instructions (channelInstructions), with the user's standing rules as they are
-   * now, or null for any other chat. Rules that can't be read leave the chat its other instructions.
+   * now, or null for any other chat. An earlier chat of a channel keeps them too, for a reply it
+   * finishes after it went off duty. Rules that can't be read leave the chat its other instructions.
    */
   async instructionsFor(threadId: string): Promise<string | null> {
     if (!threadId) return null
     const { channels } = await this.store.read()
-    const channel = channels.find((entry) => entry.threadId === threadId)
+    const channel = channelOfChat(channels, threadId)?.channel
     if (!channel) return null
     return this.instructionsOf(channel, channels, agentNameForThreadId(threadId))
+  }
+
+  /** A chat that was deleted leaves its channel's list; the channel's next open makes one if it was on duty. */
+  async chatDeleted(threadId: string): Promise<void> {
+    const dropped = await this.store.dropChat(threadId)
+    if (dropped) this.publishChannels(dropped.snapshot)
   }
 
   /** The instructions of a channel's chat run by `agent`, with the standing rules as they are now. */
@@ -249,7 +269,7 @@ export class ChannelService {
    * channel's folder, named after the channel, on the model new work starts on (proactiveChats.ts),
    * with the channel's instructions and, for Everything, the channels tool.
    */
-  ensureChat(id: string): Promise<ChannelChat> {
+  ensureChat(id: string): Promise<OpenedChat> {
     const pending = this.ensuring.get(id)
     if (pending) return pending
     const ensured = this.ensureChatNow(id).finally(() => this.ensuring.delete(id))
@@ -257,34 +277,57 @@ export class ChannelService {
     return ensured
   }
 
-  private async ensureChatNow(id: string): Promise<ChannelChat> {
+  private async ensureChatNow(id: string): Promise<OpenedChat> {
     const snapshot = await this.store.read()
     const channel = snapshot.channels.find((entry) => entry.id === id)
     if (!channel) throw new ChannelRequestError('This channel no longer exists.', 404)
-    if (channel.threadId && await this.chats.exists(channel.threadId)) return { threadId: channel.threadId, snapshot }
+    if (channel.threadId) {
+      if (await this.chats.exists(channel.threadId)) return { threadId: channel.threadId, snapshot }
+      // Jo archived or deleted the chat on duty: it leaves the list, and a new chat starts afresh, as before.
+      await this.store.dropChat(channel.threadId)
+    }
+    const started = await this.startChat(channel)
+    const saved = await this.store.putOnDuty(id, { threadId: started.threadId, model: started.model })
+    this.publishChannels(saved.snapshot)
+    return { threadId: started.threadId, snapshot: saved.snapshot }
+  }
+
+  /**
+   * Starts the channel's next chat on `next.model`, opened with its handover, and puts it on duty:
+   * the chat on duty now goes off and stays in the list as the channel's history (a chapter,
+   * channelChapters.ts). Throws a ChannelRequestError when the chat can't start.
+   */
+  async startNextChat(id: string, next: NextChannelChat): Promise<{ threadId: string; turnId: string; snapshot: ChannelsSnapshot }> {
+    const channel = (await this.store.read()).channels.find((entry) => entry.id === id)
+    if (!channel) throw new ChannelRequestError('This channel no longer exists.', 404)
+    const started = await this.startChat(channel, next)
+    const saved = await this.store.putOnDuty(id, { threadId: started.threadId, model: started.model, seenUntilIso: next.seenUntilIso })
+    this.publishChannels(saved.snapshot)
+    return { threadId: started.threadId, turnId: started.turnId, snapshot: saved.snapshot }
+  }
+
+  /** A new chat for the channel, in its folder, named after it, with its instructions and tools. */
+  private async startChat(channel: Channel, next?: NextChannelChat): Promise<StartedChat> {
     try {
       await this.checkFolder(channel.cwd)
     } catch (error) {
       if (!(error instanceof ChannelRequestError)) throw error
       throw new ChannelRequestError(`The channel’s folder, ${channel.cwd}, can’t be used: ${error.message}`, error.status)
     }
-    let threadId: string
     try {
-      threadId = (await this.chats.start({
+      return await this.chats.start({
         cwd: channel.cwd,
         name: channel.name,
         channel: {
           instructions: async (agent) => this.instructionsOf(channel, (await this.store.read()).channels, agent),
           readsChannels: isRootChannel(channel),
         },
-      })).threadId
+        ...(next ? { model: next.model, message: next.message, ...(next.effort ? { effort: next.effort } : {}) } : {}),
+      })
     } catch (error) {
       if (error instanceof ChatUnavailableError) throw new ChannelRequestError(error.message, 503)
       throw error
     }
-    const saved = await this.store.setThread(id, threadId)
-    this.publishChannels(saved.snapshot)
-    return { threadId, snapshot: saved.snapshot }
   }
 
   private publishChannels(snapshot: ChannelsSnapshot): void {

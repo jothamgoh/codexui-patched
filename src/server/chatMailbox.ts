@@ -83,6 +83,11 @@ type ChatMailboxOptions = {
   settleDelayMs?: number
   /** Hears each message the user writes to a chat, after the sources: never mail the mailbox sends. */
   onUserWrote?: (threadId: string) => void
+  /**
+   * The chat that takes mail addressed to this one at the moment it goes out: a channel's chat on
+   * duty for any of the channel's chats (ChannelService.onDutyFor). Each chat its own when left out.
+   */
+  onDuty?: (threadId: string) => Promise<string>
   now?: () => number
 }
 
@@ -111,10 +116,14 @@ function readTurnId(params: unknown): string {
   return typeof value === 'string' ? value : ''
 }
 
+/** A reasoning effort, or null for anything else. */
+export function readReasoningEffort(value: unknown): ReasoningEffort | null {
+  return EFFORTS.find((effort) => effort === value) ?? null
+}
+
 /** The chat's effort as `thread/resume` answers it; null when it names none. */
 function readEffort(resumed: unknown): ReasoningEffort | null {
-  const value = asRecord(resumed)?.reasoningEffort
-  return EFFORTS.find((effort) => effort === value) ?? null
+  return readReasoningEffort(asRecord(resumed)?.reasoningEffort)
 }
 
 /**
@@ -144,6 +153,7 @@ export class ChatMailbox {
   /** Chats whose last reply mail started ran at more effort than their own (effortFor), by chat. */
   private readonly raisedEfforts = new Map<string, RaisedEffort>()
   private readonly now: () => number
+  private readonly onDuty: ((threadId: string) => Promise<string>) | null
   private retryTimer: ReturnType<typeof setInterval> | null = null
 
   constructor(options: ChatMailboxOptions) {
@@ -153,6 +163,7 @@ export class ChatMailbox {
     this.settleDelayMs = options.settleDelayMs ?? DEFAULT_SETTLE_DELAY_MS
     this.onUserWrote = options.onUserWrote ?? null
     this.now = options.now ?? Date.now
+    this.onDuty = options.onDuty ?? null
   }
 
   addSource(source: MailSource): void {
@@ -172,10 +183,37 @@ export class ChatMailbox {
     this.retryTimer = null
   }
 
-  /** A source has something new for this chat: it goes out now unless the chat is mid-reply. */
+  /**
+   * A source has something new for this chat: it goes out now to the chat on duty for it, unless
+   * that chat is mid-reply.
+   */
   wake(threadId: string): void {
-    this.waitingThreadIds.add(threadId)
-    void this.send(threadId)
+    if (!this.onDuty) {
+      this.waitingThreadIds.add(threadId)
+      void this.send(threadId)
+      return
+    }
+    void this.target(threadId).then((target) => {
+      this.waitingThreadIds.add(target)
+      return this.send(target)
+    })
+  }
+
+  /** The chat that takes this chat's mail now; the chat itself when that can't be told. */
+  private async target(threadId: string): Promise<string> {
+    if (!this.onDuty) return threadId
+    try {
+      return (await this.onDuty(threadId)) || threadId
+    } catch (caught) {
+      console.warn(`[mailbox] Could not tell which chat takes mail for ${threadId}:`, errorMessage(caught))
+      return threadId
+    }
+  }
+
+  /** Each chat that parts are addressed to, with the chat that takes its mail now. */
+  private async targets(parts: readonly MailPart[]): Promise<Map<string, string>> {
+    const ids = [...new Set(parts.map((part) => part.threadId))]
+    return new Map(await Promise.all(ids.map(async (threadId) => [threadId, await this.target(threadId)] as const)))
   }
 
   /**
@@ -194,6 +232,14 @@ export class ChatMailbox {
     if (!threadId || !this.waitingThreadIds.has(threadId)) return
     const timer = setTimeout(() => void this.send(threadId), this.settleDelayMs)
     timer.unref?.()
+  }
+
+  /**
+   * A reply CodexUI started itself with a message only it wrote, such as a channel's new chat
+   * answering its handover: like one quiet mail started, it alerts the user only if it fails.
+   */
+  quietReply(threadId: string, turnId: string): void {
+    if (threadId && turnId) this.quietTurnIds.set(threadId, turnId)
   }
 
   /** The user wrote to the chat, perhaps into a reply mail started: that reply alerts as usual. */
@@ -234,20 +280,25 @@ export class ChatMailbox {
 
   private async findWaiting(): Promise<void> {
     for (const source of this.sources) {
-      for (const part of await source.waiting()) this.waitingThreadIds.add(part.threadId)
+      const parts = await source.waiting()
+      for (const target of (await this.targets(parts)).values()) this.waitingThreadIds.add(target)
     }
   }
 
-  /** Sends everything waiting for one chat as one message, unless the chat is mid-reply. */
+  /**
+   * Sends everything waiting for one chat as one message, unless the chat is mid-reply: what is
+   * addressed to it, and to any chat it is on duty for.
+   */
   private async send(threadId: string): Promise<void> {
     if (this.sendingThreadIds.has(threadId) || this.isReplying(threadId)) return
     this.sendingThreadIds.add(threadId)
     const writesBefore = this.userWrites.get(threadId)?.count ?? 0
     try {
-      const batches = await Promise.all(this.sources.map(async (source) => ({
-        source,
-        parts: (await source.waiting()).filter((part) => part.threadId === threadId),
-      })))
+      const batches = await Promise.all(this.sources.map(async (source) => {
+        const waiting = await source.waiting()
+        const targets = await this.targets(waiting)
+        return { source, parts: waiting.filter((part) => targets.get(part.threadId) === threadId) }
+      }))
       const parts = batches.flatMap((batch) => batch.parts).sort((left, right) => left.atIso.localeCompare(right.atIso))
       if (parts.length === 0) {
         this.waitingThreadIds.delete(threadId)

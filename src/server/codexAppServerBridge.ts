@@ -20,7 +20,7 @@ import {
   type ThreadTitleCache,
 } from './threadMetadataStore'
 import { answerRetiredAutomationTool, createRetiredAutomationTool, RETIRED_AUTOMATION_TOOL_NAME } from './automationTool'
-import { CODEX_CHAT_TOOLS, EVERYTHING_CODEX_CHAT_TOOLS, withCodexChatTools } from './codexChatTools'
+import { codexChatToolsFor, withCodexChatTools } from './codexChatTools'
 import { checkHostFolder, HostFolderError, listHostFolders } from './hostFolders'
 import { createChannelRoutes } from './channelRoutes'
 import { ChannelService } from './channelService'
@@ -60,7 +60,7 @@ import { createTaskSchedules, type TaskRepeatPage } from './taskSchedules'
 import { TODO_TOOL_NAME, TODOS_UPDATED_METHOD, type TodoComment, type TodoItem } from '../api/chatTasks'
 import { taskMessageText } from '../utils/taskMessages'
 import { waitingInboxItems } from '../utils/inbox'
-import { ChatMailbox } from './chatMailbox'
+import { ChatMailbox, readReasoningEffort } from './chatMailbox'
 import { createUserMessageSender, type SendUserMessage } from './userMessage'
 import { SilentReplyMarker } from './silentReplyMarker'
 import { TaskFollower } from './taskFollower'
@@ -68,7 +68,11 @@ import { TaskLifecycle } from './taskLifecycle'
 import { TaskNoteStore } from './taskNoteStore'
 import { createClaudeInboxTool } from './claudeInboxTool'
 import { createClaudeChannelsTool } from './claudeChannelsTool'
+import { createClaudeChannelHistoryTool } from './claudeChannelHistoryTool'
 import { CHANNELS_TOOL_NAME, createChannelsTool } from './channelsTool'
+import { createChannelHistory } from './channelHistory'
+import { CHANNEL_HISTORY_TOOL_NAME, createChannelHistoryTool } from './channelHistoryTool'
+import { ChannelChapters, createHistorySizer } from './channelChapters'
 import { createInboxRoutes } from './inboxRoutes'
 import { InboxService } from './inboxService'
 import { InboxStore } from './inboxStore'
@@ -1797,8 +1801,11 @@ function getSharedBridgeState(): SharedBridgeState {
   const mailbox = new ChatMailbox({
     // Inbox answers and task notes go to every agent's chats alike.
     rpc: (method, params) => chatBackends.rpc(method, params),
-    isReplying: (threadId) => activeTurns.replyThreadIds().includes(threadId),
+    // A channel moving on to its next chapter takes no mail until its new chat is on duty.
+    isReplying: (threadId): boolean => activeTurns.replyThreadIds().includes(threadId) || chapters.isChanging(threadId),
     onUserWrote: (threadId) => void taskLifecycle.userWrote(threadId),
+    // Mail for a chat a channel moved on from goes to the chat on duty now.
+    onDuty: (threadId) => channels.onDutyFor(threadId),
   })
   const sendUserMessage = createUserMessageSender({ rpc: (method, params) => chatBackends.rpc(method, params), mailbox })
   const inbox = new InboxService({
@@ -1853,7 +1860,7 @@ function getSharedBridgeState(): SharedBridgeState {
     saveTitle: async (threadId, name) => {
       await updateThreadTitle(threadId, name)
     },
-    codexTools: (params, readsChannels) => withCodexChatTools(params, readsChannels ? EVERYTHING_CODEX_CHAT_TOOLS : CODEX_CHAT_TOOLS),
+    codexTools: (params, set) => withCodexChatTools(params, codexChatToolsFor(set)),
     instructOpenCode: (threadId, text) => opencode.setInstructions(threadId, text),
     listModels: async () => {
       const rows = asRecord(await chatBackends.rpc('model/list', {}))?.data
@@ -1943,26 +1950,33 @@ function getSharedBridgeState(): SharedBridgeState {
     },
     timeZone: () => readHomeTimeZone(getCodexHomeDir()),
   })
+  // A channel's chat, on any agent, searches what was said across the channel's chats, read where they live.
+  const channelHistory = createChannelHistory({ rpc: (method, params) => chatBackends.rpc(method, params) })
+  const channelHistoryTool = createChannelHistoryTool({
+    channels: async () => (await channelStore.read()).channels,
+    history: channelHistory,
+    timeZone: () => readHomeTimeZone(getCodexHomeDir()),
+  })
   const claude = new ClaudeBackend(join(getCodexHomeDir(), 'codexui-claude-threads.json'), {
     // A LaunchDaemon cannot read the login keychain where Claude keeps its
     // sign-in; a host in the login session starts Claude Code instead.
     hostSocketPath: process.env.CODEXUI_CLAUDE_HOST_SOCKET,
     // automation_update is retired, but older chats' transcripts name it: it stays, answering how to repeat a task now.
-    tools: [createRetiredAutomationTool(), createClaudeTodoTool(todoTool), createClaudeInboxTool(inboxTool), createClaudeChannelsTool(channelsTool)],
+    tools: [createRetiredAutomationTool(), createClaudeTodoTool(todoTool), createClaudeInboxTool(inboxTool), createClaudeChannelsTool(channelsTool), createClaudeChannelHistoryTool(channelHistoryTool)],
     // A channel's chat is told its channel's purpose, and how to coordinate its work.
     chatInstructions: (threadId) => channels.instructionsFor(threadId),
   })
   // OpenCode's own background service runs its chats; CodexUI talks to it over HTTP. A channel's
   // chat there is told its channel's purpose as a Claude one is, renewed as CodexUI sends it a message.
   const opencode = new OpenCodeBackend(undefined, { chatInstructions: (threadId) => channels.instructionsFor(threadId) })
-  const opencodeTools = createOpenCodeChatTools({ todo: todoTool, inbox: inboxTool, channels: channelsTool })
+  const opencodeTools = createOpenCodeChatTools({ todo: todoTool, inbox: inboxTool, channels: channelsTool, history: channelHistoryTool })
   const chatBackends = new BackendRouter(appServer, claude, [opencode])
   // A deleted task's own chat goes to Archive; a channel's chat never does.
   archiveChatsOfDeletedTasks({
     todos: todoStore,
     interrupt: (threadId) => interruptChat(threadId, (method, params) => chatBackends.rpc(method, params), (id) => activeTurns.turnIdsOf(id)),
     archive: (threadId) => chatBackends.rpc('thread/archive', { threadId }),
-    keeps: async (threadId) => (await channelStore.read()).channels.some((channel) => channel.threadId === threadId),
+    keeps: async (threadId) => Boolean(await channelStore.forChat(threadId)),
   })
   const scheduler = new Scheduler({
     store: new ScheduleStore({ stateFilePath: join(getCodexHomeDir(), SCHEDULES_STATE_FILENAME) }),
@@ -2015,6 +2029,41 @@ function getSharedBridgeState(): SharedBridgeState {
     rpc: (method, params) => chatBackends.rpc(method, params),
   })
   chatBackends.onNotification((notification) => condenser.handleNotification(notification))
+  // Then, a channel's chat whose history grew past the chapter size moves the channel on to a new chat.
+  const chapters: ChannelChapters = new ChannelChapters({
+    channels,
+    history: channelHistory,
+    historyBytes: createHistorySizer({
+      rpc: (method, params) => chatBackends.rpc(method, params),
+      locateClaudeTranscript: (threadId) => claude.locateTranscript(threadId),
+      fileBytes: async (path) => (await stat(path)).size,
+    }),
+    waitingOnUser: async (threadId): Promise<boolean> => chatBackends.listPendingServerRequests().some((request) => readNestedString(request.params, 'threadId') === threadId)
+      || waitingInboxItems((await inbox.read()).items, Date.now()).some((item) => item.kind === 'decision' && item.threadId === threadId),
+    paused: (threadId) => isClaudeThreadId(threadId) && claude.needsLimitContinuation(threadId),
+    modelOf: async (threadId) => {
+      const resumed = asRecord(await chatBackends.rpc('thread/resume', { threadId }))
+      return { model: typeof resumed?.model === 'string' ? resumed.model : '', effort: readReasoningEffort(resumed?.reasoningEffort) }
+    },
+    contextWindowOf: async (model) => {
+      const rows = asRecord(await chatBackends.rpc('model/list', {}))?.data
+      const row = Array.isArray(rows) ? rows.map(asRecord).find((entry) => entry?.id === model || entry?.model === model) : null
+      return typeof row?.contextWindow === 'number' ? row.contextWindow : null
+    },
+    timeZone: () => readHomeTimeZone(getCodexHomeDir()),
+    // The new chat's answer to its handover alerts nobody; mail held for the old chat goes to it.
+    started: ({ from, to, turnId }) => {
+      mailbox.quietReply(to, turnId)
+      mailbox.wake(from)
+    },
+  })
+  chatBackends.onNotification((notification) => chapters.handleNotification(notification))
+  // A deleted chat leaves its channel's list of chats.
+  chatBackends.onNotification((notification) => {
+    if (notification.method !== 'thread/deleted') return
+    const threadId = readNestedString(notification.params, 'threadId')
+    if (threadId) void channels.chatDeleted(threadId).catch((error: unknown) => console.warn('[channels]', getErrorMessage(error, 'Could not update the channel of a deleted chat')))
+  })
   // Before the alerts too: a task chat's reply that wrote the task's line alerts with it (codexuiTaskLine).
   claude.onNotification((notification) => taskLifecycle.handleNotification(notification))
   appServer.onNotification((notification) => taskLifecycle.handleNotification(notification))
@@ -2045,6 +2094,8 @@ function getSharedBridgeState(): SharedBridgeState {
   appServer.registerDynamicToolHandler(INBOX_TOOL_NAME, (params) => inboxTool.handleDynamicToolCall(params))
   // Everything's chat on Codex reads the channels under it; any other chat's call is refused.
   appServer.registerDynamicToolHandler(CHANNELS_TOOL_NAME, (params) => channelsTool.handleDynamicToolCall(params))
+  // A channel's chat on Codex searches its channel's history; any other chat's call is refused.
+  appServer.registerDynamicToolHandler(CHANNEL_HISTORY_TOOL_NAME, (params) => channelHistoryTool.handleDynamicToolCall(params))
 
   const activeTurns = new ActiveTurnTracker()
   claude.onNotification((notification) => activeTurns.observe(notification))

@@ -1,3 +1,4 @@
+import { isHandoverMessage } from './channelChats'
 import { clockWords, formatDay, formatWhen } from './relativeTime'
 
 /**
@@ -32,6 +33,12 @@ export const RESTART_CONTINUE_TEXT = 'Continue where you left off. A restart int
  */
 export const CONDENSED_NOTE = 'Earlier messages condensed'
 
+/**
+ * Where a channel's new chat picked up its conversation: the handover it was opened with
+ * (channelHandover.ts), never a bubble that looks like the user wrote it.
+ */
+export const HANDED_OVER_NOTE = 'Picked up from earlier in this channel'
+
 export const CONTINUED_AFTER_LIMIT = 'Continued when the limit reset'
 export const CONTINUED_AFTER_SWITCH = 'Switched to another Claude account and continued'
 export const CONTINUED_AFTER_RESTART = 'Continued after a restart'
@@ -61,6 +68,7 @@ const RESTART_HEAD = RESTART_CONTINUE_TEXT.slice(0, RESTART_CONTINUE_TEXT.indexO
 /** The quiet line for a message CodexUI sent to continue a chat; null for anything Jo wrote. */
 export function continueNote(text: string): string | null {
   const said = text.trim()
+  if (isHandoverMessage(said)) return HANDED_OVER_NOTE
   if (said === SWITCH_CONTINUE_TEXT || EARLIER_SWITCH_TEXTS.includes(said)) return CONTINUED_AFTER_SWITCH
   if (said === LIMIT_CONTINUE_TEXT || EARLIER_LIMIT_TEXTS.includes(said)) return CONTINUED_AFTER_LIMIT
   if (said.startsWith(RESTART_HEAD) || EARLIER_RESTART_TEXTS.includes(said)) return CONTINUED_AFTER_RESTART

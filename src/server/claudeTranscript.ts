@@ -636,9 +636,16 @@ export function buildTurnsFromChain(
         continue
       }
       if (entry.isCompactSummary === true) {
-        // The summary follows its boundary, which already marked the chat condensed.
+        // The summary follows its boundary, which already marked the chat condensed. Its words go
+        // with that mark, for a channel's next chat to be handed (channelHandover.ts).
         const turn = ensureTurn(entry, at)
-        if (turn.items.at(-1)?.type !== 'contextCompaction') turn.items.push({ type: 'contextCompaction', id: readString(entry.uuid) })
+        const summary = readUserContent(asRecord(entry.message)?.content)?.text.trim() ?? ''
+        const mark = turn.items.at(-1)
+        if (mark?.type === 'contextCompaction') {
+          if (summary) mark.summary = summary
+        } else {
+          turn.items.push({ type: 'contextCompaction', id: readString(entry.uuid), ...(summary ? { summary } : {}) })
+        }
         continue
       }
       const content = readUserContent(asRecord(entry.message)?.content)

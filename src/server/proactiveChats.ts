@@ -1,12 +1,16 @@
 import type { ReasoningEffort } from '../types/codex'
 import type { AgentName } from '../utils/chatProvider'
+import type { CodexChatToolSet } from './codexChatTools'
 import { agentForModel, chooseProactiveModel, type ModelCheck, type ProactiveModelSettings } from './proactiveModels'
 
 /** No agent can start the chat now; the message says why, for the user to read as is. */
 export class ChatUnavailableError extends Error {}
 
-/** A chat CodexUI started, and the reply its first message started: '' without a message, or when the agent named none. */
-export type StartedChat = { threadId: string; turnId: string }
+/**
+ * A chat CodexUI started, the model it runs on, and the reply its first message started: '' without
+ * a message, or when the agent named none.
+ */
+export type StartedChat = { threadId: string; model: string; turnId: string }
 
 /**
  * What a channel's chat gets beyond any chat CodexUI starts: its instructions, in words for the agent
@@ -25,6 +29,8 @@ export type ProactiveChatStart = {
   message?: string
   effort?: ReasoningEffort
   channel?: ChannelChatSetup
+  /** This model instead of the one chosen now, as a channel's next chapter keeps its model. */
+  model?: string
 }
 
 type ProactiveChatsOptions = {
@@ -38,8 +44,11 @@ type ProactiveChatsOptions = {
   defaults: () => { model: string; effort: string }
   /** Keeps a chat's name in CodexUI's own list of chat names, which pages read, even with none open. */
   saveTitle: (threadId: string, name: string) => Promise<void>
-  /** thread/start params for a Codex chat with CodexUI's tools (codexChatTools.ts), the channels tool too when it reads channels. */
-  codexTools: (params: Record<string, unknown>, readsChannels: boolean) => Record<string, unknown>
+  /**
+   * thread/start params for a Codex chat with CodexUI's tools (codexChatTools.ts): a channel's chat
+   * also gets the channel history tool, and Everything's the channels tool too.
+   */
+  codexTools: (params: Record<string, unknown>, set: CodexChatToolSet) => Record<string, unknown>
   /** Gives an OpenCode chat its instructions, which OpenCode keeps with the chat. */
   instructOpenCode: (threadId: string, text: string) => Promise<void>
   /** Every model the agents list (model/list), for the efforts each takes. */
@@ -126,7 +135,8 @@ export function createProactiveChats(options: ProactiveChatsOptions) {
     if (agent === 'Codex') {
       const instructions = input.channel ? await input.channel.instructions(agent) : ''
       // Codex takes the effort with the first message, for that reply and the ones after.
-      params = options.codexTools(instructions ? { ...base, developerInstructions: instructions } : base, input.channel?.readsChannels === true)
+      const set: CodexChatToolSet = input.channel ? (input.channel.readsChannels ? 'everything' : 'channel') : null
+      params = options.codexTools(instructions ? { ...base, developerInstructions: instructions } : base, set)
     } else {
       params = { ...base, ...(effort ? { effort } : {}) }
     }
@@ -150,7 +160,7 @@ export function createProactiveChats(options: ProactiveChatsOptions) {
    * deleted again.
    */
   const start = async (input: ProactiveChatStart): Promise<StartedChat> => {
-    const model = await choose()
+    const model = input.model?.trim() || await choose()
     await readyFor(model)
     const agent = agentForModel(model)
     const effort = await effortFor(model, agent, input.effort)
@@ -158,7 +168,7 @@ export function createProactiveChats(options: ProactiveChatsOptions) {
     await rename(threadId, input.name).catch((error: unknown) => {
       console.warn(`[proactive-chats] Could not name chat ${threadId}:`, errorMessage(error))
     })
-    if (!input.message) return { threadId, turnId: '' }
+    if (!input.message) return { threadId, model, turnId: '' }
     let turn: unknown
     try {
       turn = await rpc('turn/start', { threadId, input: [{ type: 'text', text: input.message }], ...(agent === 'Codex' && effort ? { effort } : {}) })
@@ -167,7 +177,7 @@ export function createProactiveChats(options: ProactiveChatsOptions) {
       throw error
     }
     const turnId = asRecord(asRecord(turn)?.turn)?.id
-    return { threadId, turnId: typeof turnId === 'string' ? turnId : '' }
+    return { threadId, model, turnId: typeof turnId === 'string' ? turnId : '' }
   }
 
   return { ready, start, rename, exists: options.exists }

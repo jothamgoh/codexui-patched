@@ -360,7 +360,8 @@ export function buildTurns(messages: readonly SessionMessageInfo[], cwd: string,
       // with its summary, so a message after it starts a reply of its own. One that failed shows
       // nothing: the chat tries again after its next reply.
       const turn: OpenCodeTurn = current ?? open(message.id, message.time.created)
-      if (message.status === 'completed') turn.items.push({ type: 'contextCompaction', id: message.id })
+      // Its summary goes with the mark, for a channel's next chat to be handed (channelHandover.ts).
+      if (message.status === 'completed') turn.items.push({ type: 'contextCompaction', id: message.id, ...(message.summary ? { summary: message.summary } : {}) })
       if (turn !== current && message.status !== 'running') {
         turn.status = 'completed'
         turn.completedAtMs = message.time.created

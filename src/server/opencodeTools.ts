@@ -1,12 +1,13 @@
 import { INBOX_TOOL_NAME } from '../api/inbox'
 import { TODO_TOOL_NAME } from '../api/chatTasks'
+import { CHANNEL_HISTORY_DYNAMIC_TOOL_SPEC, CHANNEL_HISTORY_TOOL_DESCRIPTION_EVERYWHERE, CHANNEL_HISTORY_TOOL_NAME } from './channelHistoryTool'
 import { CHANNELS_DYNAMIC_TOOL_SPEC, CHANNELS_TOOL_DESCRIPTION_EVERYWHERE, CHANNELS_TOOL_NAME } from './channelsTool'
 import { INBOX_DYNAMIC_TOOL_SPEC, INBOX_TOOL_INSTRUCTIONS } from './inboxTool'
 import { asRecord, readString, toThreadId } from './opencodeTranscript'
 import { TODO_DYNAMIC_TOOL_SPEC, TODO_TOOL_INSTRUCTIONS } from './todoTool'
 
 /**
- * CodexUI's own tools (to-dos, inbox cards, channels) for OpenCode chats. OpenCode has no way for CodexUI to
+ * CodexUI's own tools (to-dos, inbox cards, channels, channel history) for OpenCode chats. OpenCode has no way for CodexUI to
  * hand a chat tools, so a small OpenCode plugin (opencode-plugin/codexui) asks for them here, and
  * runs each call here with the chat's session id. Chats started in the OpenCode app get them too.
  */
@@ -24,15 +25,16 @@ type ToolRun = (threadId: string, args: Record<string, unknown>, turnId: string)
 
 /**
  * The tools every OpenCode chat gets from CodexUI: to-dos and inbox cards, as Codex and Claude chats
- * have them, and the channels tool for Everything's chat when it runs on OpenCode. OpenCode chats
- * get no developer instructions from CodexUI, so each description carries them, as for Claude.
- * OpenCode lists a plugin's tools in every chat, so the channels tool is listed in each and refuses
- * any chat but Everything's.
+ * have them, the channel history tool for a channel's chat, and the channels tool for Everything's
+ * chat. OpenCode chats get no developer instructions from CodexUI, so each description carries
+ * them, as for Claude. OpenCode lists a plugin's tools in every chat, so the history tool is listed
+ * in each and refuses any chat but a channel's, and the channels tool any but Everything's.
  */
 export function createOpenCodeChatTools(tools: {
   todo: { description: () => Promise<string>; run: ToolRun }
   inbox: { run: (threadId: string, args: Record<string, unknown>) => Promise<string> }
   channels: { run: (threadId: string, args: Record<string, unknown>) => Promise<string> }
+  history: { run: (threadId: string, args: Record<string, unknown>) => Promise<string> }
 }): OpenCodeChatTool[] {
   return [
     {
@@ -52,6 +54,12 @@ export function createOpenCodeChatTools(tools: {
       description: async () => CHANNELS_TOOL_DESCRIPTION_EVERYWHERE,
       inputSchema: CHANNELS_DYNAMIC_TOOL_SPEC.inputSchema,
       run: (threadId, args) => tools.channels.run(threadId, args),
+    },
+    {
+      name: CHANNEL_HISTORY_TOOL_NAME,
+      description: async () => CHANNEL_HISTORY_TOOL_DESCRIPTION_EVERYWHERE,
+      inputSchema: CHANNEL_HISTORY_DYNAMIC_TOOL_SPEC.inputSchema,
+      run: (threadId, args) => tools.history.run(threadId, args),
     },
   ]
 }

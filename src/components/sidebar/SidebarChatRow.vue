@@ -112,7 +112,7 @@
             class="thread-archive-button thread-delete-button"
             :data-confirm="deleteConfirm"
             type="button"
-            :title="deleteConfirm ? 'Click again to delete it for good' : 'Delete chat'"
+            :title="deleteConfirm ? deleteConfirmWords('click', channelName) : 'Delete chat'"
             :aria-label="deleteConfirm ? `Confirm: delete ${row.title} for good` : `Delete ${row.title}`"
             :disabled="deleting"
             @click="emit('delete')"
@@ -142,7 +142,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, type Component } from 'vue'
 import { Bot, Trash2 } from '@lucide/vue'
 import { useMobile } from '../../composables/useMobile'
-import type { DeleteRefusal } from '../../utils/chatDelete'
+import { deleteConfirmWords, type DeleteRefusal } from '../../utils/chatDelete'
 import { chatRowMarks, type ChatRow, type ChatRowGlyph, type ChatRowLine, type ChatRowState } from '../../utils/chatsView'
 import type { TaskState } from '../../utils/taskStates'
 import BackgroundWorkMark from '../content/BackgroundWorkMark.vue'
@@ -184,6 +184,8 @@ const props = defineProps<{
   pinMark?: boolean
   /** With a mouse, Delete waits for a second click. */
   deleteConfirm?: boolean
+  /** The channel whose conversation this chat holds part of, so Delete warns first. */
+  channelName?: string
   /** Deleting it, or stopping it to delete it. */
   deleting?: boolean
   /** Why it couldn't be deleted, said under the row with mouse. */

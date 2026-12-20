@@ -203,6 +203,91 @@ CodexUI condenses the chat once its context has passed the set point
 `npm run test:proactive` covers the rule and the decision; each backend's tests
 cover its condense and how history reads it.
 
+## A channel's chats and chapters
+
+CodexUI keeps no copy of any conversation: each agent keeps its own chats, and
+CodexUI reads them where they live, as it does to show them. A channel keeps
+only a list of its chats, in the order they started (`chats`, `ChannelChat` in
+`src/types/channels.ts`): each chat's id, the model it started on, when it
+started, when it stopped being on duty (null while it is), and a bookmark of
+how far it has seen the channel (`seenUntilIso`: everything said in the
+channel before then it holds, or was handed). Exactly one chat is on duty, and
+`threadId` names it. A channel saved with one chat reads as a list of one, on
+duty, and is written back with both, so an older server still reads it
+(`readStoredChats` in `src/utils/channelChats.ts`).
+
+- **On duty.** Everything addressed to the channel's chat reaches the chat on
+  duty at the moment it is sent: opening the channel, its check-ins and
+  Everything's messages (through `ensureChat`), and every part the chat mailbox
+  sends, a task note, a card's answer or a `[From …]` message, which goes to
+  the chat on duty for any of the channel's chats (`onDuty`, `chatOnDutyFor`).
+  An earlier chat is still the channel's: it keeps the channel's instructions
+  for a reply it finishes off duty, its tasks land in the channel, and
+  Everything's `channels read` reads replies across the chats, newest first.
+  The chat on duty archived or deleted leaves the list, and the next open
+  starts a new chat afresh, as before; any deleted chat leaves the list.
+- **The handover.** A chat coming on duty is opened with one message
+  (`buildHandover` in `src/server/channelHandover.ts`), headed `[Handover]`:
+  "You're picking up an ongoing conversation. Here's what it's for, a condensed
+  version of earlier messages, and the latest messages." It gives the channel's
+  name and purpose (its instructions reach the chat as any channel chat's do),
+  the newest condensed version any of the channel's chats holds when it is
+  newer than the chat's bookmark (Claude's compact summary and OpenCode's
+  compaction summary ride on their `contextCompaction` marks in history; a
+  Codex chat's come from its rollout, `src/server/channelHistory.ts`), then
+  everything said after it, in time order across the chats: the user's and
+  CodexUI's messages, the replies, and one line per tool call (`[used
+  todo_update: added "Book the Nagano car"]`), with no tool output, photos,
+  reasoning, silent replies or earlier handovers. It takes at most a quarter of
+  the receiving model's context window (100,000 tokens when unknown), leaving
+  out the oldest first and saying how much. Its words never name an agent or
+  a provider. The chat answers it with only `NO_REPLY`, a quiet reply that
+  alerts nobody, and the chat shows the handover as one quiet line, "Picked up
+  from earlier in this channel". A chat coming back on duty gets only what the
+  others said after its bookmark, and not its own messages.
+- **Searching earlier messages.** `channel_history` (`src/server/channelHistoryTool.ts`)
+  searches what was said across all the channel's chats, best match first,
+  with when each was said. Every channel's chat gets it: a Claude host tool in
+  a channel's chats alone, a Codex dynamic tool for a channel's chat, and a
+  tool in CodexUI's OpenCode plugin, whose list every OpenCode chat sees, so
+  the tool refuses any chat that isn't a channel's and reads nothing.
+- **Chapters.** A channel's chat never starts afresh, so its history grows
+  even while it condenses. Right after a reply that leaves the chat on duty
+  holding more than 30 MB of history (`CHAPTER_HISTORY_BYTES`: a Claude
+  transcript file, a Codex rollout file, an OpenCode chat's history as its
+  agent gives it), the channel moves on to its next chapter
+  (`chapterAfterReply` in `src/server/channelChapters.ts`): a new chat on the
+  same model and effort, opened with the handover, goes on duty, and the old
+  chat stays in the list as history. Only after a reply that finished, once
+  per reply, while nothing runs, no question, permission or decision card
+  waits on the user, and no usage limit pauses the chat. Chapters never
+  cascade, whatever the size: a new chat's answer to its handover is never
+  weighed, a chat moves on only once it holds a message besides its handover
+  (`holdsOwnMessages`), and a channel starts at most one chapter an hour, nor
+  moves on from a chat on duty for less than an hour
+  (`CHAPTER_MIN_INTERVAL_MS`, read from the chat's start, so it holds across a
+  restart). Mail for the channel
+  waits while the new chat is made, then goes to it. Nothing runs on a timer:
+  a chapter that can't start, or that a new message interrupts, waits for the
+  next reply. Today's channels carry on unchanged until a chapter is due.
+- **One conversation.** Opening a channel opens its chat on duty. Once it has
+  an earlier chat, a quiet line at the top, "Earlier in this channel", opens
+  the chat before (`?earlier=1`), to read; there the line says whose chat it
+  is and leads back to the channel. A link to any chat of a channel opens the
+  channel. What Jo types into an earlier chat goes to the chat on duty, which
+  the page opens, and the earlier chat says so above its composer. Every chat
+  of a channel stays out of Chats, and Delete warns first for one that holds
+  part of a channel's conversation (`deleteConfirmWords`).
+
+`npm run test:channels` covers the list and its migration, the chat on duty,
+the handover, the history tool and chapters.
+
+A later step lets a backup model's chat answer a channel whose chat is paused
+at a usage limit. It builds on this: `ChannelService.startNextChat` (or
+`ChannelStore.putOnDuty` for a chat that comes back) puts a chat on duty, and
+`buildHandover` with the chat's `forThreadId` and `seenUntilIso` gives it what
+the others said since.
+
 ## Everything and the channels under it
 
 As in Duet, Everything is the root, the user's main channel, and every other
@@ -492,7 +577,7 @@ works on here, change only when ticked or finished by their chat.
 ## Storage and API
 
 Channels live in `$CODEX_HOME/codexui-channels.json` (mode 600, written
-atomically). Everything is not saved until it changes; until then it runs in
+atomically), each with its list of chats and the one on duty. Everything is not saved until it changes; until then it runs in
 the folder new chats default to as far as the server knows: the active
 project, else the first saved one, else the home folder. Messages on their way
 to task chats wait in `$CODEX_HOME/codexui-task-messages.json`, the
@@ -506,7 +591,7 @@ repository. A damaged file is reported and never overwritten.
 | `POST /codex-api/channels` `{ name, icon, color, purpose?, cwd? }` | `{ data: { snapshot, channel } }` |
 | `PATCH /codex-api/channels/<id>` with any of those fields | `{ data: snapshot }` |
 | `DELETE /codex-api/channels/<id>` | `{ data: snapshot }` |
-| `POST /codex-api/channels/<id>/chat` | `{ data: { threadId, snapshot } }` |
+| `POST /codex-api/channels/<id>/chat` | `{ data: { threadId, snapshot } }`: the chat on duty, made if the channel has none |
 | `GET /codex-api/standing-rules` | `{ data: { rules, updatedAtIso } }` |
 | `PUT /codex-api/standing-rules` `{ rules }` | `{ data: { rules, updatedAtIso } }` |
 | `GET /codex-api/proactive-settings` | `{ data: ProactiveSettings }` |

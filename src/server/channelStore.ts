@@ -8,8 +8,10 @@ import {
   type Channel,
   type ChannelColor,
   type ChannelIcon,
+  type ChannelChat,
   type ChannelsSnapshot,
 } from '../types/channels'
+import { channelOfChat, onDutyChat, putChatOnDuty, readStoredChats } from '../utils/channelChats'
 
 export const MAX_CHANNEL_NAME_LENGTH = 40
 export const MAX_CHANNEL_PURPOSE_LENGTH = 2000
@@ -113,6 +115,7 @@ function readStoredChannel(value: unknown): Channel | null {
   const cwd = storedString(record?.cwd)
   if (!record || !id || !name || !cwd || !isOneOf(CHANNEL_ICONS, record.icon) || !isOneOf(CHANNEL_COLORS, record.color)) return null
   const createdAtIso = storedString(record.createdAtIso) || NEVER_SAVED_ISO
+  const chats = readStoredChats(record, createdAtIso)
   return {
     id,
     name,
@@ -120,7 +123,8 @@ function readStoredChannel(value: unknown): Channel | null {
     color: record.color,
     purpose: storedString(record.purpose),
     cwd,
-    threadId: storedString(record.threadId) || null,
+    threadId: onDutyChat({ chats })?.threadId ?? null,
+    chats,
     createdAtIso,
     updatedAtIso: storedString(record.updatedAtIso) || createdAtIso,
   }
@@ -142,6 +146,11 @@ function parseState(raw: string): StoredState | null {
     return true
   })
   return { version: typeof record.version === 'number' ? record.version : 0, channels }
+}
+
+/** A channel's new chats, with the chat on duty they name. */
+function withChats(chats: ChannelChat[]): Pick<Channel, 'chats' | 'threadId'> {
+  return { chats, threadId: onDutyChat({ chats })?.threadId ?? null }
 }
 
 function newChannelId(): string {
@@ -175,10 +184,10 @@ export class ChannelStore {
     return this.enqueue(async () => this.snapshot(await this.load()))
   }
 
-  /** The channel whose chat this is, or null for any other chat. */
+  /** The channel whose chat this is, on duty or one it had before, or null for any other chat. */
   async forChat(threadId: string): Promise<Channel | null> {
     if (!threadId) return null
-    return (await this.read()).channels.find((channel) => channel.threadId === threadId) ?? null
+    return channelOfChat((await this.read()).channels, threadId)?.channel ?? null
   }
 
   async create(body: unknown): Promise<{ snapshot: ChannelsSnapshot; channel: Channel }> {
@@ -195,6 +204,7 @@ export class ChannelStore {
         purpose: draft.purpose,
         cwd: cwd || everything.cwd,
         threadId: null,
+        chats: [],
         createdAtIso: nowIso,
         updatedAtIso: nowIso,
       }
@@ -230,13 +240,30 @@ export class ChannelStore {
     }).then(({ snapshot, result }) => ({ snapshot, channel: result }))
   }
 
-  /** Records the channel's chat. */
-  async setThread(id: string, threadId: string): Promise<{ snapshot: ChannelsSnapshot; channel: Channel }> {
+  /**
+   * Puts a chat on duty for the channel (putChatOnDuty): the chat on duty goes off and stays in the
+   * list as the channel's history, and this one joins it, or comes back on duty.
+   */
+  async putOnDuty(id: string, next: { threadId: string; model: string; seenUntilIso?: string }): Promise<{ snapshot: ChannelsSnapshot; channel: Channel }> {
     return this.enqueue(async () => {
       const state = await this.load()
       const current = (await this.withEverything(state.channels)).find((channel) => channel.id === id)
       if (!current) throw new ChannelRequestError('This channel was deleted.', 404)
-      const channel = this.changed(current, { threadId })
+      const channel = this.changed(current, withChats(putChatOnDuty(current.chats, next, this.now().toISOString())))
+      return { snapshot: await this.save(state, this.replace(state.channels, channel)), channel }
+    })
+  }
+
+  /**
+   * Takes a chat that is gone (deleted, or archived while on duty) off its channel's list; the
+   * channel's next open starts a new one when it was on duty. Null when no channel had it.
+   */
+  async dropChat(threadId: string): Promise<{ snapshot: ChannelsSnapshot; channel: Channel } | null> {
+    return this.enqueue(async () => {
+      const state = await this.load()
+      const found = channelOfChat(await this.withEverything(state.channels), threadId)
+      if (!found) return null
+      const channel = this.changed(found.channel, withChats(found.channel.chats.filter((chat) => chat.threadId !== threadId)))
       return { snapshot: await this.save(state, this.replace(state.channels, channel)), channel }
     })
   }
@@ -250,7 +277,7 @@ export class ChannelStore {
   private async everything(channels: Channel[]): Promise<Channel> {
     const stored = channels.find((channel) => channel.id === EVERYTHING_CHANNEL_ID)
     if (stored) return stored
-    return { ...EVERYTHING, cwd: await this.defaultCwd(), threadId: null, createdAtIso: NEVER_SAVED_ISO, updatedAtIso: NEVER_SAVED_ISO }
+    return { ...EVERYTHING, cwd: await this.defaultCwd(), threadId: null, chats: [], createdAtIso: NEVER_SAVED_ISO, updatedAtIso: NEVER_SAVED_ISO }
   }
 
   /** "Everything" first, then the others in the order they were made. */

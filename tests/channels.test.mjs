@@ -35,14 +35,15 @@ async function loadModules(...paths) {
 const {
   ChannelRequestError, ChannelStore, MAX_CHANNEL_NAME_LENGTH, MAX_CHANNEL_PURPOSE_LENGTH,
   ChannelService, channelInstructions, createChannelRoutes,
-  CLAUDE_SIGNED_OUT_MESSAGE, ClaudeUnavailableError, checkHostFolder, TodoStore,
+  CLAUDE_SIGNED_OUT_MESSAGE, ChatUnavailableError, checkHostFolder, TodoStore,
   FILE_NAMES_RULE, TASK_BRIEF_LIFECYCLE, CLOSE_CARD_RULE, INBOX_TOOL_INSTRUCTIONS, FINDINGS_RULE,
   CURATE_RULE, TODO_TOOL_INSTRUCTIONS, LEGWORK_RULE, DRAFT_RULE, COMMITMENTS_RULE, CALENDAR_RULE,
 } = await loadModules(
   '../src/server/channelStore.ts',
   '../src/server/channelService.ts',
   '../src/server/channelRoutes.ts',
-  '../src/server/claudeChats.ts',
+  '../src/server/proactiveChats.ts',
+  '../src/server/proactiveModels.ts',
   '../src/server/hostFolders.ts',
   '../src/server/todoStore.ts',
   '../src/utils/inboxTasks.ts',
@@ -54,19 +55,25 @@ const NOW = '2026-12-12T09:00:00.000Z'
 const NEVER_SAVED = new Date(0).toISOString()
 const UPDATED = 'codexui/channels/updated'
 
-/** Claude chats behind a fake: each start makes a live chat; `live` drops one, as archiving or deleting it does. */
+/**
+ * Chats behind a fake: each start makes a live chat; `live` drops one, as archiving or deleting it
+ * does. `setups` keeps what each start was given for a channel's chat.
+ */
 function fakeChats() {
   const started = []
+  const setups = []
   const renamed = []
   const live = new Set()
   let failure = null
   return {
     started,
+    setups,
     renamed,
     live,
     failNext(error) { failure = error },
-    start: async ({ cwd, name }) => {
+    start: async ({ cwd, name, channel }) => {
       await new Promise((resolve) => setTimeout(resolve, 5))
+      setups.push(channel)
       if (failure) {
         const error = failure
         failure = null
@@ -339,7 +346,7 @@ test("opening a channel makes its Claude chat once, in the channel's folder and 
 
 test("a channel's chat that can't start says why, as the page shows it", async (t) => {
   const { call, create, events, chats, directory } = await setUp(t)
-  chats.failNext(new ClaudeUnavailableError(CLAUDE_SIGNED_OUT_MESSAGE))
+  chats.failNext(new ChatUnavailableError(CLAUDE_SIGNED_OUT_MESSAGE))
   assert.deepEqual(await call('POST', '/codex-api/channels/everything/chat'), { status: 503, body: { error: "Claude isn't signed in on this computer. Sign in under Accounts, then try again." } })
   assert.equal((await call('GET', '/codex-api/channels')).body.data.channels[0].threadId, null)
   assert.deepEqual(events, [])
@@ -371,6 +378,28 @@ test("a renamed channel renames its chat, and the chat's instructions follow the
   assert.doesNotMatch(instructions, /lifts are left/u)
   assert.equal(await service.instructionsFor('claude-some-other-chat'), null, 'an ordinary chat gets none')
   assert.equal(await service.instructionsFor(''), null)
+})
+
+test("a channel's chat on any agent starts with the channel's instructions in that agent's name, and Everything's alone reads other channels", async (t) => {
+  const { call, create, chats, service, store } = await setUp(t)
+  const trip = await create({ name: 'Japan trip', purpose: 'Plan the ski week.' })
+  await call('POST', '/codex-api/channels/everything/chat')
+  const { threadId } = (await call('POST', `/codex-api/channels/${trip.id}/chat`)).body.data
+  const [everything, sub] = chats.setups
+  assert.deepEqual([everything.readsChannels, sub.readsChannels], [true, false])
+  for (const agent of ['Codex', 'OpenCode']) {
+    const text = await sub.instructions(agent)
+    assert.match(text, new RegExp(`^You are ${agent} in the user's CodexUI channel “Japan trip”\\.`, 'u'))
+    assert.equal(text, channelInstructions(trip, 'Everything', [], agent), "the same words a Claude chat reads, in the agent's name")
+  }
+  assert.match(await everything.instructions('Codex'), /Every other channel sits under you/u)
+
+  // A chat CodexUI keeps in the channel store is told by its agent's name too, at each reply.
+  await store.setThread(trip.id, 'opencode-ses_trip')
+  assert.match(await service.instructionsFor('opencode-ses_trip'), /^You are OpenCode in the user's CodexUI channel “Japan trip”\./u)
+  await store.setThread(trip.id, '019b0000-0000-7000-8000-codexchat001')
+  assert.match(await service.instructionsFor('019b0000-0000-7000-8000-codexchat001'), /^You are Codex in /u)
+  assert.equal(await service.instructionsFor(threadId), null, 'the channel no longer names its old chat')
 })
 
 test("a channel's instructions name it, carry its purpose, and say how it coordinates the topic's work", () => {

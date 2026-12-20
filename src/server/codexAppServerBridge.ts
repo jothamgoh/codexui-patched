@@ -20,12 +20,13 @@ import {
   type ThreadTitleCache,
 } from './threadMetadataStore'
 import { answerRetiredAutomationTool, createRetiredAutomationTool, RETIRED_AUTOMATION_TOOL_NAME } from './automationTool'
-import { withCodexChatTools } from './codexChatTools'
+import { CODEX_CHAT_TOOLS, EVERYTHING_CODEX_CHAT_TOOLS, withCodexChatTools } from './codexChatTools'
 import { checkHostFolder, HostFolderError, listHostFolders } from './hostFolders'
 import { createChannelRoutes } from './channelRoutes'
 import { ChannelService } from './channelService'
 import { ChannelRequestError, ChannelStore } from './channelStore'
-import { createClaudeChats } from './claudeChats'
+import { codexChatListed, createProactiveChats } from './proactiveChats'
+import { createModelChecks, type ProactiveModelSettings } from './proactiveModels'
 import { TaskMessageStore, taskMessageMail } from './taskMessageStore'
 import { getCodexUiChildEnv } from './envFile'
 import {
@@ -1748,10 +1749,10 @@ type SharedBridgeState = {
   taskRepeats: TaskRepeatPage
   /** The morning brief as quiet hours reach it (notificationScheduler.ts). */
   morningBrief: MorningBriefLink
-  /** Starts a task now in a new Claude chat, as todo_update start does, for Tasks' composer and Start. */
+  /** Starts a task now in a new chat, as todo_update start does, for Tasks' composer and Start. */
   startTask: TodoTool['startTask']
-  /** Throws why unless Claude can run a task's chat now. */
-  claudeReady: () => Promise<void>
+  /** Throws why unless a task's chat can start now, on the model new work starts on. */
+  chatsReady: () => Promise<void>
   /** Hands Jo's comment on a task worked on in another chat to that chat, through the chat mailbox. */
   replyToWorkingChat: (todo: TodoItem, comment: TodoComment) => Promise<void>
 }
@@ -1760,6 +1761,8 @@ type SharedBridgeState = {
 const INTERRUPTED_TURNS_FILE = 'codexui-interrupted-turns.json'
 /** Lets both backends finish starting. The old Claude processes stopped within 5 s of the old server. */
 const RESTART_CONTINUE_DELAY_MS = 3_000
+/** How long Codex's usage read stands for choosing where new work runs. */
+const CODEX_RATE_LIMITS_CACHE_MS = 30_000
 
 const SHARED_BRIDGE_KEY = '__codexRemoteSharedBridge__'
 
@@ -1782,10 +1785,8 @@ function getSharedBridgeState(): SharedBridgeState {
   const taskLifecycle = new TaskLifecycle({
     todos: todoStore,
     publishTodos: (todos) => appServer.publishLocalNotification(TODOS_UPDATED_METHOD, { todos }),
-    // Task chats are Claude chats CodexUI started; a new title for the task names its chat too.
-    renameChat: async (threadId, name) => {
-      if (isClaudeThreadId(threadId)) await claudeChats.rename(threadId, name)
-    },
+    // A new title for the task names its chat too, on whichever agent runs it.
+    renameChat: (threadId, name) => proactiveChats.rename(threadId, name),
   })
   const mailbox = new ChatMailbox({
     // Inbox answers and task notes go to every agent's chats alike.
@@ -1806,25 +1807,59 @@ function getSharedBridgeState(): SharedBridgeState {
   const taskMessages = new TaskMessageStore({ stateFilePath: join(getCodexHomeDir(), TASK_MESSAGES_STATE_FILENAME) })
   // A task's chat answering a follow-up always tells the chat that sent it, whatever it changed.
   mailbox.addSource(taskMessageMail(taskMessages, (message) => taskFollower.answerAwaited(message.threadId, message.todoId)))
-  const claudeChats = createClaudeChats({
-    claude: {
-      rpc: (method, params) => claude.rpc(method, params),
-      readProviderStatus: (force) => claude.readProviderStatus(force),
-      isListedChat: (threadId) => claude.isListedChat(threadId),
+  // Wired to the proactive settings store when the condense branch merges.
+  const readProactiveSettings = async (): Promise<ProactiveModelSettings> => ({ mainModel: '', backupModels: [] })
+  /** Codex's own usage read, kept a short while: each start may ask more than once. */
+  let codexRateLimits: { atMs: number; value: Promise<unknown> } | null = null
+  const proactiveChats = createProactiveChats({
+    rpc: (method, params) => chatBackends.rpc(method, params),
+    check: createModelChecks({
+      claude: {
+        readProviderStatus: () => claude.readProviderStatus(),
+        accounts: () => claude.accounts.snapshot(),
+        chatsWaitingForUsage: () => claude.chatsWaitingForUsage(),
+      },
+      codex: {
+        readAccount: () => appServer.rpc('account/read', { refreshToken: false }),
+        readRateLimits: () => {
+          if (!codexRateLimits || Date.now() - codexRateLimits.atMs > CODEX_RATE_LIMITS_CACHE_MS) {
+            codexRateLimits = { atMs: Date.now(), value: appServer.rpc('account/rateLimits/read', undefined) }
+            codexRateLimits.value.catch(() => { codexRateLimits = null })
+          }
+          return codexRateLimits.value
+        },
+      },
+      opencode: {
+        readProviderStatus: () => opencode.readProviderStatus(),
+        listModels: () => opencode.listModels(),
+        limitFailures: () => opencode.limitFailures(),
+      },
+    }),
+    settings: readProactiveSettings,
+    // Until Jo picks a main model: new chats' configured model when it is a Claude one, else Claude's default.
+    defaults: () => {
+      const runtime = readCodexUiRuntimeConfig()
+      return { model: isClaudeModelId(runtime.defaultModel) ? runtime.defaultModel : 'claude-default', effort: runtime.defaultReasoningEffort }
     },
     saveTitle: async (threadId, name) => {
       await updateThreadTitle(threadId, name)
     },
-    // New chats' configured model when it is a Claude one, else Claude's default.
-    defaults: () => {
-      const runtime = readCodexUiRuntimeConfig()
-      return { model: isClaudeModelId(runtime.defaultModel) ? runtime.defaultModel : 'claude-default', effort: runtime.defaultReasoningEffort }
+    codexTools: (params, readsChannels) => withCodexChatTools(params, readsChannels ? EVERYTHING_CODEX_CHAT_TOOLS : CODEX_CHAT_TOOLS),
+    instructOpenCode: (threadId, text) => opencode.setInstructions(threadId, text),
+    listModels: async () => {
+      const rows = asRecord(await chatBackends.rpc('model/list', {}))?.data
+      return Array.isArray(rows) ? rows.flatMap((row) => { const record = asRecord(row); return record ? [record] : [] }) : []
+    },
+    exists: (threadId) => {
+      if (isClaudeThreadId(threadId)) return claude.isListedChat(threadId)
+      if (isOpenCodeThreadId(threadId)) return opencode.isListedChat(threadId)
+      return codexChatListed((method, params) => appServer.rpc(method, params), threadId)
     },
   })
   const channels = new ChannelService({
     store: channelStore,
     todos: todoStore,
-    chats: claudeChats,
+    chats: proactiveChats,
     checkFolder: checkChannelFolder,
     publish: (method, params) => appServer.publishLocalNotification(method, params),
     removed: (channelId) => checkIns.channelRemoved(channelId),
@@ -1867,9 +1902,9 @@ function getSharedBridgeState(): SharedBridgeState {
     // Everything hands a task to a sub-channel, whose chat (made if need be) follows it.
     channelChat: async (channelId) => (await channels.ensureChat(channelId)).threadId,
     taskChats: {
-      ready: () => claudeChats.ready(),
+      ready: () => proactiveChats.ready(),
       checkFolder: (cwd) => checkHostFolder(cwd),
-      start: (input) => claudeChats.start(input),
+      start: (input) => proactiveChats.start(input),
       send: async (message) => {
         await taskMessages.add(message)
         mailbox.wake(message.threadId)
@@ -1908,8 +1943,9 @@ function getSharedBridgeState(): SharedBridgeState {
     // A channel's chat is told its channel's purpose, and how to coordinate its work.
     chatInstructions: (threadId) => channels.instructionsFor(threadId),
   })
-  // OpenCode's own background service runs its chats; CodexUI talks to it over HTTP.
-  const opencode = new OpenCodeBackend()
+  // OpenCode's own background service runs its chats; CodexUI talks to it over HTTP. A channel's
+  // chat there is told its channel's purpose as a Claude one is, renewed as CodexUI sends it a message.
+  const opencode = new OpenCodeBackend(undefined, { chatInstructions: (threadId) => channels.instructionsFor(threadId) })
   const opencodeTools = createOpenCodeChatTools({ todo: todoTool, inbox: inboxTool, channels: channelsTool })
   const chatBackends = new BackendRouter(appServer, claude, [opencode])
   // A deleted task's own chat goes to Archive; a channel's chat never does.
@@ -2048,7 +2084,7 @@ function getSharedBridgeState(): SharedBridgeState {
     taskRepeats: taskSchedules.page,
     morningBrief,
     startTask: (input) => todoTool.startTask(input),
-    claudeReady: () => claudeChats.ready(),
+    chatsReady: () => proactiveChats.ready(),
     replyToWorkingChat: async (todo, comment) => {
       if (!todo.threadId) return
       await taskMessages.add({ threadId: todo.threadId, todoId: todo.id, fromThreadId: '', text: taskMessageText({ from: { kind: 'task', name: todo.text }, text: comment.text }) })
@@ -2081,7 +2117,7 @@ export function createCodexBridgeMiddleware(): CodexBridgeMiddleware {
     channelExists: async (channelId) => (await channelStore.read()).channels.some((channel) => channel.id === channelId),
     replyToWorkingChat: (todo, comment) => shared.replyToWorkingChat(todo, comment),
     starts: {
-      ready: () => shared.claudeReady(),
+      ready: () => shared.chatsReady(),
       start: (input) => shared.startTask(input),
       checkFolder: (cwd) => checkHostFolder(cwd),
       // A task in no channel, or in one that is gone, runs where Everything does.

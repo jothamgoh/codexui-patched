@@ -2,17 +2,18 @@ import { CHANNELS_UPDATED_METHOD } from '../api/channels'
 import { TODOS_UPDATED_METHOD } from '../api/chatTasks'
 import { EVERYTHING_CHANNEL_ID, type Channel, type ChannelsSnapshot } from '../types/channels'
 import { isRootChannel } from '../utils/channelTree'
+import { agentNameForThreadId, type AgentName } from '../utils/chatProvider'
 import { CURATE_RULE, FILE_NAMES_RULE } from '../utils/inboxTasks'
 import { SILENT_REPLY } from '../utils/silentReplies'
 import { ChannelRequestError, type ChannelStore } from './channelStore'
-import { ClaudeUnavailableError, type ClaudeChats } from './claudeChats'
 import { CLOSE_CARD_RULE } from './inboxTool'
+import { ChatUnavailableError, type ProactiveChats } from './proactiveChats'
 import type { TodoStore } from './todoStore'
 
 type ChannelServiceOptions = {
   store: ChannelStore
   todos: Pick<TodoStore, 'clearChannel'>
-  chats: Pick<ClaudeChats, 'start' | 'rename' | 'exists'>
+  chats: Pick<ProactiveChats, 'start' | 'rename' | 'exists'>
   /** Checks the channel's folder before its chat starts there; throws a ChannelRequestError. */
   checkFolder: (path: string) => Promise<string>
   /** Tells open pages what changed: the channels, and to-dos a removed channel left. */
@@ -109,17 +110,17 @@ const EVERYTHING_LINES = [
 ]
 
 /**
- * What a channel's chat is told, as its system prompt, at the start of every reply: who it is, the
- * channel's purpose, how it coordinates the channel's work, and how it checks the user's mail when
- * asked. Everything's chat is told it is the main channel over the others; every other channel's,
- * that it is part of Everything (named `rootName`), which reads it and may hand it work. The user's
- * standing rules come last, in their words. Kept short and in line with the tools' descriptions,
- * which carry the details.
+ * What a channel's chat is told, as its system prompt: who it is (by the name of the agent that
+ * runs it, Claude unless said), the channel's purpose, how it coordinates the channel's work, and
+ * how it checks the user's mail when asked. Everything's chat is told it is the main channel over
+ * the others; every other channel's, that it is part of Everything (named `rootName`), which reads it
+ * and may hand it work. The user's standing rules come last, in their words. Kept short and in line
+ * with the tools' descriptions, which carry the details.
  */
-export function channelInstructions(channel: Pick<Channel, 'id' | 'name' | 'purpose'>, rootName = 'Everything', standingRules: string[] = []): string {
+export function channelInstructions(channel: Pick<Channel, 'id' | 'name' | 'purpose'>, rootName = 'Everything', standingRules: string[] = [], agent: AgentName = 'Claude'): string {
   const root = isRootChannel(channel)
   return [
-    `You are Claude in the user's CodexUI channel “${channel.name}”${root ? ', their main channel' : ''}. A channel is one topic's place for messages and tasks, and you coordinate this topic's work.`,
+    `You are ${agent} in the user's CodexUI channel “${channel.name}”${root ? ', their main channel' : ''}. A channel is one topic's place for messages and tasks, and you coordinate this topic's work.`,
     ...(channel.purpose ? [`What the user wants you to know about this channel:\n${channel.purpose}`] : []),
     '- Answer quick questions yourself.',
     ...(root ? EVERYTHING_LINES : [
@@ -153,8 +154,8 @@ export function channelInstructions(channel: Pick<Channel, 'id' | 'name' | 'purp
 }
 
 /**
- * Channels, as in Claude Duet: each gives a topic its own Claude chat that knows the channel's
- * purpose and coordinates its tasks. Every change is published to open pages.
+ * Channels, as in Claude Duet: each gives a topic its own chat that knows the channel's purpose and
+ * coordinates its tasks. Every change is published to open pages.
  */
 export class ChannelService {
   private readonly store: ChannelStore
@@ -195,11 +196,16 @@ export class ChannelService {
     const { channels } = await this.store.read()
     const channel = channels.find((entry) => entry.threadId === threadId)
     if (!channel) return null
+    return this.instructionsOf(channel, channels, agentNameForThreadId(threadId))
+  }
+
+  /** The instructions of a channel's chat run by `agent`, with the standing rules as they are now. */
+  private async instructionsOf(channel: Channel, channels: Channel[], agent: AgentName): Promise<string> {
     const rules = await this.standingRules().catch((error: unknown) => {
       warn(error)
       return []
     })
-    return channelInstructions(channel, channels.find(isRootChannel)?.name, rules)
+    return channelInstructions(channel, channels.find(isRootChannel)?.name, rules, agent)
   }
 
   async create(body: unknown): Promise<{ snapshot: ChannelsSnapshot; channel: Channel }> {
@@ -239,8 +245,9 @@ export class ChannelService {
   }
 
   /**
-   * The channel's chat, made if it has none or its chat was deleted or archived: a Claude chat in
-   * the channel's folder, named after the channel.
+   * The channel's chat, made if it has none or its chat was deleted or archived: a chat in the
+   * channel's folder, named after the channel, on the model new work starts on (proactiveChats.ts),
+   * with the channel's instructions and, for Everything, the channels tool.
    */
   ensureChat(id: string): Promise<ChannelChat> {
     const pending = this.ensuring.get(id)
@@ -263,9 +270,16 @@ export class ChannelService {
     }
     let threadId: string
     try {
-      threadId = (await this.chats.start({ cwd: channel.cwd, name: channel.name })).threadId
+      threadId = (await this.chats.start({
+        cwd: channel.cwd,
+        name: channel.name,
+        channel: {
+          instructions: async (agent) => this.instructionsOf(channel, (await this.store.read()).channels, agent),
+          readsChannels: isRootChannel(channel),
+        },
+      })).threadId
     } catch (error) {
-      if (error instanceof ClaudeUnavailableError) throw new ChannelRequestError(error.message, 503)
+      if (error instanceof ChatUnavailableError) throw new ChannelRequestError(error.message, 503)
       throw error
     }
     const saved = await this.store.setThread(id, threadId)

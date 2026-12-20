@@ -1,18 +1,19 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { TODOS_UPDATED_METHOD, type TodoComment, type TodoItem } from '../api/chatTasks'
 import { EVERYTHING_CHANNEL_ID } from '../types/channels'
+import { agentNameForThreadId } from '../utils/chatProvider'
 import { stepKey, tickedSteps } from '../utils/taskSteps'
 import { duplicateKey, parseNewTodo, parseTodoPatch, TodoInputError, type NewTodo, type TodoStore, type TodoStorePatch } from './todoStore'
 import type { StartedTask, StartTaskInput } from './todoTool'
 
 /**
  * What starting a task from a page needs: Tasks' composer sends Jo's words to start at once, and a
- * row's Start starts a task he has. The task's chat is a new Claude chat, as todo_update start makes.
+ * row's Start starts a task he has. The task's chat is a new chat, as todo_update start makes.
  */
 export type PageTaskStarts = {
-  /** Throws, in words the page can show, unless Claude can run a task's chat now (claudeChats.ready). */
+  /** Throws, in words the page can show, unless a task's chat can start now (proactiveChats.ready). */
   ready: () => Promise<void>
-  /** Starts a task now in a new Claude chat with its brief (todoTool.startTask). */
+  /** Starts a task now in a new chat with its brief (todoTool.startTask). */
   start: (input: StartTaskInput) => Promise<StartedTask>
   /** Checks the folder a task's chat would run in and answers the path to use, or throws why it can't. */
   checkFolder: (cwd: string) => Promise<string>
@@ -142,7 +143,7 @@ export function createChatTaskRoutes(options: ChatTaskRouteOptions) {
       const input = { ...parsed, text: titleFromWords(parsed.text) }
       channelId = await readChannelId(asRecord(body)?.channelId, channelExists)
       const running = runningDuplicate(current, input.text, channelId)
-      if (running) return { status: 409, payload: { error: `“${running.text}” is on your list already, and Claude is on it.` } }
+      if (running) return { status: 409, payload: { error: `“${running.text}” is on your list already, and ${agentNameForThreadId(running.threadId)} is on it.` } }
       target = { create: { ...input, channelId } }
     }
     folder ??= await starts.channelFolder(channelId)
@@ -153,7 +154,7 @@ export function createChatTaskRoutes(options: ChatTaskRouteOptions) {
     } catch (error) {
       return { status: 400, payload: { error: `Couldn’t start it: its folder, ${folder}, can’t be used. ${errorText(error)}` } }
     }
-    // Asked first, so Claude's own reason reaches the page and nothing is added.
+    // Asked first, so the agent's own reason reaches the page and nothing is added.
     try {
       await starts.ready()
     } catch (error) {

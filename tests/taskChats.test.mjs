@@ -96,7 +96,8 @@ async function setUp(t) {
   const titles = { [MAIN_CHAT]: 'Main', [TRAVEL_CHAT]: 'Travel', [CODEX_CHAT]: 'Fix the build', 'chat-old': 'Trip research' }
   const started = []
   // checkIns: the chats a check-in reply is running in.
-  const control = { notReady: '', startFailure: '', checkIns: new Set() }
+  // agent: the prefix of the chats start makes, as the agent new work runs on names them.
+  const control = { notReady: '', startFailure: '', checkIns: new Set(), agent: 'claude-task' }
   const published = []
   const tool = createTodoTool({
     store,
@@ -112,7 +113,7 @@ async function setUp(t) {
       start: async (input) => {
         if (control.startFailure) throw new Error(control.startFailure)
         started.push(input)
-        return { threadId: `claude-task-${String(started.length)}`, turnId: `turn-task-${String(started.length)}` }
+        return { threadId: `${control.agent}-${String(started.length)}`, turnId: `turn-task-${String(started.length)}` }
       },
       send: async (message) => {
         await messages.add(message)
@@ -148,6 +149,14 @@ test("a channel's chat adds tasks to its channel; Everything's chat and every ot
   const broken = createTodoTool({ store: plain, publish() {}, readThreadCwd: async () => null, readChannels: async () => { throw new Error('codexui-channels.json is not valid channel state') } })
   assert.match(await broken.run(TRAVEL_CHAT, { action: 'add', text: 'Still added' }), /^Added/u)
   assert.equal('channelId' in (await plain.list())[0], false, 'unreadable channels leave the task in Everything')
+})
+
+test('start names the agent its new chat runs on, as the model new work starts on chose it', async (t) => {
+  const { tool, control } = await setUp(t)
+  control.agent = 'opencode-ses_task'
+  assert.match(await tool.run(TRAVEL_CHAT, { action: 'start', text: 'Compare ski passes' }, 'turn-1'), /^Started "Compare ski passes" in a new OpenCode chat, opencode-ses_task-1, /u)
+  control.agent = '019b0000-0000-7000-8000-codextask'
+  assert.match(await tool.run(TRAVEL_CHAT, { action: 'start', text: 'Book the ski school' }, 'turn-2'), /^Started "Book the ski school" in a new Codex chat, /u)
 })
 
 test("list names each task's channel; a task whose channel is gone is in Everything", async (t) => {

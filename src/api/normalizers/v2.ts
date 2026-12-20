@@ -24,6 +24,7 @@ import { buildReviewChanges } from '../../utils/reviewDiff'
 import { parseThreadReferenceMention } from '../../utils/threadReferences'
 import { classifyCodexThreadSource, readCodexThreadAudience } from '../../utils/codexThreadSource'
 import { chatPreviewText } from '../../utils/chatMail'
+import { CONDENSED_NOTE } from '../../utils/continueNotes'
 
 function toIso(seconds: number): string {
   return new Date(seconds * 1000).toISOString()
@@ -252,8 +253,8 @@ function summarizeFallbackItem(
     case 'contextCompaction':
       return {
         role: 'system',
-        text: 'Context compacted',
-        isUnhandled: true,
+        text: CONDENSED_NOTE,
+        isUnhandled: false,
       }
     default:
       return {

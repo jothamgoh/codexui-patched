@@ -498,6 +498,34 @@ test("a chat closing its card says so in the live pill, and a close it retried f
   assert.deepEqual([...recoveredFailureIds([closeCall('x1', 'failed'), cardCall('p1', 't1', 'completed')])], [], 'posting a card is not closing one')
 })
 
+test('where a chat condensed is one quiet row between its replies, never a work step, from every backend\'s history', async () => {
+  const { quietNotesFor, CONDENSED_NOTE } = await loadModule('../src/utils/continueNotes.ts')
+  const messages = normalizeThreadMessagesV2({ thread: { cwd: '/w', turns: [
+    { id: 't1', status: 'completed', items: [
+      { type: 'userMessage', id: 'u1', content: [{ type: 'text', text: 'Check my mail' }] },
+      { type: 'commandExecution', id: 'c1', command: 'gws gmail list', cwd: '/w', status: 'completed', aggregatedOutput: '', exitCode: 0 },
+      { type: 'agentMessage', id: 'a1', text: 'Two bills due.' },
+    ] },
+    // A condense CodexUI asked for, marked twice as Claude's boundary and summary once were.
+    { id: 'c-turn', status: 'completed', items: [{ type: 'contextCompaction', id: 'b1' }, { type: 'contextCompaction', id: 's1' }] },
+    { id: 't2', status: 'completed', items: [
+      { type: 'userMessage', id: 'u2', content: [{ type: 'text', text: 'Thanks' }] },
+      { type: 'agentMessage', id: 'a2', text: 'Any time.' },
+    ] },
+  ] } })
+  const { rows, runs } = conversation(messages)
+  assert.deepEqual(rows.map((row) => row.messageType), ['userMessage', 'workLog', 'agentMessage', 'contextCompaction', 'userMessage', 'agentMessage'])
+  assert.ok([...runs.values()].every((run) => JSON.stringify(run.parts).indexOf('contextCompaction') === -1), 'never a step in a work log')
+  const marker = rows.find((row) => row.messageType === 'contextCompaction')
+  assert.equal(marker.text, CONDENSED_NOTE)
+  assert.equal(quietNotesFor(rows).notes.get(marker.id), 'Earlier messages condensed')
+  assert.ok(!rows.some((row) => row.text === '/compact'))
+
+  // Mid-reply, between two steps, it still stands on its own and splits the log.
+  const midReply = conversation([user('u1', 't1'), command('c1', 't1'), { id: 'k1', role: 'system', text: CONDENSED_NOTE, messageType: 'contextCompaction', turnId: 't1', turnIndex: 0 }, command('c2', 't1'), say('a1', 't1', 'Done.')])
+  assert.deepEqual(midReply.rows.map((row) => row.messageType), ['userMessage', 'workLog', 'contextCompaction', 'workLog', 'agentMessage'])
+})
+
 test('plan updates do not show as work log steps', () => {
   const plan = { ...tool('p1', 't1', { label: 'Update plan', detail: '2 of 5 done' }), planUpdate: { kind: 'replace', steps: [] } }
   const result = conversation([user('u1', 't1'), command('c1', 't1'), plan, say('a1', 't1', 'Done.', 'final_answer')])

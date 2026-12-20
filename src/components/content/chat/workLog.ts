@@ -97,7 +97,7 @@ export type FoldedConversationInput = {
 const READ_TOOLS = new Set(['read file', 'read notebook', 'list files', 'read command output', 'read task output', 'read mcp resource', 'list mcp resources'])
 const SEARCH_TOOLS = new Set(['search files', 'find files'])
 const PLAN_TOOLS = new Set(['update plan', 'check plan', 'plan'])
-const HIDDEN_TYPES = new Set(['turnActivity.live', 'turnError.live', 'agentReasoning.live', 'contextCompaction', 'fileChange', 'reasoning'])
+const HIDDEN_TYPES = new Set(['turnActivity.live', 'turnError.live', 'agentReasoning.live', 'fileChange', 'reasoning'])
 
 function plural(count: number, one: string, many = `${one}s`): string {
   return `${count} ${count === 1 ? one : many}`
@@ -648,6 +648,13 @@ export function buildFoldedConversation(input: FoldedConversationInput): FoldedC
       continue
     }
     if (HIDDEN_TYPES.has(message.messageType ?? '')) continue
+    // Where the chat condensed is a quiet line of its own between replies, once however it was marked.
+    if (message.messageType === 'contextCompaction') {
+      if (!isShown(message)) continue
+      flush()
+      if (rows.at(-1)?.messageType !== 'contextCompaction') rows.push(message)
+      continue
+    }
     if (message.role === 'user') {
       if (isShown(message)) standalone(message)
       continue

@@ -34,6 +34,15 @@
         </button>
       </div>
 
+      <div v-if="openCode" class="provider-row" data-provider-opencode>
+        <span class="provider-dot" :class="{ 'is-connected': openCode.connected, 'is-attention': !openCode.connected }" />
+        <div class="provider-copy">
+          <strong>OpenCode</strong>
+          <span>{{ openCodeMeta }}</span>
+        </div>
+        <button class="provider-action" type="button" @click="openSettings('opencode')">Providers</button>
+      </div>
+
       <form v-if="pendingClaudeLogin" class="claude-login" aria-label="Finish adding Claude account" @submit.prevent="void finishClaudeLogin()">
         <strong>Finish adding the Claude account</strong>
         <p>Sign in on the Claude page. Copy the authorization code it shows, return to Agents, and paste it below. Use a private window if Claude opens the account already saved here.</p>
@@ -121,6 +130,8 @@ import IconTablerRefresh from '../icons/IconTablerRefresh.vue'
 import RateLimitsSummary from './RateLimitsSummary.vue'
 import { formatWhen } from '../../utils/relativeTime'
 import ClaudeAccountControls from './ClaudeAccountControls.vue'
+import { openSettings } from '../../composables/useSettingsSheet'
+import { providerNames } from '../../utils/opencodeIntegrations'
 import type { ClaudeAccountPool } from '../../types/claudeAccounts'
 
 const props = defineProps<{
@@ -152,6 +163,16 @@ const providerRows = computed<ProviderStatus[]>(() => statuses.value
       { id: 'claude', label: 'Claude', connected: false, email: null, organization: null, plan: null, authMethod: null, apiProvider: null },
       { id: 'codex', label: 'Codex', connected: false, email: null, organization: null, plan: null, authMethod: null, apiProvider: null },
     ])
+
+/** OpenCode's service on this Mac; null on a server without OpenCode chats. */
+const openCode = computed(() => statuses.value?.opencode ?? null)
+const openCodeMeta = computed(() => {
+  const status = openCode.value
+  if (!status) return ''
+  if (!status.connected) return status.notice || "Not running. Open the OpenCode app on this Mac."
+  const names = providerNames(status.providers)
+  return names ? `Models from ${names}` : 'No providers connected yet'
+})
 
 onMounted(() => {
   void refresh()
@@ -364,6 +385,7 @@ function resetLabel(value: string): string {
 .provider-row { @apply flex items-center gap-2.5 py-1.5; }
 .provider-dot { @apply h-2 w-2 shrink-0 rounded-full; background: var(--text-faint); }
 .provider-dot.is-connected { background: var(--status-ready); }
+.provider-dot.is-attention { background: var(--status-attention); }
 .provider-copy { @apply flex min-w-0 flex-1 flex-col; }
 .provider-copy strong { @apply text-[13px] leading-5 font-medium; }
 .provider-copy span { @apply truncate text-[11px] leading-4; color: var(--text-tertiary); }

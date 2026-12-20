@@ -2,11 +2,12 @@ import { ref } from 'vue'
 
 /**
  * Settings, as Claude Duet opens it from the round button with Jo's initial: one sheet for the app,
- * with pages of its own for quiet hours, the morning brief and what Claude can do without asking.
+ * with pages of its own for quiet hours, the morning brief, what Claude can do without asking and
+ * OpenCode's model providers.
  * One copy for the page, so any screen can open it on a page.
  */
 
-export type SettingsPage = 'main' | 'quietHours' | 'morningBrief' | 'standingRules'
+export type SettingsPage = 'main' | 'quietHours' | 'morningBrief' | 'standingRules' | 'opencode' | 'opencodeProvider'
 
 const open = ref(false)
 const page = ref<SettingsPage>('main')

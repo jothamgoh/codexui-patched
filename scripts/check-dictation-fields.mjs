@@ -27,6 +27,9 @@ export const ALLOWED_FIELDS = [
   { file: 'src/components/content/ThreadConversation.vue', field: 'responseAnnotationDraft', reason: 'The comment on a highlighted reply, which has its own Speak button.' },
   { file: 'src/components/content/RequestUserInputCard.vue', field: 'answer.text', reason: 'The secret answer (a password field); spoken secrets would be sent for transcription.' },
   { file: 'src/components/content/UnifiedProviderStatus.vue', field: 'claudeCode', reason: 'A sign-in code pasted from Claude, not prose.' },
+  { file: 'src/components/content/settings/OpenCodeProviderPage.vue', field: 'apiKey', reason: "A provider's API key, a secret in a masked field; spoken, it would be sent for transcription." },
+  { file: 'src/components/content/settings/OpenCodeProviderPage.vue', field: 'pastedCode', reason: 'A sign-in code or address pasted back from a provider, not prose.' },
+  { file: 'src/components/content/settings/OpenCodeProviderPage.vue', field: 'answers[question.key]', reason: "A provider's sign-in question, such as its company address, not prose." },
   { file: 'src/components/content/ComposerDropdown.vue', field: 'addDraft', reason: PATH },
   { file: 'src/components/content/chrome/FolderPickerPanel.vue', field: 'addDraft', reason: PATH },
   { file: 'src/components/content/ChatSearchDialog.vue', field: 'query', reason: SEARCH },
@@ -40,6 +43,7 @@ export const ALLOWED_FIELDS = [
   { file: 'src/components/content/chrome/FolderPickerPanel.vue', field: 'searchQuery', reason: SEARCH },
   { file: 'src/components/content/chrome/ComposerSkillsSheet.vue', field: 'query', reason: SEARCH },
   { file: 'src/components/content/tasks/TasksScreen.vue', field: 'query', reason: SEARCH },
+  { file: 'src/components/content/settings/OpenCodeProvidersPage.vue', field: 'query', reason: SEARCH },
   { file: 'src/components/sidebar/DesktopSidebar.vue', field: 'channelQuery', reason: SEARCH },
 ]
 

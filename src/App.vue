@@ -539,7 +539,7 @@
   />
   <InboxCardSheet :threads="notificationThreads" @open-chat="onSelectThread" />
   <ChatPip :pip="shownPip" @open="openPip" @dismiss="chatPip.dismiss" />
-  <SettingsSheet @open-accounts="openAccountsFromSettings">
+  <SettingsSheet @open-accounts="openAccountsFromSettings" @providers-changed="onProvidersChanged">
     <template #general>
       <AppearanceSetting :model-value="themePreference" @update:model-value="setThemePreference" />
       <UiFontSizeControl :model-value="uiFontSize" @update:model-value="setUiFontSize" />
@@ -1328,6 +1328,7 @@ const macHealth = useProviderHealth({
   inUse: computed(() => ({
     claude: notificationThreads.value.some((thread) => providerForThreadId(thread.id) === 'anthropic'),
     codex: notificationThreads.value.some((thread) => providerForThreadId(thread.id) === 'openai'),
+    opencode: notificationThreads.value.some((thread) => providerForThreadId(thread.id) === 'opencode'),
   })),
 })
 const tabDots = computed(() => {

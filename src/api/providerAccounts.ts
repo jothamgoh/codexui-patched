@@ -14,9 +14,23 @@ export type ProviderStatus = {
   notice?: string
 }
 
+/** OpenCode's own service on this Mac, which runs the models of the providers connected to it. */
+export type OpenCodeStatus = {
+  id: 'opencode'
+  label: string
+  /** Whether the OpenCode service answers. */
+  connected: boolean
+  version: string | null
+  notice: string | null
+  /** Providers with models ready, such as DeepSeek. */
+  providers: Array<{ id: string; name: string }>
+}
+
 export type ProviderStatuses = {
   codex: ProviderStatus
   claude: ProviderStatus
+  /** Missing from a server without OpenCode chats. */
+  opencode?: OpenCodeStatus
 }
 
 export type ClaudeUsageLimit = {
@@ -38,7 +52,7 @@ export type ProviderLogin = {
   authUrl: string
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(path, init)
   const payload = await response.json().catch(() => null) as { data?: T; error?: string } | null
   if (!response.ok) throw new Error(payload?.error || `Request failed (${String(response.status)})`)

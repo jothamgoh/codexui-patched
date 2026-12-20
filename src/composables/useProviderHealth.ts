@@ -4,7 +4,7 @@ import type { ClaudeAccountPool } from '../types/claudeAccounts'
 import { providerHealthProblems, type ProviderHealthInput } from '../utils/providerHealth'
 
 /**
- * Whether Codex and Claude can run chats, for This Mac in Chats and the Chats tab's amber dot. Read
+ * Whether Codex, Claude and OpenCode can run chats, for This Mac in Chats and the Chats tab's amber dot. Read
  * once with the page, whenever Chats shows, every few minutes while it does, as the app comes back
  * to the front, and after an account changes. Only the cheap reads: without `force` the server
  * answers from its caches; Check again forces a fresh one. One copy for the page.
@@ -50,6 +50,15 @@ export function useAccountIdentity() {
     organization: computed(() => account.value?.organization || ''),
     initial: computed(() => email.value.trim().charAt(0).toLocaleUpperCase()),
   }
+}
+
+/**
+ * OpenCode's service on this Mac, for Settings' Model providers row: null until the providers
+ * answer, and on a server without OpenCode chats.
+ */
+export function useOpenCodeStatus() {
+  if (!statuses.value) void refreshProviderHealth()
+  return computed(() => statuses.value?.opencode ?? null)
 }
 
 export function useProviderHealth(options: { open: Ref<boolean>; inUse: Ref<ProviderHealthInput['inUse']> }) {

@@ -195,6 +195,9 @@ test("the scheduler hears turn events before any other listener, then the conden
   const source = await readFile(new URL('../src/server/codexAppServerBridge.ts', import.meta.url), 'utf8')
   const shared = source.slice(source.indexOf('function getSharedBridgeState()'), source.indexOf('export function createCodexBridgeMiddleware()'))
   const registrations = [...shared.matchAll(/^\s*(\w+)\.onNotification\(\(notification\) => (?:void )?(?:\{\s*)?(?:void )?([\w.]+)/gmu)].map(([, backend, listener]) => `${backend}: ${listener}`)
-  assert.deepEqual(registrations.slice(0, 3), ['claude: scheduler.handleNotification', 'appServer: scheduler.handleNotification', 'chatBackends: condenser.handleNotification'])
+  assert.deepEqual(registrations.slice(0, 4), [
+    'claude: scheduler.handleNotification', 'appServer: scheduler.handleNotification', 'opencode: scheduler.handleNotification',
+    'chatBackends: condenser.handleNotification',
+  ])
   assert.ok(registrations.length > 4, registrations.join('; '))
 })

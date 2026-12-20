@@ -502,6 +502,8 @@ test('the router sends a condense to whichever backend owns the chat', async () 
     await router.rpc('thread/compact/start', { threadId })
   }
   assert.deepEqual(calls.map(([name, method]) => [name, method]), [['opencode', 'thread/compact/start'], ['claude', 'thread/compact/start'], ['codex', 'thread/compact/start']])
+})
+
 /** A client double that also keeps chat instructions, as OpenCode's experimental session API does. */
 function instructedClient(overrides = {}) {
   const entries = new Map()

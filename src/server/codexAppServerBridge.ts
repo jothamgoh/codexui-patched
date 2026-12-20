@@ -20,7 +20,7 @@ import {
   type ThreadTitleCache,
 } from './threadMetadataStore'
 import { answerRetiredAutomationTool, createRetiredAutomationTool, RETIRED_AUTOMATION_TOOL_NAME } from './automationTool'
-import { CODEX_CHAT_TOOLS, EVERYTHING_CODEX_CHAT_TOOLS, withCodexChatTools } from './codexChatTools'
+import { codexChatToolsFor, withCodexChatTools } from './codexChatTools'
 import { checkHostFolder, HostFolderError, listHostFolders } from './hostFolders'
 import { createChannelRoutes } from './channelRoutes'
 import { ChannelService } from './channelService'
@@ -68,7 +68,10 @@ import { TaskLifecycle } from './taskLifecycle'
 import { TaskNoteStore } from './taskNoteStore'
 import { createClaudeInboxTool } from './claudeInboxTool'
 import { createClaudeChannelsTool } from './claudeChannelsTool'
+import { createClaudeChannelHistoryTool } from './claudeChannelHistoryTool'
 import { CHANNELS_TOOL_NAME, createChannelsTool } from './channelsTool'
+import { createChannelHistory } from './channelHistory'
+import { CHANNEL_HISTORY_TOOL_NAME, createChannelHistoryTool } from './channelHistoryTool'
 import { createInboxRoutes } from './inboxRoutes'
 import { InboxService } from './inboxService'
 import { InboxStore } from './inboxStore'
@@ -1855,7 +1858,7 @@ function getSharedBridgeState(): SharedBridgeState {
     saveTitle: async (threadId, name) => {
       await updateThreadTitle(threadId, name)
     },
-    codexTools: (params, readsChannels) => withCodexChatTools(params, readsChannels ? EVERYTHING_CODEX_CHAT_TOOLS : CODEX_CHAT_TOOLS),
+    codexTools: (params, set) => withCodexChatTools(params, codexChatToolsFor(set)),
     instructOpenCode: (threadId, text) => opencode.setInstructions(threadId, text),
     listModels: async () => {
       const rows = asRecord(await chatBackends.rpc('model/list', {}))?.data
@@ -1945,19 +1948,26 @@ function getSharedBridgeState(): SharedBridgeState {
     },
     timeZone: () => readHomeTimeZone(getCodexHomeDir()),
   })
+  // A channel's chat, on any agent, searches what was said across the channel's chats, read where they live.
+  const channelHistory = createChannelHistory({ rpc: (method, params) => chatBackends.rpc(method, params) })
+  const channelHistoryTool = createChannelHistoryTool({
+    channels: async () => (await channelStore.read()).channels,
+    history: channelHistory,
+    timeZone: () => readHomeTimeZone(getCodexHomeDir()),
+  })
   const claude = new ClaudeBackend(join(getCodexHomeDir(), 'codexui-claude-threads.json'), {
     // A LaunchDaemon cannot read the login keychain where Claude keeps its
     // sign-in; a host in the login session starts Claude Code instead.
     hostSocketPath: process.env.CODEXUI_CLAUDE_HOST_SOCKET,
     // automation_update is retired, but older chats' transcripts name it: it stays, answering how to repeat a task now.
-    tools: [createRetiredAutomationTool(), createClaudeTodoTool(todoTool), createClaudeInboxTool(inboxTool), createClaudeChannelsTool(channelsTool)],
+    tools: [createRetiredAutomationTool(), createClaudeTodoTool(todoTool), createClaudeInboxTool(inboxTool), createClaudeChannelsTool(channelsTool), createClaudeChannelHistoryTool(channelHistoryTool)],
     // A channel's chat is told its channel's purpose, and how to coordinate its work.
     chatInstructions: (threadId) => channels.instructionsFor(threadId),
   })
   // OpenCode's own background service runs its chats; CodexUI talks to it over HTTP. A channel's
   // chat there is told its channel's purpose as a Claude one is, renewed as CodexUI sends it a message.
   const opencode = new OpenCodeBackend(undefined, { chatInstructions: (threadId) => channels.instructionsFor(threadId) })
-  const opencodeTools = createOpenCodeChatTools({ todo: todoTool, inbox: inboxTool, channels: channelsTool })
+  const opencodeTools = createOpenCodeChatTools({ todo: todoTool, inbox: inboxTool, channels: channelsTool, history: channelHistoryTool })
   const chatBackends = new BackendRouter(appServer, claude, [opencode])
   // A deleted task's own chat goes to Archive; a channel's chat never does.
   archiveChatsOfDeletedTasks({
@@ -2053,6 +2063,8 @@ function getSharedBridgeState(): SharedBridgeState {
   appServer.registerDynamicToolHandler(INBOX_TOOL_NAME, (params) => inboxTool.handleDynamicToolCall(params))
   // Everything's chat on Codex reads the channels under it; any other chat's call is refused.
   appServer.registerDynamicToolHandler(CHANNELS_TOOL_NAME, (params) => channelsTool.handleDynamicToolCall(params))
+  // A channel's chat on Codex searches its channel's history; any other chat's call is refused.
+  appServer.registerDynamicToolHandler(CHANNEL_HISTORY_TOOL_NAME, (params) => channelHistoryTool.handleDynamicToolCall(params))
 
   const activeTurns = new ActiveTurnTracker()
   claude.onNotification((notification) => activeTurns.observe(notification))

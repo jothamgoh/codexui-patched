@@ -33,7 +33,7 @@ async function loadModules(...paths) {
 
 const {
   createProactiveChats, codexChatListed, ChatUnavailableError, createModelChecks, CLAUDE_SIGNED_OUT_MESSAGE,
-  ClaudeBackend, CLAUDE_HOST_DOWN_MESSAGE, withCodexChatTools, CODEX_CHAT_TOOLS, EVERYTHING_CODEX_CHAT_TOOLS,
+  ClaudeBackend, CLAUDE_HOST_DOWN_MESSAGE, withCodexChatTools, codexChatToolsFor,
   CHANNELS_DYNAMIC_TOOL_SPEC, TODO_TOOL_INSTRUCTIONS, INBOX_TOOL_INSTRUCTIONS,
 } = await loadModules(
   '../src/server/proactiveChats.ts',
@@ -88,7 +88,7 @@ function proactive({ router = fakeRouter(), checks = {}, settings = async () => 
     settings,
     defaults,
     saveTitle: async (threadId, name) => { asked.titles.push({ threadId, name }) },
-    codexTools: (params, readsChannels) => withCodexChatTools(params, readsChannels ? EVERYTHING_CODEX_CHAT_TOOLS : CODEX_CHAT_TOOLS),
+    codexTools: (params, set) => withCodexChatTools(params, codexChatToolsFor(set)),
     instructOpenCode: async (threadId, text) => { asked.instructed.push({ threadId, text }) },
     listModels: async () => { asked.modelLists += 1; return models },
     exists,
@@ -184,13 +184,13 @@ test("a channel's chat on Codex starts with the channel's instructions and Codex
   const started = router.calls[0].params
   assert.deepEqual([started.model, started.cwd, 'effort' in started], [model, '/work/home', false], 'Codex takes the effort with a first message')
   assert.equal(started.developerInstructions, ['You are Codex in the user\'s CodexUI channel “Japan trip”.', TODO_TOOL_INSTRUCTIONS, INBOX_TOOL_INSTRUCTIONS].join('\n\n'))
-  assert.deepEqual(started.dynamicTools.map((tool) => tool.name), ['todo_update', 'inbox_post', 'channels'])
-  assert.deepEqual(started.dynamicTools[2], CHANNELS_DYNAMIC_TOOL_SPEC)
+  assert.deepEqual(started.dynamicTools.map((tool) => tool.name), ['todo_update', 'inbox_post', 'channel_history', 'channels'])
+  assert.deepEqual(started.dynamicTools[3], CHANNELS_DYNAMIC_TOOL_SPEC)
   assert.deepEqual(router.methods(), ['thread/start', 'thread/name/set'])
 
   router.calls.length = 0
   await chats.start({ cwd: '/work/trip', name: 'Japan trip', channel: channelSetup(false) })
-  assert.deepEqual(router.calls[0].params.dynamicTools.map((tool) => tool.name), ['todo_update', 'inbox_post'], 'only Everything reads other channels')
+  assert.deepEqual(router.calls[0].params.dynamicTools.map((tool) => tool.name), ['todo_update', 'inbox_post', 'channel_history'], 'every channel searches its own history; only Everything reads other channels')
 
   router.calls.length = 0
   await chats.start({ cwd: '/work/trip', name: 'Book the car', message: 'Book the car', effort: 'low' })

@@ -592,15 +592,18 @@ test('a chat is still there while OpenCode has it unarchived; a lost one is gone
   await assert.rejects(answer(async () => { throw new Error('OpenCode answered 500.') }).isListedChat('opencode-ses_abc'), /500/u)
 })
 
-test("every OpenCode chat gets CodexUI's to-dos, cards and the channels tool, each description carrying its instructions; the channels tool says whose it is", async () => {
+test("every OpenCode chat gets CodexUI's to-dos, cards, the channels tool and the channel history tool, each description carrying its instructions; the channel tools say whose they are", async () => {
   const ran = []
   const tools = createOpenCodeChatTools({
     todo: { description: async () => 'Manage tasks.', run: async (...args) => { ran.push(['todo', ...args]); return 'Listed.' } },
     inbox: { run: async (...args) => { ran.push(['inbox', ...args]); return 'Posted.' } },
     channels: { run: async (...args) => { ran.push(['channels', ...args]); return 'Channels.' } },
+    history: { run: async (...args) => { ran.push(['history', ...args]); return 'Found.' } },
   })
   const list = (await openCodeToolRoute(tools, 'GET', '/codex-api/opencode/tools', async () => null)).body.data
-  assert.deepEqual(list.map((tool) => tool.name), ['todo_update', 'inbox_post', 'channels'])
+  assert.deepEqual(list.map((tool) => tool.name), ['todo_update', 'inbox_post', 'channels', 'channel_history'])
+  assert.match(list[3].description, /Only a channel's chat can use it\.$/u)
+  assert.deepEqual(list[3].inputSchema.required, ['query'])
   assert.match(list[0].description, /^Manage tasks\. You can manage the user's tasks with todo_update\./u)
   assert.match(list[2].description, /Only Everything's chat, the user's main channel, can use it\.$/u)
   assert.deepEqual(list[2].inputSchema.required, ['action'])

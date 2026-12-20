@@ -1,5 +1,6 @@
 import type { ReasoningEffort } from '../types/codex'
 import type { AgentName } from '../utils/chatProvider'
+import type { CodexChatToolSet } from './codexChatTools'
 import { agentForModel, chooseProactiveModel, type ModelCheck, type ProactiveModelSettings } from './proactiveModels'
 
 /** No agent can start the chat now; the message says why, for the user to read as is. */
@@ -43,8 +44,11 @@ type ProactiveChatsOptions = {
   defaults: () => { model: string; effort: string }
   /** Keeps a chat's name in CodexUI's own list of chat names, which pages read, even with none open. */
   saveTitle: (threadId: string, name: string) => Promise<void>
-  /** thread/start params for a Codex chat with CodexUI's tools (codexChatTools.ts), the channels tool too when it reads channels. */
-  codexTools: (params: Record<string, unknown>, readsChannels: boolean) => Record<string, unknown>
+  /**
+   * thread/start params for a Codex chat with CodexUI's tools (codexChatTools.ts): a channel's chat
+   * also gets the channel history tool, and Everything's the channels tool too.
+   */
+  codexTools: (params: Record<string, unknown>, set: CodexChatToolSet) => Record<string, unknown>
   /** Gives an OpenCode chat its instructions, which OpenCode keeps with the chat. */
   instructOpenCode: (threadId: string, text: string) => Promise<void>
   /** Every model the agents list (model/list), for the efforts each takes. */
@@ -131,7 +135,8 @@ export function createProactiveChats(options: ProactiveChatsOptions) {
     if (agent === 'Codex') {
       const instructions = input.channel ? await input.channel.instructions(agent) : ''
       // Codex takes the effort with the first message, for that reply and the ones after.
-      params = options.codexTools(instructions ? { ...base, developerInstructions: instructions } : base, input.channel?.readsChannels === true)
+      const set: CodexChatToolSet = input.channel ? (input.channel.readsChannels ? 'everything' : 'channel') : null
+      params = options.codexTools(instructions ? { ...base, developerInstructions: instructions } : base, set)
     } else {
       params = { ...base, ...(effort ? { effort } : {}) }
     }

@@ -178,6 +178,12 @@ test('a move is refused mid-reply, with a question waiting, on a model that cann
   })
   control.unavailable = {}
   await refused('nope', PRO, 404, 'No to-do has this id.')
+  const twice = [moves.move(task.id, PRO), moves.move(task.id, PRO)]
+  await assert.rejects(twice[1], { status: 409, message: '“Plan the beach day” is moving already.' })
+  await twice[0]
+  assert.equal(started.length, 1, 'a second move of the same task, while the first checks, starts nothing')
+  started.length = 0
+  await store.update(task.id, { threadId: OLD })
 
   const idea = (await store.create({ text: 'Unsubscribe from newsletters', note: null, cwd: null, dueAtIso: null })).todo
   await refused(idea.id, PRO, 409, '“Unsubscribe from newsletters” hasn’t started yet. Pick its model as you start it.')

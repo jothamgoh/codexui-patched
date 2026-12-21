@@ -71,19 +71,22 @@ export function createTaskMoves(options: TaskMovesOptions) {
   /** Task chats moving now: their mail waits until the task points at its new chat (ChatMailbox.isReplying). */
   const moving = new Set<string>()
 
-  /** Throws why the task can't move now; answers its chat. */
-  const checkMovable = async (todo: TodoItem, model: string): Promise<string> => {
+  /** Throws why a task can't move at all; answers its chat. */
+  const chatOf = (todo: TodoItem): string => {
     if (todo.completedAtIso) throw new TaskMoveRefusal(409, `“${todo.text}” is done. Bring it back before moving it.`)
     if (todo.runHere) throw new TaskMoveRefusal(409, `“${todo.text}” is worked on in another chat, which keeps its own model.`)
-    const from = todo.threadId
-    if (!from) throw new TaskMoveRefusal(409, `“${todo.text}” hasn’t started yet. Pick its model as you start it.`)
-    if (moving.has(from)) throw new TaskMoveRefusal(409, `“${todo.text}” is moving already.`)
+    if (!todo.threadId) throw new TaskMoveRefusal(409, `“${todo.text}” hasn’t started yet. Pick its model as you start it.`)
+    if (moving.has(todo.threadId)) throw new TaskMoveRefusal(409, `“${todo.text}” is moving already.`)
+    return todo.threadId
+  }
+
+  /** Throws why the task can't move to `model` now. */
+  const checkNow = async (from: string, model: string): Promise<void> => {
     if (!(await options.modelListed(model))) throw new TaskMoveRefusal(400, 'That model isn’t in the model list now. Pick another.')
     if (options.busy(from)) throw new TaskMoveRefusal(409, 'Its chat is replying now. Try again once the reply has finished.')
     if (await options.waitingOnUser(from)) throw new TaskMoveRefusal(409, 'Its chat is waiting for your answer. Answer it first, then try again.')
     const unavailable = await options.unavailable(model)
     if (unavailable) throw new TaskMoveRefusal(503, unavailableWords(unavailable, 'move'), { model, backup: unavailable.backup })
-    return from
   }
 
   /** The handover for the task's new chat: its brief as it stands now, and what its chats said. */
@@ -115,9 +118,11 @@ export function createTaskMoves(options: TaskMovesOptions) {
   const move = async (todoId: string, model: string): Promise<TaskMove> => {
     const todo = (await options.todos.list()).find((entry) => entry.id === todoId)
     if (!todo) throw new TaskMoveRefusal(404, 'No to-do has this id.')
-    const from = await checkMovable(todo, model.trim())
+    const from = chatOf(todo)
+    // Claimed at once, so a second move of the same task is refused while this one checks.
     moving.add(from)
     try {
+      await checkNow(from, model.trim())
       const handover = await handoverFor(todo, from, model.trim())
       // Jo may have written to it while its history was read.
       if (options.busy(from)) throw new TaskMoveRefusal(409, 'Its chat is replying now. Try again once the reply has finished.')

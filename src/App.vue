@@ -445,15 +445,18 @@
                       @open-thread="onSelectThread"
                       @copy-path="void copyText($event)"
                     />
+                    <ChannelHistoryLine v-if="taskEarlierChat" earlier earlier-label="Earlier chat" @earlier="openEarlierChat(taskEarlierChat)" />
                   </template>
                   <template v-else-if="channelHistoryLine || channelCoverLine" #before>
                     <ChannelCoverLine v-if="channelCoverLine" :text="channelCoverLine" />
                     <ChannelHistoryLine
                       v-if="channelHistoryLine"
-                      :note="channelHistoryLine?.note ?? ''"
-                      :earlier="Boolean(channelHistoryLine?.earlier)"
-                      :latest="channelHistoryLine?.latest === true"
-                      @earlier="openEarlierChannelChat"
+                      :note="channelHistoryLine.note"
+                      :earlier="Boolean(channelHistoryLine.earlier)"
+                      :latest="channelHistoryLine.latest"
+                      :earlier-label="channelHistoryLine.earlierLabel"
+                      :latest-label="channelHistoryLine.latestLabel"
+                      @earlier="openEarlierChat(channelHistoryLine.earlier)"
                       @latest="openChannelOfEarlierChat"
                     />
                   </template>
@@ -502,6 +505,7 @@
                 />
                 <UsageLimitBanner :provider="composerProvider" :codex-rate-limits="accountRateLimits" @see-usage="showUsage" />
                 <QuietLine v-if="earlierChannel" class="earlier-chat-note" :text="`What you send here goes to ${earlierChannel.name}, in its current chat.`" />
+                <QuietLine v-else-if="earlierTask" class="earlier-chat-note" :text="`What you send here goes to “${earlierTask.text}”, in its current chat.`" />
                 <ThreadComposer ref="threadComposerRef" :active-thread-id="composerThreadContextId"
                   :phone="isMobile"
                   :cwd="composerCwd"
@@ -517,7 +521,7 @@
                   :goal="selectedThreadGoal"
                   :turn-activity-label="composerTurnActivityLabel"
                   :is-turn-in-progress="isSelectedThreadInProgress" :is-interrupting-turn="isInterruptingTurn"
-                  :placeholder="isTaskRoute ? 'Add a reply' : isChannelRoute && routeChannel ? `Message ${routeChannel.name}` : earlierChannel ? `Message ${earlierChannel.name}` : undefined"
+                  :placeholder="isTaskRoute || earlierTask ? 'Add a reply' : isChannelRoute && routeChannel ? `Message ${routeChannel.name}` : earlierChannel ? `Message ${earlierChannel.name}` : undefined"
                   :calm="calmChat"
                   new-chat-available
                   @new-chat="onStartNewThreadFromToolbar"
@@ -643,7 +647,7 @@ import { provideTaskStates } from './composables/useTaskStates'
 import { useTodos } from './composables/useTodos'
 import { useTaskSeen } from './composables/useTaskSeen'
 import { EVERYTHING_CHANNEL_ID, type Channel } from './types/channels'
-import { activityLinkLanding, backAction, chatRoute, phoneTabFor, taskLandingForChat, TASKS_SPLIT_MIN_WIDTH, tasksColumnShows, tasksListFillsPage, tasksPanelFits as tasksPanelFitsOn, type PhoneTab } from './utils/appRoutes'
+import { activityLinkLanding, backAction, chatRoute, phoneTabFor, taskLandingForChat, TASKS_SPLIT_MIN_WIDTH, tasksColumnShows, tasksListFillsPage, tasksPanelFits as tasksPanelFitsOn, taskRoute, type PhoneTab } from './utils/appRoutes'
 import { headName, type TaskMessageSender } from './utils/taskMessages'
 import { chatBefore, channelChatIds } from './utils/channelChats'
 import { activeCover, coverLine } from './utils/channelCover'
@@ -665,7 +669,7 @@ import { chatHeaderStatus, isCalmChat } from './utils/phoneChrome'
 import { deleteRefusal, stopThenDelete, type DeleteRefusal } from './utils/chatDelete'
 import { checklistReady } from './utils/taskPane'
 import { primaryModifierKey, SHORTCUT_PLATFORM, shortcutLabel } from './utils/shortcutKeys'
-import { taskChatIds, taskOfChat } from './utils/inboxTasks'
+import { chatBeforeInTask, taskChatIds, taskOfChat, taskOfEarlierChat } from './utils/inboxTasks'
 import ThreadConversation from './components/content/ThreadConversation.vue'
 import ChannelHistoryLine from './components/content/chat/ChannelHistoryLine.vue'
 import ChannelCoverLine from './components/content/chat/ChannelCoverLine.vue'
@@ -1004,19 +1008,31 @@ const channelChatProblem = computed(() => {
 })
 /** The channel the chat on show was on duty for earlier, when Jo opened one of its earlier chats to read. */
 const earlierChannel = computed(() => (route.name === 'thread' ? earlierChannelOf(routeThreadId.value) : null))
+/** The task the chat on show ran before the task moved to another model, when Jo opened it to read. */
+const earlierTask = computed(() => (route.name === 'thread' && !earlierChannel.value ? taskOfEarlierChat(routeThreadId.value, todosForTasks.value) : null))
+/** The chat a moved task ran in before this one, for the "Earlier chat" line below its brief. */
+const taskEarlierChat = computed(() => {
+  if (selectedThreadHasEarlierMessages.value || !routeTodo.value || !taskThreadId.value) return null
+  return chatBeforeInTask(routeTodo.value, taskThreadId.value)
+})
+
 /**
  * The quiet line at the top of a channel's conversation once the channel has moved on to a new chat:
  * "Earlier in this channel" opens the chat before; an earlier chat also says whose it is, with the
- * way back. Shown once the chat's top is loaded, so it sits above its first message.
+ * way back. A moved task's earlier chat says the same of its task. Shown once the chat's top is
+ * loaded, so it sits above its first message.
  */
 const channelHistoryLine = computed(() => {
   if (selectedThreadHasEarlierMessages.value) return null
+  const channelWords = { earlierLabel: 'Earlier in this channel', latestLabel: 'Back to the channel' }
   if (isChannelRoute.value && routeChannel.value) {
     const earlier = chatBefore(routeChannel.value, channelThreadId.value)
-    return earlier ? { note: '', earlier, latest: false } : null
+    return earlier ? { note: '', earlier, latest: false, ...channelWords } : null
   }
   const channel = earlierChannel.value
-  return channel ? { note: `An earlier chat of “${channel.name}”`, earlier: chatBefore(channel, routeThreadId.value), latest: true } : null
+  if (channel) return { note: `An earlier chat of “${channel.name}”`, earlier: chatBefore(channel, routeThreadId.value), latest: true, ...channelWords }
+  const task = earlierTask.value
+  return task ? { note: `An earlier chat of “${task.text}”`, earlier: chatBeforeInTask(task, routeThreadId.value), latest: true, earlierLabel: 'Earlier chat', latestLabel: 'Back to the task' } : null
 })
 
 /**
@@ -1030,14 +1046,16 @@ const channelCoverLine = computed(() => {
   return coverLine(cover, availableModels.value, clockNow.value)
 })
 
-function openEarlierChannelChat(): void {
-  const threadId = channelHistoryLine.value?.earlier
+/** Opens a channel's or a moved task's earlier chat, to read. */
+function openEarlierChat(threadId: string | null | undefined): void {
   if (threadId) void router.push({ name: 'thread', params: { threadId }, query: { earlier: '1' } })
 }
 
+/** From an earlier chat, back to where its conversation carries on: the channel, or the task. */
 function openChannelOfEarlierChat(): void {
   const channel = earlierChannel.value
   if (channel) void router.push({ name: 'channel', params: { channelId: channel.id } })
+  else if (earlierTask.value) void router.push(taskRoute(earlierTask.value.id))
 }
 
 const routeTodoId = computed(() => isTaskRoute.value && typeof route.params.todoId === 'string' ? route.params.todoId : null)
@@ -2428,10 +2446,16 @@ function onSubmitThreadMessage(payload: { text: string; imageUrls: string[]; fil
     )
     return
   }
-  // A message typed into a channel's earlier chat goes to the channel's chat on duty, which the page opens.
+  // A message typed into a channel's earlier chat goes to the channel's chat on duty, which the page
+  // opens; one typed into a moved task's earlier chat, to the task's chat now.
   const channel = earlierChannel.value
   if (channel) {
     void sendToChannelOnDuty(channel.id, () => sendMessageToSelectedThread(text, payload.imageUrls, payload.skills, payload.mode, payload.fileAttachments, payload.responseTextAnnotations, payload.plugins, payload.threads))
+    return
+  }
+  const task = earlierTask.value
+  if (task?.threadId) {
+    void sendToTaskChat(task.id, task.threadId, () => sendMessageToSelectedThread(text, payload.imageUrls, payload.skills, payload.mode, payload.fileAttachments, payload.responseTextAnnotations, payload.plugins, payload.threads))
     return
   }
   void sendMessageToSelectedThread(
@@ -2451,6 +2475,11 @@ async function sendToChannelOnDuty(channelId: string, send: () => Promise<void>)
   const threadId = await openChannelChat(channelId)
   if (!threadId) return
   await router.push({ name: 'channel', params: { channelId } })
+  if (await whenSelected(threadId)) await send()
+}
+
+async function sendToTaskChat(todoId: string, threadId: string, send: () => Promise<void>): Promise<void> {
+  await router.push(taskRoute(todoId))
   if (await whenSelected(threadId)) await send()
 }
 

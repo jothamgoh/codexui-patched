@@ -355,6 +355,15 @@ export async function startTodo(input: TodoStart): Promise<{ todo: TodoItem; tod
   return readStartAnswer(await fetch('/codex-api/todos/start', jsonRequest('POST', input)), 'Couldn’t start the task')
 }
 
+/**
+ * POST /codex-api/todos/:id/move { model } → { data: { todo, todos, threadId } }: the started task
+ * moves to a new chat on `model`, handed its conversation. Throws a TaskModelError with the server's
+ * words, such as why the model can't run now, when it can't.
+ */
+export async function moveTodo(id: string, model: string): Promise<{ todo: TodoItem; todos: TodoItem[]; threadId: string }> {
+  return readStartAnswer(await fetch(`/codex-api/todos/${encodeURIComponent(id)}/move`, jsonRequest('POST', { model })), 'Couldn’t move the task')
+}
+
 /** PATCH /codex-api/todos/:id TodoPatch → { data: { todo, todos } }; a refusal throws the server's words. */
 export async function updateTodo(id: string, patch: TodoPatch): Promise<{ todo: TodoItem; todos: TodoItem[] }> {
   return readChange(await fetch(`/codex-api/todos/${encodeURIComponent(id)}`, jsonRequest('PATCH', patch)), 'Couldn’t update the task')

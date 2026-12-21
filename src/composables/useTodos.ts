@@ -5,12 +5,14 @@ import {
   deleteTodo,
   deleteTodoComment,
   listTodos,
+  moveTodo as requestMove,
   startTodo as requestStart,
   tickTodoStep,
   TODOS_UPDATED_METHOD,
   updateTodo,
   type TodoComment,
   type TodoCompletedBy,
+  type TodoEarlierChat,
   type TodoHeadline,
   type TodoItem,
   type TodoLink,
@@ -109,6 +111,15 @@ function readComments(value: unknown): TodoComment[] {
   }) : []
 }
 
+function readEarlierChats(value: unknown): TodoEarlierChat[] {
+  return Array.isArray(value) ? value.flatMap((entry) => {
+    const chat = record(entry)
+    const threadId = text(chat?.threadId)
+    const movedAtIso = text(chat?.movedAtIso)
+    return threadId && movedAtIso ? [{ threadId, movedAtIso }] : []
+  }) : []
+}
+
 function readTodo(value: unknown): TodoItem | null {
   const raw = record(value)
   if (!raw || typeof raw.id !== 'string' || !raw.id || typeof raw.text !== 'string') return null
@@ -121,6 +132,7 @@ function readTodo(value: unknown): TodoItem | null {
   const readyAtIso = completedAtIso ? null : text(raw.readyAtIso)
   const snoozedUntilIso = completedAtIso ? null : text(raw.snoozedUntilIso)
   const comments = readComments(raw.comments)
+  const earlierChats = readEarlierChats(raw.earlierChats)
   return {
     id: raw.id,
     text: raw.text,
@@ -144,6 +156,8 @@ function readTodo(value: unknown): TodoItem | null {
     ...(snoozedUntilIso ? { snoozedUntilIso } : {}),
     ...(raw.dismissed === true && completedAtIso ? { dismissed: true as const } : {}),
     ...(comments.length > 0 ? { comments } : {}),
+    // The chats it ran in before it moved to another model.
+    ...(earlierChats.length > 0 ? { earlierChats } : {}),
   }
 }
 
@@ -379,6 +393,21 @@ async function startTask(input: TodoStart): Promise<TodoItem | null> {
   }
 }
 
+/**
+ * Moves a started task to a new chat on `model`, handed its conversation; resolves the task as it
+ * is now. Throws a TaskModelError with the server's words when it can't.
+ */
+async function moveTask(id: string, model: string): Promise<TodoItem | null> {
+  pendingChanges += 1
+  try {
+    const result = await requestMove(id, model)
+    settle({ todo: readTodo(result.todo) ?? undefined, todos: readTodos(result.todos) ?? todos.value }, id)
+    return readTodo(result.todo)
+  } finally {
+    pendingChanges -= 1
+  }
+}
+
 async function removeTodo(id: string): Promise<void> {
   const index = todos.value.findIndex((item) => item.id === id)
   const previous = todos.value[index]
@@ -402,6 +431,7 @@ export function useTodos() {
     refresh: refreshTodos,
     addTodo,
     startTask,
+    moveTask,
     updateTodo: patchTodo,
     tickStep,
     addComment,

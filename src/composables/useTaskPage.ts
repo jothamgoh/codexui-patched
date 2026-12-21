@@ -2,9 +2,9 @@ import { readonly, ref } from 'vue'
 
 /**
  * A sheet for one task that its ⋯ or its page opens, wherever the task shows: Not yet, its due
- * date, its repeat, or the channel it moves to.
+ * date, its repeat, the channel it moves to, or the model it moves to.
  */
-export type TaskSheet = { kind: 'notYet' | 'due' | 'repeat' | 'move'; todoId: string }
+export type TaskSheet = { kind: 'notYet' | 'due' | 'repeat' | 'move' | 'model'; todoId: string }
 
 /**
  * Which to-do's task page is open, which one's "Start as a chat" sheet, and which task sheet: one of

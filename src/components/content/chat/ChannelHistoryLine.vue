@@ -4,16 +4,19 @@ import { History } from '@lucide/vue'
 /**
  * One quiet line at the top of a channel's conversation once the channel has moved on to a new
  * chat: "Earlier in this channel" opens the chat before this one, to read. In an earlier chat, the
- * line says whose it is (`note`), and "Back to the channel" opens the chat on duty.
+ * line says whose it is (`note`), and "Back to the channel" opens the chat on duty. A task moved to
+ * another model says the same in its own words: "Earlier chat", "Back to the task".
  */
-defineProps<{
+withDefaults(defineProps<{
   /** What the line says before its links, such as "An earlier chat of “Japan trip”"; '' for none. */
   note?: string
-  /** Shows "Earlier in this channel", which emits `earlier`. */
+  /** Shows the link to the chat before, which emits `earlier`. */
   earlier?: boolean
-  /** Shows "Back to the channel", which emits `latest`. */
+  /** Shows the link back to the chat that carries on, which emits `latest`. */
   latest?: boolean
-}>()
+  earlierLabel?: string
+  latestLabel?: string
+}>(), { note: '', earlier: false, latest: false, earlierLabel: 'Earlier in this channel', latestLabel: 'Back to the channel' })
 
 const emit = defineEmits<{ earlier: []; latest: [] }>()
 </script>
@@ -24,11 +27,11 @@ const emit = defineEmits<{ earlier: []; latest: [] }>()
     <span v-if="note" class="channel-history-note">{{ note }}</span>
     <template v-if="earlier">
       <span v-if="note" aria-hidden="true">·</span>
-      <button type="button" class="channel-history-link" data-channel-earlier @click="emit('earlier')">Earlier in this channel</button>
+      <button type="button" class="channel-history-link" data-channel-earlier @click="emit('earlier')">{{ earlierLabel }}</button>
     </template>
     <template v-if="latest">
       <span v-if="note || earlier" aria-hidden="true">·</span>
-      <button type="button" class="channel-history-link" data-channel-latest @click="emit('latest')">Back to the channel</button>
+      <button type="button" class="channel-history-link" data-channel-latest @click="emit('latest')">{{ latestLabel }}</button>
     </template>
   </p>
 </template>

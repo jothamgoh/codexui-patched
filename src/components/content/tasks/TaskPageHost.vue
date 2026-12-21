@@ -28,7 +28,7 @@
     @delete="void remove()"
   />
   <TaskMenu v-model:open="menuOpen" :todo="page.todo.value" :now="now" :error="error" @select="onMenu" @failed="(_todoId, message) => { error = message }" />
-  <!-- A task's sheets, opened from its ⋯ or its page's lines on any task page: Not yet, its due date, its repeat, the channel it moves to. -->
+  <!-- A task's sheets, opened from its ⋯ or its page's lines on any task page: Not yet, its due date, its repeat, the channel or the model it moves to. -->
   <BottomSheet :open="sheetTodo !== null && taskSheet?.kind === 'due'" title="Due date" @update:open="!$event && closeTaskSheet()">
     <div v-if="sheetTodo" class="task-due-sheet">
       <p v-if="sheetDue" class="task-due-sheet-line" :class="{ 'is-overdue': sheetDue.overdue }">{{ sheetDue.text }}</p>
@@ -40,6 +40,7 @@
   <BottomSheet :open="sheetTodo !== null && taskSheet?.kind === 'move'" title="Move to another channel" @update:open="!$event && closeTaskSheet()">
     <ChannelList variant="sheet" picking :channels="channels" :selected-id="sheetTodo ? taskHome(sheetTodo, channels) : ''" @select="void moveTask($event)" />
   </BottomSheet>
+  <TaskModelSheet :todo="taskSheet?.kind === 'model' ? sheetTodo : null" @close="closeTaskSheet" />
   <StartTodoSheet
     :todo="startingTodo"
     :folders="folders"
@@ -76,6 +77,7 @@ import NotYetSheet from './NotYetSheet.vue'
 import StartTodoSheet from './StartTodoSheet.vue'
 import type { TaskEdit } from './TaskBrief.vue'
 import TaskMenu from './TaskMenu.vue'
+import TaskModelSheet from './TaskModelSheet.vue'
 import TaskPage from './TaskPage.vue'
 import TaskRepeatSheet from './TaskRepeatSheet.vue'
 import { useTaskPrimaryAction } from './useTaskPrimaryAction'

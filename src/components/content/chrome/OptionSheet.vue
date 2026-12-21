@@ -1,5 +1,6 @@
 <template>
   <BottomSheet :open="open" :title="title" @update:open="emit('update:open', $event)">
+    <slot name="before" />
     <div v-for="group in groups" :key="group.label" class="option-sheet-group">
       <p v-if="group.label" class="option-sheet-group-label">{{ group.label }}</p>
       <div class="option-sheet-rows" role="listbox" :aria-label="group.label || title">
@@ -11,6 +12,7 @@
           class="option-sheet-row"
           :class="{ 'is-selected': option.value === modelValue }"
           :aria-selected="option.value === modelValue"
+          :disabled="disabled"
           @click="choose(option.value)"
         >
           <span class="option-sheet-copy">
@@ -21,6 +23,7 @@
         </button>
       </div>
     </div>
+    <slot />
   </BottomSheet>
 </template>
 
@@ -37,13 +40,19 @@ export type SheetOption = {
   group?: string
 }
 
-/** A phone picker in the style of Claude Duet's mode sheet: one row per option, the current one ticked. */
-const props = defineProps<{
+/**
+ * A phone picker in the style of Claude Duet's mode sheet: one row per option, the current one
+ * ticked. A choice closes it, unless `stayOpen`, for a sheet that shows its choice's progress in
+ * its slots (`before` above the rows, the default one below).
+ */
+const props = withDefaults(defineProps<{
   open: boolean
   title: string
   modelValue: string
   options: SheetOption[]
-}>()
+  disabled?: boolean
+  stayOpen?: boolean
+}>(), { disabled: false, stayOpen: false })
 
 const emit = defineEmits<{
   'update:open': [value: boolean]
@@ -61,7 +70,7 @@ const groups = computed(() => {
 
 function choose(value: string): void {
   if (value !== props.modelValue) emit('update:modelValue', value)
-  emit('update:open', false)
+  if (!props.stayOpen) emit('update:open', false)
 }
 </script>
 
@@ -98,8 +107,12 @@ function choose(value: string): void {
   text-align: left;
 }
 
-.option-sheet-row:active {
+.option-sheet-row:active:not(:disabled) {
   background: var(--surface-hover);
+}
+
+.option-sheet-row:disabled {
+  opacity: 0.5;
 }
 
 .option-sheet-row:focus-visible {

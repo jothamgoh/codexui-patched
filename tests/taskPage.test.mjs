@@ -34,6 +34,13 @@ test("a task's ⋯ has Rename, its note, its due date and repeat, then Move whil
   assert.equal(rows()[0].renames, true, 'Rename asks for the name in the sheet, with the mic')
 })
 
+test("a started task's ⋯ offers Move to another model after Move to another channel; one not started, done or worked on in another chat has none", () => {
+  assert.deepEqual(ids(rows({ movable: true, extra: [{ id: 'delete', label: 'Delete task' }] })), ['rename', 'note', 'due', 'repeat', 'move', 'model', 'delete'])
+  const row = rows({ movable: true }).find((entry) => entry.id === 'model')
+  assert.deepEqual([row.label, row.note, row.opens], ['Move to another model', 'A new chat picks up where this one left off', true])
+  assert.equal(ids(rows()).includes('model'), false)
+})
+
 test('adding a due date or a repeat is in the ⋯, which says the ones set; a done task has no due date to add', () => {
   const row = (id, fields) => rows(fields).find((entry) => entry.id === id)
   const say = (entry) => entry && [entry.label, entry.note ?? '', entry.opens === true]

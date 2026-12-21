@@ -31,8 +31,8 @@ import { taskMenuRows } from './taskMenu'
 /**
  * A task's ⋯, the same on every task page, as Duet's: what the task is and where it lives at the
  * top, then Not yet while the task waits on Jo, Rename (in the sheet, with the mic), its note, its
- * due date, its repeat, Move to another channel, and Dismiss for an idea (taskMenu.ts); Not yet, the
- * due date, repeat and move open TaskPageHost's sheets. The note row comes back as `select('note')`,
+ * due date, its repeat, Move to another channel, Move to another model, and Dismiss for an idea
+ * (taskMenu.ts); Not yet, the due date, repeat and both moves open TaskPageHost's sheets. The note row comes back as `select('note')`,
  * for the page to make its note a field, and Dismiss as `select('dismiss')` once saved, for the page
  * to close. A page adds its own rows after these (`extra`), which come back as `select` too: a
  * started task's conversation adds Details and Delete. Why a change couldn't save comes back as
@@ -86,6 +86,7 @@ const actions = computed(() => {
     repeat: todo ? taskRepeatWords(schedules.taskSchedule(todo.id), timeZone) : '',
     notYet: notYet.value,
     idea: Boolean(todo && isSuggestedTodo(todo) && !todo.threadId && !todo.queued && !todo.completedAtIso),
+    movable: Boolean(todo?.threadId && !todo.runHere && !todo.completedAtIso),
     extra: props.extra,
   })
 })
@@ -93,7 +94,7 @@ const actions = computed(() => {
 function choose(id: string): void {
   const todo = props.todo
   if (!todo) return
-  if (id === 'move' || id === 'due' || id === 'repeat') openTaskSheet(id, todo.id)
+  if (id === 'move' || id === 'due' || id === 'repeat' || id === 'model') openTaskSheet(id, todo.id)
   else if (id === 'not-yet') openTaskSheet('notYet', todo.id)
   else if (id === 'dismiss') void dismiss(todo)
   else emit('select', id)

@@ -102,6 +102,12 @@ export type TodoHeadline = { text: string; atIso: string }
  */
 export type TodoComment = { text: string; atIso: string }
 
+/**
+ * A chat a task ran in before it moved to another model, and when it moved on: it stays readable
+ * from the task as its earlier chat, and mail for it goes to the task's chat now.
+ */
+export type TodoEarlierChat = { threadId: string; movedAtIso: string }
+
 /** A task keeps at most this many comments: the next is refused, and none is ever dropped. */
 export const MAX_TODO_COMMENTS = 50
 /** A comment is refused past this length rather than cut, which could drop what Jo meant. */
@@ -195,6 +201,8 @@ export type TodoItem = {
   dismissed?: true
   /** Jo's comments (TodoComment), oldest first; left out when none. */
   comments?: TodoComment[]
+  /** The chats it ran in before it moved to another model, oldest first; left out until it moves. */
+  earlierChats?: TodoEarlierChat[]
 }
 
 export type TodoPatch = {

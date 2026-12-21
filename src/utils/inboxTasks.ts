@@ -212,9 +212,33 @@ export function taskOfChat<T extends Pick<TodoItem, 'threadId' | 'runHere'>>(thr
   return threadId ? todos.find((todo) => todo.threadId === threadId && !todo.runHere) ?? null : null
 }
 
-/** Every task's own chat (taskOfChat), whatever its task's state. */
-export function taskChatIds(todos: readonly Pick<TodoItem, 'threadId' | 'runHere'>[]): Set<string> {
-  return new Set(todos.flatMap((todo) => todo.threadId && !todo.runHere ? [todo.threadId] : []))
+/**
+ * The task this chat was the own chat of before the task moved to another model (earlierChats),
+ * and so the chat it moved to now; null for every other chat.
+ */
+export function taskOfEarlierChat<T extends Pick<TodoItem, 'earlierChats'>>(threadId: string, todos: readonly T[]): T | null {
+  return threadId ? todos.find((todo) => todo.earlierChats?.some((chat) => chat.threadId === threadId)) ?? null : null
+}
+
+/**
+ * The task's chat before this one, to read from its "Earlier chat" line: the one it moved from to
+ * this chat, or for its current chat, the last one it moved from. Null for its first.
+ */
+export function chatBeforeInTask(todo: Pick<TodoItem, 'threadId' | 'earlierChats'>, threadId: string): string | null {
+  const chats = [...(todo.earlierChats ?? []).map((chat) => chat.threadId), ...(todo.threadId ? [todo.threadId] : [])]
+  const index = chats.indexOf(threadId)
+  return index > 0 ? chats[index - 1] ?? null : null
+}
+
+/**
+ * Every task's own chat (taskOfChat), whatever its task's state, and the chats a task ran in before
+ * it moved to another model: they live in their task, never in Chats.
+ */
+export function taskChatIds(todos: readonly Pick<TodoItem, 'threadId' | 'runHere' | 'earlierChats'>[]): Set<string> {
+  return new Set(todos.flatMap((todo) => [
+    ...(todo.threadId && !todo.runHere ? [todo.threadId] : []),
+    ...(todo.earlierChats ?? []).map((chat) => chat.threadId),
+  ]))
 }
 
 /** A chat's name in a brief: its title, cut short when a chat never got a short one. */
@@ -248,6 +272,16 @@ export type TodoBriefParts = { shown: string; told: string }
  * they typed them in Tasks' composer, so its chat gives it a short title first.
  */
 export type TodoBriefOptions = { retitle?: boolean }
+
+/** The chats a brief links to: the one that suggested it, and those in its updates and resources. */
+export function linkedChatIds(todo: Pick<TodoItem, 'suggestedByThreadId' | 'resources' | 'updates'>): string[] {
+  const ids = [
+    todo.suggestedByThreadId ?? '',
+    ...todo.resources.map((resource) => resource.link.kind === 'chat' ? resource.link.target : ''),
+    ...todo.updates.map((update) => update.link?.kind === 'chat' ? update.link.target : ''),
+  ]
+  return [...new Set(ids.filter(Boolean))]
+}
 
 /**
  * The first message of a chat started from a to-do: its whole brief, the user's part and then its

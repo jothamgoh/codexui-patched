@@ -65,6 +65,8 @@ import { createUserMessageSender, type SendUserMessage } from './userMessage'
 import { SilentReplyMarker } from './silentReplyMarker'
 import { TaskFollower } from './taskFollower'
 import { TaskLifecycle } from './taskLifecycle'
+import { createTaskMoves, type TaskMoves } from './taskMoves'
+import { taskOfEarlierChat } from '../utils/inboxTasks'
 import { TaskNoteStore } from './taskNoteStore'
 import { createClaudeInboxTool } from './claudeInboxTool'
 import { createClaudeChannelsTool } from './claudeChannelsTool'
@@ -1769,6 +1771,8 @@ type SharedBridgeState = {
   chatsReady: () => Promise<void>
   /** A model Jo picks for a task: whether the agents list it, and why it can't run now (proactiveChats.unavailable). */
   pickedModels: Pick<PageTaskStarts, 'modelListed' | 'unavailable'>
+  /** Moves a started task to a new chat on another model, handed its conversation. */
+  taskMoves: TaskMoves
   /** Backups covering channels whose chat ran out of usage; weighs them again when settings change. */
   cover: ChannelCovers
   /** Hands Jo's comment on a task worked on in another chat to that chat, through the chat mailbox. */
@@ -1809,11 +1813,17 @@ function getSharedBridgeState(): SharedBridgeState {
   const mailbox = new ChatMailbox({
     // Inbox answers and task notes go to every agent's chats alike.
     rpc: (method, params) => chatBackends.rpc(method, params),
-    // A channel moving on to its next chapter, or to a backup that covers it, takes no mail until its new chat is on duty.
-    isReplying: (threadId): boolean => activeTurns.replyThreadIds().includes(threadId) || chapters.isChanging(threadId) || cover.isChanging(threadId),
+    // A channel moving on to its next chapter, or to a backup that covers it, takes no mail until its
+    // new chat is on duty; nor does a task's chat while the task moves to another model.
+    isReplying: (threadId): boolean => activeTurns.replyThreadIds().includes(threadId) || chapters.isChanging(threadId) || cover.isChanging(threadId) || taskMoves.isMoving(threadId),
     onUserWrote: (threadId) => void taskLifecycle.userWrote(threadId),
-    // Mail for a chat a channel moved on from goes to the chat on duty now.
-    onDuty: (threadId) => channels.onDutyFor(threadId),
+    // Mail for a chat a channel moved on from goes to the chat on duty now; mail for a chat a task
+    // moved on from, to the task's chat now.
+    onDuty: async (threadId) => {
+      const onDuty = await channels.onDutyFor(threadId)
+      if (onDuty !== threadId) return onDuty
+      return taskOfEarlierChat(threadId, await todoStore.list())?.threadId ?? threadId
+    },
   })
   const sendUserMessage = createUserMessageSender({ rpc: (method, params) => chatBackends.rpc(method, params), mailbox })
   const inbox = new InboxService({
@@ -1966,6 +1976,50 @@ function getSharedBridgeState(): SharedBridgeState {
   })
   // A channel's chat, on any agent, searches what was said across the channel's chats, read where they live.
   const channelHistory = createChannelHistory({ rpc: (method, params) => chatBackends.rpc(method, params) })
+  /** Whether a chat waits on Jo: for an approval or an answer, or with a decision card of its open. */
+  const chatWaitsOnUser = async (threadId: string): Promise<boolean> => chatBackends.listPendingServerRequests().some((request) => readNestedString(request.params, 'threadId') === threadId)
+    || waitingInboxItems((await inbox.read()).items, Date.now()).some((item) => item.kind === 'decision' && item.threadId === threadId)
+  /** A model's context window, as the agents list it; null when they don't say. */
+  const contextWindowOf = async (model: string): Promise<number | null> => {
+    const rows = asRecord(await chatBackends.rpc('model/list', {}))?.data
+    const row = Array.isArray(rows) ? rows.map(asRecord).find((entry) => entry?.id === model || entry?.model === model) : null
+    return typeof row?.contextWindow === 'number' ? row.contextWindow : null
+  }
+  /** A model Jo picks for a task: whether the agents list it, hidden ones too, as the composer's picker does. */
+  const pickedModels: SharedBridgeState['pickedModels'] = {
+    modelListed: async (model) => {
+      const lists = await Promise.all([{}, { includeHidden: true }].map(async (params) => asRecord(await chatBackends.rpc('model/list', params))?.data))
+      return lists.some((rows) => Array.isArray(rows) && rows.some((row) => asRecord(row)?.id === model || asRecord(row)?.model === model))
+    },
+    unavailable: (model) => proactiveChats.unavailable(model),
+  }
+  // A started task moves to a new chat on another model, handed its conversation; the chat before stays its earlier chat.
+  const taskMoves = createTaskMoves({
+    todos: todoStore,
+    startChat: (input) => proactiveChats.start(input),
+    deleteChat: async (threadId) => { await chatBackends.rpc('thread/delete', { threadId }) },
+    ...pickedModels,
+    history: channelHistory,
+    busy: (threadId) => activeTurns.replyThreadIds().includes(threadId) || activeTurns.backgroundThreadIds().includes(threadId),
+    waitingOnUser: chatWaitsOnUser,
+    readThreadCwd: async (threadId) => {
+      const thread = asRecord(asRecord(await chatBackends.rpc('thread/read', { threadId, includeTurns: false }))?.thread)
+      return typeof thread?.cwd === 'string' && thread.cwd.trim() ? thread.cwd : null
+    },
+    contextWindowOf,
+    chatTitle: readChatTitle,
+    // A Claude chat paused at a usage limit would go on by itself once usage is back.
+    release: async (threadId) => {
+      if (isClaudeThreadId(threadId)) await claude.cancelLimitContinuation(threadId)
+    },
+    handingOver: ({ to, turnId }) => taskLifecycle.handover(to, turnId),
+    moved: ({ todos, from }) => {
+      appServer.publishLocalNotification(TODOS_UPDATED_METHOD, { todos })
+      // Mail that waited for the earlier chat goes to the new one.
+      mailbox.wake(from)
+    },
+    timeZone: () => readHomeTimeZone(getCodexHomeDir()),
+  })
   const channelHistoryTool = createChannelHistoryTool({
     channels: async () => (await channelStore.read()).channels,
     history: channelHistory,
@@ -2052,18 +2106,13 @@ function getSharedBridgeState(): SharedBridgeState {
       locateClaudeTranscript: (threadId) => claude.locateTranscript(threadId),
       fileBytes: async (path) => (await stat(path)).size,
     }),
-    waitingOnUser: async (threadId): Promise<boolean> => chatBackends.listPendingServerRequests().some((request) => readNestedString(request.params, 'threadId') === threadId)
-      || waitingInboxItems((await inbox.read()).items, Date.now()).some((item) => item.kind === 'decision' && item.threadId === threadId),
+    waitingOnUser: chatWaitsOnUser,
     paused: (threadId) => isClaudeThreadId(threadId) && claude.needsLimitContinuation(threadId),
     modelOf: async (threadId) => {
       const resumed = asRecord(await chatBackends.rpc('thread/resume', { threadId }))
       return { model: typeof resumed?.model === 'string' ? resumed.model : '', effort: readReasoningEffort(resumed?.reasoningEffort) }
     },
-    contextWindowOf: async (model) => {
-      const rows = asRecord(await chatBackends.rpc('model/list', {}))?.data
-      const row = Array.isArray(rows) ? rows.map(asRecord).find((entry) => entry?.id === model || entry?.model === model) : null
-      return typeof row?.contextWindow === 'number' ? row.contextWindow : null
-    },
+    contextWindowOf,
     timeZone: () => readHomeTimeZone(getCodexHomeDir()),
     // The new chat's answer to its handover alerts nobody; mail held for the old chat goes to it.
     started: ({ from, to, turnId }) => {
@@ -2096,18 +2145,13 @@ function getSharedBridgeState(): SharedBridgeState {
       if (isClaudeThreadId(threadId)) await claude.cancelLimitContinuation(threadId)
     },
     busy: (threadId) => activeTurns.replyThreadIds().includes(threadId) || activeTurns.backgroundThreadIds().includes(threadId),
-    waitingOnUser: async (threadId): Promise<boolean> => chatBackends.listPendingServerRequests().some((request) => readNestedString(request.params, 'threadId') === threadId)
-      || waitingInboxItems((await inbox.read()).items, Date.now()).some((item) => item.kind === 'decision' && item.threadId === threadId),
+    waitingOnUser: chatWaitsOnUser,
     exists: (threadId) => proactiveChats.exists(threadId),
     modelOf: async (threadId) => {
       const resumed = asRecord(await chatBackends.rpc('thread/resume', { threadId }))
       return typeof resumed?.model === 'string' ? resumed.model : ''
     },
-    contextWindowOf: async (model) => {
-      const rows = asRecord(await chatBackends.rpc('model/list', {}))?.data
-      const row = Array.isArray(rows) ? rows.map(asRecord).find((entry) => entry?.id === model || entry?.model === model) : null
-      return typeof row?.contextWindow === 'number' ? row.contextWindow : null
-    },
+    contextWindowOf,
     history: channelHistory,
     timeZone: () => readHomeTimeZone(getCodexHomeDir()),
     send: async (threadId, text) => {
@@ -2221,14 +2265,8 @@ function getSharedBridgeState(): SharedBridgeState {
     morningBrief,
     startTask: (input) => todoTool.startTask(input),
     chatsReady: () => proactiveChats.ready({ task: true }),
-    pickedModels: {
-      // Hidden models too, as the composer's picker lists them.
-      modelListed: async (model) => {
-        const lists = await Promise.all([{}, { includeHidden: true }].map(async (params) => asRecord(await chatBackends.rpc('model/list', params))?.data))
-        return lists.some((rows) => Array.isArray(rows) && rows.some((row) => asRecord(row)?.id === model || asRecord(row)?.model === model))
-      },
-      unavailable: (model) => proactiveChats.unavailable(model),
-    },
+    pickedModels,
+    taskMoves,
     cover,
     replyToWorkingChat: async (todo, comment) => {
       if (!todo.threadId) return
@@ -2258,6 +2296,7 @@ export function createCodexBridgeMiddleware(): CodexBridgeMiddleware {
 
   const handleChatTaskRoute = createChatTaskRoutes({
     todos: todoStore,
+    moves: shared.taskMoves,
     emitLocalNotification,
     channelExists: async (channelId) => (await channelStore.read()).channels.some((channel) => channel.id === channelId),
     replyToWorkingChat: (todo, comment) => shared.replyToWorkingChat(todo, comment),

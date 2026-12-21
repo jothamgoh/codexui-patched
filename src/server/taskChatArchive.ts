@@ -12,24 +12,28 @@ type TaskChatArchiveOptions = {
 }
 
 /**
- * A task's conversation lives in its task, so deleting the task sends its own chat to Archive:
- * nothing disappears unseen, and Archive finds it. A reply still running is stopped first, since a
- * deleted task is one the user no longer wants worked on. Whoever deletes the task, Jo on its page or a
- * chat with todo_update delete. A chat that worked on it here (runHere) is Jo's own and stays, as
- * does a chat another task still runs in. Answers the unsubscribe.
+ * A task's conversation lives in its task, so deleting the task sends its own chat to Archive, with
+ * the chats it ran in before it moved to another model: nothing disappears unseen, and Archive
+ * finds them. A reply still running is stopped first, since a deleted task is one the user no
+ * longer wants worked on. Whoever deletes the task, Jo on its page or a chat with todo_update
+ * delete. A chat that worked on it here (runHere) is Jo's own and stays, as does a chat another
+ * task still runs in. Answers the unsubscribe.
  */
 export function archiveChatsOfDeletedTasks(options: TaskChatArchiveOptions): () => void {
   return options.todos.subscribe(({ before, after, todos }: TodoStoreChange) => {
-    const threadId = before?.threadId
-    if (after || !threadId || before.runHere) return
-    if (todos.some((todo) => todo.threadId === threadId && !todo.runHere)) return
-    void (async () => {
-      if (await options.keeps?.(threadId)) return
-      await options.interrupt?.(threadId)
-      await options.archive(threadId)
-    })().catch((error: unknown) => {
-      console.warn(`[todos] Could not archive the chat of the deleted task "${before.text}":`, error instanceof Error ? error.message : error)
-    })
+    if (after || !before) return
+    const own = before.threadId && !before.runHere ? [before.threadId] : []
+    const chats = [...own, ...(before.earlierChats ?? []).map((chat) => chat.threadId)]
+    for (const threadId of chats) {
+      if (todos.some((todo) => todo.threadId === threadId && !todo.runHere)) continue
+      void (async () => {
+        if (await options.keeps?.(threadId)) return
+        await options.interrupt?.(threadId)
+        await options.archive(threadId)
+      })().catch((error: unknown) => {
+        console.warn(`[todos] Could not archive chat ${threadId} of the deleted task "${before.text}":`, error instanceof Error ? error.message : error)
+      })
+    }
   })
 }
 

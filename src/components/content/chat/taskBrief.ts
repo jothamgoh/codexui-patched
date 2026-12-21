@@ -1,4 +1,5 @@
 import type { UiMessage } from '../../../types/codex'
+import { isHandoverMessage } from '../../../utils/channelChats'
 import { parseChatMail } from '../../../utils/chatMail'
 
 /**
@@ -6,11 +7,13 @@ import { parseChatMail } from '../../../utils/chatMail'
  * CodexUI sends as the task starts (todoChatMessage, after a [Repeat] part for a run in a new chat).
  * Only a task's own chat has one (`isTaskChat`, from taskOfChat), and only while its first reply
  * (turn 0) is loaded, so a message the user typed, later or in any other chat, is never taken for
- * it. Null for every other chat.
+ * it. A chat the task moved to opens with its handover instead, which shows as its quiet line.
+ * Null for every other chat.
  */
 export function taskBriefMessage(messages: readonly UiMessage[], isTaskChat: boolean): UiMessage | null {
   if (!isTaskChat) return null
-  return messages.find((message) => message.role === 'user' && message.turnIndex === 0) ?? null
+  const first = messages.find((message) => message.role === 'user' && message.turnIndex === 0) ?? null
+  return first && !isHandoverMessage(first.text) ? first : null
 }
 
 /**

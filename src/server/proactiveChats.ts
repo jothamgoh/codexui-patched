@@ -13,6 +13,15 @@ export class ChatUnavailableError extends Error {}
 export type ModelUnavailable = { why: string; backup: string | null }
 
 /**
+ * What the page says when the model Jo picked can't run now, as he starts or moves a task: why,
+ * then what he can do. Nothing is switched for him: a backup that could take it is his to pick.
+ */
+export function unavailableWords(unavailable: ModelUnavailable, action: 'start' | 'move'): string {
+  const offer = action === 'start' ? 'start it on your backup' : 'move it to your backup'
+  return `${unavailable.why} Pick another model${unavailable.backup ? `, or ${offer}` : ''}.`
+}
+
+/**
  * A chat CodexUI started, the model it runs on, and the reply its first message started: '' without
  * a message, or when the agent named none.
  */

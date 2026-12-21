@@ -72,6 +72,8 @@ export class TaskLifecycle {
   private readonly replies = new Map<string, string>()
   /** The line each task had before a reply put it aside (backToWork, userWrote), by task, until that reply ends. */
   private readonly linesBefore = new Map<string, string>()
+  /** The reply, by chat, in which a task's new chat takes in its handover as the task moves to it (taskMoves.ts). */
+  private readonly handoverTurns = new Map<string, string>()
   private unsubscribe: (() => void) | null = null
 
   constructor(options: TaskLifecycleOptions) {
@@ -123,23 +125,35 @@ export class TaskLifecycle {
   }
 
   /**
+   * A task moved to a new chat, whose reply `turnId` takes in its handover: that reply puts nothing
+   * aside, so the task keeps its line and its wait for review through the move, whenever the
+   * reply's start is heard. Called once the chat started, before the task points at it.
+   */
+  handover(threadId: string, turnId: string): void {
+    if (threadId && turnId) this.handoverTurns.set(threadId, turnId)
+  }
+
+  /**
    * Turn events, before the alerts read them: a task's chat starting a reply, its reply's text, and
    * its reply ending, whose completion gets the task's line when the reply wrote one. The quiet
-   * reply that condensed the chat is none of these: the task keeps its line and its review.
+   * reply that condensed the chat is none of these: the task keeps its line and its review. Nor is
+   * a new chat's start on its handover as the task moves to it.
    */
   handleNotification(notification: Notification): void {
     const params = asRecord(notification.params)
     const threadId = readThreadId(params)
     if (!params || !threadId || isCondenseTurn(params)) return
+    const handover = this.handoverTurns.get(threadId) === readString(asRecord(params.turn)?.id)
     switch (notification.method) {
       case 'turn/started':
         this.replies.delete(threadId)
-        this.backToWork(threadId)
+        if (!handover) this.backToWork(threadId)
         return
       case 'item/completed':
         this.rememberReply(threadId, params)
         return
       case 'turn/completed':
+        if (handover) this.handoverTurns.delete(threadId)
         this.replyEnded(threadId, params)
     }
   }

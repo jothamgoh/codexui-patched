@@ -1,4 +1,4 @@
-import { HANDOVER_HEAD, isHandoverMessage } from '../utils/channelChats'
+import { HANDOVER_HEAD, isHandoverMessage, TASK_HANDOVER_SUBJECT } from '../utils/channelChats'
 import { parseChatMail } from '../utils/chatMail'
 import { checkInWhen } from '../utils/checkIns'
 import { clipAtWord } from '../utils/clipText'
@@ -7,9 +7,11 @@ import { withoutTaskNoteReminders } from '../utils/taskNotes'
 
 /**
  * The handover: what a chat coming on duty for a channel is given, so it carries on the channel's
- * conversation. CodexUI keeps no copy of conversations: each provider keeps its own chats, and this
- * reads them as they are (channelHistory.ts) into plain history, then builds the message:
+ * conversation, and what a task's new chat is given when the task moves to another model
+ * (taskMoves.ts). CodexUI keeps no copy of conversations: each provider keeps its own chats, and
+ * this reads them as they are (channelHistory.ts) into plain history, then builds the message:
  *  1. what the channel is for (its instructions reach the chat as every channel chat gets them),
+ *     or the task's brief as it stands now,
  *  2. the newest condensed version of the conversation any of its chats holds, when it is newer
  *     than what the chat has seen,
  *  3. everything said after it, in time order: the user's and CodexUI's messages, the replies, and
@@ -252,9 +254,14 @@ function wordCount(text: string): number {
   return text.split(/\s+/u).filter(Boolean).length
 }
 
-export type HandoverInput = {
-  channel: { name: string; purpose: string }
-  /** Each of the channel's chats' history (historyOfTurns), in the order the chats started. */
+/**
+ * What the conversation is for: a channel, by its name and purpose, or a task, by its title and its
+ * brief as its chat would start from it now (todoChatMessage).
+ */
+type HandoverSubject = { channel: { name: string; purpose: string } } | { task: { name: string; brief: string } }
+
+export type HandoverInput = HandoverSubject & {
+  /** Each of the channel's (or the task's) chats' history (historyOfTurns), in the order the chats started. */
   histories: ReadonlyArray<readonly HistoryEntry[]>
   /** The chat being handed the conversation: its own history is left out, since it holds it. '' for a new chat. */
   forThreadId: string
@@ -290,9 +297,16 @@ function entryLine(entry: HistoryEntry, timeZone: string): string {
   return `${when}${SPEAKERS[entry.kind as keyof typeof SPEAKERS]}: ${clipAtWord(entry.text, MAX_MESSAGE_CHARS)}`
 }
 
+/** What the handover says the conversation is for. */
+function subjectWords(input: HandoverSubject): string {
+  if ('task' in input) return `${TASK_HANDOVER_SUBJECT} “${input.task.name}”. Its brief, as it stands now:\n${input.task.brief.trim()}`
+  return `What it's for: the user's channel “${input.channel.name}”.${input.channel.purpose.trim() ? ` ${input.channel.purpose.trim()}` : ''}`
+}
+
 /**
- * The handover for a chat coming on duty, or null when there is nothing it hasn't seen. Generic
- * words only: it never names an agent, a provider or why the chat changed.
+ * The handover for a chat coming on duty, or null when there is nothing it hasn't seen; a task's
+ * always has its brief. Generic words only: it never names an agent, a provider or why the chat
+ * changed.
  */
 export function buildHandover(input: HandoverInput): Handover | null {
   const unseen = mergeHistories(input.histories.map((entries) => entries.filter((entry) => entry.threadId !== input.forThreadId)))
@@ -300,15 +314,17 @@ export function buildHandover(input: HandoverInput): Handover | null {
   const lastSummary = unseen.map((entry) => entry.kind).lastIndexOf('summary')
   const summary = lastSummary >= 0 ? unseen[lastSummary] ?? null : null
   const since = unseen.slice(lastSummary + 1).filter((entry) => entry.kind !== 'summary')
-  if (!summary && since.length === 0) return null
+  const forTask = 'task' in input
+  if (!summary && since.length === 0 && !forTask) return null
 
   const budget = Math.floor((input.contextWindow && input.contextWindow > 0 ? input.contextWindow : DEFAULT_CONTEXT_WINDOW) * HANDOVER_WINDOW_SHARE)
   const reply = input.answer
     ? `If the latest messages end with something the user or CodexUI asked that has no answer yet, answer it now, as your reply to this message, with the tools you have. If nothing waits for an answer, reply with only ${SILENT_REPLY}; the user doesn't see it.`
     : `Reply to this message with only ${SILENT_REPLY}; the user doesn't see it.`
+  const parts = summary ? 'a condensed version of earlier messages, and the latest messages' : since.length > 0 ? 'and the latest messages' : ''
   const head = [
-    `${HANDOVER_HEAD} You're picking up an ongoing conversation. Here's what it's for, ${summary ? 'a condensed version of earlier messages, and the latest messages' : 'and the latest messages'}. Carry on from where it left off: you are the assistant in it now, and lines marked Assistant are its earlier replies. ${reply}`,
-    `What it's for: the user's channel “${input.channel.name}”.${input.channel.purpose.trim() ? ` ${input.channel.purpose.trim()}` : ''}`,
+    `${HANDOVER_HEAD} You're picking up an ongoing conversation. Here's what it's for${parts ? `, ${parts}` : ''}. Carry on from where it left off: you are the assistant in it now, and lines marked Assistant are its earlier replies. ${reply}`,
+    subjectWords(input),
   ].join('\n\n')
   // Room for the note on what was left out, said last.
   const reserve = 60
@@ -343,7 +359,8 @@ export function buildHandover(input: HandoverInput): Handover | null {
     head,
     ...(summaryText ? [`A condensed version of earlier messages:\n${summaryText}`] : []),
     ...(kept.length > 0 ? [`The latest messages, oldest first:\n${kept.join('\n')}`] : []),
-    ...(notes.length > 0 || summary ? [[...notes, 'Search anything earlier with the channel_history tool.'].join(' ')] : []),
+    // Only a channel's chats can search what was said before; a task's chats can't.
+    ...(forTask ? (notes.length > 0 ? [notes.join(' ')] : []) : notes.length > 0 || summary ? [[...notes, 'Search anything earlier with the channel_history tool.'].join(' ')] : []),
   ].join('\n\n')
   return { text, condensed: Boolean(summaryText), kept: kept.length, leftOut: leftOutLines.length, tokens: estimateTokens(text), budget }
 }

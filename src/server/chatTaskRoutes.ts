@@ -3,8 +3,9 @@ import { TODOS_UPDATED_METHOD, type TodoComment, type TodoItem } from '../api/ch
 import { EVERYTHING_CHANNEL_ID } from '../types/channels'
 import { agentNameForThreadId } from '../utils/chatProvider'
 import { stepKey, tickedSteps } from '../utils/taskSteps'
-import type { ModelUnavailable } from './proactiveChats'
+import { unavailableWords, type ModelUnavailable } from './proactiveChats'
 import { duplicateKey, parseNewTodo, parseTodoPatch, TodoInputError, type NewTodo, type TodoStore, type TodoStorePatch } from './todoStore'
+import { TaskMoveRefusal, type TaskMoves } from './taskMoves'
 import type { StartedTask, StartTaskInput } from './todoTool'
 
 /**
@@ -33,6 +34,8 @@ type ChatTaskRouteOptions = {
   channelExists?: (channelId: string) => Promise<boolean>
   /** Starting tasks from a page; without it, POST /codex-api/todos/start is refused. */
   starts?: PageTaskStarts
+  /** Moving a started task to another model (taskMoves.ts); without it, POST /codex-api/todos/:id/move is refused. */
+  moves?: Pick<TaskMoves, 'move'>
   /**
    * Hands Jo's comment on a task worked on in another chat (runHere) to that chat, through the chat
    * mailbox, naming the task; without it, the comment stays on the task alone.
@@ -46,6 +49,7 @@ const TODO_PATH = /^\/codex-api\/todos\/([^/]+)$/u
 const TODO_STEP_PATH = /^\/codex-api\/todos\/([^/]+)\/steps\/(\d+)$/u
 const TODO_COMMENTS_PATH = /^\/codex-api\/todos\/([^/]+)\/comments$/u
 const TODO_COMMENT_PATH = /^\/codex-api\/todos\/([^/]+)\/comments\/(\d+)$/u
+const TODO_MOVE_PATH = /^\/codex-api\/todos\/([^/]+)\/move$/u
 
 function asRecord(value: unknown): Record<string, unknown> | null {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -98,13 +102,6 @@ function optionalWords(body: unknown, field: string, what: string): string | nul
   return value.trim() || null
 }
 
-/**
- * What the page says when the model Jo picked can't run now: why, then what he can do. Nothing is
- * switched for him: a backup that could take it is his to pick (`unavailable.backup`).
- */
-export function unavailableWords(unavailable: ModelUnavailable): string {
-  return `${unavailable.why} Pick another model${unavailable.backup ? ', or start it on your backup' : ''}.`
-}
 
 /**
  * The user's words as a task's title: its first letter a capital when the first word is all lower
@@ -136,7 +133,26 @@ async function readJsonBody(req: IncomingMessage): Promise<unknown> {
  * broadcasts it to open pages. Resolves false for any other request.
  */
 export function createChatTaskRoutes(options: ChatTaskRouteOptions) {
-  const { todos, emitLocalNotification, channelExists, starts, replyToWorkingChat } = options
+  const { todos, emitLocalNotification, channelExists, starts, moves, replyToWorkingChat } = options
+
+  /**
+   * POST /codex-api/todos/:id/move { model }: the started task moves to a new chat on `model`, a
+   * model the agents list, handed its conversation (taskMoves.ts). Answers `{ data: { todo, todos,
+   * threadId } }`, or `{ error }` in words the page shows, with `unavailable: { model, backup }`
+   * when the model can't run now.
+   */
+  const moveTask = async (id: string, body: unknown): Promise<RouteAnswer> => {
+    if (!moves) return { status: 501, payload: { error: 'Tasks can’t move from here.' } }
+    const model = optionalWords(body, 'model', 'a model’s name')
+    if (!model) return { status: 400, payload: { error: 'Pick the model to move it to.' } }
+    try {
+      const moved = await moves.move(id, model)
+      return { status: 200, payload: { data: moved } }
+    } catch (error) {
+      if (!(error instanceof TaskMoveRefusal)) return { status: 502, payload: { error: `Couldn’t move it: ${errorText(error)}` } }
+      return { status: error.status, payload: { error: error.message, ...(error.unavailable ? { unavailable: error.unavailable } : {}) } }
+    }
+  }
 
   /**
    * POST /codex-api/todos/start: `{ todoId }` starts a task the user has, or `{ text, note?,
@@ -185,7 +201,7 @@ export function createChatTaskRoutes(options: ChatTaskRouteOptions) {
     // Asked first, so the agent's own reason reaches the page and nothing is added.
     try {
       const unavailable = model ? await starts.unavailable(model) : null
-      if (unavailable) return { status: 503, payload: { error: unavailableWords(unavailable), unavailable: { model, backup: unavailable.backup } } }
+      if (unavailable) return { status: 503, payload: { error: unavailableWords(unavailable, 'start'), unavailable: { model, backup: unavailable.backup } } }
       if (!model) await starts.ready()
     } catch (error) {
       return { status: 503, payload: { error: errorText(error) } }
@@ -268,6 +284,12 @@ export function createChatTaskRoutes(options: ChatTaskRouteOptions) {
     const tick = TODO_STEP_PATH.exec(url.pathname)
     if (tick && req.method === 'PATCH') {
       sendJson(res, ...await tickStep(decodeTodoId(tick[1] ?? ''), Number(tick[2]), await readJsonBody(req)))
+      return true
+    }
+    const move = TODO_MOVE_PATH.exec(url.pathname)
+    if (move && req.method === 'POST') {
+      const { status, payload } = await moveTask(decodeTodoId(move[1] ?? ''), await readJsonBody(req))
+      sendJson(res, status, payload)
       return true
     }
     const comments = TODO_COMMENTS_PATH.exec(url.pathname)

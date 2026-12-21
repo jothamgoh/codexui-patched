@@ -299,21 +299,23 @@ export function sharedChats(
 }
 
 /**
- * A task's list: its chat's files, the files of the chats its repeats ran in (`runChats`, newest
- * first), and what chats listed as made for it. A chat that holds other work too (worked on here,
- * or one of `shared`) adds only what it listed: the task's turns in it can't be told from the
- * rest, since its files carry only their reply's time. A change to a listed item is asked of the
- * task's chat that listed it; one another chat listed (a follower recording a result) goes to the
- * task's chat now.
+ * A task's list: its chat's files, those of the chats it ran in before it moved to another model
+ * (newest first), the files of the chats its repeats ran in (`runChats`, newest first), and what
+ * chats listed as made for it. A chat that holds other work too (worked on here, or one of
+ * `shared`) adds only what it listed: the task's turns in it can't be told from the rest, since its
+ * files carry only their reply's time. A change to a listed item is asked of the task's chat that
+ * listed it; one another chat listed (a follower recording a result) or one it ran in before it
+ * moved goes to the task's chat now.
  */
 export function madePlanOfTodo(
-  todo: Pick<TodoItem, 'id' | 'threadId' | 'cwd' | 'made' | 'runHere'>,
+  todo: Pick<TodoItem, 'id' | 'threadId' | 'cwd' | 'made' | 'runHere' | 'earlierChats'>,
   runChats: readonly string[] = [],
   shared: ReadonlySet<string> = new Set(),
 ): MadePlan {
   const folders = todo.cwd ? [todo.cwd] : []
-  const threadIds = [...new Set([todo.threadId ?? '', ...runChats.slice(0, MAX_RUN_CHATS)].filter(Boolean))]
-  const taskChats = new Set(threadIds)
+  const earlier = (todo.earlierChats ?? []).map((chat) => chat.threadId).reverse()
+  const threadIds = [...new Set([todo.threadId ?? '', ...earlier, ...runChats.slice(0, MAX_RUN_CHATS)].filter(Boolean))]
+  const taskChats = new Set([todo.threadId ?? '', ...runChats.slice(0, MAX_RUN_CHATS)].filter(Boolean))
   const isShared = (threadId: string): boolean => shared.has(threadId) || (todo.runHere === true && threadId === todo.threadId)
   const folderChats = threadIds.filter(isShared)
   const askOf = (byThreadId: string | null): string => (byThreadId && taskChats.has(byThreadId) ? byThreadId : todo.threadId || byThreadId || '')

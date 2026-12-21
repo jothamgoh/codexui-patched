@@ -12,6 +12,17 @@ export function isHandoverMessage(text: string): boolean {
 }
 
 /**
+ * How a handover that moves a task to another model names what it's for, so its chat shows it as a
+ * task's handover, not a channel's (continueNotes.ts).
+ */
+export const TASK_HANDOVER_SUBJECT = "What it's for: the user's task"
+
+/** Whether a handover moved a task to this chat, rather than carried on a channel. */
+export function isTaskHandover(text: string): boolean {
+  return isHandoverMessage(text) && text.includes(`\n\n${TASK_HANDOVER_SUBJECT} `)
+}
+
+/**
  * A channel's chats, in the order they started, with one on duty: the chat that everything
  * addressed to "the channel's chat" goes to at the moment it is sent (mail, check-ins, Everything's
  * messages, task notes). The older ones are the channel's history, read and searched where they

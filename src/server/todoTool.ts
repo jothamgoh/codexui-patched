@@ -7,7 +7,7 @@ import { DEFAULT_HOME_TIME_ZONE } from '../types/schedules'
 import { CHAT_MAIL_SEPARATOR } from '../utils/chatMail'
 import { agentNameForThreadId } from '../utils/chatProvider'
 import { shortenedNote, type Shortening } from '../utils/clipText'
-import { CURATE_RULE, stepsAreChecklist, todoChatMessage } from '../utils/inboxTasks'
+import { CURATE_RULE, linkedChatIds, stepsAreChecklist, todoChatMessage } from '../utils/inboxTasks'
 import { formatClock, formatDay, formatDayTime } from '../utils/relativeTime'
 import { SILENT_REPLY } from '../utils/silentReplies'
 import { todoMarkdownLink } from '../utils/taskLinks'
@@ -630,16 +630,6 @@ function readMessage(value: unknown): string {
   const text = value.trim()
   if (text.length > MAX_TASK_MESSAGE_LENGTH) throw new Error(`message is longer than ${String(MAX_TASK_MESSAGE_LENGTH)} characters.`)
   return text
-}
-
-/** The chats a brief links to: the one that suggested it, and those in its updates and resources. */
-function linkedChatIds(todo: TodoItem): string[] {
-  const ids = [
-    todo.suggestedByThreadId ?? '',
-    ...todo.resources.map((resource) => resource.link.kind === 'chat' ? resource.link.target : ''),
-    ...todo.updates.map((update) => update.link?.kind === 'chat' ? update.link.target : ''),
-  ]
-  return [...new Set(ids.filter(Boolean))]
 }
 
 /** The todo_update tool, for Codex chats as a dynamic tool and for Claude chats through claudeTodoTool.ts. */

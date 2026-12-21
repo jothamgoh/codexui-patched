@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { basename } from 'node:path'
-import { MAX_TODO_COMMENT_LENGTH, MAX_TODO_COMMENTS, TODO_STEP_STATUSES, type TodoComment, type TodoCompletedBy, type TodoHeadline, type TodoItem, type TodoLink, type TodoMade, type TodoMadeDraft, type TodoPatch, type TodoQueue, type TodoResource, type TodoStepStatus, type TodoUpdate, type TodoUpdateDraft } from '../api/chatTasks'
+import { MAX_TODO_COMMENT_LENGTH, MAX_TODO_COMMENTS, TODO_STEP_STATUSES, type TodoComment, type TodoCompletedBy, type TodoEarlierChat, type TodoHeadline, type TodoItem, type TodoLink, type TodoMade, type TodoMadeDraft, type TodoPatch, type TodoQueue, type TodoResource, type TodoStepStatus, type TodoUpdate, type TodoUpdateDraft } from '../api/chatTasks'
 import { isSuggestedTodo } from '../utils/inboxTasks'
 import { clipAtWord, type Shortening } from '../utils/clipText'
 import { classifyTodoLink } from '../utils/taskLinks'
@@ -90,6 +90,12 @@ export type TodoStoreChange = {
  * (null clears them).
  */
 export type TodoStorePatch = Omit<ParsedTodoPatch, 'userDoes'> & {
+  /**
+   * The task moves to this new chat, on another model (taskMoves.ts): its chat now, with the one
+   * before kept as its earlier chat. Unlike a new threadId, the task stays as it was: its line, its
+   * wait for review and Not yet.
+   */
+  moveChat?: string
   channelId?: string | null
   suggestedByThreadId?: string | null
   queued?: TodoQueue | null
@@ -497,6 +503,24 @@ function applyRun(todo: TodoItem, patch: TodoStorePatch): TodoItem {
   }
 }
 
+/** A task moves to another chat at most this often over its life; past it, the oldest earlier chats are forgotten. */
+export const MAX_TODO_EARLIER_CHATS = 20
+
+/** A stored earlier chat (TodoEarlierChat); none when it isn't one. */
+function storedEarlierChat(value: unknown): TodoEarlierChat[] {
+  const record = asRecord(value)
+  const threadId = storedString(record?.threadId)
+  const movedAtIso = storedString(record?.movedAtIso)
+  return threadId && movedAtIso ? [{ threadId, movedAtIso }] : []
+}
+
+/** The task in its new chat (TodoStorePatch.moveChat), the one before kept as its earlier chat. */
+function applyMove(todo: TodoItem, existing: TodoItem, patch: TodoStorePatch, nowIso: string): TodoItem {
+  if (!patch.moveChat || !existing.threadId || patch.moveChat === existing.threadId) return todo
+  const earlierChats = [...existing.earlierChats ?? [], { threadId: existing.threadId, movedAtIso: nowIso }].slice(-MAX_TODO_EARLIER_CHATS)
+  return { ...todo, threadId: patch.moveChat, earlierChats }
+}
+
 /** A stored queue, on a to-do that has not started and is not done. */
 function storedQueue(value: unknown): TodoQueue | null {
   const record = asRecord(value)
@@ -561,6 +585,7 @@ function normalizeTodo(value: unknown): TodoItem | null {
   const snoozedUntil = completedAtIso || queued ? null : storedString(record.snoozedUntilIso)
   const snoozedUntilIso = snoozedUntil && Number.isFinite(Date.parse(snoozedUntil)) ? snoozedUntil : null
   const comments = storedEntries(record.comments, storedComment)
+  const earlierChats = storedEntries(record.earlierChats, storedEarlierChat).slice(-MAX_TODO_EARLIER_CHATS)
   return {
     id,
     text,
@@ -599,6 +624,8 @@ function normalizeTodo(value: unknown): TodoItem | null {
     ...(snoozedUntilIso ? { snoozedUntilIso } : {}),
     ...(record.dismissed === true && completedAtIso ? { dismissed: true as const } : {}),
     ...(comments.length > 0 ? { comments } : {}),
+    // Left out until it moves to another model, as on to-dos saved before moves.
+    ...(earlierChats.length > 0 ? { earlierChats } : {}),
   }
 }
 
@@ -784,7 +811,7 @@ export class TodoStore {
       }
       const doneBy: TodoCompletedBy = actorThreadId ? { kind: 'chat', threadId: actorThreadId } : { kind: 'user' }
       const ran = applyRun(applyDismissed(applyCompleted(edited, patch.completed, nowIso, doneBy), patch, nowIso), patch)
-      const done = applyNotYet(applyLine(ran, existing, patch, nowIso), existing, patch)
+      const done = applyMove(applyNotYet(applyLine(ran, existing, patch, nowIso), existing, patch), existing, patch, nowIso)
       const fields = patch.made === undefined ? done : withMade(done, stampMade(patch.made, nowIso))
       const patched = patch.channelId === undefined ? fields : inChannel(fields, patch.channelId)
       const keys = new Set([...Object.keys(patched), ...Object.keys(existing)]) as Set<keyof TodoItem>

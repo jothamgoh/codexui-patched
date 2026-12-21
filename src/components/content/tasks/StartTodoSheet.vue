@@ -14,8 +14,12 @@
           />
         </div>
         <FolderField v-model="cwd" :folders="folders" :home-directory="homeDirectory" :disabled="busy" aria-label="Choose where the chat starts" />
+        <ModelField :model-value="model" :choices="choices" :disabled="busy" sheet-title="Start on" aria-label="Choose the model the chat starts on" @update:model-value="pick" />
       </div>
       <p v-if="error" class="start-error" role="alert">{{ error }}</p>
+      <button v-if="backup" type="button" class="start-backup" :disabled="busy" data-start-backup @click="startOn(backup)">
+        Start on {{ labelOf(backup) }}
+      </button>
       <div class="start-actions">
         <button type="button" class="start-button" :disabled="busy" @click="emit('close')">Not now</button>
         <button type="button" class="start-button is-primary" :disabled="!canStart" @click="start">
@@ -28,20 +32,25 @@
 
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import type { TodoItem } from '../../../api/chatTasks'
+import { TaskModelError, type TodoItem } from '../../../api/chatTasks'
 import BottomSheet from '@/components/ui/sheet/BottomSheet.vue'
+import { useTaskModels } from '../../../composables/useTaskModels'
+import { useTodos } from '../../../composables/useTodos'
 import { todoBriefParts } from '../../../utils/inboxTasks'
 import DictationField from '../DictationField.vue'
 import FolderField from '../chrome/FolderField.vue'
+import ModelField from '../chrome/ModelField.vue'
 
 type FolderOption = { value: string; label: string }
 
 /**
  * "Start as a chat", for a to-do: the first message (the part of its brief the user reads: text,
  * description, steps, updates and resources, editable), where the chat starts (the to-do's folder,
- * else the last one used), and Start. The part only its chat is told (instructions, and how a
- * chat runs a task) joins the message as it starts. The chat starts the way the new-chat screen
- * starts one; `startChat` answers with its id.
+ * else the last one used), the model it starts on, and Start. The part only its chat is told
+ * (instructions, and how a chat runs a task) joins the message as it starts. It starts as Tasks'
+ * Start does (POST /codex-api/todos/start), linked to the task in the same save. The model is the
+ * one tasks start on, with the backups after it, until Jo picks one: a model he picks is never
+ * switched, and when it can't run now the sheet says why and offers his first backup that can.
  */
 const props = defineProps<{
   todo: TodoItem | null
@@ -49,23 +58,30 @@ const props = defineProps<{
   /** The folder a new chat starts in now: the last one used. */
   defaultCwd: string
   homeDirectory: string
-  startChat: (text: string, cwd: string) => Promise<string>
   /** Names the chats the brief links to. */
   chatTitle?: (threadId: string) => string
 }>()
 
 const emit = defineEmits<{
   (event: 'close'): void
-  (event: 'started', payload: { todo: TodoItem; threadId: string; cwd: string }): void
+  (event: 'started', payload: { todo: TodoItem; threadId: string }): void
 }>()
 
+const { choices, taskDefault, labelOf, load, loadError } = useTaskModels()
+const { startTask } = useTodos()
 const message = ref('')
 /** The brief's part for the chat alone, added to the message on start. */
 const told = ref('')
 const cwd = ref('')
+/** The model Jo picked here; '' while it starts on the one tasks start on. */
+const picked = ref('')
 const busy = ref(false)
 const dictating = ref(false)
 const error = ref('')
+/** The first of Jo's backups that can run, offered when the model he picked can't. */
+const backup = ref<string | null>(null)
+/** The model the row shows: the one Jo picked, else the one tasks start on now. */
+const model = computed(() => picked.value || taskDefault.value)
 
 watch(() => props.todo?.id, () => {
   const todo = props.todo
@@ -73,8 +89,19 @@ watch(() => props.todo?.id, () => {
   message.value = brief.shown
   told.value = brief.told
   cwd.value = todo?.cwd?.trim() || props.defaultCwd.trim()
+  picked.value = ''
   error.value = ''
+  backup.value = null
+  if (todo) void load()
 }, { immediate: true })
+
+watch(loadError, (problem) => { if (problem && props.todo) error.value = problem })
+
+function pick(value: string): void {
+  picked.value = value
+  error.value = ''
+  backup.value = null
+}
 
 /** A brief gets room to read; a plain to-do, a few lines. */
 const messageRows = computed(() => {
@@ -89,15 +116,28 @@ async function start(): Promise<void> {
   if (!todo || !canStart.value) return
   busy.value = true
   error.value = ''
+  backup.value = null
   try {
-    const threadId = await props.startChat([message.value.trim(), told.value].filter(Boolean).join('\n\n'), cwd.value)
-    if (!threadId) throw new Error('The chat didn’t start. Try again.')
-    emit('started', { todo, threadId, cwd: cwd.value })
+    const started = await startTask({
+      todoId: todo.id,
+      message: [message.value.trim(), told.value].filter(Boolean).join('\n\n'),
+      cwd: cwd.value,
+      ...(picked.value ? { model: picked.value } : {}),
+    })
+    if (!started?.threadId) throw new Error('The chat didn’t start. Try again.')
+    emit('started', { todo: started, threadId: started.threadId })
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : 'Couldn’t start the chat.'
+    backup.value = cause instanceof TaskModelError ? cause.unavailable?.backup ?? null : null
   } finally {
     busy.value = false
   }
+}
+
+/** "Start on …": the backup Jo was offered, which he now picks himself. */
+function startOn(model: string): void {
+  pick(model)
+  void start()
 }
 </script>
 
@@ -146,6 +186,22 @@ html[data-theme='dark'] .start-card {
   color: var(--status-danger);
   font-size: 14px;
   line-height: 20px;
+}
+
+.start-backup {
+  align-self: flex-start;
+  min-height: 40px;
+  margin-top: -6px;
+  padding: 0 4px;
+  color: var(--text-primary);
+  font-size: 15px;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.start-backup:disabled {
+  opacity: 0.5;
 }
 
 .start-actions {

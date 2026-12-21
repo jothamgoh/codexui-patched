@@ -306,19 +306,45 @@ export async function deleteTodoComment(id: string, index: number, text: string)
   return readChange(await fetch(`/codex-api/todos/${encodeURIComponent(id)}/comments/${index.toString()}`, jsonRequest('DELETE', { text })), 'Couldn’t delete the comment')
 }
 
-/** A task to start now: one the user has, or a new one in their words, in a channel's Tasks. */
-export type TodoStart = { todoId: string } | { text: string; note?: string | null; dueAtIso?: string | null; channelId?: string | null }
+/**
+ * A task to start now: one the user has, or a new one in their words, in a channel's Tasks. The
+ * Start sheet adds what Jo set there: the first message as he edited it, the folder, and a model
+ * in place of the one tasks start on.
+ */
+export type TodoStart = (
+  | { todoId: string; message?: string; cwd?: string }
+  | { text: string; note?: string | null; dueAtIso?: string | null; channelId?: string | null }
+) & { model?: string }
+
+/**
+ * Why a task couldn't start or move: the server's words, and when the model Jo picked can't run
+ * now, that model and the first of his backups that can (null for none), for him to pick.
+ */
+export class TaskModelError extends Error {
+  constructor(message: string, readonly unavailable: { model: string; backup: string | null } | null) {
+    super(message)
+  }
+}
+
+type StartAnswer = { data?: { todo: TodoItem; todos: TodoItem[]; threadId: string }; error?: string; unavailable?: { model?: unknown; backup?: unknown } }
+
+/** A start's or a move's answer, or a TaskModelError with the server's words. */
+async function readStartAnswer(response: Response, fallback: string): Promise<{ todo: TodoItem; todos: TodoItem[]; threadId: string }> {
+  const payload = (await response.json().catch(() => null)) as StartAnswer | null
+  if (response.ok && payload?.data) return payload.data
+  const unavailable = payload?.unavailable && typeof payload.unavailable.model === 'string'
+    ? { model: payload.unavailable.model, backup: typeof payload.unavailable.backup === 'string' ? payload.unavailable.backup : null }
+    : null
+  throw new TaskModelError(payload?.error || `${fallback} (error ${String(response.status)})`, unavailable)
+}
 
 /**
  * POST /codex-api/todos/start TodoStart → { data: { todo, todos, threadId } }: starts the task now in
- * a new Claude chat with its brief, as todo_update start does. Throws with the server's own words,
- * such as "Claude isn't signed in on this computer.", when it can't.
+ * a new chat with its brief, as todo_update start does. Throws a TaskModelError with the server's
+ * own words, such as "Claude isn't signed in on this computer.", when it can't.
  */
 export async function startTodo(input: TodoStart): Promise<{ todo: TodoItem; todos: TodoItem[]; threadId: string }> {
-  const response = await fetch('/codex-api/todos/start', jsonRequest('POST', input))
-  const payload = (await response.json().catch(() => null)) as { data?: { todo: TodoItem; todos: TodoItem[]; threadId: string }; error?: string } | null
-  if (!response.ok || !payload?.data) throw new Error(payload?.error || `Couldn’t start the task (error ${String(response.status)})`)
-  return payload.data
+  return readStartAnswer(await fetch('/codex-api/todos/start', jsonRequest('POST', input)), 'Couldn’t start the task')
 }
 
 /** PATCH /codex-api/todos/:id TodoPatch → { data: { todo, todos } }; a refusal throws the server's words. */

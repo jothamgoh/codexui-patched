@@ -292,11 +292,12 @@ export type TaskChats = {
   /** Checks the folder a task's chat would start in and answers the path to use, or throws why it can't. */
   checkFolder: (cwd: string) => Promise<string>
   /**
-   * Starts a task's chat: always a new chat in `cwd`, on the model new work starts on
-   * (proactiveChats.ts), at `effort` when given, named `name`, sent `message` first. Resolves its id
-   * and the reply that message started.
+   * Starts a task's chat (`task`): always a new chat in `cwd`, on `model` when one was picked for
+   * it, else on the model tasks start on, with the backups after it (proactiveChats.ts), at
+   * `effort` when given, named `name`, sent `message` first. Resolves its id and the reply that
+   * message started.
    */
-  start: (input: { cwd: string; name: string; message: string; effort?: ReasoningEffort }) => Promise<StartedChat>
+  start: (input: { cwd: string; name: string; message: string; effort?: ReasoningEffort; model?: string; task: true }) => Promise<StartedChat>
   /** Queues a message for a task's chat; the chat mailbox sends it once that chat is not replying. */
   send: (message: { threadId: string; todoId: string; fromThreadId: string; text: string }) => Promise<void>
   /** A chat's title; '' when it has none. */
@@ -349,6 +350,13 @@ export type StartTaskInput = ({ todoId: string } | { create: NewTodo }) & {
   reopen?: boolean
   /** The new chat's reasoning effort, in place of the default. */
   effort?: ReasoningEffort
+  /**
+   * The model Jo picked for this task as he started it, in place of the one tasks start on. It is
+   * never switched for a backup: the caller checked it can run.
+   */
+  model?: string
+  /** The new chat's first message as Jo edited it on the Start sheet, in place of the task's brief. */
+  message?: string
   /** What the new chat's first message opens with, before the brief: a scheduled run's [Repeat] part. */
   lead?: string
   /** Instructions for the new chat that replace the task's own (null clears them), kept on the task as it starts. */
@@ -760,7 +768,8 @@ export function createTodoTool(options: TodoToolOptions) {
       const cwd = await taskChats.checkFolder(folder).catch((error: unknown) => {
         throw new Error(`The task's folder, ${folder}, can't be used: ${errorMessage(error)} Give it another with cwd.`)
       })
-      await taskChats.ready()
+      // A model picked for this task was checked by the caller; the start says why should it fail.
+      if (!input.model) await taskChats.ready()
       let todo = existing
       let duplicate = false
       if (!todo && fields) {
@@ -784,12 +793,14 @@ export function createTodoTool(options: TodoToolOptions) {
       const titles = new Map(await Promise.all(linkedChatIds(brief).map(async (id) => [id, await taskChats.chatTitle(id).catch(() => '')] as const)))
       let chat: StartedChat
       try {
-        const message = todoChatMessage(brief, (id) => titles.get(id) ?? '', { retitle: input.retitle === true })
+        const message = input.message?.trim() || todoChatMessage(brief, (id) => titles.get(id) ?? '', { retitle: input.retitle === true })
         chat = await taskChats.start({
           cwd,
           name: taskNoteTitle(todo.text),
           message: input.lead ? `${input.lead}${CHAT_MAIL_SEPARATOR}${message}` : message,
+          task: true,
           ...(input.effort ? { effort: input.effort } : {}),
+          ...(input.model ? { model: input.model } : {}),
         })
       } catch (error) {
         const added = existing || duplicate ? '' : `"${todo.text}" is saved as a suggested task (to-do id ${todo.id}), but `

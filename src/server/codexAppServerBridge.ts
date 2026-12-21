@@ -11,7 +11,7 @@ import { writeFile } from 'node:fs/promises'
 import { parseEventStreamOptions } from './eventStreamOptions'
 import { PinnedThreadsStore, type PinnedThreadsOrderResult } from './pinnedThreadsStore'
 import { TodoStore } from './todoStore'
-import { createChatTaskRoutes } from './chatTaskRoutes'
+import { createChatTaskRoutes, type PageTaskStarts } from './chatTaskRoutes'
 import { archiveChatsOfDeletedTasks, interruptChat } from './taskChatArchive'
 import { createThreadOutcomeReader, createThreadOutcomeRoute, type ThreadOutcomeReader } from './threadOutcomes'
 import {
@@ -1767,6 +1767,8 @@ type SharedBridgeState = {
   startTask: TodoTool['startTask']
   /** Throws why unless a task's chat can start now, on the model new work starts on. */
   chatsReady: () => Promise<void>
+  /** A model Jo picks for a task: whether the agents list it, and why it can't run now (proactiveChats.unavailable). */
+  pickedModels: Pick<PageTaskStarts, 'modelListed' | 'unavailable'>
   /** Backups covering channels whose chat ran out of usage; weighs them again when settings change. */
   cover: ChannelCovers
   /** Hands Jo's comment on a task worked on in another chat to that chat, through the chat mailbox. */
@@ -1932,7 +1934,7 @@ function getSharedBridgeState(): SharedBridgeState {
     taskChats: {
       ready: () => proactiveChats.ready({ task: true }),
       checkFolder: (cwd) => checkHostFolder(cwd),
-      start: (input) => proactiveChats.start({ ...input, task: true }),
+      start: (input) => proactiveChats.start(input),
       send: async (message) => {
         await taskMessages.add(message)
         mailbox.wake(message.threadId)
@@ -2219,6 +2221,14 @@ function getSharedBridgeState(): SharedBridgeState {
     morningBrief,
     startTask: (input) => todoTool.startTask(input),
     chatsReady: () => proactiveChats.ready({ task: true }),
+    pickedModels: {
+      // Hidden models too, as the composer's picker lists them.
+      modelListed: async (model) => {
+        const lists = await Promise.all([{}, { includeHidden: true }].map(async (params) => asRecord(await chatBackends.rpc('model/list', params))?.data))
+        return lists.some((rows) => Array.isArray(rows) && rows.some((row) => asRecord(row)?.id === model || asRecord(row)?.model === model))
+      },
+      unavailable: (model) => proactiveChats.unavailable(model),
+    },
     cover,
     replyToWorkingChat: async (todo, comment) => {
       if (!todo.threadId) return
@@ -2254,6 +2264,7 @@ export function createCodexBridgeMiddleware(): CodexBridgeMiddleware {
     starts: {
       ready: () => shared.chatsReady(),
       start: (input) => shared.startTask(input),
+      ...shared.pickedModels,
       checkFolder: (cwd) => checkHostFolder(cwd),
       // A task in no channel, or in one that is gone, runs where Everything does.
       channelFolder: async (channelId) => {

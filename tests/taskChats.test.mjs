@@ -188,7 +188,8 @@ test('start runs a new task now as a Claude chat with its brief; the chat that s
     cwd: folders.travel,
     name: 'Book the Nagano rental car',
     message: todoChatMessage(todo, (threadId) => (threadId === TRAVEL_CHAT ? 'Travel' : '')),
-  }])
+    task: true,
+  }], "a task's chat: it starts on the model tasks start on")
   assert.match(started[0].message, /^Book the Nagano rental car\n\nYour Madarao stay runs 23 to 30 Jan\.\n\nSuggested steps:\n1\. Compare winter cars\n2\. Book the best one\n\nResources:\n- \[Travel\]\(#\/thread\/claude-22222222-2222-4222-8222-222222222222\)\n\nThis task is the user's, and you run it\. Each time where it stands changes, set its headline with todo_update update: one line in their words on what you're doing, what you need from them, or what's ready\. .+When the work is done, finish with todo_update complete \(your own task needs no todoId\) and a headline saying what's ready; a chore with nothing for them to see completes with review: false\. .+Never describe the Tasks list, the task's state \(Working, Ready for review, Done\) or clearing it\.$/u)
   assert.deepEqual(
     { threadId: todo.threadId, suggestedByThreadId: todo.suggestedByThreadId, follow: todo.follow, channelId: todo.channelId, cwd: todo.cwd },
@@ -274,7 +275,7 @@ test('startTask starts a task as todo_update start does for callers that make no
   const run = await tool.startTask({ threadId: TRAVEL_CHAT, todoId: suggested.id, effort: 'low' })
   const [todo] = await store.list()
   assert.deepEqual(run, { todo, threadId: 'claude-task-1', turnId: 'turn-task-1', duplicate: false })
-  assert.deepEqual(started, [{ cwd: folders.project, name: 'Check the job boards', message: todoChatMessage(todo, (threadId) => titles[threadId] ?? ''), effort: 'low' }])
+  assert.deepEqual(started, [{ cwd: folders.project, name: 'Check the job boards', message: todoChatMessage(todo, (threadId) => titles[threadId] ?? ''), task: true, effort: 'low' }])
   assert.deepEqual(
     { threadId: todo.threadId, suggestedByThreadId: todo.suggestedByThreadId, follow: todo.follow, channelId: todo.channelId, resources: todo.resources },
     { threadId: 'claude-task-1', suggestedByThreadId: TRAVEL_CHAT, follow: true, channelId: TRAVEL, resources: [{ label: null, detail: null, link: { kind: 'chat', target: 'chat-old' } }] },
@@ -338,6 +339,7 @@ test("a start no chat makes, as a scheduled run's, keeps who follows the task as
   const lead = '[Repeat] “Check the job boards” repeats daily at 8:45 AM; this is run 1 (task x):'
 
   await tool.startTask({ threadId: null, todoId: quiet.id, lead })
+  assert.deepEqual([started[0].task, 'model' in started[0]], [true, false], "a scheduled run's chat is a task's, on the model tasks start on, with the backups after it")
   const todo = await find(quiet.id)
   assert.deepEqual([todo.threadId, todo.suggestedByThreadId, todo.follow, todo.resources], ['claude-task-1', TRAVEL_CHAT, false, []], 'the notes the user turned off stay off, and no chat takes over')
   assert.equal(started[0].message, `${lead}\n\n${todoChatMessage(todo, (threadId) => titles[threadId] ?? '')}`)
@@ -353,6 +355,7 @@ test("a start no chat makes, as a scheduled run's, keeps who follows the task as
   assert.deepEqual(await find(quiet.id), done, 'a chat that could not start leaves the task as it was')
   control.startFailure = ''
   const reopened = await tool.startTask({ threadId: null, todoId: quiet.id, fresh: true, reopen: true })
+  assert.deepEqual([started.at(-1).task, 'model' in started.at(-1)], [true, false], 'a fresh run too')
   assert.deepEqual([reopened.todo.completedAtIso, reopened.todo.threadId, reopened.todo.follow], [null, 'claude-task-3', false], 'open again, in the same save that gives it its new chat')
 
   await tool.startTask({ threadId: TRAVEL_CHAT, todoId: quiet.id, fresh: true })

@@ -45,7 +45,6 @@
     :folders="folders"
     :default-cwd="defaultCwd"
     :home-directory="homeDirectory"
-    :start-chat="startChatForTodo"
     :chat-title="page.chatTitle"
     @close="closeStart"
     @started="onStarted"
@@ -98,8 +97,6 @@ const props = defineProps<{
   folders: FolderOption[]
   defaultCwd: string
   homeDirectory: string
-  /** Starts a chat with this first message in this folder, as the new-chat screen does, and answers with its id. */
-  startChat?: (text: string, cwd: string) => Promise<string>
 }>()
 
 const emit = defineEmits<{
@@ -312,19 +309,11 @@ function openThread(threadId: string): void {
   emit('openThread', threadId)
 }
 
-function startChatForTodo(text: string, cwd: string): Promise<string> {
-  if (!props.startChat) return Promise.reject(new Error('Chats can’t start from here.'))
-  return props.startChat(text, cwd)
-}
-
-/** The task remembers its chat and where it started, then opens as that conversation. */
-function onStarted(payload: { todo: TodoItem; threadId: string; cwd: string }): void {
+/** Started, and linked to its chat as it started: the task opens as that conversation. */
+function onStarted(payload: { todo: TodoItem }): void {
   closeStart()
   closeTaskPage()
-  const linking = updateTodo(payload.todo.id, { threadId: payload.threadId, cwd: payload.cwd || null })
-    .catch((cause: unknown) => failed(cause, 'The chat started, but the task couldn’t be linked to it'))
   void router.push(taskRoute(payload.todo.id))
-  void linking
 }
 </script>
 

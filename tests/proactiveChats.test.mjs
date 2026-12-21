@@ -285,6 +285,21 @@ test("a task's chat starts on the model tasks start on, else the main model, wit
   assert.equal((await given.chats.start({ cwd: '/work', name: 'x', task: true, model: pro })).model, pro, 'a model picked for this task is never switched for a backup')
 })
 
+test('a model Jo picks says why it cannot run now, and names the first backup that can, switching nothing', async () => {
+  const flash = 'opencode:deepseek/deepseek-flash'
+  const pro = 'opencode:deepseek/deepseek-v4-pro'
+  const codex = 'gpt-6.1-sol'
+  const out = { canStart: true, hasRoom: async () => false }
+  const settings = async () => ({ mainModel: 'claude-default', backupModels: [codex, flash, pro] })
+  const { chats, router } = proactive({ settings, checks: { [flash]: out, [codex]: { canStart: false, why: "Codex isn't signed in on this computer." } } })
+  assert.equal(await chats.unavailable(pro), null, 'one that can run')
+  assert.deepEqual(await chats.unavailable(flash), { why: 'deepseek-flash ran out of credit or hit a limit in the last 30 minutes.', backup: pro }, 'never itself, nor a backup that cannot run')
+  assert.deepEqual(await chats.unavailable(codex), { why: "Codex isn't signed in on this computer.", backup: pro })
+  const none = proactive({ settings: async () => ({ mainModel: '', backupModels: [] }), checks: { 'claude-default': out } })
+  assert.deepEqual(await none.chats.unavailable('claude-default'), { why: 'Claude has no usage left right now.', backup: null })
+  assert.deepEqual(router.calls, [], 'nothing started')
+})
+
 test('a chat is still there unless its agent has archived or lost it; Codex being down is not taken for a lost chat', async () => {
   const codex = (answers) => async (method, params) => {
     const answer = answers[method]

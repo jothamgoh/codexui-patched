@@ -17,7 +17,7 @@ async function loadModule(path) {
 
 const { modelChoices } = await loadModule('../src/utils/modelChoices.ts')
 const {
-  backupChoices, defaultModelLine, defaultProactiveModel, mainModelLine, mainModelOptions, mainModelPatch, modelRow, moveBackup, taskModelOptions,
+  backupChoices, defaultModelLine, defaultProactiveModel, mainModelLine, mainModelOptions, mainModelPatch, modelRow, moveBackup, taskModelOptions, taskStartModel,
 } = await loadModule('../src/utils/proactiveModelChoices.ts')
 
 const model = (id, label, provider, extra = {}) => ({ id, label, description: '', provider, providerName: '', ...extra })
@@ -63,6 +63,13 @@ test('"Tasks start on" offers the main model first, saying which model that is n
   const options = taskModelOptions(CHOICES, 'Now DeepSeek Flash')
   assert.deepEqual(options[0], { value: '', label: 'Main model', description: 'Now DeepSeek Flash', group: '' })
   assert.deepEqual(options.slice(1), CHOICES, 'any model, the main one included')
+})
+
+test("the Start sheet shows the model a new task starts on: Tasks start on, else the main model, else Default", () => {
+  assert.equal(taskStartModel({ mainModel: SONNET.id, taskModel: FLASH.id }, 'claude-default'), FLASH.id)
+  assert.equal(taskStartModel({ mainModel: SONNET.id, taskModel: '' }, 'claude-default'), SONNET.id)
+  assert.equal(taskStartModel({ mainModel: ' ', taskModel: '' }, 'claude-default'), 'claude-default')
+  assert.equal(taskStartModel(null, 'claude-default'), 'claude-default', 'before the settings load')
 })
 
 test('a backup can be any model but the main one and those already backups', () => {

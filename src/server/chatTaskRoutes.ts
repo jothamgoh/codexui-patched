@@ -3,6 +3,7 @@ import { TODOS_UPDATED_METHOD, type TodoComment, type TodoItem } from '../api/ch
 import { EVERYTHING_CHANNEL_ID } from '../types/channels'
 import { agentNameForThreadId } from '../utils/chatProvider'
 import { stepKey, tickedSteps } from '../utils/taskSteps'
+import type { ModelUnavailable } from './proactiveChats'
 import { duplicateKey, parseNewTodo, parseTodoPatch, TodoInputError, type NewTodo, type TodoStore, type TodoStorePatch } from './todoStore'
 import type { StartedTask, StartTaskInput } from './todoTool'
 
@@ -19,6 +20,10 @@ export type PageTaskStarts = {
   checkFolder: (cwd: string) => Promise<string>
   /** The folder a channel's tasks run in; Everything's for null. */
   channelFolder: (channelId: string | null) => Promise<string | null>
+  /** Whether a model is one the agents list now: a page picks only those. */
+  modelListed: (model: string) => Promise<boolean>
+  /** Null when a model Jo picked can take a new chat now; else why not, and a backup that could (proactiveChats.ts). */
+  unavailable: (model: string) => Promise<ModelUnavailable | null>
 }
 
 type ChatTaskRouteOptions = {
@@ -85,6 +90,22 @@ function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
 }
 
+/** A string field the page may leave out; null when it did. Anything else but words is refused. */
+function optionalWords(body: unknown, field: string, what: string): string | null {
+  const value = asRecord(body)?.[field]
+  if (value === undefined || value === null) return null
+  if (typeof value !== 'string') throw new TodoInputError(`${field} must be ${what}.`)
+  return value.trim() || null
+}
+
+/**
+ * What the page says when the model Jo picked can't run now: why, then what he can do. Nothing is
+ * switched for him: a backup that could take it is his to pick (`unavailable.backup`).
+ */
+export function unavailableWords(unavailable: ModelUnavailable): string {
+  return `${unavailable.why} Pick another model${unavailable.backup ? ', or start it on your backup' : ''}.`
+}
+
 /**
  * The user's words as a task's title: its first letter a capital when the first word is all lower
  * case ("make me a packing list" is "Make me a packing list"); a word such as "iPhone" stays.
@@ -120,11 +141,18 @@ export function createChatTaskRoutes(options: ChatTaskRouteOptions) {
   /**
    * POST /codex-api/todos/start: `{ todoId }` starts a task the user has, or `{ text, note?,
    * dueAtIso?, channelId? }` adds one in their words and starts it, as Duet's Tasks composer does.
-   * Its chat runs in the task's folder, else its channel's, and no chat follows it. Answers
-   * `{ data: { todo, todos, threadId } }`, or `{ error }` in words the page shows.
+   * Its chat runs in the task's folder, else its channel's, and no chat follows it. The Start sheet
+   * adds what Jo set there: `message`, the first message as he edited it; `cwd`, the folder; and
+   * `model`, one the agents list, which must be able to run now: it is never switched for a backup.
+   * Answers `{ data: { todo, todos, threadId } }`, or `{ error }` in words the page shows, with
+   * `unavailable: { model, backup }` when the model picked can't run now.
    */
   const startFromPage = async (body: unknown): Promise<RouteAnswer> => {
     if (!starts) return { status: 501, payload: { error: 'Tasks can’t start from here.' } }
+    const model = optionalWords(body, 'model', 'a model’s name')
+    const message = optionalWords(body, 'message', 'the first message’s words')
+    const pickedFolder = optionalWords(body, 'cwd', 'a folder’s full path')
+    if (model && !(await starts.modelListed(model))) return { status: 400, payload: { error: 'That model isn’t in the model list now. Pick another.' } }
     const todoId = typeof asRecord(body)?.todoId === 'string' ? (asRecord(body)?.todoId as string).trim() : ''
     const current = await todos.list()
     let target: { todoId: string } | { create: NewTodo }
@@ -146,7 +174,7 @@ export function createChatTaskRoutes(options: ChatTaskRouteOptions) {
       if (running) return { status: 409, payload: { error: `“${running.text}” is on your list already, and ${agentNameForThreadId(running.threadId)} is on it.` } }
       target = { create: { ...input, channelId } }
     }
-    folder ??= await starts.channelFolder(channelId)
+    folder = pickedFolder ?? folder ?? await starts.channelFolder(channelId)
     if (!folder) return { status: 400, payload: { error: 'Couldn’t start it: its channel has no folder to run in. Pick one in the channel’s settings.' } }
     let cwd: string
     try {
@@ -156,13 +184,22 @@ export function createChatTaskRoutes(options: ChatTaskRouteOptions) {
     }
     // Asked first, so the agent's own reason reaches the page and nothing is added.
     try {
-      await starts.ready()
+      const unavailable = model ? await starts.unavailable(model) : null
+      if (unavailable) return { status: 503, payload: { error: unavailableWords(unavailable), unavailable: { model, backup: unavailable.backup } } }
+      if (!model) await starts.ready()
     } catch (error) {
       return { status: 503, payload: { error: errorText(error) } }
     }
     try {
       // Words typed in the composer are the task's title until its chat gives it a short one.
-      const started = await starts.start({ ...target, threadId: null, cwd, ...('create' in target ? { retitle: true } : {}) })
+      const started = await starts.start({
+        ...target,
+        threadId: null,
+        cwd,
+        ...('create' in target ? { retitle: true } : {}),
+        ...(model ? { model } : {}),
+        ...(message ? { message } : {}),
+      })
       const list = await todos.list()
       emitLocalNotification(TODOS_UPDATED_METHOD, { todos: list })
       return { status: 200, payload: { data: { todo: started.todo, todos: list, threadId: started.threadId } } }

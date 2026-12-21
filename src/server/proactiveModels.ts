@@ -59,6 +59,17 @@ export async function chooseProactiveModel(settings: ProactiveModelSettings, can
   return main
 }
 
+/**
+ * Why a model whose agent can start a chat can't take one now: it has no usage left, by what its
+ * agent's check read (hasRoom). Plain words the page shows as they are.
+ */
+export function noRoomWhy(model: string): string {
+  const agent = agentForModel(model)
+  if (agent === 'Claude') return 'Claude has no usage left right now.'
+  if (agent === 'Codex') return 'Codex has reached its usage limit.'
+  return `${parseModelId(model)?.id ?? model} ran out of credit or hit a limit in the last 30 minutes.`
+}
+
 // ── Claude ──
 
 /** How full a window is now: one past its reset time is empty, whatever its last reading says. */

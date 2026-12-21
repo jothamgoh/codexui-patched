@@ -54,6 +54,14 @@ export function taskModelOptions(choices: readonly ModelChoice[], mainLine: stri
 }
 
 /**
+ * The model a new task starts on now, as the server picks it before any backup: "Tasks start on"
+ * when Jo picked one, else the main model, else Default (`defaultModelId`).
+ */
+export function taskStartModel(settings: { mainModel: string; taskModel: string } | null, defaultModelId: string): string {
+  return settings?.taskModel.trim() || settings?.mainModel.trim() || defaultModelId
+}
+
+/**
  * The models Jo can add as a backup: any but the one the main model runs on and those already
  * backups, and none once there are 5.
  */

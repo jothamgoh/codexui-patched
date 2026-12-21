@@ -102,7 +102,7 @@ async function startServer(t, { channelIds, starts, replyToWorkingChat } = {}) {
  * Starting tasks from a page through the to-do tool's own start, with Claude chats faked: each start
  * is recorded and answers a new chat id, unless `claudeDown` says why Claude can't run.
  */
-function pageStarts(started, { claudeDown = '', folders = { everything: '/work/home', ch_trip: '/work/trip' } } = {}) {
+function pageStarts(started, { claudeDown = '', folders = { everything: '/work/home', ch_trip: '/work/trip' }, models = {}, readied = [] } = {}) {
   return (store) => {
     const tool = createTodoTool({
       store,
@@ -117,8 +117,14 @@ function pageStarts(started, { claudeDown = '', folders = { everything: '/work/h
       },
     })
     return {
-      ready: async () => { if (claudeDown) throw new Error(claudeDown) },
+      ready: async () => {
+        readied.push('ready')
+        if (claudeDown) throw new Error(claudeDown)
+      },
       start: (input) => tool.startTask(input),
+      // `models`: each model the agents list, with why it can't run now (null when it can).
+      modelListed: async (model) => model in models,
+      unavailable: async (model) => models[model] ?? null,
       checkFolder: async (cwd) => {
         if (cwd.includes('gone')) throw new Error('No such folder.')
         return cwd
@@ -301,7 +307,7 @@ test("POST /codex-api/todos/start adds a task in Jo's words and starts it at onc
     { text: 'Research nagano', channelId: 'ch_trip', cwd: '/work/trip', threadId: 'claude-task-1', suggestedByThreadId: null, follow: false, dueAtIso: '2026-12-14T01:00:00.000Z' },
     "the channel's task, in its folder, its first letter a capital; no chat follows it, since Jo started it",
   )
-  assert.deepEqual(started, [{ cwd: '/work/trip', name: 'Research nagano', message: `Research nagano\n\n${TASK_BRIEF_RETITLE}\n\n${TASK_BRIEF_LIFECYCLE}` }],
+  assert.deepEqual(started, [{ cwd: '/work/trip', name: 'Research nagano', message: `Research nagano\n\n${TASK_BRIEF_RETITLE}\n\n${TASK_BRIEF_LIFECYCLE}`, task: true }],
     'its chat is told to give it a short title first, and how to run it to the end, so its result waits as Ready for review')
   assert.deepEqual(events.at(-1), { method: 'codexui/todos/updated', params: { todos: [todo] } })
 
@@ -341,6 +347,43 @@ test("POST /codex-api/todos/start starts a task Jo has, and says why it can't in
   assert.deepEqual(await down.call('POST', '/codex-api/todos/start', { text: 'research nagano' }), { status: 503, body: { error: "Claude isn't signed in on this computer." } })
   assert.deepEqual(await down.todos.list(), [], 'nothing is added when Claude cannot start it, so the words stay in the composer')
   assert.deepEqual((await (await startServer(t)).call('POST', '/codex-api/todos/start', { text: 'x' })).status, 501)
+})
+
+test('the Start sheet starts a task on the model Jo picked, with his first message and folder; a model that cannot run says why, offers his backup, and starts nothing', async (t) => {
+  const started = []
+  const readied = []
+  const flash = 'opencode:deepseek/deepseek-flash'
+  const pro = 'opencode:deepseek/deepseek-v4-pro'
+  const models = {
+    [flash]: null,
+    [pro]: { why: 'deepseek-v4-pro ran out of credit or hit a limit in the last 30 minutes.', backup: 'claude-sonnet' },
+    'gpt-6.1-sol': { why: "Codex isn't signed in on this computer. Sign in under Accounts, then try again.", backup: null },
+  }
+  const { call, todos } = await startServer(t, { starts: pageStarts(started, { models, readied }) })
+  const idea = (await todos.create({ text: 'Plan the beach day', note: null, cwd: null, dueAtIso: null, suggestedByThreadId: 'chat-home' })).todo
+
+  const unlisted = await call('POST', '/codex-api/todos/start', { todoId: idea.id, model: 'made-up-model' })
+  assert.deepEqual(unlisted, { status: 400, body: { error: 'That model isn’t in the model list now. Pick another.' } })
+  assert.deepEqual((await call('POST', '/codex-api/todos/start', { todoId: idea.id, model: 7 })).body, { error: 'model must be a model’s name.' })
+
+  const out = await call('POST', '/codex-api/todos/start', { todoId: idea.id, model: pro })
+  assert.deepEqual(out, { status: 503, body: {
+    error: 'deepseek-v4-pro ran out of credit or hit a limit in the last 30 minutes. Pick another model, or start it on your backup.',
+    unavailable: { model: pro, backup: 'claude-sonnet' },
+  } }, 'never switched for a backup: Jo picks it')
+  const signedOut = await call('POST', '/codex-api/todos/start', { todoId: idea.id, model: 'gpt-6.1-sol' })
+  assert.deepEqual([signedOut.status, signedOut.body.error, signedOut.body.unavailable], [503, "Codex isn't signed in on this computer. Sign in under Accounts, then try again. Pick another model.", { model: 'gpt-6.1-sol', backup: null }])
+  assert.deepEqual([started, (await todos.list())[0].threadId], [[], null], 'nothing started')
+
+  const answer = await call('POST', '/codex-api/todos/start', { todoId: idea.id, model: flash, message: ' Plan the beach day\n\nJust a short packing list. ', cwd: '/work/beach' })
+  assert.equal(answer.status, 200)
+  assert.deepEqual(started, [{ cwd: '/work/beach', name: 'Plan the beach day', message: 'Plan the beach day\n\nJust a short packing list.', task: true, model: flash }])
+  assert.deepEqual([answer.body.data.todo.threadId, answer.body.data.todo.cwd], ['claude-task-1', '/work/beach'], "linked to its chat in the folder Jo picked, in the start's own save")
+  assert.deepEqual(readied, [], 'a picked model is checked itself, not the one tasks start on')
+
+  const plain = (await todos.create({ text: 'Water the plants', note: null, cwd: null, dueAtIso: null })).todo
+  await call('POST', '/codex-api/todos/start', { todoId: plain.id })
+  assert.deepEqual([readied, 'model' in started[1]], [['ready'], false], 'no model picked: the one tasks start on, backups after it')
 })
 
 test("words typed in Tasks become a title with a capital first letter; a word that isn't all lower case stays as typed", async (t) => {

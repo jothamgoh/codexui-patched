@@ -1,10 +1,16 @@
 import type { ReasoningEffort } from '../types/codex'
 import type { AgentName } from '../utils/chatProvider'
 import type { CodexChatToolSet } from './codexChatTools'
-import { agentForModel, chooseProactiveModel, type ModelCheck, type ProactiveModelSettings } from './proactiveModels'
+import { agentForModel, chooseProactiveModel, noRoomWhy, type ModelCheck, type ProactiveModelSettings } from './proactiveModels'
 
 /** No agent can start the chat now; the message says why, for the user to read as is. */
 export class ChatUnavailableError extends Error {}
+
+/**
+ * Why a model Jo picked can't take a new chat now, in words the page shows as they are, and the
+ * first of his backups that can instead, for him to choose; null when none can.
+ */
+export type ModelUnavailable = { why: string; backup: string | null }
 
 /**
  * A chat CodexUI started, the model it runs on, and the reply its first message started: '' without
@@ -113,6 +119,24 @@ export function createProactiveChats(options: ProactiveChatsOptions) {
     await readyFor(await choose(input.task === true))
   }
 
+  /**
+   * Whether a model Jo picks himself, for a task as he starts or moves it, can take a new chat now:
+   * null when it can, else why not and the backup that could. Nothing is switched for him.
+   */
+  const unavailable = async (model: string): Promise<ModelUnavailable | null> => {
+    const verdict = await check(model)
+    if (verdict.canStart && await verdict.hasRoom()) return null
+    const settings = await options.settings().catch(() => NO_SETTINGS)
+    let backup: string | null = null
+    for (const candidate of settings.backupModels.map((entry) => entry.trim()).filter((entry) => entry && entry !== model)) {
+      if (await canRun(candidate).catch(() => false)) {
+        backup = candidate
+        break
+      }
+    }
+    return { why: verdict.canStart ? noRoomWhy(model) : verdict.why, backup }
+  }
+
   /** Names the chat in its agent and in CodexUI's list of names. */
   const rename = async (threadId: string, name: string): Promise<void> => {
     await rpc('thread/name/set', { threadId, name })
@@ -182,7 +206,7 @@ export function createProactiveChats(options: ProactiveChatsOptions) {
     return { threadId, model, turnId: typeof turnId === 'string' ? turnId : '' }
   }
 
-  return { ready, start, rename, exists: options.exists }
+  return { ready, start, rename, unavailable, exists: options.exists }
 }
 
 /**

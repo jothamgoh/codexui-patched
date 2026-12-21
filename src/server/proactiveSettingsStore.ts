@@ -20,7 +20,7 @@ export class ProactiveSettingsRequestError extends Error {
 type Settings = Omit<ProactiveSettings, 'updatedAtIso'>
 type StoredState = Settings & { version: number; updatedAtIso: string | null }
 
-const FIELDS = ['condenseAtTokens', 'mainModel', 'backupModels', 'coverPausedChannels', 'coverDailyCapUsd'] as const satisfies ReadonlyArray<keyof Settings>
+const FIELDS = ['condenseAtTokens', 'mainModel', 'taskModel', 'backupModels', 'coverPausedChannels', 'coverDailyCapUsd'] as const satisfies ReadonlyArray<keyof Settings>
 const tokens = (value: number) => value.toLocaleString('en-US')
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -50,7 +50,7 @@ export function parseProactiveSettingsPatch(body: unknown): Partial<Settings> {
   const record = asRecord(body)
   if (!record) throw new ProactiveSettingsRequestError('Send the settings as an object, such as { "condenseAtTokens": 200000 }.')
   const unknown = Object.keys(record).find((key) => key !== 'updatedAtIso' && !(FIELDS as readonly string[]).includes(key))
-  if (unknown) throw new ProactiveSettingsRequestError(`Proactive settings have no "${unknown}". Change condenseAtTokens, mainModel, backupModels, coverPausedChannels or coverDailyCapUsd.`)
+  if (unknown) throw new ProactiveSettingsRequestError(`Proactive settings have no "${unknown}". Change condenseAtTokens, mainModel, taskModel, backupModels, coverPausedChannels or coverDailyCapUsd.`)
   const patch: Partial<Settings> = {}
   if ('condenseAtTokens' in record) {
     if (!isSetPoint(record.condenseAtTokens)) {
@@ -61,6 +61,10 @@ export function parseProactiveSettingsPatch(body: unknown): Partial<Settings> {
   if ('mainModel' in record) {
     if (typeof record.mainModel !== 'string') throw new ProactiveSettingsRequestError('Set mainModel to a model name, or "" for each chat\'s own model.')
     patch.mainModel = record.mainModel.trim()
+  }
+  if ('taskModel' in record) {
+    if (typeof record.taskModel !== 'string') throw new ProactiveSettingsRequestError('Set taskModel to a model name, or "" for the main model.')
+    patch.taskModel = record.taskModel.trim()
   }
   if ('backupModels' in record) {
     const models = record.backupModels
@@ -99,6 +103,7 @@ function parseState(raw: string): StoredState | null {
     version: typeof record.version === 'number' ? record.version : 0,
     condenseAtTokens: isSetPoint(record.condenseAtTokens) ? record.condenseAtTokens : defaults.condenseAtTokens,
     mainModel: typeof record.mainModel === 'string' ? record.mainModel.trim() : defaults.mainModel,
+    taskModel: typeof record.taskModel === 'string' ? record.taskModel.trim() : defaults.taskModel,
     backupModels: tidyModels(models).slice(0, MAX_BACKUP_MODELS),
     coverPausedChannels: typeof record.coverPausedChannels === 'boolean' ? record.coverPausedChannels : defaults.coverPausedChannels,
     coverDailyCapUsd: isCap(record.coverDailyCapUsd) ? record.coverDailyCapUsd : defaults.coverDailyCapUsd,
@@ -146,6 +151,7 @@ export class ProactiveSettingsStore {
     return {
       condenseAtTokens: state.condenseAtTokens,
       mainModel: state.mainModel,
+      taskModel: state.taskModel,
       backupModels: state.backupModels,
       coverPausedChannels: state.coverPausedChannels,
       coverDailyCapUsd: state.coverDailyCapUsd,

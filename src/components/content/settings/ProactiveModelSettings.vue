@@ -17,6 +17,23 @@
       </p>
     </section>
 
+    <section class="settings-section" aria-labelledby="proactive-task-model-title">
+      <p id="proactive-task-model-title" class="settings-label">Tasks start on</p>
+      <div class="settings-group">
+        <SettingsRow
+          kind="link"
+          :title="taskRow.title"
+          :description="taskRow.line"
+          :disabled="!ready || saving"
+          data-proactive-task-model
+          @open="taskPickerOpen = true"
+        />
+      </div>
+      <p class="settings-caption">
+        New tasks start on this. You can pick another as you start a task, and move a started task to another model from its menu.
+      </p>
+    </section>
+
     <section class="settings-section" aria-labelledby="proactive-backups-title">
       <p id="proactive-backups-title" class="settings-label">If it can't run</p>
       <div class="settings-group" data-proactive-backups>
@@ -85,6 +102,13 @@
       @update:model-value="void chooseMain($event)"
     />
     <OptionSheet
+      v-model:open="taskPickerOpen"
+      title="Tasks start on"
+      :model-value="taskModel"
+      :options="taskOptions"
+      @update:model-value="void chooseTaskModel($event)"
+    />
+    <OptionSheet
       v-model:open="addPickerOpen"
       title="Add a backup"
       model-value=""
@@ -105,10 +129,12 @@ import {
   backupChoices,
   defaultModelLine,
   defaultProactiveModel,
+  mainModelLine,
   mainModelOptions,
   mainModelPatch,
   modelRow,
   moveBackup,
+  taskModelOptions,
   type ModelRow,
 } from '../../../utils/proactiveModelChoices'
 import OptionSheet from '../chrome/OptionSheet.vue'
@@ -116,10 +142,11 @@ import SettingsRow from './SettingsRow.vue'
 import './settings.css'
 
 /**
- * Settings › Proactive work › Main model, and its backups under "If it can't run": the model new
- * channel chats, task chats and repeats' fresh runs start on, and the ones that take new work, in
- * order, when it can't run (proactiveModels.ts on the server). Each choice saves at once; chats that
- * exist keep their model. The models are the composer picker's, grouped the same way.
+ * Settings › Proactive work › Main model, "Tasks start on", and the backups under "If it can't
+ * run": the model new channel chats start on, the one new tasks' chats and repeats' fresh runs start
+ * on ("Main model" until Jo picks another), and the ones that take new work, in order, when it can't
+ * run (proactiveModels.ts on the server). Each choice saves at once; chats that exist keep their
+ * model. The models are the composer picker's, grouped the same way.
  */
 const { settings, save } = useProactiveSettings()
 const saving = ref(false)
@@ -127,6 +154,7 @@ const saveError = ref('')
 const modelsError = ref('')
 const mainPickerOpen = ref(false)
 const addPickerOpen = ref(false)
+const taskPickerOpen = ref(false)
 
 const listLoaded = ref(false)
 const choices = ref<ModelChoice[]>([])
@@ -134,6 +162,7 @@ const defaultModelId = ref('')
 
 const ready = computed(() => settings.value !== null)
 const mainModel = computed(() => settings.value?.mainModel ?? '')
+const taskModel = computed(() => settings.value?.taskModel ?? '')
 const backups = computed(() => settings.value?.backupModels ?? [])
 const error = computed(() => saveError.value || modelsError.value)
 
@@ -141,6 +170,9 @@ const defaultLine = computed(() => defaultModelLine(defaultModelId.value, choice
 const mainRow = computed<ModelRow>(() => (mainModel.value ? modelRow(mainModel.value, choices.value, listLoaded.value) : { title: 'Default', line: defaultLine.value }))
 const backupRows = computed(() => backups.value.map((id) => ({ id, ...modelRow(id, choices.value, listLoaded.value) })))
 const mainOptions = computed(() => mainModelOptions(choices.value, defaultLine.value))
+const mainLine = computed(() => mainModelLine(mainModel.value, choices.value, defaultLine.value))
+const taskRow = computed<ModelRow>(() => (taskModel.value ? modelRow(taskModel.value, choices.value, listLoaded.value) : { title: 'Main model', line: mainLine.value }))
+const taskOptions = computed(() => taskModelOptions(choices.value, mainLine.value))
 const addable = computed(() => backupChoices(choices.value, mainModel.value || defaultModelId.value, backups.value))
 
 async function loadModels(): Promise<void> {
@@ -171,6 +203,10 @@ async function saveChange(patch: Parameters<typeof save>[0], fallback: string): 
 
 function chooseMain(model: string): Promise<void> {
   return saveChange(mainModelPatch(model, backups.value, defaultModelId.value), 'Couldn’t save the main model. Try again.')
+}
+
+function chooseTaskModel(model: string): Promise<void> {
+  return saveChange({ taskModel: model }, 'Couldn’t save the model tasks start on. Try again.')
 }
 
 function saveBackups(next: string[]): Promise<void> {

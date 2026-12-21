@@ -90,6 +90,7 @@ test('settings start at their defaults, and a save changes only the fields it se
   assert.deepEqual(models.body.data, {
     condenseAtTokens: 150_000,
     mainModel: 'opencode:deepseek/deepseek-flash',
+    taskModel: '',
     backupModels: ['claude-sonnet', 'gpt-6.1-sol'],
     coverPausedChannels: true,
     coverDailyCapUsd: 2,
@@ -105,6 +106,20 @@ test('settings start at their defaults, and a save changes only the fields it se
   const capped = await call('PUT', { coverDailyCapUsd: 5 })
   assert.deepEqual(capped.body.data, { ...models.body.data, coverDailyCapUsd: 5 }, 'the daily cap for backups that charge per use, $2 until changed')
   assert.equal((await call('PUT', { coverDailyCapUsd: 0.5 })).body.data.coverDailyCapUsd, 0.5, 'any amount in range, to the cent')
+})
+
+test('tasks start on the main model until a model is picked for them, and "" goes back to it', async (t) => {
+  const { call } = await setUp(t)
+  assert.equal(DEFAULT_PROACTIVE_SETTINGS.taskModel, '', 'the main model, so nothing changes until Jo picks one')
+  const picked = await call('PUT', { taskModel: ' opencode:deepseek/deepseek-flash ' })
+  assert.equal(picked.status, 200)
+  assert.equal(picked.body.data.taskModel, 'opencode:deepseek/deepseek-flash', 'trimmed')
+  assert.equal(picked.body.data.mainModel, '', 'the main model stays as it was')
+  assert.equal((await call('GET')).body.data.taskModel, 'opencode:deepseek/deepseek-flash')
+  assert.equal((await call('PUT', { taskModel: '' })).body.data.taskModel, '', '"" is the main model again')
+  const refused = await call('PUT', { taskModel: ['claude-sonnet'] })
+  assert.equal(refused.status, 400)
+  assert.equal(refused.body.error, 'Set taskModel to a model name, or "" for the main model.')
 })
 
 test('a save the user can fix answers 400 with a plain sentence, and changes nothing', async (t) => {
@@ -146,5 +161,7 @@ test('a damaged settings file is reported and never overwritten', async (t) => {
 test('a stored field it cannot use takes its default, and the others stay', async (t) => {
   const { file, store } = await setUp(t)
   await writeFile(file, JSON.stringify({ version: 3, condenseAtTokens: -5, mainModel: 'claude-sonnet', backupModels: ['a', 7, 'a'], coverPausedChannels: 'no', coverDailyCapUsd: 0, updatedAtIso: NOW }))
-  assert.deepEqual(await store.read(), { condenseAtTokens: 200_000, mainModel: 'claude-sonnet', backupModels: ['a'], coverPausedChannels: false, coverDailyCapUsd: 2, updatedAtIso: NOW })
+  assert.deepEqual(await store.read(), { condenseAtTokens: 200_000, mainModel: 'claude-sonnet', taskModel: '', backupModels: ['a'], coverPausedChannels: false, coverDailyCapUsd: 2, updatedAtIso: NOW })
+  await writeFile(file, JSON.stringify({ version: 3, taskModel: 7, updatedAtIso: NOW }))
+  assert.equal((await store.read()).taskModel, '', 'a task model saved as anything but a name is the main model')
 })

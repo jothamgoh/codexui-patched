@@ -1828,8 +1828,8 @@ function getSharedBridgeState(): SharedBridgeState {
   mailbox.addSource(taskMessageMail(taskMessages, (message) => taskFollower.answerAwaited(message.threadId, message.todoId)))
   // Settings › Proactive work: which model starts CodexUI's own chats, and the backups after it.
   const readProactiveSettings = async (): Promise<ProactiveModelSettings> => {
-    const { mainModel, backupModels } = await proactiveSettingsStore.read()
-    return { mainModel, backupModels }
+    const { mainModel, taskModel, backupModels } = await proactiveSettingsStore.read()
+    return { mainModel, taskModel, backupModels }
   }
   /** Codex's own usage read, kept a short while: each start may ask more than once. */
   let codexRateLimits: { atMs: number; value: Promise<unknown> } | null = null
@@ -1928,10 +1928,11 @@ function getSharedBridgeState(): SharedBridgeState {
     readChannels: async () => (await channelStore.read()).channels,
     // Everything hands a task to a sub-channel, whose chat (made if need be) follows it.
     channelChat: async (channelId) => (await channels.ensureChat(channelId)).threadId,
+    // A task's chat starts on the model tasks start on (Settings › Proactive work), unless one is picked.
     taskChats: {
-      ready: () => proactiveChats.ready(),
+      ready: () => proactiveChats.ready({ task: true }),
       checkFolder: (cwd) => checkHostFolder(cwd),
-      start: (input) => proactiveChats.start(input),
+      start: (input) => proactiveChats.start({ ...input, task: true }),
       send: async (message) => {
         await taskMessages.add(message)
         mailbox.wake(message.threadId)
@@ -2217,7 +2218,7 @@ function getSharedBridgeState(): SharedBridgeState {
     taskRepeats: taskSchedules.page,
     morningBrief,
     startTask: (input) => todoTool.startTask(input),
-    chatsReady: () => proactiveChats.ready(),
+    chatsReady: () => proactiveChats.ready({ task: true }),
     cover,
     replyToWorkingChat: async (todo, comment) => {
       if (!todo.threadId) return

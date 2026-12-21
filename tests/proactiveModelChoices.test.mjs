@@ -17,7 +17,7 @@ async function loadModule(path) {
 
 const { modelChoices } = await loadModule('../src/utils/modelChoices.ts')
 const {
-  backupChoices, defaultModelLine, defaultProactiveModel, mainModelOptions, mainModelPatch, modelRow, moveBackup,
+  backupChoices, defaultModelLine, defaultProactiveModel, mainModelLine, mainModelOptions, mainModelPatch, modelRow, moveBackup, taskModelOptions,
 } = await loadModule('../src/utils/proactiveModelChoices.ts')
 
 const model = (id, label, provider, extra = {}) => ({ id, label, description: '', provider, providerName: '', ...extra })
@@ -53,6 +53,16 @@ test('the main model picker offers Default first, then every model grouped as th
     ['OpenCode · DeepSeek', FLASH.id],
     ['OpenCode · DeepSeek', PRO.id],
   ])
+})
+
+test('"Tasks start on" offers the main model first, saying which model that is now, then every model', () => {
+  const defaultLine = defaultModelLine('claude-default', CHOICES)
+  assert.equal(mainModelLine('', CHOICES, defaultLine), defaultLine, 'Default: the default line')
+  assert.equal(mainModelLine(FLASH.id, CHOICES, defaultLine), 'Now DeepSeek Flash')
+  assert.equal(mainModelLine('gone-model', CHOICES, defaultLine), 'Now gone-model', 'a model the list lost reads by its id')
+  const options = taskModelOptions(CHOICES, 'Now DeepSeek Flash')
+  assert.deepEqual(options[0], { value: '', label: 'Main model', description: 'Now DeepSeek Flash', group: '' })
+  assert.deepEqual(options.slice(1), CHOICES, 'any model, the main one included')
 })
 
 test('a backup can be any model but the main one and those already backups', () => {

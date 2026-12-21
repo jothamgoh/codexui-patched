@@ -42,6 +42,17 @@ export function mainModelOptions(choices: readonly ModelChoice[], defaultLine: s
   return [{ value: '', label: 'Default', description: defaultLine, group: '' }, ...choices]
 }
 
+/** Which model the main model is now, as a line: "Now DeepSeek V4 Flash", or `defaultLine` for Default. */
+export function mainModelLine(mainModel: string, choices: readonly ModelChoice[], defaultLine: string): string {
+  if (!mainModel) return defaultLine
+  return `Now ${choices.find((choice) => choice.value === mainModel)?.label ?? mainModel}`
+}
+
+/** "Tasks start on"'s picker: "Main model" first, saying which model that is now, then every model. */
+export function taskModelOptions(choices: readonly ModelChoice[], mainLine: string): ModelChoice[] {
+  return [{ value: '', label: 'Main model', description: mainLine, group: '' }, ...choices]
+}
+
 /**
  * The models Jo can add as a backup: any but the one the main model runs on and those already
  * backups, and none once there are 5.

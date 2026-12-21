@@ -257,6 +257,34 @@ test('a new chat starts on the first backup that can run when the main model can
   assert.equal(unreadable.router.calls[0].params.model, 'claude-default', 'settings that cannot be read leave the default')
 })
 
+test("a task's chat starts on the model tasks start on, else the main model, with the backups after either; a model given wins", async () => {
+  const main = 'claude-model:opus'
+  const flash = 'opencode:deepseek/deepseek-flash'
+  const pro = 'opencode:deepseek/deepseek-v4-pro'
+  const codex = 'gpt-6.1-sol'
+  const out = { canStart: true, hasRoom: async () => false }
+
+  const picked = proactive({ settings: async () => ({ mainModel: main, taskModel: flash, backupModels: [codex] }) })
+  assert.equal((await picked.chats.start({ cwd: '/work', name: 'Book the car', message: 'Go', task: true })).model, flash, "a task's chat on the model picked for tasks")
+  assert.equal((await picked.chats.start({ cwd: '/work', name: 'Japan trip', channel: channelSetup(false) })).model, main, "a channel's chat stays on the main model")
+  await picked.chats.ready({ task: true })
+  assert.equal(picked.asked.checked.at(-1), flash, 'ready asks of the model a task would start on')
+
+  const mainOnly = proactive({ settings: async () => ({ mainModel: main, taskModel: ' ', backupModels: [] }) })
+  assert.equal((await mainOnly.chats.start({ cwd: '/work', name: 'x', task: true })).model, main, '"Main model": the main one')
+  const older = proactive({ settings: async () => ({ mainModel: main, backupModels: [] }) })
+  assert.equal((await older.chats.start({ cwd: '/work', name: 'x', task: true })).model, main, 'settings saved before tasks had their own model')
+  const defaults = proactive({ settings: async () => ({ mainModel: '', taskModel: '', backupModels: [] }) })
+  assert.equal((await defaults.chats.start({ cwd: '/work', name: 'x', task: true })).model, 'claude-default', 'nothing picked: the default, as before')
+
+  const backedUp = proactive({ settings: async () => ({ mainModel: main, taskModel: flash, backupModels: [codex, pro] }), checks: { [flash]: out, [codex]: { canStart: false, why: "Codex isn't signed in on this computer." } } })
+  assert.equal((await backedUp.chats.start({ cwd: '/work', name: 'x', task: true })).model, pro, 'the task model out of credit: the first backup that can run')
+  assert.deepEqual(backedUp.asked.checked.slice(0, 3), [flash, codex, pro], 'tried in order, the task model first, the main model not among them')
+
+  const given = proactive({ settings: async () => ({ mainModel: main, taskModel: flash, backupModels: [codex] }), checks: { [pro]: out } })
+  assert.equal((await given.chats.start({ cwd: '/work', name: 'x', task: true, model: pro })).model, pro, 'a model picked for this task is never switched for a backup')
+})
+
 test('a chat is still there unless its agent has archived or lost it; Codex being down is not taken for a lost chat', async () => {
   const codex = (answers) => async (method, params) => {
     const answer = answers[method]

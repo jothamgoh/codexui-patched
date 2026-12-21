@@ -11,8 +11,11 @@ import { isOpenCodeModelId, OPENCODE_LIMIT_MEMORY_MS, parseModelId, type OpenCod
  * failures), never a test reply.
  */
 
-/** Jo's choice: the main model, '' for the default new chats had before he picked one, and the backups in order. */
-export type ProactiveModelSettings = { mainModel: string; backupModels: string[] }
+/**
+ * Jo's choice: the main model, '' for the default new chats had before he picked one, the model
+ * tasks start on ('' or left out for the main one), and the backups in order.
+ */
+export type ProactiveModelSettings = { mainModel: string; taskModel?: string; backupModels: string[] }
 
 /**
  * Whether an agent can take a new chat on a model now. `canStart: false` says why it can't start one

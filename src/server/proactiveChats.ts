@@ -31,6 +31,8 @@ export type ProactiveChatStart = {
   channel?: ChannelChatSetup
   /** This model instead of the one chosen now, as a channel's next chapter keeps its model. */
   model?: string
+  /** A task's chat: it starts on the model tasks start on (taskModel), else on the main one, backups after. */
+  task?: boolean
 }
 
 type ProactiveChatsOptions = {
@@ -90,13 +92,13 @@ export function createProactiveChats(options: ProactiveChatsOptions) {
     return verdict.canStart && await verdict.hasRoom()
   }
 
-  /** The model a new chat starts on now. */
-  const choose = async (): Promise<string> => {
+  /** The model a new chat starts on now: a task's on the model tasks start on, when Jo picked one. */
+  const choose = async (task: boolean): Promise<string> => {
     const settings = await options.settings().catch((error: unknown) => {
       console.warn('[proactive-chats] Could not read the main and backup models; using the default:', errorMessage(error))
       return NO_SETTINGS
     })
-    const mainModel = settings.mainModel.trim() || defaults().model
+    const mainModel = (task ? settings.taskModel?.trim() : '') || settings.mainModel.trim() || defaults().model
     return chooseProactiveModel({ mainModel, backupModels: settings.backupModels }, canRun)
   }
 
@@ -106,9 +108,9 @@ export function createProactiveChats(options: ProactiveChatsOptions) {
     if (!verdict.canStart) throw new ChatUnavailableError(verdict.why)
   }
 
-  /** Throws a ChatUnavailableError saying why unless a new chat can start now. */
-  const ready = async (): Promise<void> => {
-    await readyFor(await choose())
+  /** Throws a ChatUnavailableError saying why unless a new chat, or a task's with `task`, can start now. */
+  const ready = async (input: { task?: boolean } = {}): Promise<void> => {
+    await readyFor(await choose(input.task === true))
   }
 
   /** Names the chat in its agent and in CodexUI's list of names. */
@@ -160,7 +162,7 @@ export function createProactiveChats(options: ProactiveChatsOptions) {
    * deleted again.
    */
   const start = async (input: ProactiveChatStart): Promise<StartedChat> => {
-    const model = input.model?.trim() || await choose()
+    const model = input.model?.trim() || await choose(input.task === true)
     await readyFor(model)
     const agent = agentForModel(model)
     const effort = await effortFor(model, agent, input.effort)

@@ -5,6 +5,7 @@
  *   this many tokens, and never later than at 60% of its model's window (condenseSetPoint).
  * - mainModel, backupModels, coverPausedChannels: which model runs proactive work, and what takes
  *   over when it runs out of usage.
+ * - taskModel: the model new tasks' chats start on, when it isn't the main one.
  * - coverDailyCapUsd: what backups that charge per use may spend in a day covering paused channels.
  */
 export type ProactiveSettings = {
@@ -12,6 +13,8 @@ export type ProactiveSettings = {
   condenseAtTokens: number
   /** The model proactive work runs on; '' for each chat's own. */
   mainModel: string
+  /** The model new tasks' chats start on; '' for the main model. */
+  taskModel: string
   /** Models that take over, in order, when the main one runs out of usage. */
   backupModels: string[]
   /** Whether a backup model also answers channels paused at a usage limit. */
@@ -25,6 +28,7 @@ export type ProactiveSettings = {
 export const DEFAULT_PROACTIVE_SETTINGS: ProactiveSettings = {
   condenseAtTokens: 200_000,
   mainModel: '',
+  taskModel: '',
   backupModels: [],
   coverPausedChannels: false,
   coverDailyCapUsd: 2,

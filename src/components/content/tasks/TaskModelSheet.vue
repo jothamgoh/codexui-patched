@@ -2,7 +2,7 @@
   <OptionSheet
     :open="todo !== null"
     title="Move to another model"
-    model-value=""
+    :model-value="current"
     :options="choices"
     :disabled="busy"
     stay-open
@@ -11,7 +11,7 @@
   >
     <template #before>
       <div ref="topRef" class="task-model-top">
-        <p class="task-model-intro">A new chat on the model you pick carries on with what was said so far. This chat stays on the task as its earlier chat.</p>
+        <p class="task-model-intro">A new chat on the model you pick carries on with what was said so far. This chat stays on the task as its earlier chat.<template v-if="current"> It's on {{ labelOf(current) }} now.</template></p>
         <p v-if="busy" class="task-model-status" role="status">Moving to {{ labelOf(target) }}…</p>
         <p v-if="error" class="task-model-error" role="alert">{{ error }}</p>
         <button v-if="backup && !busy" type="button" class="task-model-backup" data-task-model-backup @click="void move(backup)">
@@ -25,6 +25,7 @@
 <script setup lang="ts">
 import { nextTick, ref, watch } from 'vue'
 import { TaskModelError, type TodoItem } from '../../../api/chatTasks'
+import { resumeThread } from '../../../api/codexGateway'
 import { useTaskModels } from '../../../composables/useTaskModels'
 import { useTodos } from '../../../composables/useTodos'
 import OptionSheet from '../chrome/OptionSheet.vue'
@@ -45,11 +46,21 @@ const busy = ref(false)
 const target = ref('')
 const error = ref('')
 const backup = ref<string | null>(null)
+/** The model the task's chat is on now: ticked in the list, and picking it again does nothing. */
+const current = ref('')
 
 watch(() => props.todo?.id, (id) => {
   error.value = ''
   backup.value = null
-  if (id) void load()
+  current.value = ''
+  if (!id) return
+  void load()
+  const threadId = props.todo?.threadId
+  if (threadId) {
+    void resumeThread(threadId)
+      .then((config) => { if (props.todo?.threadId === threadId) current.value = config.model })
+      .catch(() => { /* The list still works; only the tick is missing. */ })
+  }
 }, { immediate: true })
 
 watch(loadError, (problem) => { if (problem && props.todo) error.value = problem })

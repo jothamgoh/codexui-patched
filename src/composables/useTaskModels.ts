@@ -1,7 +1,7 @@
 import { computed, ref } from 'vue'
 import { getAvailableModelCatalog, getCodexUiRuntimeConfig } from '../api/codexGateway'
 import { modelChoices, type ModelChoice } from '../utils/modelChoices'
-import { defaultProactiveModel, taskStartModel } from '../utils/proactiveModelChoices'
+import { CLAUDE_DEFAULT_MODEL_ID, defaultProactiveModel, taskStartModel } from '../utils/proactiveModelChoices'
 import { useProactiveSettings } from './useProactiveSettings'
 
 /**
@@ -32,8 +32,9 @@ export function useTaskModels() {
     loadError,
     /** The model a new task starts on now, before any backup. */
     taskDefault: computed(() => taskStartModel(settings.value, defaultModelId.value)),
-    /** A model as the picker names it, or its id when the list doesn't have it. */
-    labelOf: (modelId: string): string => choices.value.find((choice) => choice.value === modelId)?.label ?? modelId,
+    /** A model as the picker names it; Claude's default, or its id, when the list doesn't have it. */
+    labelOf: (modelId: string): string => choices.value.find((choice) => choice.value === modelId)?.label
+      ?? (modelId === CLAUDE_DEFAULT_MODEL_ID ? 'Claude’s default model' : modelId),
     load: async (): Promise<void> => {
       await Promise.all([loadModels(), refresh()])
     },

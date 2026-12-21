@@ -3,7 +3,7 @@
     <Cpu class="model-field-icon" aria-hidden="true" />
     <span class="model-field-label">{{ label }}</span>
     <span class="model-field-value">
-      <span class="model-field-name">{{ choice?.label ?? (modelValue || 'Choose a model') }}</span>
+      <span class="model-field-name">{{ choice?.label ?? (valueLabel || modelValue || 'Choose a model') }}</span>
       <span v-if="choice?.group" class="model-field-group">{{ choice.group }}</span>
     </span>
     <ChevronRight class="model-field-chevron" aria-hidden="true" />
@@ -24,11 +24,13 @@ import OptionSheet from './OptionSheet.vue'
 const props = withDefaults(defineProps<{
   modelValue: string
   choices: ModelChoice[]
+  /** The model's name when the list doesn't have it, such as Claude's default before Claude lists its models. */
+  valueLabel?: string
   disabled?: boolean
   label?: string
   sheetTitle?: string
   ariaLabel?: string
-}>(), { disabled: false, label: 'Model', sheetTitle: 'Model', ariaLabel: 'Choose the model' })
+}>(), { valueLabel: '', disabled: false, label: 'Model', sheetTitle: 'Model', ariaLabel: 'Choose the model' })
 
 const emit = defineEmits<{ 'update:modelValue': [value: string] }>()
 

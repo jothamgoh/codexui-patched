@@ -1,7 +1,7 @@
 import { computed, onBeforeUnmount, ref, type Ref } from 'vue'
 import { TODOS_UPDATED_METHOD, listTodos, type TodoItem } from '../../../api/chatTasks'
 import { subscribeCodexInPageNotifications } from '../../../api/codexGateway'
-import { taskOfChat } from '../../../utils/inboxTasks'
+import { taskOfChat, taskOfEarlierChat } from '../../../utils/inboxTasks'
 import { daysFromNow, formatDay } from '../../../utils/relativeTime'
 
 /** Jo's to-dos as the chat needs them, loaded once and kept current by the server's broadcasts. */
@@ -43,8 +43,10 @@ export function useChatTodos(threadId: Ref<string>) {
 
   const chatTodo = computed(() => threadId.value ? todos.value.find((todo) => todo.threadId === threadId.value) ?? null : null)
   const ownTask = computed(() => taskOfChat(threadId.value, todos.value))
+  /** The task whose brief this chat opened with: its own, or the one that moved on from it to another model. */
+  const briefTask = computed(() => ownTask.value ?? taskOfEarlierChat(threadId.value, todos.value))
   const todoById = computed(() => new Map(todos.value.map((todo) => [todo.id, todo])))
-  return { chatTodo, ownTask, todoById }
+  return { chatTodo, ownTask, briefTask, todoById }
 }
 
 /** "Today", "Tomorrow", "Sun 13 Dec", or "Mon 13 Dec 2027" in another year. */

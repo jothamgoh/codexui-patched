@@ -10,18 +10,20 @@
     @update:model-value="void move($event)"
   >
     <template #before>
-      <p class="task-model-intro">A new chat on the model you pick carries on with what was said so far. This chat stays on the task as its earlier chat.</p>
+      <div ref="topRef" class="task-model-top">
+        <p class="task-model-intro">A new chat on the model you pick carries on with what was said so far. This chat stays on the task as its earlier chat.</p>
+        <p v-if="busy" class="task-model-status" role="status">Moving to {{ labelOf(target) }}…</p>
+        <p v-if="error" class="task-model-error" role="alert">{{ error }}</p>
+        <button v-if="backup && !busy" type="button" class="task-model-backup" data-task-model-backup @click="void move(backup)">
+          Move to {{ labelOf(backup) }}
+        </button>
+      </div>
     </template>
-    <p v-if="busy" class="task-model-status" role="status">Moving to {{ labelOf(target) }}…</p>
-    <p v-if="error" class="task-model-error" role="alert">{{ error }}</p>
-    <button v-if="backup && !busy" type="button" class="task-model-backup" data-task-model-backup @click="void move(backup)">
-      Move to {{ labelOf(backup) }}
-    </button>
   </OptionSheet>
 </template>
 
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { nextTick, ref, watch } from 'vue'
 import { TaskModelError, type TodoItem } from '../../../api/chatTasks'
 import { useTaskModels } from '../../../composables/useTaskModels'
 import { useTodos } from '../../../composables/useTodos'
@@ -52,6 +54,12 @@ watch(() => props.todo?.id, (id) => {
 
 watch(loadError, (problem) => { if (problem && props.todo) error.value = problem })
 
+/** Above the rows: a model picked low in the list still shows how its move goes. */
+const topRef = ref<HTMLElement | null>(null)
+watch([busy, error], ([moving, problem]) => {
+  if (moving || problem) void nextTick(() => topRef.value?.scrollIntoView({ block: 'nearest', behavior: 'smooth' }))
+})
+
 async function move(model: string): Promise<void> {
   const todo = props.todo
   if (!todo || busy.value || !model) return
@@ -72,8 +80,13 @@ async function move(model: string): Promise<void> {
 </script>
 
 <style scoped>
+.task-model-top {
+  margin-bottom: 14px;
+  scroll-margin-top: 80px;
+}
+
 .task-model-intro {
-  margin: 0 0 14px;
+  margin: 0;
   padding: 0 4px;
   color: var(--text-secondary);
   font-size: 15px;
@@ -82,7 +95,7 @@ async function move(model: string): Promise<void> {
 
 .task-model-status,
 .task-model-error {
-  margin: 14px 0 0;
+  margin: 10px 0 0;
   padding: 0 4px;
   font-size: 14px;
   line-height: 20px;

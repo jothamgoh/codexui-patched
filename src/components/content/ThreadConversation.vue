@@ -98,13 +98,13 @@
               @open-card="openInboxCard"
             />
             <ScheduledRunNote
-              v-else-if="message.id === briefMarkerId && ownTask"
+              v-else-if="message.id === briefMarkerId && briefTask"
               kind="brief"
               label="Task brief"
-              :detail="ownTask.text"
+              :detail="briefTask.text"
               :text="message.text"
               link-label="Open task"
-              @link="openTask(ownTask.id)"
+              @link="openTask(briefTask.id)"
             />
             <QuietLine v-else-if="quietNotes.has(message.id)" :text="quietNotes.get(message.id) ?? ''" />
             <article
@@ -1465,7 +1465,7 @@ const answeredApprovals = computed(() => {
     record.threadId === props.activeThreadId && !pendingKeys.has(record.key))
 })
 /** The to-do this chat was started from, the task whose own chat it is, and to-dos by id for the to-do tool's rows. */
-const { chatTodo, ownTask, todoById } = useChatTodos(toRef(props, 'activeThreadId'))
+const { chatTodo, ownTask, briefTask, todoById } = useChatTodos(toRef(props, 'activeThreadId'))
 /** The files this chat made or changed, for the cards under its replies and its file links. */
 const madeItems = ref<MadeItem[]>([])
 /** The turn still running, while one is. */
@@ -1509,7 +1509,7 @@ const conversation = computed(() => withoutSilentNoteReplies(ownTask.value
  * above, in the brief the page draws (briefAbove), so it leaves the feed; else as a "Task brief"
  * marker, or as its scheduled run's marker when a [Repeat] part leads it.
  */
-const brief = computed(() => taskBriefView(sourceMessages.value, { isTaskChat: ownTask.value !== null, briefAbove: props.briefAbove === true }))
+const brief = computed(() => taskBriefView(sourceMessages.value, { isTaskChat: briefTask.value !== null, briefAbove: props.briefAbove === true }))
 const briefMessage = computed(() => brief.value?.message ?? null)
 const briefMarkerId = computed(() => (brief.value?.shown === 'marker' ? brief.value.message.id : null))
 /**

@@ -14,7 +14,7 @@
           />
         </div>
         <FolderField v-model="cwd" :folders="folders" :home-directory="homeDirectory" :disabled="busy" aria-label="Choose where the chat starts" />
-        <ModelField :model-value="model" :choices="choices" :disabled="busy" sheet-title="Start on" aria-label="Choose the model the chat starts on" @update:model-value="pick" />
+        <ModelField :model-value="model" :choices="choices" :value-label="labelOf(model)" :disabled="busy" sheet-title="Start on" aria-label="Choose the model the chat starts on" @update:model-value="pick" />
       </div>
       <p v-if="error" class="start-error" role="alert">{{ error }}</p>
       <button v-if="backup" type="button" class="start-backup" :disabled="busy" data-start-backup @click="startOn(backup)">

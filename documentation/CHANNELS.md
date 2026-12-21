@@ -379,6 +379,15 @@ which says which model that is now, and up to 5 backups in order, never the
 main model or one twice. Each choice saves at once; a main model that was a
 backup leaves the backups in the same save.
 
+New tasks may start on a model of their own: "Tasks start on" is "Main model"
+until Jo picks any model there (`taskModel`, '' for the main model). Every new
+task chat starts on it, whether `todo_update start`, a page's Start or Start
+sheet, or a repeat's run in a new chat starts it, with the backups after it when
+it can't run (`task` in `ProactiveChatStart`); channels' chats stay on the main
+model. A model Jo picks for one task, as he starts it or moves it, is never
+switched for a backup: when it can't run now, he hears why and picks again,
+offered his first backup that can (`unavailable` in `proactiveChats.ts`).
+
 Whether a model can run now is what CodexUI already knows, never a test reply
 (`src/server/proactiveModels.ts`):
 
@@ -476,6 +485,47 @@ chats do not have them.
   waits while that chat replies, retries, and survives a restart. A done task
   is reopened first. A task nobody follows is followed from then on by the
   chat that messaged it.
+- A task's page's Start task opens the Start sheet (`StartTodoSheet.vue`): its
+  first message, which Jo can edit, the folder, and the model, which shows the
+  one tasks start on until he picks another. It starts through the same route,
+  with `{ todoId, message, cwd, model? }`, and the task is linked to its chat in
+  the start's own save.
+
+### Moving a task to another model
+
+A started task's ⋯ offers "Move to another model", for a task with a chat of its
+own that isn't done (`taskMoves.ts`). Jo picks any model the composer lists, on
+any agent. CodexUI starts a new chat on it in the task's folder, opened with a
+handover built as a channel's is (`buildHandover`): the task's brief as it stands
+now, the newest condensed version any of its chats holds, and the latest
+messages, sized to the new model, naming no provider. The new chat answers what
+still waits, as a backup covering a channel does, and otherwise replies only
+`NO_REPLY`; it shows the handover as one quiet line, "Picked up from this task’s
+earlier chat". The task points at the new chat in one save that keeps its line,
+its wait for review and who follows it, and the chat before stays as its
+earlier chat (`earlierChats` on the task).
+
+- **Always a new chat.** A move goes through the handover even between two models
+  of one agent, so it reads the same every time. To switch a chat's model in place,
+  within one agent, Jo uses the composer's picker in the task's chat.
+- **Never mid-reply.** A move is refused while the chat replies or runs background
+  work, while a question, permission or decision card from it waits on Jo, and on
+  a model that can't run now, each saying why for Jo to try again after. Mail for
+  the chat waits while it moves.
+- **The earlier chat stops acting for the task.** The follower and the lifecycle
+  follow the task's chat, so the earlier chat's replies send no `[Task]` notes and
+  change nothing on the task. Mail addressed to it (task notes, card answers,
+  messages) goes to the task's chat now, as a channel's goes to its chat on duty;
+  a Claude chat paused at a usage limit no longer goes on by itself.
+- **On screen.** The task's conversation shows a quiet "Earlier chat" line under
+  its brief, which opens the chat before to read. There the line says whose chat
+  it is, with "Back to the task", and what Jo types goes to the task's chat now.
+  Earlier chats stay out of Chats, their files stay in the task's Made list, and
+  deleting the task sends them to Archive with it.
+
+`npm run test:chat-tasks` covers the move (`tests/taskMoves.test.mjs`);
+`npm run test:channels` and `npm run test:proactive` cover which model a task
+starts on.
 
 A message names its sender on its first line, and the task's chat shows it
 apart from what the user typed there:
@@ -643,13 +693,16 @@ repository. A damaged file is reported and never overwritten.
 | `GET /codex-api/standing-rules` | `{ data: { rules, updatedAtIso } }` |
 | `PUT /codex-api/standing-rules` `{ rules }` | `{ data: { rules, updatedAtIso } }` |
 | `GET /codex-api/proactive-settings` | `{ data: ProactiveSettings }` |
-| `PUT /codex-api/proactive-settings` with any of `condenseAtTokens`, `mainModel`, `backupModels`, `coverPausedChannels`, `coverDailyCapUsd` | `{ data: ProactiveSettings }`, the other fields kept |
+| `PUT /codex-api/proactive-settings` with any of `condenseAtTokens`, `mainModel`, `taskModel`, `backupModels`, `coverPausedChannels`, `coverDailyCapUsd` | `{ data: ProactiveSettings }`, the other fields kept |
+| `POST /codex-api/todos/start` `{ todoId, message?, cwd?, model? }` or `{ text, … , model? }` | `{ data: { todo, todos, threadId } }`; a model that can't run answers 503 `{ error, unavailable: { model, backup } }` |
+| `POST /codex-api/todos/<id>/move` `{ model }` | `{ data: { todo, todos, threadId } }`; refused with 400, 404, 409 or 503 and `{ error }` |
 
 A save of the standing rules keeps each as one line, in the order given,
 leaving out empty ones and repeats in any case; it takes at most 20 rules of
 at most 300 characters (`src/types/standingRules.ts`). The proactive settings
 take a set point that is a whole number from 1,000 to 2,000,000 tokens, a main
-model name ('' for each chat's own), at most 5 backup model names, whether
+model name ('' for each chat's own), a task model name ('' for the main model),
+at most 5 backup model names, whether
 backups cover paused channels, and a daily cap from $0.50 to $100, to the cent;
 a value it can't take answers 400 with a plain sentence
 (`src/types/proactive.ts`).

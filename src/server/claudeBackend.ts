@@ -265,11 +265,29 @@ function defaultEffort(model: ModelInfo): EffortLevel | null {
   return levels[0] ?? null
 }
 
+/** The model a catalog row's description names: "Opus 5.6" from "Opus 5.6 · For complex work and everyday tasks". */
+function describedModel(model: ModelInfo): string | null {
+  return model.description.match(/(?:currently\s+)?((?:Fable|Opus|Sonnet|Haiku)\s+\d+(?:\.\d+)?(?:\s+\(1M context\))?)/iu)?.[1] ?? null
+}
+
 function modelDisplayName(model: ModelInfo): string {
-  const describedModel = model.description.match(/(?:currently\s+)?((?:Fable|Opus|Sonnet|Haiku)\s+\d+(?:\.\d+)?(?:\s+\(1M context\))?)/iu)?.[1]
-  if (model.value === 'default' && describedModel) return `Claude · Default (${describedModel})`
-  if (describedModel) return `Claude ${describedModel}`
+  const described = describedModel(model)
+  if (model.value === 'default' && described) return `Claude · Default (${described})`
+  if (described) return `Claude ${described}`
   return `Claude ${model.displayName}`
+}
+
+/**
+ * The model value a chat's Claude Code process starts with. Default runs the model its label
+ * names: Claude Code describes Default as "Opus 5.6" while `default` itself can still run Opus 5.5
+ * on some accounts, so Default starts the catalog row that names the same model.
+ */
+export function claudeModelValue(modelId: string, models: ModelInfo[]): string {
+  const value = toModelValue(modelId)
+  const defaultRow = value === 'default' ? models.find((model) => model.value === 'default') : undefined
+  const named = defaultRow ? describedModel(defaultRow) : null
+  if (!named) return value
+  return models.find((model) => model.value !== 'default' && modelDisplayName(model) === `Claude ${named}`)?.value ?? value
 }
 
 export function runtimeModel(model: ModelInfo): Record<string, unknown> {
@@ -431,6 +449,8 @@ type StoredThread = {
   limitWait?: { sinceMs: number; transcriptMtimeMs: number; accountNumber?: number | null; retryAtMs?: number } | null
   /** A name given before Claude wrote the transcript; the chat's first process starts with it. */
   title?: string
+  /** The model that wrote the latest reply, as the API names it, and the model choice it ran under. */
+  replyModel?: { model: string; chosen: string }
 }
 
 type StoreFile = { threads: Record<string, StoredThread> }
@@ -905,6 +925,10 @@ type SessionRunner = {
   contextWindow: number | null
   /** The model writing the chat's replies, as the API names it. */
   model: string
+  /** The chat's model choice this process runs, as CodexUI names it ("claude-default"). */
+  chosenModel: string
+  /** The reply model this process last saved for the chat; '' until its first reply. */
+  savedReplyModel: string
   /** Live background work (shell commands, subagents) that outlives a turn. */
   backgroundTasks: ClaudeBackgroundTask[]
   /** When a ScheduleWakeup call resumes the chat; the process must outlive it. */
@@ -2049,6 +2073,7 @@ export class ClaudeBackend {
           last: toCodexUsage(last),
           modelContextWindow: contextWindowFor(stored?.contextWindow, last),
         },
+        ...(stored?.replyModel ? { replyModel: stored.replyModel } : {}),
       })
     } catch {
       // Usage is informational.
@@ -2435,7 +2460,8 @@ export class ClaudeBackend {
     const computerUseMcp = computerUse?.server ?? null
     const computerUseApproval = Boolean(computerUseMcp) && claudeComputerUseNeedsApproval()
     const runtime = await this.readRuntime().catch(() => null)
-    const modelInfo = runtime?.models.find((model) => model.value === toModelValue(stored.model))
+    const modelValue = claudeModelValue(stored.model, runtime?.models ?? [])
+    const modelInfo = runtime?.models.find((model) => model.value === modelValue)
     const transcriptPath = await this.findTranscriptPath(sessionId, cwd)
     const exists = Boolean(transcriptPath)
     if (transcriptPath && this.tools.length > 0) await this.forgetKeptHostTools(sessionId, transcriptPath)
@@ -2457,6 +2483,8 @@ export class ClaudeBackend {
       lastUsage: history?.lastUsage ?? null,
       contextWindow: stored.contextWindow ?? null,
       model: history?.model ?? '',
+      chosenModel: stored.model,
+      savedReplyModel: '',
       backgroundTasks: [],
       wakeAtMs: null,
       closed: false,
@@ -2508,7 +2536,7 @@ export class ClaudeBackend {
 
     const options: Options = {
       ...this.baseOptions(cwd),
-      model: toModelValue(stored.model),
+      model: modelValue,
       ...(stored.effort ? { effort: stored.effort } : {}),
       ...(exists ? { resume: sessionId } : { sessionId }),
       ...(exists && stored.rewindAt ? { resumeSessionAt: stored.rewindAt } : {}),
@@ -3068,7 +3096,7 @@ export class ClaudeBackend {
       const turn = this.turnFor(runner)
       const itemParams = (item: ThreadItem) => ({ threadId: turn.threadId, turnId: turn.turnId, item })
       const messageId = message.message.id
-      if (message.message.model && message.message.model !== '<synthetic>') runner.model = message.message.model
+      if (message.message.model && message.message.model !== '<synthetic>') this.noteReplyModel(runner, message.message.model)
       const usage = readApiUsage(message.message.usage)
       if (usage) this.publishLiveUsage(runner, turn, usage, messageId)
       for (const block of message.message.content) {
@@ -3186,7 +3214,16 @@ export class ClaudeBackend {
         last: toCodexUsage(runner.lastUsage),
         modelContextWindow: contextWindowFor(runner.contextWindow, runner.lastUsage),
       },
+      ...(runner.savedReplyModel ? { replyModel: { model: runner.savedReplyModel, chosen: runner.chosenModel } } : {}),
     })
+  }
+
+  /** Records the model that wrote a reply, so the composer names the model that answers, not only the one picked. */
+  private noteReplyModel(runner: SessionRunner, model: string): void {
+    runner.model = model
+    if (runner.savedReplyModel === model) return
+    runner.savedReplyModel = model
+    void this.store.update(runner.sessionId, { replyModel: { model, chosen: runner.chosenModel } })
   }
 
   private async interrupt(threadId: string) {

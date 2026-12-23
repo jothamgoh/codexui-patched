@@ -33,7 +33,7 @@ async function loadModule(relativePath) {
   return import(pathToFileURL(outfile).href)
 }
 
-const { ClaudeBackend, findTranscriptSnippet, forgetKeptToolDefinitions, isClaudeModelId, normalizeClaudeUsage, readTranscriptRange, runtimeModel } = await loadModule('../src/server/claudeBackend.ts')
+const { ClaudeBackend, claudeModelValue, findTranscriptSnippet, forgetKeptToolDefinitions, isClaudeModelId, normalizeClaudeUsage, readTranscriptRange, runtimeModel } = await loadModule('../src/server/claudeBackend.ts')
 const { BackendRouter } = await loadModule('../src/server/backendRouter.ts')
 const transcript = await loadModule('../src/server/claudeTranscript.ts')
 const { startClaudeProcessHost, spawnThroughHost } = await loadModule('../src/server/claudeProcessHost.ts')
@@ -626,6 +626,52 @@ test('turns Claude runtime metadata into actual model labels and effort limits',
   assert.equal(model.defaultReasoningEffort, 'high')
 })
 
+// Rows recorded from Claude Code 2.1.354 on an account whose `default` still ran Opus 5.5.
+const recordedCatalog = [
+  { value: 'default', displayName: 'Default (recommended)', description: 'Opus 5.6 · For complex work and everyday tasks' },
+  { value: 'opus', displayName: 'Opus 5.6', description: 'For complex work and everyday tasks' },
+  { value: 'claude-opus-5-5', displayName: 'Opus 5.5', description: 'For complex work and everyday tasks' },
+  { value: 'sonnet', displayName: 'Sonnet 5.6', description: 'Most efficient for simpler tasks' },
+]
+
+test('Default runs the model its label names, and other choices run as picked', () => {
+  assert.equal(runtimeModel(recordedCatalog[0]).displayName, 'Claude · Default (Opus 5.6)')
+  assert.equal(claudeModelValue('claude-default', recordedCatalog), 'opus')
+  assert.equal(claudeModelValue('claude-model:claude-opus-5-5', recordedCatalog), 'claude-opus-5-5')
+  assert.equal(claudeModelValue('claude-sonnet', recordedCatalog), 'sonnet')
+  assert.equal(claudeModelValue('claude-default', []), 'default', 'without a catalog Claude Code picks')
+  assert.equal(claudeModelValue('claude-default', [recordedCatalog[0]]), 'default', 'no row names the described model')
+})
+
+test('a Default chat starts Claude Code on the model Default names', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'codexui-claude-default-'))
+  const sessionId = '11111111-2222-3333-4444-555555555559'
+  const backend = new ClaudeBackend(join(directory, 'threads.json'), { accountSwitcherPath: null, claudeConfigDir: directory })
+  backend.readRuntime = async () => ({ connected: true, account: {}, models: recordedCatalog })
+  const started = []
+  backend.sdk = async () => ({
+    query: ({ options }) => {
+      started.push(options.model)
+      let release
+      const closed = new Promise((resolve) => { release = resolve })
+      return { async *[Symbol.asyncIterator]() { await closed }, close: () => release(), interrupt: async () => {} }
+    },
+  })
+  try {
+    await backend.createRunner(
+      `claude-${sessionId}`,
+      sessionId,
+      { cwd: directory, model: 'claude-default', effort: null, createdAtMs: Date.now() },
+      directory,
+      `claude-default||${directory}`,
+    )
+    assert.deepEqual(started, ['opus'])
+  } finally {
+    backend.dispose()
+    await rm(directory, { recursive: true, force: true })
+  }
+})
+
 test('normalizes current Claude usage windows', () => {
   const usage = normalizeClaudeUsage({
     limits: [
@@ -730,6 +776,35 @@ test('measures the context meter against the chat model, not the helper model Cl
     backend.beginTurn(runner, 'turn-2', directory, null)
     backend.handleMessage(runner, opusReply('msg_2', 160_000))
     assert.equal(meters.at(-1).modelContextWindow, 1_000_000)
+  })
+})
+
+test('names the model that wrote the reply, with the choice it ran under, live and on reopening', async () => {
+  await withMeteredRunner(async ({ backend, runner, sessionId, directory }) => {
+    const updates = []
+    const unsubscribe = backend.onNotification(({ method, params }) => {
+      if (method === 'thread/tokenUsage/updated') updates.push(params.replyModel)
+    })
+    try {
+      await backend.store.update(sessionId, { cwd: directory, model: 'claude-default', effort: null, createdAtMs: Date.now() })
+      backend.beginTurn(runner, 'turn-1', directory, null)
+      backend.handleMessage(runner, opusReply('msg_1', 50_000))
+      assert.deepEqual(updates.at(-1), { model: 'claude-opus-5-5', chosen: 'claude-default' })
+      const saved = async () => JSON.parse(await readFile(join(directory, 'threads.json'), 'utf8').catch(() => '{}')).threads?.[sessionId]?.replyModel
+      for (let attempt = 0; attempt < 50 && await saved() === undefined; attempt += 1) await new Promise((resolve) => setTimeout(resolve, 10))
+      assert.deepEqual(await saved(), { model: 'claude-opus-5-5', chosen: 'claude-default' })
+
+      const lines = [
+        { type: 'user', uuid: 'u1', parentUuid: null, sessionId, timestamp: '2026-12-23T05:32:00.000Z', message: { role: 'user', content: 'hi' } },
+        { type: 'assistant', uuid: 'a1', parentUuid: 'u1', sessionId, timestamp: '2026-12-23T05:32:05.000Z', message: { ...opusReply('msg_1', 50_000).message, content: [{ type: 'text', text: 'hello' }] } },
+      ]
+      backend.readTranscript = async () => ({ chain: transcript.resolveMainChain(lines.map((line) => transcript.parseTranscriptLine(JSON.stringify(line)))) })
+      updates.length = 0
+      await backend.publishTranscriptUsage(sessionId, await backend.store.get(sessionId))
+      assert.deepEqual(updates, [{ model: 'claude-opus-5-5', chosen: 'claude-default' }], 'a reopened chat names it before the next reply')
+    } finally {
+      unsubscribe()
+    }
   })
 })
 

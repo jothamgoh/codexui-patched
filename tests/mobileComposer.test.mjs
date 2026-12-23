@@ -58,6 +58,7 @@ const {
   usageWarning,
   composerPlaceholder,
   displayFolderPath,
+  repliedModelLabel,
   shortModelLabel,
   skillDisplayName,
 } = phoneChromeModule
@@ -68,6 +69,16 @@ test('the phone model chip drops the provider and the default wrapper from model
   assert.equal(shortModelLabel('Claude Opus 5 (1M context)'), 'Opus 5 (1M context)')
   assert.equal(shortModelLabel('GPT-6-Luna'), 'GPT-6-Luna')
   assert.equal(shortModelLabel('  Claude  '), 'Claude')
+})
+
+test('the model chip names the model that answered while the chat stays on the choice it ran under', () => {
+  const reply = { model: 'claude-opus-5-5', chosen: 'claude-default' }
+  assert.equal(shortModelLabel(repliedModelLabel(reply, 'claude-default')), 'Opus 5.5')
+  assert.equal(repliedModelLabel(reply, 'claude-opus'), '', 'a newly picked model shows until its first reply')
+  assert.equal(repliedModelLabel({ model: 'claude-haiku-4-5-20251001', chosen: 'x' }, 'x'), 'Claude Haiku 4.5')
+  assert.equal(repliedModelLabel({ model: 'claude-sonnet-5', chosen: 'x' }, 'x'), 'Claude Sonnet 5')
+  assert.equal(repliedModelLabel({ model: 'gpt-6-luna', chosen: 'x' }, 'x'), '')
+  assert.equal(repliedModelLabel(null, 'claude-default'), '')
 })
 
 test("a wide screen gives a channel's or a task's chat Duet's calm pill, without the Skills chip or the @ hint; other chats keep the card", () => {

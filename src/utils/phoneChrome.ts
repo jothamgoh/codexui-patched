@@ -19,6 +19,22 @@ export function shortModelLabel(label: string): string {
   return (insideDefault ?? withoutProvider).trim() || trimmed
 }
 
+/** The model that wrote a chat's latest reply, as the API names it, and the model choice it ran under. */
+export type ReplyModel = { model: string; chosen: string }
+
+/**
+ * The model chip's name for the model that actually answered, "Claude Opus 5.5" from
+ * `claude-opus-5-5`, while the chat is still on the choice that reply ran under. '' when it isn't,
+ * or when the name isn't a Claude model's, so the chip names the picked model instead.
+ */
+export function repliedModelLabel(reply: ReplyModel | null | undefined, selectedModel: string): string {
+  if (!reply || reply.chosen !== selectedModel) return ''
+  const match = /^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?$/u.exec(reply.model)
+  if (!match) return ''
+  const [, family, major, minor] = match
+  return `Claude ${family.charAt(0).toUpperCase()}${family.slice(1)} ${minor ? `${major}.${minor}` : major}`
+}
+
 /** Each effort as the composer's picker names it, in the picker's order: "Extra high" for xhigh. */
 export const REASONING_EFFORT_LABELS: Record<ReasoningEffort, string> = {
   none: 'None',

@@ -4,6 +4,7 @@
       v-if="isPhone && settingsLayout.chips && (modelChoiceOptions.length > 0 || effortChoiceOptions.length > 0 || contextUsageChip || costText)"
       :model-options="modelChoiceOptions"
       :selected-model="selectedModel"
+      :selected-model-label="selectedModelLabel"
       :model-disabled="modelPickerDisabled"
       :effort-options="effortChoiceOptions"
       :selected-effort="selectedReasoningEffort"
@@ -596,6 +597,7 @@
       v-model:open="isModelSheetOpen"
       :model-options="modelChoiceOptions"
       :selected-model="selectedModel"
+      :selected-model-label="selectedModelLabel"
       :model-disabled="modelPickerDisabled"
       :effort-options="effortChoiceOptions"
       :selected-effort="selectedReasoningEffort"
@@ -647,7 +649,7 @@ import { useComposerDraftStore } from '../../stores/composerDrafts'
 import { effortTitle, type ChatProvider } from '../../utils/chatProvider'
 import { formatCostUsd } from '../../utils/chatCost'
 import { modelChoices } from '../../utils/modelChoices'
-import { composerActions, composerLook, composerPlaceholder, composerSettingsLayout, contextNote, REASONING_EFFORT_LABELS, shortModelLabel } from '../../utils/phoneChrome'
+import { composerActions, composerLook, composerPlaceholder, composerSettingsLayout, contextNote, REASONING_EFFORT_LABELS, repliedModelLabel, shortModelLabel, type ReplyModel } from '../../utils/phoneChrome'
 import { shouldSubmitComposerWithCommandEnter } from '../../utils/composerKeyboard'
 import { SHORTCUT_PLATFORM } from '../../utils/shortcutKeys'
 import { settleComposerFocusAfterSubmit } from '../../utils/mobileComposerFocus'
@@ -704,6 +706,8 @@ const props = defineProps<{
   threadTokenUsage?: UiThreadTokenUsage | null
   /** An OpenCode chat's spend so far in US dollars, shown beside the context ring; null elsewhere. */
   costUsd?: number | null
+  /** The model that wrote the chat's latest reply, which the model chip names over the picked one. */
+  replyModel?: ReplyModel | null
   showContextUsage?: boolean
   goal?: UiThreadGoal | null
   isTurnInProgress?: boolean
@@ -957,9 +961,12 @@ const isStacked = computed(() => !usesPill.value || hasInlineItems.value || draf
 /** The field's text width in the pill, measured while it shows, for deciding when the text fits it again. */
 let pillFieldWidth = 0
 let measureContext: CanvasRenderingContext2D | null = null
+/** The chosen model's name, or the model that actually answered under that choice. */
+const selectedModelLabel = computed(() => repliedModelLabel(props.replyModel, props.selectedModel)
+  || modelChoiceOptions.value.find((option) => option.value === props.selectedModel)?.label
+  || '')
 /** "Opus 5.5" for the model chip; the menu keeps each model's full name. */
-const selectedModelChipLabel = computed(() =>
-  shortModelLabel(modelChoiceOptions.value.find((option) => option.value === props.selectedModel)?.label || 'Model'))
+const selectedModelChipLabel = computed(() => shortModelLabel(selectedModelLabel.value || 'Model'))
 const sendButtonLabel = computed(() => pendingDictationSend.value ? 'Transcribing and sending…'
   : dictationState.value !== 'idle' ? 'Transcribe and send'
   : props.isTurnInProgress ? 'Send while it replies' : 'Send message')
@@ -1145,7 +1152,7 @@ const settingsLayout = computed(() => composerSettingsLayout({
 const settingsEntry = computed<ComposerSettingsEntry | null>(() => {
   if (settingsLayout.value.chips) return null
   if (modelChoiceOptions.value.length === 0 && effortChoiceOptions.value.length === 0) return null
-  const modelLabel = modelChoiceOptions.value.find((option) => option.value === props.selectedModel)?.label ?? ''
+  const modelLabel = selectedModelLabel.value
   const effortLabel = effortChoiceOptions.value.find((option) => option.value === props.selectedReasoningEffort)?.label ?? ''
   const usage = contextUsage.value
   const tone = contextUsageChip.value?.tone

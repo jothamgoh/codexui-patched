@@ -76,6 +76,8 @@ export type ComposerContextUsage = {
 const props = defineProps<{
   modelOptions: SheetOption[]
   selectedModel: string
+  /** The chip's name for the model when it isn't the picked option's, such as the model that answered. */
+  selectedModelLabel?: string
   modelDisabled?: boolean
   effortOptions: SheetOption[]
   selectedEffort: string
@@ -94,8 +96,8 @@ const emit = defineEmits<{
 const modelSheetOpen = ref(false)
 const effortSheetOpen = ref(false)
 
-const selectedModelLabel = computed(() =>
-  props.modelOptions.find((option) => option.value === props.selectedModel)?.label || 'Model')
+const selectedModelLabel = computed(() => props.selectedModelLabel
+  || props.modelOptions.find((option) => option.value === props.selectedModel)?.label || 'Model')
 const selectedEffortLabel = computed(() =>
   props.effortOptions.find((option) => option.value === props.selectedEffort)?.label || props.effortTitle)
 </script>

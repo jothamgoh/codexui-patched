@@ -89,6 +89,7 @@ import {
 import { compactNotificationText, failedReplyTitle, REPLY_FAILED_TEXT, REPLY_FINISHED_TEXT } from '../utils/notificationText'
 import { plainErrorText } from '../utils/plainErrors'
 import type { CodexThreadAudience } from '../utils/codexThreadSource'
+import type { ReplyModel } from '../utils/phoneChrome'
 import { MAX_THREAD_REFERENCE_COUNT } from '../utils/threadReferences'
 import {
   OPEN_CHAT_CONTEXT_KEY, THREAD_MESSAGES_KEY, insertTurnSummaryMessages, readCodexPlanUpdate, sortMessagesByOrder,
@@ -1314,6 +1315,8 @@ export function useDesktopState() {
   const limitContinuationByThreadId = ref<Record<string, true>>({})
   /** OpenCode chats' spend so far, from their pages and token-usage updates. */
   const costUsdByThreadId = ref<Record<string, number>>({})
+  /** The model that wrote each Claude chat's latest reply, from its token-usage updates. */
+  const replyModelByThreadId = ref<Record<string, ReplyModel>>({})
   const activeTurnIdByThreadId = ref<Record<string, string>>(persistedRuntimeState.activeTurnIdByThreadId)
   const pendingServerRequestsByThreadId = ref<Record<string, UiServerRequest[]>>({})
 
@@ -1804,6 +1807,15 @@ export function useDesktopState() {
     const next = latestCostUsd(costUsdByThreadId.value[threadId], costUsd)
     if (next === null || costUsdByThreadId.value[threadId] === next) return
     costUsdByThreadId.value = { ...costUsdByThreadId.value, [threadId]: next }
+  }
+
+  function setReplyModelForThread(threadId: string, value: unknown): void {
+    const record = asRecord(value)
+    const model = readString(record?.model)
+    const chosen = readString(record?.chosen)
+    const current = replyModelByThreadId.value[threadId]
+    if (!model || !chosen || (current?.model === model && current.chosen === chosen)) return
+    replyModelByThreadId.value = { ...replyModelByThreadId.value, [threadId]: { model, chosen } }
   }
 
   function applyPageThreadSource(threadId: string, page: ThreadMessagePage): void {
@@ -3789,6 +3801,7 @@ export function useDesktopState() {
       }
       const costUsd = params?.costUsd
       if (threadId && typeof costUsd === 'number' && Number.isFinite(costUsd)) setCostUsdForThread(threadId, costUsd)
+      if (threadId) setReplyModelForThread(threadId, params?.replyModel)
     }
 
     if (notification.method === 'thread/backgroundTasks/updated') {
@@ -5505,6 +5518,9 @@ export function useDesktopState() {
     return latestCostUsd(selectedThread.value?.costUsd, costUsdByThreadId.value[threadId])
   })
 
+  /** The model that wrote the open Claude chat's latest reply; null until a reply names it. */
+  const selectedThreadReplyModel = computed<ReplyModel | null>(() => replyModelByThreadId.value[selectedThreadId.value] ?? null)
+
   async function continueSelectedThreadAfterLimit(): Promise<void> {
     await sendMessageToSelectedThread(LIMIT_CONTINUE_TEXT)
   }
@@ -5574,6 +5590,7 @@ export function useDesktopState() {
     selectedThreadGoal,
     selectedThreadTokenUsage,
     selectedThreadCostUsd,
+    selectedThreadReplyModel,
     selectedThreadScrollState,
     selectedThreadServerRequests,
     pendingServerRequests,

@@ -60,6 +60,8 @@ const props = defineProps<{
   open: boolean
   modelOptions: SheetOption[]
   selectedModel: string
+  /** The row's name for the model when it isn't the picked option's, such as the model that answered. */
+  selectedModelLabel?: string
   modelDisabled?: boolean
   effortOptions: SheetOption[]
   selectedEffort: string
@@ -77,8 +79,8 @@ const modelPickerOpen = ref(false)
 const effortPickerOpen = ref(false)
 
 // Without a choice, the chat runs on Claude's default.
-const modelLabel = computed(() =>
-  props.modelOptions.find((option) => option.value === props.selectedModel)?.label || 'Default')
+const modelLabel = computed(() => props.selectedModelLabel
+  || props.modelOptions.find((option) => option.value === props.selectedModel)?.label || 'Default')
 const effortLabel = computed(() =>
   props.effortOptions.find((option) => option.value === props.selectedEffort)?.label || 'Default')
 

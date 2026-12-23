@@ -517,6 +517,7 @@
                   :threads="composerThreadMentions"
                   :thread-token-usage="composerThreadTokenUsage"
                   :cost-usd="composerCostUsd"
+                  :reply-model="composerReplyModel"
                   :show-context-usage="true"
                   :goal="selectedThreadGoal"
                   :turn-activity-label="composerTurnActivityLabel"
@@ -763,6 +764,7 @@ const {
   selectedThreadGoal,
   selectedThreadTokenUsage,
   selectedThreadCostUsd,
+  selectedThreadReplyModel,
   selectedThreadScrollState,
   selectedThreadServerRequests,
   pendingServerRequests,
@@ -1549,6 +1551,7 @@ const composerThreadContextId = computed(() => (isNewChatRoute.value ? '__new-th
 const composerBackgroundTasks = computed(() => (isNewChatRoute.value ? [] : selectedThreadBackgroundTasks.value))
 const composerThreadTokenUsage = computed(() => (isNewChatRoute.value ? null : selectedThreadTokenUsage.value))
 const composerCostUsd = computed(() => (isNewChatRoute.value ? null : selectedThreadCostUsd.value))
+const composerReplyModel = computed(() => (isNewChatRoute.value ? null : selectedThreadReplyModel.value))
 const composerCwd = computed(() => {
   if (isNewChatRoute.value) return newThreadCwd.value.trim()
   return selectedThread.value?.cwd?.trim() ?? ''

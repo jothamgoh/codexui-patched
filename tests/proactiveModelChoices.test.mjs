@@ -17,7 +17,7 @@ async function loadModule(path) {
 
 const { modelChoices } = await loadModule('../src/utils/modelChoices.ts')
 const {
-  backupChoices, defaultModelLine, defaultProactiveModel, mainModelLine, mainModelOptions, mainModelPatch, modelRow, moveBackup, taskModelOptions, taskStartModel,
+  backupChoices, defaultModelLine, defaultProactiveModel, effortChoices, effortOnModel, effortPatch, effortWords, mainModelLine, mainModelOptions, mainModelPatch, modelRow, moveBackup, taskModelOptions, taskStartEffort, taskStartModel,
 } = await loadModule('../src/utils/proactiveModelChoices.ts')
 
 const model = (id, label, provider, extra = {}) => ({ id, label, description: '', provider, providerName: '', ...extra })
@@ -107,4 +107,34 @@ test('a saved model reads by its name and who runs it, or by its id once the lis
   assert.deepEqual(modelRow(FLASH.id, [], false), { title: FLASH.id, line: '' }, 'nothing is said while the list loads')
   const onlyDeepSeek = modelChoices([FLASH.id], [FLASH])
   assert.deepEqual(modelRow(FLASH.id, onlyDeepSeek, true), { title: 'DeepSeek Flash', line: 'DeepSeek' }, 'with one group, its description says who runs it')
+})
+
+const EFFORTS = [
+  { id: 'claude-default', reasoningEfforts: ['low', 'medium', 'high', 'xhigh', 'max'] },
+  { id: FLASH.id, reasoningEfforts: ['none', 'low', 'high', 'max'] },
+  { id: 'claude-haiku', reasoningEfforts: [] },
+]
+
+test('an effort is offered and shown only where the model takes it; otherwise the chat starts at the model’s default', () => {
+  assert.deepEqual(effortChoices(['low', 'xhigh']).map((row) => [row.value, row.label]), [['low', 'Low'], ['xhigh', 'Extra high']])
+  assert.equal(effortWords(effortOnModel('xhigh', 'claude-default', EFFORTS)), 'Extra high')
+  assert.equal(effortWords(effortOnModel('xhigh', FLASH.id, EFFORTS)), 'Model’s default')
+  assert.equal(effortOnModel('high', 'claude-haiku', EFFORTS), '')
+})
+
+test("a new task starts at the tasks' effort, else the main model's, else CodexUI's default", () => {
+  assert.equal(taskStartEffort({ mainEffort: 'max', taskEffort: 'low' }, 'high'), 'low')
+  assert.equal(taskStartEffort({ mainEffort: 'max', taskEffort: '' }, 'high'), 'max')
+  assert.equal(taskStartEffort({ mainEffort: '', taskEffort: '' }, 'high'), 'high')
+  assert.equal(taskStartEffort(null, 'high'), 'high', 'before the settings load')
+})
+
+test('picking a model clears a saved effort it does not take, and only then', () => {
+  const saved = { mainModel: '', taskModel: '', mainEffort: 'xhigh', taskEffort: 'medium' }
+  const after = (change, from = saved) => effortPatch(change, from, 'claude-default', EFFORTS)
+  assert.deepEqual(after({ mainModel: FLASH.id }), { mainEffort: '', taskEffort: '' }, 'tasks run on the main model too')
+  assert.deepEqual(after({ mainModel: FLASH.id }, { ...saved, taskModel: 'claude-default' }), { mainEffort: '' }, 'tasks on a model of their own keep theirs')
+  assert.deepEqual(after({ taskModel: FLASH.id }), { taskEffort: '' })
+  assert.deepEqual(after({ taskModel: FLASH.id }, { ...saved, taskEffort: 'high' }), {})
+  assert.deepEqual(after({ mainModel: 'gone-model' }), {}, 'a model not in the list says nothing about its efforts')
 })

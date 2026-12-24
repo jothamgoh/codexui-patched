@@ -13,9 +13,10 @@ import { isOpenCodeModelId, OPENCODE_LIMIT_MEMORY_MS, parseModelId, type OpenCod
 
 /**
  * Jo's choice: the main model, '' for the default new chats had before he picked one, the model
- * tasks start on ('' or left out for the main one), and the backups in order.
+ * tasks start on ('' or left out for the main one), and the backups in order. Each effort is what new
+ * chats start at: '' or left out, tasks take the main one, and the main one is CodexUI's default.
  */
-export type ProactiveModelSettings = { mainModel: string; taskModel?: string; backupModels: string[] }
+export type ProactiveModelSettings = { mainModel: string; taskModel?: string; mainEffort?: string; taskEffort?: string; backupModels: string[] }
 
 /**
  * Whether an agent can take a new chat on a model now. `canStart: false` says why it can't start one

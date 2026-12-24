@@ -3,6 +3,7 @@ import { TODOS_UPDATED_METHOD, type TodoComment, type TodoItem } from '../api/ch
 import { EVERYTHING_CHANNEL_ID } from '../types/channels'
 import { agentNameForThreadId } from '../utils/chatProvider'
 import { stepKey, tickedSteps } from '../utils/taskSteps'
+import { readReasoningEffort } from './chatMailbox'
 import { unavailableWords, type ModelUnavailable } from './proactiveChats'
 import { duplicateKey, parseNewTodo, parseTodoPatch, TodoInputError, type NewTodo, type TodoStore, type TodoStorePatch } from './todoStore'
 import { TaskMoveRefusal, type TaskMoves } from './taskMoves'
@@ -159,7 +160,8 @@ export function createChatTaskRoutes(options: ChatTaskRouteOptions) {
    * dueAtIso?, channelId? }` adds one in their words and starts it, as Duet's Tasks composer does.
    * Its chat runs in the task's folder, else its channel's, and no chat follows it. The Start sheet
    * adds what Jo set there: `message`, the first message as he edited it; `cwd`, the folder; and
-   * `model`, one the agents list, which must be able to run now: it is never switched for a backup.
+   * `model`, one the agents list, which must be able to run now: it is never switched for a backup;
+   * and `effort`, in place of the one tasks start at.
    * Answers `{ data: { todo, todos, threadId } }`, or `{ error }` in words the page shows, with
    * `unavailable: { model, backup }` when the model picked can't run now.
    */
@@ -168,6 +170,9 @@ export function createChatTaskRoutes(options: ChatTaskRouteOptions) {
     const model = optionalWords(body, 'model', 'a model’s name')
     const message = optionalWords(body, 'message', 'the first message’s words')
     const pickedFolder = optionalWords(body, 'cwd', 'a folder’s full path')
+    const askedEffort = optionalWords(body, 'effort', 'an effort, such as "high"')
+    const effort = askedEffort ? readReasoningEffort(askedEffort) : null
+    if (askedEffort && !effort) return { status: 400, payload: { error: 'effort must be an effort, such as "high".' } }
     if (model && !(await starts.modelListed(model))) return { status: 400, payload: { error: 'That model isn’t in the model list now. Pick another.' } }
     const todoId = typeof asRecord(body)?.todoId === 'string' ? (asRecord(body)?.todoId as string).trim() : ''
     const current = await todos.list()
@@ -214,6 +219,7 @@ export function createChatTaskRoutes(options: ChatTaskRouteOptions) {
         cwd,
         ...('create' in target ? { retitle: true } : {}),
         ...(model ? { model } : {}),
+        ...(effort ? { effort } : {}),
         ...(message ? { message } : {}),
       })
       const list = await todos.list()

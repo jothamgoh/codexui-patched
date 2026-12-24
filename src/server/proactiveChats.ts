@@ -46,7 +46,7 @@ export type ProactiveChatStart = {
   channel?: ChannelChatSetup
   /** This model instead of the one chosen now, as a channel's next chapter keeps its model. */
   model?: string
-  /** A task's chat: it starts on the model tasks start on (taskModel), else on the main one, backups after. */
+  /** A task's chat: it starts on the model and at the effort tasks start on (taskModel, taskEffort), else on the main ones, backups after. */
   task?: boolean
 }
 
@@ -107,12 +107,13 @@ export function createProactiveChats(options: ProactiveChatsOptions) {
     return verdict.canStart && await verdict.hasRoom()
   }
 
+  const readSettings = (): Promise<ProactiveModelSettings> => options.settings().catch((error: unknown) => {
+    console.warn('[proactive-chats] Could not read the main and backup models; using the default:', errorMessage(error))
+    return NO_SETTINGS
+  })
+
   /** The model a new chat starts on now: a task's on the model tasks start on, when Jo picked one. */
-  const choose = async (task: boolean): Promise<string> => {
-    const settings = await options.settings().catch((error: unknown) => {
-      console.warn('[proactive-chats] Could not read the main and backup models; using the default:', errorMessage(error))
-      return NO_SETTINGS
-    })
+  const choose = async (task: boolean, settings: ProactiveModelSettings): Promise<string> => {
     const mainModel = (task ? settings.taskModel?.trim() : '') || settings.mainModel.trim() || defaults().model
     return chooseProactiveModel({ mainModel, backupModels: settings.backupModels }, canRun)
   }
@@ -125,7 +126,7 @@ export function createProactiveChats(options: ProactiveChatsOptions) {
 
   /** Throws a ChatUnavailableError saying why unless a new chat, or a task's with `task`, can start now. */
   const ready = async (input: { task?: boolean } = {}): Promise<void> => {
-    await readyFor(await choose(input.task === true))
+    await readyFor(await choose(input.task === true, await readSettings()))
   }
 
   /**
@@ -153,11 +154,12 @@ export function createProactiveChats(options: ProactiveChatsOptions) {
   }
 
   /**
-   * The effort a new chat starts at: the one asked for, else the default. Claude takes it as it
-   * always did; another agent only an effort its model lists, else its own default.
+   * The effort a new chat starts at: the one asked for, else the one Jo picked (a task's own first),
+   * else the default. Claude takes it as it always did, falling back to the model's default itself;
+   * another agent only an effort its model lists, else its own default.
    */
-  const effortFor = async (model: string, agent: AgentName, asked: ReasoningEffort | undefined): Promise<string> => {
-    const wanted = asked ?? defaults().effort
+  const effortFor = async (model: string, agent: AgentName, input: ProactiveChatStart, settings: ProactiveModelSettings): Promise<string> => {
+    const wanted = input.effort ?? ((input.task ? settings.taskEffort : '') || settings.mainEffort || defaults().effort)
     if (!wanted || agent === 'Claude') return wanted
     const rows = await options.listModels().catch(() => [])
     return takesEffort(rows, model, wanted) ? wanted : ''
@@ -190,15 +192,16 @@ export function createProactiveChats(options: ProactiveChatsOptions) {
   }
 
   /**
-   * Starts a chat in `cwd` on the model chosen now, at `effort` or else the default effort, named
+   * Starts a chat in `cwd` on the model chosen now, at `effort` or else the one Jo picked, named
    * `name`, and sends it `message` when one is given. A chat that cannot take its first message is
    * deleted again.
    */
   const start = async (input: ProactiveChatStart): Promise<StartedChat> => {
-    const model = input.model?.trim() || await choose(input.task === true)
+    const settings = await readSettings()
+    const model = input.model?.trim() || await choose(input.task === true, settings)
     await readyFor(model)
     const agent = agentForModel(model)
-    const effort = await effortFor(model, agent, input.effort)
+    const effort = await effortFor(model, agent, input, settings)
     const threadId = await startThread(model, agent, input, effort)
     await rename(threadId, input.name).catch((error: unknown) => {
       console.warn(`[proactive-chats] Could not name chat ${threadId}:`, errorMessage(error))

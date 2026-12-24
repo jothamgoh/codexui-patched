@@ -11,9 +11,18 @@
           data-proactive-main-model
           @open="mainPickerOpen = true"
         />
+        <SettingsRow
+          v-if="mainEfforts.length > 0"
+          kind="link"
+          title="Effort"
+          :value="mainEffortWords"
+          :disabled="!ready || saving"
+          data-proactive-main-effort
+          @open="mainEffortOpen = true"
+        />
       </div>
       <p class="settings-caption">
-        Runs your channels and tasks. A change applies only to new chats. Channel chats you already have keep their model for now.
+        Runs your channels and tasks. A change applies only to new chats. Channel chats you already have keep their model and effort for now.
       </p>
     </section>
 
@@ -28,9 +37,18 @@
           data-proactive-task-model
           @open="taskPickerOpen = true"
         />
+        <SettingsRow
+          v-if="taskEfforts.length > 0"
+          kind="link"
+          title="Effort"
+          :value="taskEffortWords"
+          :disabled="!ready || saving"
+          data-proactive-task-effort
+          @open="taskEffortOpen = true"
+        />
       </div>
       <p class="settings-caption">
-        New tasks start on this. You can pick another as you start a task, and move a started task to another model from its menu.
+        New tasks start on this. You can pick another model or effort as you start a task, and move a started task to another model from its menu.
       </p>
     </section>
 
@@ -109,6 +127,20 @@
       @update:model-value="void chooseTaskModel($event)"
     />
     <OptionSheet
+      v-model:open="mainEffortOpen"
+      title="Effort"
+      :model-value="settings?.mainEffort ?? ''"
+      :options="mainEffortOptions"
+      @update:model-value="void chooseEffort('mainEffort', $event)"
+    />
+    <OptionSheet
+      v-model:open="taskEffortOpen"
+      title="Effort for tasks"
+      :model-value="settings?.taskEffort ?? ''"
+      :options="taskEffortOptions"
+      @update:model-value="void chooseEffort('taskEffort', $event)"
+    />
+    <OptionSheet
       v-model:open="addPickerOpen"
       title="Add a backup"
       model-value=""
@@ -123,18 +155,26 @@ import { computed, onMounted, ref } from 'vue'
 import { ArrowDown, ArrowUp, Plus, X } from '@lucide/vue'
 import { getAvailableModelCatalog, getCodexUiRuntimeConfig, type AvailableModel } from '../../../api/codexGateway'
 import { useProactiveSettings } from '../../../composables/useProactiveSettings'
+import type { ReasoningEffort } from '../../../types/codex'
 import { MAX_BACKUP_MODELS } from '../../../types/proactive'
 import { modelChoices, type ModelChoice } from '../../../utils/modelChoices'
 import {
   backupChoices,
   defaultModelLine,
   defaultProactiveModel,
+  effortChoices,
+  effortOnModel,
+  effortPatch,
+  effortWords,
   mainModelLine,
   mainModelOptions,
   mainModelPatch,
+  modelEfforts,
   modelRow,
   moveBackup,
   taskModelOptions,
+  taskStartEffort,
+  taskStartModel,
   type ModelRow,
 } from '../../../utils/proactiveModelChoices'
 import OptionSheet from '../chrome/OptionSheet.vue'
@@ -145,7 +185,8 @@ import './settings.css'
  * Settings › Proactive work › Main model, "Tasks start on", and the backups under "If it can't
  * run": the model new channel chats start on, the one new tasks' chats and repeats' fresh runs start
  * on ("Main model" until Jo picks another), and the ones that take new work, in order, when it can't
- * run (proactiveModels.ts on the server). Each choice saves at once; chats that exist keep their
+ * run (proactiveModels.ts on the server). Under each of the first two, the effort its chats start
+ * at, from those its model takes. Each choice saves at once; chats that exist keep their
  * model. The models are the composer picker's, grouped the same way.
  */
 const { settings, save } = useProactiveSettings()
@@ -155,10 +196,14 @@ const modelsError = ref('')
 const mainPickerOpen = ref(false)
 const addPickerOpen = ref(false)
 const taskPickerOpen = ref(false)
+const mainEffortOpen = ref(false)
+const taskEffortOpen = ref(false)
 
 const listLoaded = ref(false)
 const choices = ref<ModelChoice[]>([])
+const models = ref<AvailableModel[]>([])
 const defaultModelId = ref('')
+const defaultEffort = ref<ReasoningEffort | ''>('')
 
 const ready = computed(() => settings.value !== null)
 const mainModel = computed(() => settings.value?.mainModel ?? '')
@@ -175,12 +220,30 @@ const taskRow = computed<ModelRow>(() => (taskModel.value ? modelRow(taskModel.v
 const taskOptions = computed(() => taskModelOptions(choices.value, mainLine.value))
 const addable = computed(() => backupChoices(choices.value, mainModel.value || defaultModelId.value, backups.value))
 
+/** The models the main model and tasks run on now, the efforts each takes, and the one its chats start at. */
+const mainRunsOn = computed(() => mainModel.value || defaultModelId.value)
+const taskRunsOn = computed(() => taskStartModel(settings.value, defaultModelId.value))
+const mainEfforts = computed(() => modelEfforts(mainRunsOn.value, models.value))
+const taskEfforts = computed(() => modelEfforts(taskRunsOn.value, models.value))
+const wordsOn = (effort: ReasoningEffort | '', modelId: string): string => effortWords(effortOnModel(effort, modelId, models.value))
+const mainEffortWords = computed(() => wordsOn(settings.value?.mainEffort || defaultEffort.value, mainRunsOn.value))
+const taskEffortWords = computed(() => wordsOn(taskStartEffort(settings.value, defaultEffort.value), taskRunsOn.value))
+const mainEffortOptions = computed(() => [
+  { value: '', label: 'Default', description: `Now ${wordsOn(defaultEffort.value, mainRunsOn.value)}`, group: '' },
+  ...effortChoices(mainEfforts.value),
+])
+const taskEffortOptions = computed(() => [
+  { value: '', label: 'Same as the main model', description: `Now ${wordsOn(settings.value?.mainEffort || defaultEffort.value, taskRunsOn.value)}`, group: '' },
+  ...effortChoices(taskEfforts.value),
+])
+
 async function loadModels(): Promise<void> {
   try {
     const [catalog, runtime] = await Promise.all([getAvailableModelCatalog(), getCodexUiRuntimeConfig()])
-    const models: AvailableModel[] = catalog.models
-    choices.value = modelChoices(catalog.ids, models)
-    defaultModelId.value = defaultProactiveModel(runtime.defaultModel, models)
+    models.value = catalog.models
+    choices.value = modelChoices(catalog.ids, catalog.models)
+    defaultModelId.value = defaultProactiveModel(runtime.defaultModel, catalog.models)
+    defaultEffort.value = runtime.defaultReasoningEffort
     modelsError.value = ''
   } catch {
     modelsError.value = 'Couldn’t load the models. Close Settings and open it again.'
@@ -201,12 +264,21 @@ async function saveChange(patch: Parameters<typeof save>[0], fallback: string): 
   }
 }
 
+/** The saved efforts a new model doesn't take, cleared in the same save. */
+function effortsAfter(change: Parameters<typeof effortPatch>[0]): ReturnType<typeof effortPatch> {
+  return settings.value ? effortPatch(change, settings.value, defaultModelId.value, models.value) : {}
+}
+
+function chooseEffort(field: 'mainEffort' | 'taskEffort', effort: string): Promise<void> {
+  return saveChange({ [field]: effort as ReasoningEffort | '' }, 'Couldn’t save the effort. Try again.')
+}
+
 function chooseMain(model: string): Promise<void> {
-  return saveChange(mainModelPatch(model, backups.value, defaultModelId.value), 'Couldn’t save the main model. Try again.')
+  return saveChange({ ...mainModelPatch(model, backups.value, defaultModelId.value), ...effortsAfter({ mainModel: model }) }, 'Couldn’t save the main model. Try again.')
 }
 
 function chooseTaskModel(model: string): Promise<void> {
-  return saveChange({ taskModel: model }, 'Couldn’t save the model tasks start on. Try again.')
+  return saveChange({ taskModel: model, ...effortsAfter({ taskModel: model }) }, 'Couldn’t save the model tasks start on. Try again.')
 }
 
 function saveBackups(next: string[]): Promise<void> {

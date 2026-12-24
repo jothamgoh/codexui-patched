@@ -381,6 +381,11 @@ test('the Start sheet starts a task on the model Jo picked, with his first messa
   assert.deepEqual([answer.body.data.todo.threadId, answer.body.data.todo.cwd], ['claude-task-1', '/work/beach'], "linked to its chat in the folder Jo picked, in the start's own save")
   assert.deepEqual(readied, [], 'a picked model is checked itself, not the one tasks start on')
 
+  const nap = (await call('POST', '/codex-api/todos', { text: 'Plan the rest day' })).body.data.todo
+  assert.equal((await call('POST', '/codex-api/todos/start', { todoId: nap.id, effort: 'enormous' })).status, 400)
+  assert.equal((await call('POST', '/codex-api/todos/start', { todoId: nap.id, model: flash, effort: 'low' })).status, 200)
+  assert.equal(started.pop().effort, 'low', 'the effort Jo picked for this task')
+
   const plain = (await todos.create({ text: 'Water the plants', note: null, cwd: null, dueAtIso: null })).todo
   await call('POST', '/codex-api/todos/start', { todoId: plain.id })
   assert.deepEqual([readied, 'model' in started[1]], [['ready'], false], 'no model picked: the one tasks start on, backups after it')

@@ -11,6 +11,7 @@ import {
   MIN_COVER_CAP_USD,
   type ProactiveSettings,
 } from '../types/proactive'
+import { readReasoningEffort } from './chatMailbox'
 
 /** A save the user can fix; the message is shown on the Settings page as is. */
 export class ProactiveSettingsRequestError extends Error {
@@ -20,7 +21,7 @@ export class ProactiveSettingsRequestError extends Error {
 type Settings = Omit<ProactiveSettings, 'updatedAtIso'>
 type StoredState = Settings & { version: number; updatedAtIso: string | null }
 
-const FIELDS = ['condenseAtTokens', 'mainModel', 'taskModel', 'backupModels', 'coverPausedChannels', 'coverDailyCapUsd'] as const satisfies ReadonlyArray<keyof Settings>
+const FIELDS = ['condenseAtTokens', 'mainModel', 'taskModel', 'mainEffort', 'taskEffort', 'backupModels', 'coverPausedChannels', 'coverDailyCapUsd'] as const satisfies ReadonlyArray<keyof Settings>
 const tokens = (value: number) => value.toLocaleString('en-US')
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -50,7 +51,7 @@ export function parseProactiveSettingsPatch(body: unknown): Partial<Settings> {
   const record = asRecord(body)
   if (!record) throw new ProactiveSettingsRequestError('Send the settings as an object, such as { "condenseAtTokens": 200000 }.')
   const unknown = Object.keys(record).find((key) => key !== 'updatedAtIso' && !(FIELDS as readonly string[]).includes(key))
-  if (unknown) throw new ProactiveSettingsRequestError(`Proactive settings have no "${unknown}". Change condenseAtTokens, mainModel, taskModel, backupModels, coverPausedChannels or coverDailyCapUsd.`)
+  if (unknown) throw new ProactiveSettingsRequestError(`Proactive settings have no "${unknown}". Change condenseAtTokens, mainModel, taskModel, mainEffort, taskEffort, backupModels, coverPausedChannels or coverDailyCapUsd.`)
   const patch: Partial<Settings> = {}
   if ('condenseAtTokens' in record) {
     if (!isSetPoint(record.condenseAtTokens)) {
@@ -65,6 +66,14 @@ export function parseProactiveSettingsPatch(body: unknown): Partial<Settings> {
   if ('taskModel' in record) {
     if (typeof record.taskModel !== 'string') throw new ProactiveSettingsRequestError('Set taskModel to a model name, or "" for the main model.')
     patch.taskModel = record.taskModel.trim()
+  }
+  for (const field of ['mainEffort', 'taskEffort'] as const) {
+    if (!(field in record)) continue
+    const effort = readReasoningEffort(record[field])
+    if (!effort && record[field] !== '') {
+      throw new ProactiveSettingsRequestError(`Set ${field} to an effort such as "high", or "" for ${field === 'mainEffort' ? 'the default' : 'the main model\'s effort'}.`)
+    }
+    patch[field] = effort ?? ''
   }
   if ('backupModels' in record) {
     const models = record.backupModels
@@ -104,6 +113,8 @@ function parseState(raw: string): StoredState | null {
     condenseAtTokens: isSetPoint(record.condenseAtTokens) ? record.condenseAtTokens : defaults.condenseAtTokens,
     mainModel: typeof record.mainModel === 'string' ? record.mainModel.trim() : defaults.mainModel,
     taskModel: typeof record.taskModel === 'string' ? record.taskModel.trim() : defaults.taskModel,
+    mainEffort: readReasoningEffort(record.mainEffort) ?? defaults.mainEffort,
+    taskEffort: readReasoningEffort(record.taskEffort) ?? defaults.taskEffort,
     backupModels: tidyModels(models).slice(0, MAX_BACKUP_MODELS),
     coverPausedChannels: typeof record.coverPausedChannels === 'boolean' ? record.coverPausedChannels : defaults.coverPausedChannels,
     coverDailyCapUsd: isCap(record.coverDailyCapUsd) ? record.coverDailyCapUsd : defaults.coverDailyCapUsd,
@@ -152,6 +163,8 @@ export class ProactiveSettingsStore {
       condenseAtTokens: state.condenseAtTokens,
       mainModel: state.mainModel,
       taskModel: state.taskModel,
+      mainEffort: state.mainEffort,
+      taskEffort: state.taskEffort,
       backupModels: state.backupModels,
       coverPausedChannels: state.coverPausedChannels,
       coverDailyCapUsd: state.coverDailyCapUsd,

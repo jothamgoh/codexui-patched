@@ -1840,8 +1840,8 @@ function getSharedBridgeState(): SharedBridgeState {
   mailbox.addSource(taskMessageMail(taskMessages, (message) => taskFollower.answerAwaited(message.threadId, message.todoId)))
   // Settings › Proactive work: which model starts CodexUI's own chats, and the backups after it.
   const readProactiveSettings = async (): Promise<ProactiveModelSettings> => {
-    const { mainModel, taskModel, backupModels } = await proactiveSettingsStore.read()
-    return { mainModel, taskModel, backupModels }
+    const { mainModel, taskModel, mainEffort, taskEffort, backupModels } = await proactiveSettingsStore.read()
+    return { mainModel, taskModel, mainEffort, taskEffort, backupModels }
   }
   /** Codex's own usage read, kept a short while: each start may ask more than once. */
   let codexRateLimits: { atMs: number; value: Promise<unknown> } | null = null
@@ -1996,7 +1996,7 @@ function getSharedBridgeState(): SharedBridgeState {
   // A started task moves to a new chat on another model, handed its conversation; the chat before stays its earlier chat.
   const taskMoves = createTaskMoves({
     todos: todoStore,
-    startChat: (input) => proactiveChats.start(input),
+    startChat: (input) => proactiveChats.start({ ...input, task: true }),
     deleteChat: async (threadId) => { await chatBackends.rpc('thread/delete', { threadId }) },
     ...pickedModels,
     history: channelHistory,

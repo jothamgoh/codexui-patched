@@ -1,7 +1,8 @@
+import type { ReasoningEffort } from '../types/codex'
 import { MAX_BACKUP_MODELS } from '../types/proactive'
 import { providerForModelId } from './chatProvider'
 import type { ModelChoice, ModelChoiceSource } from './modelChoices'
-import { shortModelLabel } from './phoneChrome'
+import { effortLabel, shortModelLabel } from './phoneChrome'
 
 /**
  * Settings › Proactive work's main and backup models, kept free of Vue so the tests can load this
@@ -88,4 +89,56 @@ export function moveBackup(backups: readonly string[], index: number, offset: -1
   if (index < 0 || index >= next.length || target < 0 || target >= next.length) return next
   next.splice(target, 0, ...next.splice(index, 1))
   return next
+}
+
+// ── Effort ──
+
+type EffortSource = { id: string; reasoningEfforts: readonly ReasoningEffort[] }
+
+/** The efforts a model takes, as its agent lists them; none for one without, or one not in the list. */
+export function modelEfforts(modelId: string, models: readonly EffortSource[]): readonly ReasoningEffort[] {
+  return models.find((model) => model.id === modelId)?.reasoningEfforts ?? []
+}
+
+/** A model's efforts as a picker's rows. */
+export function effortChoices(efforts: readonly ReasoningEffort[]): ModelChoice[] {
+  return efforts.map((effort) => ({ value: effort, label: effortLabel(effort), description: '', group: '' }))
+}
+
+/** The effort a chat on this model starts at when `wanted` is asked for: '' for the model's own default, when it doesn't take it. */
+export function effortOnModel(wanted: ReasoningEffort | '', modelId: string, models: readonly EffortSource[]): ReasoningEffort | '' {
+  return wanted && modelEfforts(modelId, models).includes(wanted) ? wanted : ''
+}
+
+/** An effort in words: "High", or the model's default for ''. */
+export function effortWords(effort: ReasoningEffort | ''): string {
+  return effort ? effortLabel(effort) : 'Model’s default'
+}
+
+/** The effort a new task starts at, as the server picks it: the tasks' own, else the main model's, else CodexUI's default. */
+export function taskStartEffort(settings: { mainEffort: ReasoningEffort | ''; taskEffort: ReasoningEffort | '' } | null, defaultEffort: ReasoningEffort | ''): ReasoningEffort | '' {
+  return settings?.taskEffort || settings?.mainEffort || defaultEffort
+}
+
+type SavedEfforts = { taskModel: string; mainEffort: ReasoningEffort | ''; taskEffort: ReasoningEffort | '' }
+
+/**
+ * What a new main model (`mainModel`) or tasks' model (`taskModel`), '' for Default or the main one,
+ * does to the saved efforts: one its model doesn't take goes back to '' in the same save. A model
+ * the list doesn't have says nothing about its efforts, so they stay.
+ */
+export function effortPatch(
+  change: { mainModel: string } | { taskModel: string },
+  saved: SavedEfforts & { mainModel: string },
+  defaultModelId: string,
+  models: readonly EffortSource[],
+): { mainEffort?: ''; taskEffort?: '' } {
+  const next = { ...saved, ...change }
+  const main = next.mainModel || defaultModelId
+  const refuses = (modelId: string, effort: ReasoningEffort | ''): boolean =>
+    Boolean(effort) && models.some((model) => model.id === modelId) && !effortOnModel(effort, modelId, models)
+  return {
+    ...(refuses(main, saved.mainEffort) ? { mainEffort: '' as const } : {}),
+    ...(refuses(next.taskModel || main, saved.taskEffort) ? { taskEffort: '' as const } : {}),
+  }
 }

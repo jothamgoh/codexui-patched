@@ -1,6 +1,6 @@
 <template>
   <button class="model-field" type="button" :disabled="disabled" :aria-label="ariaLabel" data-model-field @click="pickerOpen = true">
-    <Cpu class="model-field-icon" aria-hidden="true" />
+    <component :is="icon" class="model-field-icon" aria-hidden="true" />
     <span class="model-field-label">{{ label }}</span>
     <span class="model-field-value">
       <span class="model-field-name">{{ choice?.label ?? (valueLabel || modelValue || 'Choose a model') }}</span>
@@ -12,14 +12,15 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, type Component } from 'vue'
 import { ChevronRight, Cpu } from '@lucide/vue'
 import type { ModelChoice } from '../../../utils/modelChoices'
 import OptionSheet from './OptionSheet.vue'
 
 /**
  * A "Model" row beside FolderField's "Where", for a sheet that starts a chat: the model's name and
- * who runs it, and on a tap every model, grouped as the composer's picker groups them.
+ * who runs it, and on a tap every model, grouped as the composer's picker groups them. The effort's
+ * row under it is one too, with its own icon, label and choices.
  */
 const props = withDefaults(defineProps<{
   modelValue: string
@@ -27,10 +28,11 @@ const props = withDefaults(defineProps<{
   /** The model's name when the list doesn't have it, such as Claude's default before Claude lists its models. */
   valueLabel?: string
   disabled?: boolean
+  icon?: Component
   label?: string
   sheetTitle?: string
   ariaLabel?: string
-}>(), { valueLabel: '', disabled: false, label: 'Model', sheetTitle: 'Model', ariaLabel: 'Choose the model' })
+}>(), { valueLabel: '', disabled: false, icon: () => Cpu, label: 'Model', sheetTitle: 'Model', ariaLabel: 'Choose the model' })
 
 const emit = defineEmits<{ 'update:modelValue': [value: string] }>()
 

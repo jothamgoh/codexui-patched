@@ -15,6 +15,18 @@
         </div>
         <FolderField v-model="cwd" :folders="folders" :home-directory="homeDirectory" :disabled="busy" aria-label="Choose where the chat starts" />
         <ModelField :model-value="model" :choices="choices" :value-label="labelOf(model)" :disabled="busy" sheet-title="Start on" aria-label="Choose the model the chat starts on" @update:model-value="pick" />
+        <ModelField
+          v-if="efforts.length > 0"
+          :model-value="effort"
+          :choices="efforts"
+          :value-label="effortWords(effort)"
+          :icon="Gauge"
+          :disabled="busy"
+          label="Effort"
+          sheet-title="Effort"
+          aria-label="Choose the effort the chat starts at"
+          @update:model-value="pickedEffort = $event as ReasoningEffort"
+        />
       </div>
       <p v-if="error" class="start-error" role="alert">{{ error }}</p>
       <button v-if="backup" type="button" class="start-backup" :disabled="busy" data-start-backup @click="startOn(backup)">
@@ -32,11 +44,14 @@
 
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import { Gauge } from '@lucide/vue'
 import { TaskModelError, type TodoItem } from '../../../api/chatTasks'
 import BottomSheet from '@/components/ui/sheet/BottomSheet.vue'
 import { useTaskModels } from '../../../composables/useTaskModels'
 import { useTodos } from '../../../composables/useTodos'
+import type { ReasoningEffort } from '../../../types/codex'
 import { todoBriefParts } from '../../../utils/inboxTasks'
+import { effortWords } from '../../../utils/proactiveModelChoices'
 import DictationField from '../DictationField.vue'
 import FolderField from '../chrome/FolderField.vue'
 import ModelField from '../chrome/ModelField.vue'
@@ -50,7 +65,8 @@ type FolderOption = { value: string; label: string }
  * (instructions, and how a chat runs a task) joins the message as it starts. It starts as Tasks'
  * Start does (POST /codex-api/todos/start), linked to the task in the same save. The model is the
  * one tasks start on, with the backups after it, until Jo picks one: a model he picks is never
- * switched, and when it can't run now the sheet says why and offers his first backup that can.
+ * switched, and when it can't run now the sheet says why and offers his first backup that can. The
+ * effort is the one tasks start at until he picks one the model takes.
  */
 const props = defineProps<{
   todo: TodoItem | null
@@ -67,7 +83,7 @@ const emit = defineEmits<{
   (event: 'started', payload: { todo: TodoItem; threadId: string }): void
 }>()
 
-const { choices, taskDefault, labelOf, load, loadError } = useTaskModels()
+const { choices, taskDefault, effortsOf, startEffort, labelOf, load, loadError } = useTaskModels()
 const { startTask } = useTodos()
 const message = ref('')
 /** The brief's part for the chat alone, added to the message on start. */
@@ -75,6 +91,8 @@ const told = ref('')
 const cwd = ref('')
 /** The model Jo picked here; '' while it starts on the one tasks start on. */
 const picked = ref('')
+/** The effort Jo picked here; '' while it starts at the one tasks start at. */
+const pickedEffort = ref<ReasoningEffort | ''>('')
 const busy = ref(false)
 const dictating = ref(false)
 const error = ref('')
@@ -82,6 +100,9 @@ const error = ref('')
 const backup = ref<string | null>(null)
 /** The model the row shows: the one Jo picked, else the one tasks start on now. */
 const model = computed(() => picked.value || taskDefault.value)
+const efforts = computed(() => effortsOf(model.value))
+/** The effort the row shows; '' for the model's own default. */
+const effort = computed(() => startEffort(model.value, pickedEffort.value))
 
 watch(() => props.todo?.id, () => {
   const todo = props.todo
@@ -90,6 +111,7 @@ watch(() => props.todo?.id, () => {
   told.value = brief.told
   cwd.value = todo?.cwd?.trim() || props.defaultCwd.trim()
   picked.value = ''
+  pickedEffort.value = ''
   error.value = ''
   backup.value = null
   if (todo) void load()
@@ -99,6 +121,8 @@ watch(loadError, (problem) => { if (problem && props.todo) error.value = problem
 
 function pick(value: string): void {
   picked.value = value
+  // An effort the new model doesn't take goes back to the one tasks start at.
+  if (!effortsOf(value).some((choice) => choice.value === pickedEffort.value)) pickedEffort.value = ''
   error.value = ''
   backup.value = null
 }
@@ -123,6 +147,7 @@ async function start(): Promise<void> {
       message: [message.value.trim(), told.value].filter(Boolean).join('\n\n'),
       cwd: cwd.value,
       ...(picked.value ? { model: picked.value } : {}),
+      ...(pickedEffort.value ? { effort: pickedEffort.value } : {}),
     })
     if (!started?.threadId) throw new Error('The chat didn’t start. Try again.')
     emit('started', { todo: started, threadId: started.threadId })

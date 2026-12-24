@@ -1,3 +1,5 @@
+import type { ReasoningEffort } from './codex'
+
 /**
  * How CodexUI keeps proactive work going: the channels' chats, which reply on their own all day.
  * One settings file serves the whole feature, kept on the server in CODEX_HOME:
@@ -6,6 +8,7 @@
  * - mainModel, backupModels, coverPausedChannels: which model runs proactive work, and what takes
  *   over when it runs out of usage.
  * - taskModel: the model new tasks' chats start on, when it isn't the main one.
+ * - mainEffort, taskEffort: the reasoning effort new channel chats and new tasks' chats start at.
  * - coverDailyCapUsd: what backups that charge per use may spend in a day covering paused channels.
  */
 export type ProactiveSettings = {
@@ -15,6 +18,10 @@ export type ProactiveSettings = {
   mainModel: string
   /** The model new tasks' chats start on; '' for the main model. */
   taskModel: string
+  /** The effort new chats start at; '' for CodexUI's default. */
+  mainEffort: ReasoningEffort | ''
+  /** The effort new tasks' chats start at; '' for the main model's (mainEffort). */
+  taskEffort: ReasoningEffort | ''
   /** Models that take over, in order, when the main one runs out of usage. */
   backupModels: string[]
   /** Whether a backup model also answers channels paused at a usage limit. */
@@ -29,6 +36,8 @@ export const DEFAULT_PROACTIVE_SETTINGS: ProactiveSettings = {
   condenseAtTokens: 200_000,
   mainModel: '',
   taskModel: '',
+  mainEffort: '',
+  taskEffort: '',
   backupModels: [],
   coverPausedChannels: false,
   coverDailyCapUsd: 2,

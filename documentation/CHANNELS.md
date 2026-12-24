@@ -388,6 +388,13 @@ model. A model Jo picks for one task, as he starts it or moves it, is never
 switched for a backup: when it can't run now, he hears why and picks again,
 offered his first backup that can (`unavailable` in `proactiveChats.ts`).
 
+Each of the two has an effort under it, from those its model takes: `mainEffort`
+('' for CodexUI's default, `CODEXUI_DEFAULT_REASONING_EFFORT`) and `taskEffort`
+('' for the main model's). The Start sheet picks one for a single task, and a
+repeat's own effort wins over both. A model that doesn't take the effort, such
+as a backup, starts at its own default; picking a model in Settings that doesn't
+take the saved effort clears it in the same save.
+
 Whether a model can run now is what CodexUI already knows, never a test reply
 (`src/server/proactiveModels.ts`):
 
@@ -693,8 +700,8 @@ repository. A damaged file is reported and never overwritten.
 | `GET /codex-api/standing-rules` | `{ data: { rules, updatedAtIso } }` |
 | `PUT /codex-api/standing-rules` `{ rules }` | `{ data: { rules, updatedAtIso } }` |
 | `GET /codex-api/proactive-settings` | `{ data: ProactiveSettings }` |
-| `PUT /codex-api/proactive-settings` with any of `condenseAtTokens`, `mainModel`, `taskModel`, `backupModels`, `coverPausedChannels`, `coverDailyCapUsd` | `{ data: ProactiveSettings }`, the other fields kept |
-| `POST /codex-api/todos/start` `{ todoId, message?, cwd?, model? }` or `{ text, … , model? }` | `{ data: { todo, todos, threadId } }`; a model that can't run answers 503 `{ error, unavailable: { model, backup } }` |
+| `PUT /codex-api/proactive-settings` with any of `condenseAtTokens`, `mainModel`, `taskModel`, `mainEffort`, `taskEffort`, `backupModels`, `coverPausedChannels`, `coverDailyCapUsd` | `{ data: ProactiveSettings }`, the other fields kept |
+| `POST /codex-api/todos/start` `{ todoId, message?, cwd?, model?, effort? }` or `{ text, … , model?, effort? }` | `{ data: { todo, todos, threadId } }`; a model that can't run answers 503 `{ error, unavailable: { model, backup } }` |
 | `POST /codex-api/todos/<id>/move` `{ model }` | `{ data: { todo, todos, threadId } }`; refused with 400, 404, 409 or 503 and `{ error }` |
 
 A save of the standing rules keeps each as one line, in the order given,
@@ -702,6 +709,7 @@ leaving out empty ones and repeats in any case; it takes at most 20 rules of
 at most 300 characters (`src/types/standingRules.ts`). The proactive settings
 take a set point that is a whole number from 1,000 to 2,000,000 tokens, a main
 model name ('' for each chat's own), a task model name ('' for the main model),
+an effort for each ('' for the default, or for tasks the main model's),
 at most 5 backup model names, whether
 backups cover paused channels, and a daily cap from $0.50 to $100, to the cent;
 a value it can't take answers 400 with a plain sentence

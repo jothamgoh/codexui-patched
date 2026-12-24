@@ -5,6 +5,7 @@
  * Every mutation answers with the full new state, and the server also broadcasts it as an
  * in-page notification (TODOS_UPDATED_METHOD) so other open tabs and devices follow.
  */
+import type { ReasoningEffort } from '../types/codex'
 
 /** Where an update or a resource points: a web page, a file on the host, or a CodexUI chat (by id). */
 export type TodoLink = { kind: 'url' | 'file' | 'chat'; target: string }
@@ -317,12 +318,12 @@ export async function deleteTodoComment(id: string, index: number, text: string)
 /**
  * A task to start now: one the user has, or a new one in their words, in a channel's Tasks. The
  * Start sheet adds what Jo set there: the first message as he edited it, the folder, and a model
- * in place of the one tasks start on.
+ * and an effort in place of the ones tasks start on.
  */
 export type TodoStart = (
   | { todoId: string; message?: string; cwd?: string }
   | { text: string; note?: string | null; dueAtIso?: string | null; channelId?: string | null }
-) & { model?: string }
+) & { model?: string; effort?: ReasoningEffort }
 
 /**
  * Why a task couldn't start or move: the server's words, and when the model Jo picked can't run

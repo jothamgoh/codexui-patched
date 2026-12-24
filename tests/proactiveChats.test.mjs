@@ -285,6 +285,24 @@ test("a task's chat starts on the model tasks start on, else the main model, wit
   assert.equal((await given.chats.start({ cwd: '/work', name: 'x', task: true, model: pro })).model, pro, 'a model picked for this task is never switched for a backup')
 })
 
+test("a new chat starts at the effort Jo picked: a task's at the tasks' one, else the main one, else the default; an effort asked for wins", async () => {
+  const flash = 'opencode:deepseek/deepseek-flash'
+  const models = [{ id: flash, supportedReasoningEfforts: [{ reasoningEffort: 'low' }, { reasoningEffort: 'high' }] }]
+  const effortOf = async (settings, input) => {
+    const { chats, router } = proactive({ settings: async () => ({ mainModel: '', backupModels: [], ...settings }), models })
+    await chats.start({ cwd: '/work', name: 'x', ...input })
+    return router.calls[0].params.effort
+  }
+  const both = { mainEffort: 'xhigh', taskEffort: 'low' }
+  assert.equal(await effortOf(both, { task: true }), 'low')
+  assert.equal(await effortOf(both, { channel: channelSetup(false) }), 'xhigh', "a channel's chat never takes the tasks' effort")
+  assert.equal(await effortOf({ mainEffort: 'xhigh', taskEffort: '' }, { task: true }), 'xhigh')
+  assert.equal(await effortOf({ mainEffort: '', taskEffort: '' }, { task: true }), 'high')
+  assert.equal(await effortOf(both, { task: true, effort: 'max' }), 'max', 'picked for this task, or a repeat\'s own')
+  assert.equal(await effortOf(both, { task: true, model: flash }), 'low', 'a model picked for one task still starts at the tasks\' effort')
+  assert.equal(await effortOf({ mainEffort: 'xhigh' }, { task: true, model: flash }), undefined, "an effort the model doesn't take leaves its own default")
+})
+
 test('a model Jo picks says why it cannot run now, and names the first backup that can, switching nothing', async () => {
   const flash = 'opencode:deepseek/deepseek-flash'
   const pro = 'opencode:deepseek/deepseek-v4-pro'

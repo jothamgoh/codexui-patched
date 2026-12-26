@@ -49,6 +49,7 @@ and never answers one for you.
 | Status word | Means |
 |---|---|
 | Needs you | Chats' section for the chats waiting on you |
+| Unread | Chats' section, above Running, for the chats that finished and you haven't opened yet |
 | Needs input | A chat waits for your OK, your answer or a decision; the line says which ("Allow running the test suite in gp-ai?") |
 | Working | Replying now, or working on a task; "Just started" in its first minutes |
 | Paused | Its chat stopped at a usage limit and goes on by itself ("Resumes 4:10 PM") |

@@ -106,18 +106,19 @@ function scenario(changes = {}) {
 
 const ids = (rows) => rows.map((row) => row.threadId)
 
-test('sections come in Duet order: needs you, running, pinned, recent, then folders', () => {
+test('sections come in Duet order: needs you, unread, running, pinned, recent, then folders', () => {
   const view = buildChatsView(scenario().input)
   assert.deepEqual(ids(view.needsYou), ['payments', 'weekly'])
+  assert.deepEqual(ids(view.unread), ['release', 'rental', 'radar'])
   assert.deepEqual(ids(view.running), ['vue'])
   assert.deepEqual(ids(view.pinned), ['macos'])
   assert.equal(RECENT_CHAT_LIMIT, 6)
-  assert.deepEqual(ids(view.recent), ['release', 'newsletters', 'rental', 'login', 'blog', 'disk'])
-  assert.deepEqual(view.recentPaging, { more: 6, fewer: false })
+  assert.deepEqual(ids(view.recent), ['newsletters', 'login', 'blog', 'disk', 'apiDocs', 'css'])
+  assert.deepEqual(view.recentPaging, { more: 3, fewer: false })
   assert.deepEqual(view.folders.map((folder) => [folder.projectName, ids(folder.rows)]), [
-    ['web-app', ['css']],
-    ['home', ['radar']],
-    ['payments-api', ['apiDocs', 'retry']],
+    ['web-app', []],
+    ['home', []],
+    ['payments-api', ['retry']],
     ['reports', ['invoice']],
     ['trip', ['packing']],
   ])
@@ -126,7 +127,7 @@ test('sections come in Duet order: needs you, running, pinned, recent, then fold
 test("each chat is listed in one place; helpers sit under their parent and a channel's chat stays in its channel", () => {
   const { threads, input } = scenario()
   const view = buildChatsView(input)
-  const listed = [...view.needsYou, ...view.running, ...view.pinned, ...view.recent, ...view.folders.flatMap((folder) => folder.rows)].map((row) => row.threadId)
+  const listed = [...view.needsYou, ...view.unread, ...view.running, ...view.pinned, ...view.recent, ...view.folders.flatMap((folder) => folder.rows)].map((row) => row.threadId)
   assert.equal(new Set(listed).size, listed.length, `listed twice: ${listed.filter((id, index) => listed.indexOf(id) !== index).join(', ')}`)
   const expected = Object.keys(threads).filter((id) => !['everything', 'tripChannel', 'helper1', 'helper2'].includes(id))
   assert.deepEqual([...listed].sort(), expected.sort())
@@ -150,7 +151,7 @@ test("a channel's chat is never listed, not even while it replies, waits on Jo, 
     const groups = input.groups.map((group) => ({ ...group, threads: [...group.threads, ...channelChats.filter((entry) => entry.projectName === group.projectName)] }))
     for (const organize of ['folders', 'newest']) {
       const view = buildChatsView({ ...input, groups, organize })
-      const listed = [...view.needsYou, ...view.running, ...view.pinned, ...view.recent, ...view.folders.flatMap((folder) => folder.rows)].map((row) => row.threadId)
+      const listed = [...view.needsYou, ...view.unread, ...view.running, ...view.pinned, ...view.recent, ...view.folders.flatMap((folder) => folder.rows)].map((row) => row.threadId)
       assert.deepEqual(listed.filter((id) => id === 'everything' || id === 'tripChannel'), [], `Everything ${name} is listed (${organize})`)
       assert.deepEqual(ids(view.needsYou), ['payments', 'weekly'], `${name} (${organize})`)
       assert.deepEqual(ids(filterChatRows(view, 'running')), ['vue'], `${name} (${organize})`)
@@ -177,7 +178,7 @@ test('folder counts cover every chat in the folder, wherever it is listed', () =
 
 test('rows say what they wait on or do and keep the unread mark', () => {
   const view = buildChatsView(scenario().input)
-  const byId = new Map([...view.needsYou, ...view.running, ...view.pinned, ...view.recent, ...view.folders.flatMap((folder) => folder.rows)].map((row) => [row.threadId, row]))
+  const byId = new Map([...view.needsYou, ...view.unread, ...view.running, ...view.pinned, ...view.recent, ...view.folders.flatMap((folder) => folder.rows)].map((row) => [row.threadId, row]))
   const pick = (id) => { const row = byId.get(id); return { state: row.state, detail: row.detail, kind: row.kind, title: row.title, unread: row.unread, pinned: row.pinned } }
   assert.deepEqual(pick('payments'), { state: 'needs_ok', detail: 'Run the tests after adding the cache.', kind: 'chat', title: 'Chat payments', unread: false, pinned: false })
   assert.deepEqual(pick('weekly'), { state: 'decision', detail: 'Which day should the weekly report go out?', kind: 'chat', title: 'Chat weekly', unread: false, pinned: false })
@@ -199,8 +200,8 @@ test("a row marks only what sets a chat apart: a glyph for a helper, and Codex o
 
 test('Chats lists only live states: no Done group, and a chat at rest says when it finished or failed, never Ready for review or Done', () => {
   const view = buildChatsView(scenario().input)
-  assert.deepEqual(Object.keys(view).sort(), ['folders', 'needsYou', 'pinned', 'recent', 'recentPaging', 'running'])
-  const rows = [...view.needsYou, ...view.running, ...view.pinned, ...view.recent, ...view.folders.flatMap((folder) => folder.rows)]
+  assert.deepEqual(Object.keys(view).sort(), ['folders', 'needsYou', 'pinned', 'recent', 'recentPaging', 'running', 'unread'])
+  const rows = [...view.needsYou, ...view.unread, ...view.running, ...view.pinned, ...view.recent, ...view.folders.flatMap((folder) => folder.rows)]
   assert.deepEqual([...new Set(rows.map((row) => row.state))].sort(), ['decision', 'failed', 'finished', 'needs_ok', 'working'])
   for (const row of rows) assert.doesNotMatch(chatRowLine(row, NOW).state, /Ready for review|Done/u, row.threadId)
 })
@@ -220,6 +221,22 @@ test('a pinned chat that needs Jo or replies leaves Pinned for that section, and
   } }).input)
   assert.deepEqual(ids(resting.pinned), ['vue', 'macos'])
   assert.ok(!ids(resting.running).includes('vue'))
+})
+
+test('a chat that finishes goes to Unread, pinned or not, and back to Pinned or Recent once read', () => {
+  const finished = (unread) => buildChatsView(scenario({ threads: {
+    vue: thread('vue', 'web-app', 1, { unread }),
+    login: thread('login', 'web-app', 2, { unread }),
+    helper1: thread('helper1', 'web-app', 1, { parentThreadId: 'vue', isInternalSubagent: true }),
+  } }).input)
+  const before = finished(true)
+  assert.deepEqual(ids(before.unread), ['vue', 'login', 'release', 'rental', 'radar'])
+  assert.deepEqual(ids(before.pinned), ['macos'])
+  assert.deepEqual(sessionRows(before).slice(0, 7).map((entry) => entry.row.threadId), ['payments', 'weekly', 'vue', 'login', 'release', 'rental', 'radar'])
+  const read = finished(false)
+  assert.deepEqual(ids(read.unread), ['release', 'rental', 'radar'])
+  assert.deepEqual(ids(read.pinned), ['vue', 'macos'])
+  assert.equal(read.recent[0].threadId, 'login')
 })
 
 test('needs you lists the newest first, whether a request or a decision', () => {
@@ -251,15 +268,16 @@ test('a parent resting while its helper works is Running, and a helper waiting o
   assert.deepEqual({ kind: helper.kind, parentTitle: helper.parentTitle, title: helper.title, state: helper.state }, { kind: 'helper', parentTitle: 'Chat vue', title: 'Scan src/server', state: 'needs_ok' })
 })
 
-test('newest first lists every resting chat under Recent and no folders', () => {
+test('newest first lists every read chat at rest under Recent and no folders', () => {
   const view = buildChatsView({ ...scenario().input, organize: 'newest' })
   assert.deepEqual(view.folders, [])
-  assert.deepEqual(ids(view.recent), ['release', 'newsletters', 'rental', 'login', 'blog', 'disk', 'apiDocs', 'radar', 'css', 'invoice', 'retry', 'packing'])
+  assert.deepEqual(ids(view.unread), ['release', 'rental', 'radar'])
+  assert.deepEqual(ids(view.recent), ['newsletters', 'login', 'blog', 'disk', 'apiDocs', 'css', 'invoice', 'retry', 'packing'])
 })
 
 /**
  * Recent's Show more: 25 chats at rest across 3 folders, an hour apart (c01 newest), two of them
- * unread, plus a pinned chat, one replying and one waiting on an approval, which Recent never lists.
+ * unread, plus a pinned chat, one replying and one waiting on an approval. Recent lists the 23 read.
  */
 function manyChats() {
   const folderOrder = ['web-app', 'home', 'reports']
@@ -276,7 +294,7 @@ function manyChats() {
     dismissedActivityByThreadId: {},
   })
   return {
-    restingIds: resting.map((entry) => entry.id),
+    restingIds: resting.filter((entry) => !entry.unread).map((entry) => entry.id),
     allIds: all.map((entry) => entry.id),
     input: {
       chats: { activity, threads: all, liveSteps: {} },
@@ -286,21 +304,21 @@ function manyChats() {
   }
 }
 
-const listedIds = (view) => [...view.needsYou, ...view.running, ...view.pinned, ...view.recent, ...view.folders.flatMap((folder) => folder.rows)].map((row) => row.threadId)
+const listedIds = (view) => [...view.needsYou, ...view.unread, ...view.running, ...view.pinned, ...view.recent, ...view.folders.flatMap((folder) => folder.rows)].map((row) => row.threadId)
 
 test('Recent lists the 6 newest chats at rest; each Show more lists the next 10, then the last few', () => {
   const { restingIds, input } = manyChats()
   const first = buildChatsView(input)
   assert.deepEqual(ids(first.recent), restingIds.slice(0, 6))
-  assert.deepEqual(first.recentPaging, { more: 19, fewer: false })
+  assert.deepEqual(first.recentPaging, { more: 17, fewer: false })
 
   const once = nextRecentLimit(RECENT_CHAT_LIMIT, 'more')
   const second = buildChatsView({ ...input, recentLimit: once })
   assert.deepEqual(ids(second.recent), restingIds.slice(0, 16), 'the next 10 newest, in order')
-  assert.deepEqual(second.recentPaging, { more: 9, fewer: true })
+  assert.deepEqual(second.recentPaging, { more: 7, fewer: true })
 
   const third = buildChatsView({ ...input, recentLimit: nextRecentLimit(once, 'more') })
-  assert.deepEqual(ids(third.recent), restingIds, 'the last 9, and no Show more after them')
+  assert.deepEqual(ids(third.recent), restingIds, 'the last 7, and no Show more after them')
   assert.deepEqual(third.recentPaging, { more: 0, fewer: true })
   assert.deepEqual(third.folders.map((folder) => folder.rows.length), [0, 0, 0])
 })
@@ -329,19 +347,19 @@ test('however far Recent goes, each chat is listed once and folder counts still 
   }
 })
 
-test("the desktop sidebar's Sessions is one short list: needs you, running, pinned, then the 6 latest, whatever Recent lists", () => {
+test("the desktop sidebar's Sessions is one short list: needs you, unread, running, pinned, then the 6 latest, whatever Recent lists", () => {
   const { restingIds, input } = manyChats()
   const shortList = (view) => sessionRows(view).map((entry) => entry.row.threadId)
-  const expected = ['waiting', 'replying', 'pinned', ...restingIds.slice(0, 6)]
+  const expected = ['waiting', 'c02', 'c20', 'replying', 'pinned', ...restingIds.slice(0, 6)]
   assert.deepEqual(shortList(buildChatsView(input)), expected)
   assert.deepEqual(shortList(buildChatsView({ ...input, recentLimit: nextRecentLimit(RECENT_CHAT_LIMIT, 'more') })), expected, 'Show more under Recent leaves it short')
   assert.deepEqual(shortList(buildChatsView({ ...input, organize: 'newest' })), expected, 'newest first, which lists every chat under Recent, too')
-  assert.deepEqual(sessionRows(buildChatsView(input)).map((entry) => entry.pinnedIndex), [null, null, 0, null, null, null, null, null, null], 'only a pinned chat can be dragged among the pinned')
+  assert.deepEqual(sessionRows(buildChatsView(input)).map((entry) => entry.pinnedIndex), [null, null, null, null, 0, null, null, null, null, null, null], 'only a pinned chat can be dragged among the pinned')
   const { input: twoPinned } = scenario({ input: { pinnedThreadIds: ['macos', 'login'] } })
   assert.deepEqual(sessionRows(buildChatsView(twoPinned)).filter((entry) => entry.pinnedIndex !== null).map((entry) => [entry.row.threadId, entry.pinnedIndex]), [['macos', 0], ['login', 1]])
 })
 
-test('newest first lists every chat at rest under Recent, with no Show more or Show fewer', () => {
+test('newest first lists every read chat at rest under Recent, with no Show more or Show fewer', () => {
   const { restingIds, input } = manyChats()
   const view = buildChatsView({ ...input, organize: 'newest', recentLimit: nextRecentLimit(RECENT_CHAT_LIMIT, 'more') })
   assert.deepEqual(ids(view.recent), restingIds)
@@ -472,7 +490,7 @@ test("a started task's own chat is never listed: it lives in its task, whatever 
   assert.deepEqual([...taskChats].sort(), ['newsletters', 'payments', 'weekly'], 'worked on here, a chat is no task\'s own')
   const { threads, input } = scenario({ input: { taskThreadIds: [...taskChats] }, decisions: { weekly: { title: 'Which day should the weekly report go out?', at: minutesAgo(29) } } })
   const view = buildChatsView(input)
-  const listed = [...view.needsYou, ...view.running, ...view.pinned, ...view.recent, ...view.folders.flatMap((folder) => folder.rows)].map((row) => row.threadId)
+  const listed = [...view.needsYou, ...view.unread, ...view.running, ...view.pinned, ...view.recent, ...view.folders.flatMap((folder) => folder.rows)].map((row) => row.threadId)
   assert.deepEqual(listed.filter((id) => taskChats.has(id)), [], 'not while it needs Jo (payments), has a decision open (weekly) or rests (newsletters)')
   assert.ok(listed.includes('vue'), 'the chat working on a task here stays, pinned and running')
   assert.deepEqual([...listed].sort(), Object.keys(threads).filter((id) => !['everything', 'tripChannel', 'helper1', 'helper2', ...taskChats].includes(id)).sort())

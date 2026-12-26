@@ -14,8 +14,9 @@ import { formatTimeAgo } from './relativeTime'
 
 /**
  * The Chats list, in the order Claude Duet's Sessions screen uses: the chats that need Jo, the
- * ones replying now, his pinned chats, the latest chats across folders, then the rest in their
- * folders. Each chat is listed once. The phone's Chats tab and the desktop sidebar both show it.
+ * ones that finished and he hasn't read, the ones replying now, his pinned chats, the latest chats
+ * across folders, then the rest in their folders. Each chat is listed once. The phone's Chats tab
+ * and the desktop sidebar both show it.
  * Like Duet's Sessions, it holds only Jo's own chats: a channel's chat is never listed, even while
  * it replies or needs him, since its channel shows that (channelActivity.ts), and a started task's
  * own chat lives in its task, whose row and page show it. A chat that works on a task among its
@@ -82,6 +83,8 @@ export type ChatsFolder = {
 
 export type ChatsView = {
   needsYou: ChatRow[]
+  /** Finished (or failed) with news Jo hasn't read, pinned or not; opening one puts it back below. */
+  unread: ChatRow[]
   running: ChatRow[]
   pinned: ChatRow[]
   recent: ChatRow[]
@@ -207,16 +210,26 @@ export function buildChatsView(input: ChatsViewInput): ChatsView {
   const runningIds = new Set(running.map((entry) => entry.threadId))
   const listed = new Set([...waitingIds, ...runningIds])
 
+  // Helpers show under their parent, so no section below lists them.
+  const listable = (thread: UiThread) => !childIds.has(thread.id) && !isChannel(thread.id)
+  const pinnedThreads = input.pinnedThreadIds.flatMap((threadId) => threadById.get(threadId) ?? [])
+  const unread: ChatRow[] = []
+  for (const thread of [...pinnedThreads, ...input.groups.flatMap((group) => group.threads)]) {
+    if (!listable(thread) || listed.has(thread.id)) continue
+    const resting = restingRow(thread)
+    if (!resting.unread) continue
+    unread.push(resting)
+    listed.add(thread.id)
+  }
+  unread.sort(newestFirst)
+
   const pinned: ChatRow[] = []
-  for (const threadId of input.pinnedThreadIds) {
-    const thread = threadById.get(threadId)
-    if (!thread || isChannel(threadId) || listed.has(threadId) || childIds.has(threadId)) continue
+  for (const thread of pinnedThreads) {
+    if (!listable(thread) || listed.has(thread.id)) continue
     pinned.push(restingRow(thread))
-    listed.add(threadId)
+    listed.add(thread.id)
   }
 
-  // Helpers show under their parent, so they are not listed below either.
-  const listable = (thread: UiThread) => !childIds.has(thread.id) && !isChannel(thread.id)
   const seen = new Set<string>()
   const rest = input.groups.flatMap((group) => group.threads).filter((thread) => {
     if (!listable(thread) || listed.has(thread.id) || seen.has(thread.id)) return false
@@ -245,7 +258,7 @@ export function buildChatsView(input: ChatsViewInput): ChatsView {
     return { projectName: group.projectName, rows, counts, total: threads.length }
   })
 
-  return { needsYou, running, pinned, recent, recentPaging, folders }
+  return { needsYou, unread, running, pinned, recent, recentPaging, folders }
 }
 
 /** A row of the desktop sidebar's Sessions list; `pinnedIndex` is its place among the pinned chats, for dragging. */
@@ -253,12 +266,13 @@ export type SessionRow = { row: ChatRow; pinnedIndex: number | null }
 
 /**
  * The desktop sidebar's Sessions, as Claude Duet's sidebar lists them: one short list, without
- * section headers, of the chats that need Jo, the ones replying now, his pinned chats and his 6
- * latest, each saying its own state. Show all opens the full list (buildChatsView's sections).
+ * section headers, of the chats that need Jo, the unread ones, the ones replying now, his pinned
+ * chats and his 6 latest, each saying its own state. Show all opens the full list (buildChatsView's sections).
  */
-export function sessionRows(view: Pick<ChatsView, 'needsYou' | 'running' | 'pinned' | 'recent'>): SessionRow[] {
+export function sessionRows(view: Pick<ChatsView, 'needsYou' | 'unread' | 'running' | 'pinned' | 'recent'>): SessionRow[] {
   return [
     ...view.needsYou.map((row) => ({ row, pinnedIndex: null })),
+    ...view.unread.map((row) => ({ row, pinnedIndex: null })),
     ...view.running.map((row) => ({ row, pinnedIndex: null })),
     ...view.pinned.map((row, index) => ({ row, pinnedIndex: index })),
     ...view.recent.slice(0, RECENT_CHAT_LIMIT).map((row) => ({ row, pinnedIndex: null })),
@@ -271,7 +285,7 @@ export function sessionRows(view: Pick<ChatsView, 'needsYou' | 'running' | 'pinn
  */
 export function filterChatRows(view: ChatsView, filter: Exclude<ChatsFilter, 'all'>, keepIds: ReadonlySet<string> = new Set()): ChatRow[] {
   if (filter === 'running') return view.running
-  return [...view.pinned, ...view.recent, ...view.folders.flatMap((folder) => folder.rows)]
+  return [...view.unread, ...view.pinned, ...view.recent, ...view.folders.flatMap((folder) => folder.rows)]
     .filter((entry) => entry.unread || keepIds.has(entry.threadId))
     .sort(newestFirst)
 }

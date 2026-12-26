@@ -69,8 +69,8 @@
             <span v-if="hasMarks" ref="tagsRef" class="thread-row-tags" data-thread-row-tags><span v-if="glyph" class="thread-row-kind" :data-thread-kind="glyph" :title="GLYPHS_BY_KIND[glyph].title" role="img" :aria-label="GLYPHS_BY_KIND[glyph].word"><component :is="GLYPHS_BY_KIND[glyph].icon" aria-hidden="true" /></span><span v-if="agentTag" class="thread-row-tag" :title="`${agentTag} chat`">{{ agentTag }}</span></span>
           </span>
           <span v-else class="thread-row-title">{{ row.title }}</span>
-          <!-- A pinned chat listed under Needs you or Running, or in the desktop sidebar's short list, says it is pinned. -->
-          <IconTablerPin v-if="row.pinned && (pinMark || LIVE_STATES.has(row.state))" class="thread-row-pinned-mark" aria-label="Pinned" />
+          <!-- A pinned chat listed under Needs you, Unread or Running, or in the desktop sidebar's short list, says it is pinned. -->
+          <IconTablerPin v-if="row.pinned && (pinMark || row.unread || LIVE_STATES.has(row.state))" class="thread-row-pinned-mark" aria-label="Pinned" />
           <IconTablerGitFork v-if="row.thread?.hasWorktree" class="thread-row-worktree-icon" title="Chat in a worktree" />
         </span>
         <span class="thread-row-sub">

@@ -319,8 +319,8 @@ import SidebarChatRow from './SidebarChatRow.vue'
 import SidebarMenuRow from './SidebarMenuRow.vue'
 
 /**
- * The Chats list, Duet's way (see chatsView.ts): Needs you, Running, Pinned and Recent, then the
- * other chats in their collapsible folders, each with its counts. The desktop sidebar shows it as
+ * The Chats list, Duet's way (see chatsView.ts): Needs you, Unread, Running, Pinned and Recent,
+ * then the other chats in their collapsible folders, each with its counts. The desktop sidebar shows it as
  * rows; the phone's Chats tab shows each section as a card.
  */
 const props = defineProps<{
@@ -346,8 +346,8 @@ const props = defineProps<{
   /** What Chats' voice command mic is doing, said at the top while it records or works. */
   micStatus?: VoiceMicStatus | null
   /**
-   * The desktop sidebar's Sessions before Show all: the chats that need Jo, the ones replying, his
-   * pinned chats and his 6 latest, in one list (sessionRows), without folders or section headers.
+   * The desktop sidebar's Sessions before Show all: the chats that need Jo, the unread ones, the ones
+   * replying, his pinned chats and his 6 latest, in one list (sessionRows), without folders or section headers.
    */
   compact?: boolean
   /** Deletes a chat for good: null once it's gone, else why not and what Jo can do (chatDelete.ts). */
@@ -592,7 +592,7 @@ function scrollingColumnOf(element: HTMLElement): HTMLElement | null {
   return null
 }
 
-type ShownSection = { id: 'needs_you' | 'running' | 'pinned' | 'recent' | 'folders'; title: string; rows: ChatRow[] }
+type ShownSection = { id: 'needs_you' | 'unread' | 'running' | 'pinned' | 'recent' | 'folders'; title: string; rows: ChatRow[] }
 
 /** The section that lists the rest, and carries the list's options: Folders, or Recent when newest first. */
 const browseSectionId = computed(() => isChronologicalView.value ? 'recent' : 'folders')
@@ -600,6 +600,7 @@ const browseSectionId = computed(() => isChronologicalView.value ? 'recent' : 'f
 /** The sections with chats in them, top to bottom; the one listing the rest shows even when empty. */
 const shownSections = computed<ShownSection[]>(() => ([
   { id: 'needs_you', title: 'Needs you', rows: view.value.needsYou },
+  { id: 'unread', title: 'Unread', rows: view.value.unread },
   { id: 'running', title: 'Running', rows: view.value.running },
   { id: 'pinned', title: 'Pinned', rows: view.value.pinned },
   { id: 'recent', title: 'Recent', rows: view.value.recent },
@@ -1168,7 +1169,7 @@ function isThreadReorderEnabled(): boolean {
   return !isThreadFilterActive.value
 }
 
-/** The rows on show in a scope; a pinned chat listed under Needs you or Running is not among them. */
+/** The rows on show in a scope; a pinned chat listed under Needs you, Unread or Running is not among them. */
 function getThreadIdsForScope(scope: ThreadDragScope, projectName: string): string[] {
   if (scope === 'pinned') return view.value.pinned.map((row) => row.threadId)
   const folder = view.value.folders.find((entry) => entry.projectName === projectName)

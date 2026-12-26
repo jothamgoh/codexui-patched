@@ -499,7 +499,7 @@ try {
     await section(page, 'needs_you').waitFor()
     assert.equal(await voiceNote(page).count(), 0)
     assert.equal(await page.locator('.is-landing-focus').count(), 0)
-    assert.deepEqual(await chatsList(page).locator('[data-section]').evaluateAll((els) => els.map((el) => el.dataset.section)), ['needs_you', 'running', 'pinned', 'recent', 'folders'])
+    assert.deepEqual(await chatsList(page).locator('[data-section]').evaluateAll((els) => els.map((el) => el.dataset.section)), ['needs_you', 'unread', 'running', 'pinned', 'recent', 'folders'])
     assert.equal(await page.locator('button[aria-label^="Notifications"]').count(), 0, 'no bell anywhere')
     await page.screenshot({ path: `${shotsDir}/10-chats-tab.png` })
   })

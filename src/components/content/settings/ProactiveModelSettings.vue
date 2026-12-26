@@ -48,7 +48,7 @@
         />
       </div>
       <p class="settings-caption">
-        New tasks start on this. You can pick another model or effort as you start a task, and move a started task to another model from its menu.
+        New tasks start on this. A task started by a chat that isn’t in a channel uses that chat’s model and effort instead. You can pick another model or effort as you start a task, and move a started task to another model from its menu.
       </p>
     </section>
 

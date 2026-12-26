@@ -381,10 +381,13 @@ backup leaves the backups in the same save.
 
 New tasks may start on a model of their own: "Tasks start on" is "Main model"
 until Jo picks any model there (`taskModel`, '' for the main model). Every new
-task chat starts on it, whether `todo_update start`, a page's Start or Start
-sheet, or a repeat's run in a new chat starts it, with the backups after it when
-it can't run (`task` in `ProactiveChatStart`); channels' chats stay on the main
-model. A model Jo picks for one task, as he starts it or moves it, is never
+task chat starts on it, whether a channel's chat (`todo_update start`), a
+page's Start or Start sheet, or a repeat's run in a new chat starts it, with the
+backups after it when it can't run (`task` in `ProactiveChatStart`); channels'
+chats stay on the main model. A task started by a chat in no channel runs on
+that chat's own model and effort instead (`like`), so work Jo starts on Opus
+stays on Opus whatever tasks start on; the backups still come after it, and if
+the chat's model can't be read, the task starts on the one in Settings. A model Jo picks for one task, as he starts it or moves it, is never
 switched for a backup: when it can't run now, he hears why and picks again,
 offered his first backup that can (`unavailable` in `proactiveChats.ts`).
 

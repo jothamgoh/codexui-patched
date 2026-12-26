@@ -303,6 +303,27 @@ test("a new chat starts at the effort Jo picked: a task's at the tasks' one, els
   assert.equal(await effortOf({ mainEffort: 'xhigh' }, { task: true, model: flash }), undefined, "an effort the model doesn't take leaves its own default")
 })
 
+test("a chat started like another runs on that chat's model and effort, not those in Settings, with the backups after it", async () => {
+  const opus = 'claude-opus'
+  const flash = 'opencode:deepseek/deepseek-flash'
+  const settings = async () => ({ mainModel: 'claude-sonnet', taskModel: 'claude-haiku', mainEffort: 'low', taskEffort: 'low', backupModels: [flash] })
+  const models = [{ id: flash, supportedReasoningEfforts: [{ reasoningEffort: 'high' }] }]
+  const startLike = async (like, options = {}) => {
+    const { chats, router } = proactive({ settings, models, ...options })
+    await chats.start({ cwd: '/work', name: 'x', task: true, like })
+    return router.calls[0].params
+  }
+  assert.deepEqual(await startLike({ model: opus, effort: 'max' }), { model: opus, cwd: '/work', effort: 'max' })
+  assert.deepEqual(await startLike({ model: opus, effort: null }), { model: opus, cwd: '/work' }, "a chat on its model's default effort: the task too, not the effort in Settings")
+
+  const out = { checks: { [opus]: { canStart: true, hasRoom: async () => false } } }
+  assert.deepEqual(await startLike({ model: opus, effort: 'max' }, out), { model: flash, cwd: '/work' }, "out of usage: the first backup, at its own default when it doesn't take the effort")
+
+  const { chats, asked } = proactive({ settings })
+  await chats.ready({ task: true, like: { model: opus, effort: null } })
+  assert.deepEqual([...new Set(asked.checked)], [opus], 'ready asks of that model too, never of the ones in Settings')
+})
+
 test('a model Jo picks says why it cannot run now, and names the first backup that can, switching nothing', async () => {
   const flash = 'opencode:deepseek/deepseek-flash'
   const pro = 'opencode:deepseek/deepseek-v4-pro'

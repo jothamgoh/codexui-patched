@@ -13,7 +13,7 @@ import { SILENT_REPLY } from '../utils/silentReplies'
 import { todoMarkdownLink } from '../utils/taskLinks'
 import { taskMessageText, type TaskMessageSender } from '../utils/taskMessages'
 import { taskNoteTitle } from '../utils/taskNotes'
-import type { StartedChat } from './proactiveChats'
+import type { ChatRunsOn, StartedChat } from './proactiveChats'
 import { chatStateLegend, chatStateWords, repeatingState, type TaskState } from '../utils/taskStates'
 import { plainTaskProgress, type TaskProgress } from './taskFollower'
 import { REPEAT_INPUT_SCHEMA, type RepeatSummary, type TaskRepeats } from './taskSchedules'
@@ -287,17 +287,19 @@ const REMEMBERED_TURNS = 500
 
 /** What start and message need from the server around the tool. */
 export type TaskChats = {
-  /** Throws, saying why, unless a task's chat can start now. */
-  ready: () => Promise<void>
+  /** Throws, saying why, unless a task's chat can start now, on what `like` runs on when given. */
+  ready: (like?: ChatRunsOn) => Promise<void>
+  /** What a chat runs on now; null when its agent names no model. */
+  runsOn: (threadId: string) => Promise<ChatRunsOn | null>
   /** Checks the folder a task's chat would start in and answers the path to use, or throws why it can't. */
   checkFolder: (cwd: string) => Promise<string>
   /**
    * Starts a task's chat (`task`): always a new chat in `cwd`, on `model` when one was picked for
-   * it, else on the model tasks start on, with the backups after it (proactiveChats.ts), at
-   * `effort` when given, named `name`, sent `message` first. Resolves its id and the reply that
+   * it, else on what `like` runs on, else on the model tasks start on, with the backups after
+   * either (proactiveChats.ts), at `effort` when given, named `name`, sent `message` first. Resolves its id and the reply that
    * message started.
    */
-  start: (input: { cwd: string; name: string; message: string; effort?: ReasoningEffort; model?: string; task: true }) => Promise<StartedChat>
+  start: (input: { cwd: string; name: string; message: string; effort?: ReasoningEffort; model?: string; like?: ChatRunsOn; task: true }) => Promise<StartedChat>
   /** Queues a message for a task's chat; the chat mailbox sends it once that chat is not replying. */
   send: (message: { threadId: string; todoId: string; fromThreadId: string; text: string }) => Promise<void>
   /** A chat's title; '' when it has none. */
@@ -735,6 +737,16 @@ export function createTodoTool(options: TodoToolOptions) {
     }
   }
 
+  /** What the starting chat runs on; null when it can't be read, so the task still starts, on the model in Settings. */
+  const runsOn = async (threadId: string): Promise<ChatRunsOn | null> => {
+    try {
+      return await taskChats?.runsOn(threadId) ?? null
+    } catch (error) {
+      console.warn(`[todo-tool] Could not read what chat ${threadId} runs on; its task starts on the model in Settings:`, errorMessage(error))
+      return null
+    }
+  }
+
   /**
    * Runs a to-do now as a new chat with its brief, created first from `create`. The chat
    * that starts a task follows it; one that suggested it before stays linked on its page.
@@ -758,8 +770,10 @@ export function createTodoTool(options: TodoToolOptions) {
       const cwd = await taskChats.checkFolder(folder).catch((error: unknown) => {
         throw new Error(`The task's folder, ${folder}, can't be used: ${errorMessage(error)} Give it another with cwd.`)
       })
+      // A channel's tasks, and those the user starts, run on the model in Settings; any other chat's run on its own.
+      const like = threadId && !channel && !input.model ? await runsOn(threadId) : null
       // A model picked for this task was checked by the caller; the start says why should it fail.
-      if (!input.model) await taskChats.ready()
+      if (!input.model) await taskChats.ready(like ?? undefined)
       let todo = existing
       let duplicate = false
       if (!todo && fields) {
@@ -791,6 +805,7 @@ export function createTodoTool(options: TodoToolOptions) {
           task: true,
           ...(input.effort ? { effort: input.effort } : {}),
           ...(input.model ? { model: input.model } : {}),
+          ...(like ? { like } : {}),
         })
       } catch (error) {
         const added = existing || duplicate ? '' : `"${todo.text}" is saved as a suggested task (to-do id ${todo.id}), but `

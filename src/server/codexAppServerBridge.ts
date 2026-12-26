@@ -25,7 +25,7 @@ import { checkHostFolder, HostFolderError, listHostFolders } from './hostFolders
 import { createChannelRoutes } from './channelRoutes'
 import { ChannelService } from './channelService'
 import { ChannelRequestError, ChannelStore } from './channelStore'
-import { codexChatListed, createProactiveChats } from './proactiveChats'
+import { codexChatListed, createProactiveChats, type ChatRunsOn } from './proactiveChats'
 import { createModelChecks, type ProactiveModelSettings } from './proactiveModels'
 import { TaskMessageStore, taskMessageMail } from './taskMessageStore'
 import { getCodexUiChildEnv } from './envFile'
@@ -1912,6 +1912,11 @@ function getSharedBridgeState(): SharedBridgeState {
     const thread = asRecord(asRecord(await chatBackends.rpc('thread/read', { threadId, includeTurns: false }))?.thread)
     return typeof thread?.name === 'string' ? thread.name.trim() : ''
   }
+  /** What a chat runs on now, on any agent; model '' when its agent names none. */
+  const readRunsOn = async (threadId: string): Promise<ChatRunsOn> => {
+    const resumed = asRecord(await chatBackends.rpc('thread/resume', { threadId, excludeTurns: true }))
+    return { model: typeof resumed?.model === 'string' ? resumed.model : '', effort: readReasoningEffort(resumed?.reasoningEffort) }
+  }
   const taskFollower = new TaskFollower({
     todos: todoStore,
     notes: new TaskNoteStore({ stateFilePath: join(getCodexHomeDir(), TASK_NOTES_STATE_FILENAME) }),
@@ -1940,9 +1945,14 @@ function getSharedBridgeState(): SharedBridgeState {
     readChannels: async () => (await channelStore.read()).channels,
     // Everything hands a task to a sub-channel, whose chat (made if need be) follows it.
     channelChat: async (channelId) => (await channels.ensureChat(channelId)).threadId,
-    // A task's chat starts on the model tasks start on (Settings › Proactive work), unless one is picked.
+    // A task's chat starts on the model picked for it, else its starter's when that chat is in no
+    // channel, else the one tasks start on (Settings › Proactive work).
     taskChats: {
-      ready: () => proactiveChats.ready({ task: true }),
+      ready: (like) => proactiveChats.ready({ task: true, ...(like ? { like } : {}) }),
+      runsOn: async (threadId) => {
+        const chat = await readRunsOn(threadId)
+        return chat.model ? chat : null
+      },
       checkFolder: (cwd) => checkHostFolder(cwd),
       start: (input) => proactiveChats.start(input),
       send: async (message) => {
@@ -2108,10 +2118,7 @@ function getSharedBridgeState(): SharedBridgeState {
     }),
     waitingOnUser: chatWaitsOnUser,
     paused: (threadId) => isClaudeThreadId(threadId) && claude.needsLimitContinuation(threadId),
-    modelOf: async (threadId) => {
-      const resumed = asRecord(await chatBackends.rpc('thread/resume', { threadId }))
-      return { model: typeof resumed?.model === 'string' ? resumed.model : '', effort: readReasoningEffort(resumed?.reasoningEffort) }
-    },
+    modelOf: readRunsOn,
     contextWindowOf,
     timeZone: () => readHomeTimeZone(getCodexHomeDir()),
     // The new chat's answer to its handover alerts nobody; mail held for the old chat goes to it.
@@ -2147,10 +2154,7 @@ function getSharedBridgeState(): SharedBridgeState {
     busy: (threadId) => activeTurns.replyThreadIds().includes(threadId) || activeTurns.backgroundThreadIds().includes(threadId),
     waitingOnUser: chatWaitsOnUser,
     exists: (threadId) => proactiveChats.exists(threadId),
-    modelOf: async (threadId) => {
-      const resumed = asRecord(await chatBackends.rpc('thread/resume', { threadId }))
-      return typeof resumed?.model === 'string' ? resumed.model : ''
-    },
+    modelOf: async (threadId) => (await readRunsOn(threadId)).model,
     contextWindowOf,
     history: channelHistory,
     timeZone: () => readHomeTimeZone(getCodexHomeDir()),

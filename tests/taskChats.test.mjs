@@ -97,7 +97,7 @@ async function setUp(t) {
   const started = []
   // checkIns: the chats a check-in reply is running in.
   // agent: the prefix of the chats start makes, as the agent new work runs on names them.
-  const control = { notReady: '', startFailure: '', checkIns: new Set(), agent: 'claude-task' }
+  const control = { notReady: '', startFailure: '', checkIns: new Set(), agent: 'claude-task', runsOn: {} }
   const published = []
   const tool = createTodoTool({
     store,
@@ -106,8 +106,14 @@ async function setUp(t) {
     readChannels: async () => channels,
     isCheckInTurn: (threadId) => control.checkIns.has(threadId),
     taskChats: {
-      ready: async () => {
+      ready: async (like) => {
+        control.readyFor = like
         if (control.notReady) throw new Error(control.notReady)
+      },
+      runsOn: async (threadId) => {
+        const chat = control.runsOn[threadId] ?? null
+        if (chat instanceof Error) throw chat
+        return chat
       },
       checkFolder: (cwd) => checkHostFolder(cwd),
       start: async (input) => {
@@ -157,6 +163,41 @@ test('start names the agent its new chat runs on, as the model new work starts o
   assert.match(await tool.run(TRAVEL_CHAT, { action: 'start', text: 'Compare ski passes' }, 'turn-1'), /^Started "Compare ski passes" in a new OpenCode chat, opencode-ses_task-1, /u)
   control.agent = '019b0000-0000-7000-8000-codextask'
   assert.match(await tool.run(TRAVEL_CHAT, { action: 'start', text: 'Book the ski school' }, 'turn-2'), /^Started "Book the ski school" in a new Codex chat, /u)
+})
+
+test("a task started by a chat in no channel runs on that chat's model and effort; a channel's, the user's own, and one with a model picked don't", async (t) => {
+  const { store, tool, started, control, folders } = await setUp(t)
+  const opus = { model: 'claude-opus', effort: 'max' }
+  control.runsOn = { [CODEX_CHAT]: opus, [TRAVEL_CHAT]: { model: 'claude-sonnet', effort: 'low' }, [MAIN_CHAT]: { model: 'claude-sonnet', effort: 'low' } }
+
+  await tool.run(CODEX_CHAT, { action: 'start', text: 'Rewrite the scheduler' }, 'turn-1')
+  assert.deepEqual(started.at(-1).like, opus)
+  assert.deepEqual(control.readyFor, opus, 'whether it can start is asked of the model it starts on')
+
+  const { todo: suggested } = await store.create({ text: 'Tidy the logs', note: null, cwd: folders.project, dueAtIso: null, suggestedByThreadId: CODEX_CHAT })
+  await tool.run(CODEX_CHAT, { action: 'start', todoId: suggested.id }, 'turn-2')
+  assert.deepEqual(started.at(-1).like, opus, 'also a task it suggested or queued before')
+
+  for (const channelChat of [TRAVEL_CHAT, MAIN_CHAT]) {
+    await tool.run(channelChat, { action: 'start', text: `Compare ski passes for ${channelChat}` }, 'turn-3')
+    assert.equal('like' in started.at(-1), false, "a channel's task starts on the model in Settings")
+    assert.equal(control.readyFor, undefined)
+  }
+
+  const { todo: later } = await store.create({ text: 'Check the backups', note: null, cwd: folders.project, dueAtIso: null, suggestedByThreadId: CODEX_CHAT })
+  await tool.startTask({ threadId: null, todoId: later.id })
+  assert.equal('like' in started.at(-1), false, 'the user or a repeat starts it, not the chat that suggested it')
+
+  await tool.startTask({ threadId: CODEX_CHAT, create: { text: 'Name the release', note: null, cwd: folders.project, dueAtIso: null }, model: 'claude-haiku' })
+  assert.deepEqual([started.at(-1).model, 'like' in started.at(-1)], ['claude-haiku', false], 'a model picked for the task wins')
+})
+
+test("a task still starts, on the model in Settings, when what its chat runs on can't be read", async (t) => {
+  const { tool, started, control } = await setUp(t)
+  t.mock.method(console, 'warn', () => {})
+  control.runsOn = { [CODEX_CHAT]: new Error('Codex is not running.') }
+  assert.match(await tool.run(CODEX_CHAT, { action: 'start', text: 'Rewrite the scheduler' }, 'turn-1'), /^Started /u)
+  assert.equal('like' in started.at(-1), false)
 })
 
 test("list names each task's channel; a task whose channel is gone is in Everything", async (t) => {

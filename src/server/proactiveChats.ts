@@ -38,6 +38,9 @@ export type ChannelChatSetup = {
   readsChannels: boolean
 }
 
+/** What a chat runs on now: its model, and its effort when it has one of its own. */
+export type ChatRunsOn = { model: string; effort: ReasoningEffort | null }
+
 export type ProactiveChatStart = {
   cwd: string
   name: string
@@ -48,6 +51,11 @@ export type ProactiveChatStart = {
   model?: string
   /** A task's chat: it starts on the model and at the effort tasks start on (taskModel, taskEffort), else on the main ones, backups after. */
   task?: boolean
+  /**
+   * The chat that starts this one, when the new chat runs on what it does in place of the model and
+   * effort in Settings, as a task started by a chat outside the channels does. Backups still apply.
+   */
+  like?: ChatRunsOn
 }
 
 type ProactiveChatsOptions = {
@@ -112,9 +120,9 @@ export function createProactiveChats(options: ProactiveChatsOptions) {
     return NO_SETTINGS
   })
 
-  /** The model a new chat starts on now: a task's on the model tasks start on, when Jo picked one. */
-  const choose = async (task: boolean, settings: ProactiveModelSettings): Promise<string> => {
-    const mainModel = (task ? settings.taskModel?.trim() : '') || settings.mainModel.trim() || defaults().model
+  /** The model a new chat starts on now: its starter's with `like`, else a task's on the model tasks start on, when Jo picked one. */
+  const choose = async ({ task, like }: Pick<ProactiveChatStart, 'task' | 'like'>, settings: ProactiveModelSettings): Promise<string> => {
+    const mainModel = like?.model || (task ? settings.taskModel?.trim() : '') || settings.mainModel.trim() || defaults().model
     return chooseProactiveModel({ mainModel, backupModels: settings.backupModels }, canRun)
   }
 
@@ -125,8 +133,8 @@ export function createProactiveChats(options: ProactiveChatsOptions) {
   }
 
   /** Throws a ChatUnavailableError saying why unless a new chat, or a task's with `task`, can start now. */
-  const ready = async (input: { task?: boolean } = {}): Promise<void> => {
-    await readyFor(await choose(input.task === true, await readSettings()))
+  const ready = async (input: Pick<ProactiveChatStart, 'task' | 'like'> = {}): Promise<void> => {
+    await readyFor(await choose(input, await readSettings()))
   }
 
   /**
@@ -154,12 +162,14 @@ export function createProactiveChats(options: ProactiveChatsOptions) {
   }
 
   /**
-   * The effort a new chat starts at: the one asked for, else the one Jo picked (a task's own first),
-   * else the default. Claude takes it as it always did, falling back to the model's default itself;
-   * another agent only an effort its model lists, else its own default.
+   * The effort a new chat starts at: the one asked for, else its starter's with `like` (the model's
+   * default when that chat has none), else the one Jo picked (a task's own first), else the default.
+   * Claude takes it as it always did, falling back to the model's default itself; another agent only
+   * an effort its model lists, else its own default.
    */
   const effortFor = async (model: string, agent: AgentName, input: ProactiveChatStart, settings: ProactiveModelSettings): Promise<string> => {
-    const wanted = input.effort ?? ((input.task ? settings.taskEffort : '') || settings.mainEffort || defaults().effort)
+    const picked = (input.task ? settings.taskEffort : '') || settings.mainEffort || defaults().effort
+    const wanted = input.effort ?? (input.like ? input.like.effort ?? '' : picked)
     if (!wanted || agent === 'Claude') return wanted
     const rows = await options.listModels().catch(() => [])
     return takesEffort(rows, model, wanted) ? wanted : ''
@@ -198,7 +208,7 @@ export function createProactiveChats(options: ProactiveChatsOptions) {
    */
   const start = async (input: ProactiveChatStart): Promise<StartedChat> => {
     const settings = await readSettings()
-    const model = input.model?.trim() || await choose(input.task === true, settings)
+    const model = input.model?.trim() || await choose(input, settings)
     await readyFor(model)
     const agent = agentForModel(model)
     const effort = await effortFor(model, agent, input, settings)

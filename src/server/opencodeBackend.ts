@@ -116,7 +116,37 @@ type PendingForm = {
   pending: OpenCodePendingServerRequest
   sessionId: string
   formId: string
-  fields: Array<{ key: string; type: string }>
+  fields: FormField[]
+}
+
+type FormField = {
+  key: string
+  type: string
+  /** Label on the card to the value OpenCode accepts; it refuses the label. */
+  valueByLabel: Map<string, string>
+  /** The field applies only when these earlier answers match; OpenCode refuses an answer to one that doesn't. */
+  when: Array<{ key: string; op: string; value: unknown }>
+}
+
+type FormAnswerValue = string | number | boolean | string[]
+
+function readFormField(field: Record<string, unknown>): FormField {
+  const records = (value: unknown) => (Array.isArray(value) ? value : []).map(asRecord).filter((item): item is Record<string, unknown> => item !== null)
+  return {
+    key: readString(field.key),
+    type: readString(field.type),
+    valueByLabel: new Map(records(field.options).map((option) => [readString(option.label) || readString(option.value), readString(option.value)])),
+    when: records(field.when).map((rule) => ({ key: readString(rule.key), op: readString(rule.op), value: rule.value })),
+  }
+}
+
+function formFieldApplies(field: FormField, answer: Record<string, FormAnswerValue>): boolean {
+  return field.when.every(({ key, op, value }) => {
+    const given = answer[key]
+    if (given === undefined) return false
+    const matches = Array.isArray(given) ? given.some((item) => item === value) : given === value
+    return op === 'eq' ? matches : !matches
+  })
 }
 
 type PendingPermission = {
@@ -644,7 +674,7 @@ export class OpenCodeBackend {
       pending,
       sessionId,
       formId,
-      fields: fields.map((field) => ({ key: readString(field.key), type: readString(field.type) })),
+      fields: fields.map(readFormField),
     })
     this.emit('server/request', pending)
   }
@@ -731,11 +761,15 @@ export class OpenCodeBackend {
       return
     }
     const rawAnswers = asRecord(asRecord(body?.result)?.answers) ?? {}
-    const answer: Record<string, string | boolean | string[]> = {}
+    const answer: Record<string, FormAnswerValue> = {}
     for (const field of entry.fields) {
-      const values = (asRecord(rawAnswers[field.key])?.answers as unknown[] | undefined ?? []).filter((value): value is string => typeof value === 'string')
+      if (!formFieldApplies(field, answer)) continue
+      const values = (asRecord(rawAnswers[field.key])?.answers as unknown[] | undefined ?? [])
+        .filter((value): value is string => typeof value === 'string')
+        .map((value) => field.valueByLabel.get(value) ?? value)
       if (field.type === 'multiselect') answer[field.key] = values
       else if (field.type === 'boolean') answer[field.key] = /^y/iu.test(values[0] ?? '')
+      else if (field.type === 'number' || field.type === 'integer') answer[field.key] = Number(values[0])
       else answer[field.key] = values.join(', ')
     }
     await this.call((client) => client.session.form.reply({ sessionID: entry.sessionId, formID: entry.formId, answer }))

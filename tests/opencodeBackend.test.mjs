@@ -310,6 +310,29 @@ test('a question form becomes a question card, and the answer goes back as the f
   backend.dispose()
 })
 
+test('a form answer sends option values, not labels, and leaves out fields that do not apply', async () => {
+  const client = fakeClient()
+  const backend = new OpenCodeBackend(async () => client)
+  collect(backend)
+  await flush()
+  client.emit({ type: 'form.created', data: { form: {
+    id: 'frm_web', sessionID: 'ses_abc', title: 'Web Search', metadata: { kind: 'websearch.provider' },
+    fields: [
+      { key: 'choice', type: 'string', required: true, custom: false, options: [{ value: 'allow', label: 'Allow search via Exa, Tavily' }, { value: 'choose', label: 'Choose another provider' }] },
+      { key: 'provider', type: 'string', when: [{ key: 'choice', op: 'eq', value: 'choose' }], options: [{ value: 'exa', label: 'Exa' }] },
+      { key: 'sites', type: 'multiselect', when: [{ key: 'choice', op: 'eq', value: 'allow' }], options: [{ value: 'news', label: 'News sites' }] },
+      { key: 'limit', type: 'integer' },
+    ],
+  } } })
+  for (let i = 0; i < 20 && backend.listPendingServerRequests().length === 0; i++) await flush()
+  const [request] = backend.listPendingServerRequests()
+  await backend.respondToServerRequest({ id: request.id, result: { answers: {
+    choice: { answers: ['Allow search via Exa, Tavily'] }, provider: { answers: ['Exa'] }, sites: { answers: ['News sites'] }, limit: { answers: ['5'] },
+  } } })
+  assert.deepEqual(client.calls.find((call) => call.name === 'session.form.reply').input.answer, { choice: 'allow', sites: ['news'], limit: 5 })
+  backend.dispose()
+})
+
 test('provider connections never carry a stored key', async () => {
   const client = fakeClient()
   const backend = new OpenCodeBackend(async () => client)

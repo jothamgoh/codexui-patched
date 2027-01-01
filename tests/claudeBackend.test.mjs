@@ -1280,6 +1280,42 @@ test('forgets kept definitions only of the tools named, and leaves other transcr
   }
 })
 
+test('lists and finds a chat started here whose first message holds large pictures, but not an empty terminal session', async () => {
+  const configDir = await mkdtemp(join(tmpdir(), 'codexui-claude-large-first-message-'))
+  const sessionId = '77777777-5555-4444-3333-222222222222'
+  const emptyId = '88888888-5555-4444-3333-222222222222'
+  const projectDir = join(configDir, 'projects', '-work-project')
+  const storePath = join(configDir, 'threads.json')
+  const row = (id, extra) => JSON.stringify({ sessionId: id, cwd: '/work/project', timestamp: '2027-01-01T09:27:24.000Z', ...extra })
+  const titled = (id, customTitle) => JSON.stringify({ type: 'custom-title', customTitle, sessionId: id })
+  await mkdir(projectDir, { recursive: true })
+  await writeFile(join(projectDir, `${sessionId}.jsonl`), `${[
+    row(sessionId, {
+      type: 'user', uuid: 'p1', parentUuid: null, isSidechain: false, entrypoint: 'sdk-ts',
+      message: { role: 'user', content: [
+        { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'A'.repeat(900_000) } },
+        { type: 'text', text: 'Make a list from these pictures' },
+      ] },
+    }),
+    titled(sessionId, 'Grocery list'),
+  ].join('\n')}\n`)
+  await writeFile(join(projectDir, `${emptyId}.jsonl`), `${titled(emptyId, 'Empty terminal')}\n`)
+  await writeFile(storePath, JSON.stringify({ threads: { [sessionId]: { cwd: '/work/project', createdAtMs: 1 } } }))
+  const configured = process.env.CLAUDE_CONFIG_DIR
+  process.env.CLAUDE_CONFIG_DIR = configDir
+  const backend = new ClaudeBackend(storePath, { accountSwitcherPath: null })
+  try {
+    const listed = await backend.listThreads({})
+    assert.deepEqual(listed.map(({ id, name, cwd }) => ({ id, name, cwd })), [{ id: `claude-${sessionId}`, name: 'Grocery list', cwd: '/work/project' }])
+    assert.deepEqual((await backend.searchThreads({ searchTerm: 'grocery' })).map((result) => result.thread.id), [`claude-${sessionId}`])
+  } finally {
+    backend.dispose()
+    if (configured === undefined) delete process.env.CLAUDE_CONFIG_DIR
+    else process.env.CLAUDE_CONFIG_DIR = configured
+    await rm(configDir, { recursive: true, force: true })
+  }
+})
+
 test("keeps a chat's transcript as it was before the first tool refresh, once, where Claude Code does not list it", async () => {
   const configDir = await mkdtemp(join(tmpdir(), 'codexui-claude-transcript-backup-'))
   const sessionId = '66666666-5555-4444-3333-222222222222'

@@ -1654,9 +1654,11 @@ export class ClaudeBackend {
         if (store.threads[info.sessionId] || await this.hasHumanPrompt(info)) byId.set(info.sessionId, info)
       }
       // A Remote Control terminal writes a session before anyone chats in it;
-      // sessions without a prompt have nothing to show.
+      // sessions without a prompt have nothing to show. The SDK reads only the start of a
+      // file, so it also finds no prompt when pictures make the first message too long for
+      // that; a chat started here stays listed without one.
       return [...byId.values()]
-        .filter((info) => Boolean(info.firstPrompt?.trim()))
+        .filter((info) => Boolean(info.firstPrompt?.trim() || store.threads[info.sessionId]))
         .sort((a, b) => b.lastModified - a.lastModified)
     })()
     this.listCache = { at: Date.now(), key, value }
